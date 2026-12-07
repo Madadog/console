@@ -71,6 +71,11 @@ impl Shell {
         self.cart.as_ref().map_or(0, |c| c.rt.fuel_used())
     }
 
+    /// Sound rendered since the last call (interleaved stereo, 48 kHz).
+    pub fn take_audio(&mut self) -> Vec<f32> {
+        self.cart.as_mut().map_or_else(Vec::new, |c| c.rt.console_mut().audio.take())
+    }
+
     /// Run one frame of whatever is on screen. Input must already be sampled.
     pub fn frame(&mut self) {
         if let Some(c) = &mut self.cart {

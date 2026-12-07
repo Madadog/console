@@ -32,9 +32,21 @@ pub mod key {
     pub const END: u8 = 137;
     pub const PAGE_UP: u8 = 138;
     pub const PAGE_DOWN: u8 = 139;
-    /// F1..F8 are 140..147 (F9-F12 are reserved by the host).
+    /// F1..F12 are 140..151. Carts only see F1-F4: F5-F12 drive the host.
     pub const F1: u8 = 140;
+    pub const PAUSE: u8 = 152;
+    pub const BACKQUOTE: u8 = b'`';
+
+    /// The function key `n` (1-based).
+    pub const fn f(n: u8) -> u8 {
+        F1 + n - 1
+    }
 }
+
+/// Mouse button bits, as returned by `mouse_buttons`.
+pub const MOUSE_LEFT: u32 = 1;
+pub const MOUSE_RIGHT: u32 = 2;
+pub const MOUSE_MIDDLE: u32 = 4;
 
 #[derive(Clone)]
 pub struct Input {
@@ -44,7 +56,12 @@ pub struct Input {
     pub prev_keys: [bool; 256],
     pub mouse: (i32, i32),
     pub mouse_buttons: u32,
+    pub prev_mouse_buttons: u32,
+    /// Whether the pointer is over the screen (false before it first moves there).
+    pub mouse_inside: bool,
     pub wheel: i32,
+    /// Set by the cart: show the host's pointer over the screen.
+    pub cursor: bool,
 }
 
 impl Default for Input {
@@ -56,7 +73,10 @@ impl Default for Input {
             prev_keys: [false; 256],
             mouse: (0, 0),
             mouse_buttons: 0,
+            prev_mouse_buttons: 0,
+            mouse_inside: false,
             wheel: 0,
+            cursor: true,
         }
     }
 }
@@ -66,6 +86,7 @@ impl Input {
     pub fn begin_frame(&mut self) {
         self.prev_buttons = self.buttons;
         self.prev_keys = self.keys;
+        self.prev_mouse_buttons = self.mouse_buttons;
         self.wheel = 0;
     }
 
@@ -83,6 +104,16 @@ impl Input {
 
     pub fn keyp(&self, k: u32) -> bool {
         k < 256 && self.keys[k as usize] && !self.prev_keys[k as usize]
+    }
+
+    /// Mouse buttons that went down this frame.
+    pub fn mouse_pressed(&self) -> u32 {
+        self.mouse_buttons & !self.prev_mouse_buttons
+    }
+
+    /// Mouse buttons that went up this frame.
+    pub fn mouse_released(&self) -> u32 {
+        !self.mouse_buttons & self.prev_mouse_buttons
     }
 
     /// Derive the virtual controller from the keyboard.
@@ -106,6 +137,20 @@ impl Input {
         set(BTN_SELECT, k(key::TAB));
         self.buttons = b;
     }
+}
+
+/// Parse "L", "LR", "L,M" (left/right/middle) into mouse button bits.
+pub fn parse_mouse_buttons(s: &str) -> Result<u32, String> {
+    let mut m = 0;
+    for c in s.chars().filter(|c| *c != ',') {
+        m |= match c.to_ascii_uppercase() {
+            'L' => MOUSE_LEFT,
+            'R' => MOUSE_RIGHT,
+            'M' => MOUSE_MIDDLE,
+            _ => return Err(format!("unknown mouse button '{c}' (expected L, R or M)")),
+        };
+    }
+    Ok(m)
 }
 
 /// Parse "A,RIGHT,START" into a button mask (used by `--hold`).

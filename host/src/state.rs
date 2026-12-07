@@ -357,11 +357,11 @@ fn put_voice(e: &mut Enc, v: &Voice) {
 }
 
 fn get_voice(d: &mut Dec) -> R<Voice> {
-    let mut v = Voice::default();
-    v.source = match d.u8()? {
+    let source = match d.u8()? {
         0 => Source::Wave,
         k => Source::Noise { short: k == 2 },
     };
+    let mut v = Voice { source, ..Voice::default() };
     for w in v.wave.iter_mut() {
         *w = d.f32()?;
     }

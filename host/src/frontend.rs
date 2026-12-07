@@ -1,0 +1,583 @@
+//! Everything a windowed run does that doesn't depend on the window library:
+//! frame pacing, hotkeys, pause / frame step / fast forward, save-state
+//! slots, shader choice, hot reload, screenshots, the on-screen display and
+//! audio output. A backend feeds it [`HostInput`] and presents [`Frontend::screen`].
+
+use crate::cart::Options;
+use crate::font;
+use crate::input::key;
+use crate::post::{self, Shader};
+use crate::shell::Shell;
+use crate::Args;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
+
+/// Fast-forward speed while the key is held.
+pub const FF_SPEED: f64 = 4.0;
+pub const SLOTS: u8 = 4;
+
+/// Raw input from the backend, already translated to Lumen key codes.
+#[derive(Clone)]
+pub struct HostInput {
+    pub keys: [bool; 256],
+    /// Pointer position in window pixels, if it is over the window.
+    pub mouse: Option<(f32, f32)>,
+    pub mouse_buttons: u32,
+    /// Wheel clicks since the last tick (positive = away from the user).
+    pub wheel: i32,
+    /// Drawable size of the window, in the same pixels as `mouse`.
+    pub window: (f32, f32),
+}
+
+impl Default for HostInput {
+    fn default() -> Self {
+        HostInput { keys: [false; 256], mouse: None, mouse_buttons: 0, wheel: 0, window: (1.0, 1.0) }
+    }
+}
+
+/// What a backend can do, for the parts of the frontend that care.
+pub struct Caps {
+    pub name: &'static str,
+    pub shaders: &'static [Shader],
+    pub default_shader: Shader,
+    pub fullscreen: bool,
+}
+
+/// Keys the host keeps for itself; carts never see them.
+fn host_key(k: usize) -> bool {
+    (key::f(5) as usize..=key::f(12) as usize).contains(&k) || k == key::PAUSE as usize || k == key::BACKQUOTE as usize
+}
+
+pub struct Frontend {
+    pub shell: Shell,
+    caps: Caps,
+    watch: bool,
+    shot_scale: u32,
+    /// The console screen plus overlays, 0x00RRGGBB, `screen_w` x `screen_h`.
+    pub screen: Vec<u32>,
+    pub screen_w: usize,
+    pub screen_h: usize,
+    pub shader: Shader,
+    /// The backend should switch fullscreen to this value.
+    pub fullscreen: bool,
+    pub quit: bool,
+    paused: bool,
+    step: bool,
+    fast: bool,
+    slot: u8,
+    osd: Option<(String, Instant)>,
+    perf: bool,
+    prev_keys: [bool; 256],
+    /// Console frames owed to real time.
+    due: f64,
+    last: Option<Instant>,
+    watched: Option<(PathBuf, Option<SystemTime>)>,
+    watch_check: Instant,
+    meter: (Instant, u32, f32),
+    cart_ms: f32,
+    #[cfg(feature = "audio")]
+    audio: Option<crate::audio_out::AudioOut>,
+}
+
+fn mtime(p: &Path) -> Option<SystemTime> {
+    std::fs::metadata(p).and_then(|m| m.modified()).ok()
+}
+
+/// `game.wasm` -> `game.state2`.
+pub fn state_path(cart: &Path, slot: u8) -> PathBuf {
+    cart.with_extension(format!("state{slot}"))
+}
+
+impl Frontend {
+    pub fn new(a: &Args, caps: Caps) -> Frontend {
+        let seed = a.seed.unwrap_or_else(|| {
+            SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(7)
+        });
+        let opts = Options { fuel: a.fuel, seed, persist: true };
+        let shell = Shell::new(a.cart.as_deref(), opts);
+        let mut shader = caps.default_shader;
+        let mut osd = None;
+        if let Some(s) = a.shader {
+            if caps.shaders.contains(&s) {
+                shader = s;
+            } else {
+                osd = Some((format!("{} SHADER NEEDS THE GL BACKEND", s.name().to_uppercase()), Instant::now()));
+            }
+        }
+        #[cfg(feature = "audio")]
+        let audio = if a.mute {
+            None
+        } else {
+            match crate::audio_out::AudioOut::new() {
+                Ok(o) => Some(o),
+                Err(e) => {
+                    eprintln!("lumen: {e}; continuing without sound");
+                    None
+                }
+            }
+        };
+        let mut f = Frontend {
+            shell,
+            caps,
+            watch: a.watch,
+            shot_scale: a.shot_scale.unwrap_or(2),
+            screen: Vec::new(),
+            screen_w: 1,
+            screen_h: 1,
+            shader,
+            fullscreen: false,
+            quit: false,
+            paused: false,
+            step: false,
+            fast: false,
+            slot: 1,
+            osd,
+            perf: false,
+            prev_keys: [false; 256],
+            due: 0.0,
+            last: None,
+            watched: None,
+            watch_check: Instant::now(),
+            meter: (Instant::now(), 0, 0.0),
+            cart_ms: 0.0,
+            #[cfg(feature = "audio")]
+            audio,
+        };
+        f.compose(&HostInput::default());
+        f
+    }
+
+    fn say(&mut self, msg: impl Into<String>) {
+        let msg = msg.into();
+        eprintln!("lumen: {}", msg.to_lowercase());
+        self.osd = Some((msg, Instant::now()));
+    }
+
+    /// Console frames per second of whatever is on screen.
+    pub fn fps(&self) -> u32 {
+        self.shell.cart.as_ref().map_or(60, |c| c.rt.console().fps.max(1))
+    }
+
+    pub fn title(&self) -> String {
+        let mut t = self.shell.title();
+        if self.paused {
+            t += " [paused]";
+        } else if self.fast {
+            t += " [fast]";
+        }
+        t
+    }
+
+    /// Whether the host pointer should be visible over the screen.
+    pub fn cursor_visible(&self) -> bool {
+        self.shell.cart.as_ref().is_none_or(|c| c.rt.console().input.cursor)
+    }
+
+    /// How long the backend may sleep before the next frame is due.
+    pub fn until_next_frame(&self) -> Duration {
+        if self.paused {
+            return Duration::from_millis(8);
+        }
+        let speed = if self.fast { FF_SPEED } else { 1.0 };
+        let secs = (1.0 - self.due).max(0.0) / (self.fps() as f64 * speed);
+        Duration::from_secs_f64(secs.min(0.05))
+    }
+
+    /// Advance real time to `now`: handle hotkeys, run the console frames
+    /// that are due, and rebuild [`Frontend::screen`].
+    pub fn tick(&mut self, inp: &HostInput, now: Instant) {
+        self.hotkeys(inp);
+        if self.quit || self.shell.quit {
+            self.quit = true;
+            return;
+        }
+        self.hot_reload(now);
+
+        let fps = self.fps() as f64;
+        let dt = self.last.map_or(1.0 / fps, |l| now.saturating_duration_since(l).as_secs_f64());
+        self.last = Some(now);
+        // Displays refresh at ~60 Hz with jitter; snap near-exact intervals so a
+        // 60 fps cart runs exactly one frame per refresh instead of 0, 2, 1...
+        let dt = if (dt * fps - 1.0).abs() < 0.06 { 1.0 / fps } else { dt };
+        let speed = if self.fast { FF_SPEED } else { 1.0 };
+        let frames = if self.paused {
+            self.due = 0.0;
+            std::mem::take(&mut self.step) as u32
+        } else {
+            self.due += dt * fps * speed;
+            let n = self.due.floor();
+            self.due -= n;
+            // After a stall, don't try to catch up more than a few frames.
+            n.min(if self.fast { 2.0 * FF_SPEED } else { 3.0 }) as u32
+        };
+
+        for i in 0..frames {
+            self.feed_input(inp, i == 0);
+            let t0 = Instant::now();
+            self.shell.frame();
+            self.cart_ms = self.cart_ms * 0.9 + t0.elapsed().as_secs_f32() * 100.0;
+            let samples = self.shell.take_audio();
+            // While fast-forwarding, play one frame's sound per batch so pitch is unchanged.
+            if !self.fast || i == 0 {
+                self.play(&samples);
+            }
+            self.meter.1 += 1;
+        }
+        if frames == 0 {
+            // Keep mouse position fresh for the pointer even while paused.
+            self.map_mouse(inp);
+        }
+        let el = self.meter.0.elapsed().as_secs_f32();
+        if el >= 0.5 {
+            self.meter = (Instant::now(), 0, self.meter.1 as f32 / el);
+        }
+        self.compose(inp);
+    }
+
+    #[allow(unused_variables)]
+    fn play(&mut self, samples: &[f32]) {
+        #[cfg(feature = "audio")]
+        if let Some(a) = &self.audio {
+            a.push(samples);
+        }
+    }
+
+    fn hotkeys(&mut self, inp: &HostInput) {
+        let pressed = |k: u8| inp.keys[k as usize] && !self.prev_keys[k as usize];
+        let ctrl = inp.keys[key::CTRL as usize];
+        let mut actions = Vec::new();
+        for (k, name) in [
+            (key::f(5), "reload"),
+            (key::f(6), "save"),
+            (key::f(7), "load"),
+            (key::f(8), "slot"),
+            (key::f(9), "shader"),
+            (key::f(10), "perf"),
+            (key::f(11), "fullscreen"),
+            (key::f(12), "shot"),
+            (key::PAUSE, "pause"),
+        ] {
+            if pressed(k) {
+                actions.push(name);
+            }
+        }
+        if ctrl && pressed(b'P') {
+            actions.push("pause");
+        }
+        if ctrl && pressed(b'N') {
+            actions.push("step");
+        }
+        if ctrl && pressed(b'Q') {
+            actions.push("quit");
+        }
+        self.fast = inp.keys[key::BACKQUOTE as usize] && !self.paused;
+        self.prev_keys = inp.keys;
+        for a in actions {
+            self.action(a);
+        }
+    }
+
+    /// Run a host action by name (also used by tests).
+    pub fn action(&mut self, a: &str) {
+        match a {
+            "quit" => self.quit = true,
+            "reload" => {
+                self.shell.reload();
+                if let Some((p, t)) = &mut self.watched {
+                    *t = mtime(p);
+                }
+                self.say(if self.shell.cart.is_some() { "RELOADED" } else { "RESCANNED" });
+            }
+            "save" => self.save_state(),
+            "load" => self.load_state(),
+            "slot" => {
+                self.slot = self.slot % SLOTS + 1;
+                let used = self.shell.cart_path().is_some_and(|p| state_path(p, self.slot).exists());
+                self.say(format!("SLOT {}{}", self.slot, if used { "" } else { " (EMPTY)" }));
+            }
+            "shader" => {
+                let list = self.caps.shaders;
+                let i = list.iter().position(|s| *s == self.shader).unwrap_or(0);
+                self.shader = list[(i + 1) % list.len()];
+                self.say(format!("SHADER: {}", self.shader.name().to_uppercase()));
+            }
+            "perf" => self.perf = !self.perf,
+            "fullscreen" => {
+                if self.caps.fullscreen {
+                    self.fullscreen = !self.fullscreen;
+                } else {
+                    self.say(format!("NO FULLSCREEN ON {}", self.caps.name.to_uppercase()));
+                }
+            }
+            "shot" => self.screenshot(),
+            "pause" => {
+                self.paused = !self.paused;
+                self.say(if self.paused { "PAUSED  (CTRL+N STEPS)" } else { "RESUMED" });
+            }
+            "step" => {
+                self.paused = true;
+                self.step = true;
+            }
+            _ => {}
+        }
+    }
+
+    fn save_state(&mut self) {
+        let slot = self.slot;
+        let Some(c) = &self.shell.cart else {
+            return self.say("NO CART RUNNING");
+        };
+        let path = state_path(&c.path, slot);
+        let r = c.rt.snapshot().and_then(|data| std::fs::write(&path, data).map_err(|e| e.to_string()));
+        match r {
+            Ok(()) => self.say(format!("SAVED SLOT {slot}")),
+            Err(e) => self.say(format!("SAVE FAILED: {e}")),
+        }
+    }
+
+    fn load_state(&mut self) {
+        let slot = self.slot;
+        let Some(c) = &mut self.shell.cart else {
+            return self.say("NO CART RUNNING");
+        };
+        let path = state_path(&c.path, slot);
+        let r = std::fs::read(&path).map_err(|_| format!("SLOT {slot} IS EMPTY")).and_then(|d| c.rt.restore(&d));
+        match r {
+            Ok(()) => {
+                #[cfg(feature = "audio")]
+                if let Some(a) = &self.audio {
+                    a.clear();
+                }
+                self.say(format!("LOADED SLOT {slot}"));
+            }
+            Err(e) => self.say(e.to_uppercase()),
+        }
+    }
+
+    fn screenshot(&mut self) {
+        let ts = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let base = self.shell.cart_path().map_or_else(|| PathBuf::from("lumen"), |p| p.to_path_buf());
+        let stem = base.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let path = base.with_file_name(format!("{stem}-{ts}.png"));
+        match crate::shot::save_png(self.shell.gfx(), &path, self.shot_scale) {
+            Ok(()) => self.say(format!("SCREENSHOT {}", path.file_name().unwrap_or_default().to_string_lossy())),
+            Err(e) => self.say(format!("SCREENSHOT FAILED: {e}")),
+        }
+    }
+
+    fn hot_reload(&mut self, now: Instant) {
+        let current = self.shell.cart_path().map(Path::to_path_buf);
+        if self.watched.as_ref().map(|w| &w.0) != current.as_ref() {
+            self.watched = current.map(|p| {
+                let t = mtime(&p);
+                (p, t)
+            });
+        }
+        if !self.watch || now.saturating_duration_since(self.watch_check) < Duration::from_millis(500) {
+            return;
+        }
+        self.watch_check = now;
+        if self.watched.as_ref().is_some_and(|(p, t)| mtime(p) != *t) {
+            self.action("reload");
+        }
+    }
+
+    fn feed_input(&mut self, inp: &HostInput, first: bool) {
+        let sh = &mut self.shell;
+        let i = sh.input_mut();
+        i.begin_frame();
+        for (k, (dst, &src)) in i.keys.iter_mut().zip(&inp.keys).enumerate() {
+            *dst = src && !host_key(k);
+        }
+        i.map_buttons();
+        i.mouse_buttons = inp.mouse_buttons;
+        i.wheel = if first { inp.wheel } else { 0 };
+        self.map_mouse(inp);
+    }
+
+    /// Convert the window-space pointer into console pixels.
+    fn map_mouse(&mut self, inp: &HostInput) {
+        let (gw, gh) = (self.shell.gfx().w as f32, self.shell.gfx().h as f32);
+        let i = self.shell.input_mut();
+        match inp.mouse {
+            Some((mx, my)) => {
+                let (x, y, w, h) = post::fit(inp.window.0, inp.window.1, gw, gh);
+                let px = ((mx - x) / w * gw).floor() as i32;
+                let py = ((my - y) / h * gh).floor() as i32;
+                i.mouse = (px, py);
+                i.mouse_inside = px >= 0 && py >= 0 && px < gw as i32 && py < gh as i32;
+            }
+            None => i.mouse_inside = false,
+        }
+    }
+
+    fn compose(&mut self, _inp: &HostInput) {
+        let g = self.shell.gfx();
+        let (w, h) = (g.w as usize, g.h as usize);
+        let mode = if g.mode == crate::gfx::ColorMode::Indexed { "IDX" } else { "RGBA" };
+        g.to_rgb(&mut self.screen);
+        self.screen_w = w;
+        self.screen_h = h;
+        let lh = font::metrics(font::FONT_MICRO).line_height;
+        if self.perf {
+            #[allow(unused_mut)]
+            let mut audio = String::from("NO AUDIO");
+            #[cfg(feature = "audio")]
+            if let Some(a) = &self.audio {
+                audio = format!("AUDIO {:.0}MS @{}", a.queued_ms(), a.device_rate);
+            }
+            let text = format!(
+                "{:.0} FPS  {:.1}MS\n{w}X{h} {mode}\nFUEL {}K\n{} {}\n{audio}",
+                self.meter.2,
+                self.cart_ms,
+                self.shell.fuel_used() / 1000,
+                self.caps.name.to_uppercase(),
+                self.shader.name().to_uppercase(),
+            );
+            self.label(&text, 1, 1, 0x9be564);
+        }
+        let badge = if self.paused {
+            Some("PAUSED")
+        } else if self.fast {
+            Some(">> X4")
+        } else {
+            None
+        };
+        if let Some(b) = badge {
+            let (tw, _) = font::measure(font::FONT_MICRO, b);
+            self.label(b, w as i32 - tw - 2, 1, 0xffd166);
+        }
+        match self.osd.clone() {
+            Some((msg, t)) if t.elapsed() < Duration::from_millis(2200) => {
+                let lines = msg.lines().count().max(1) as i32;
+                self.label(&msg, 1, h as i32 - lines * lh - 1, 0xffffff);
+            }
+            _ => self.osd = None,
+        }
+    }
+
+    /// Draw `text` on a black box at (x, y) of the screen.
+    fn label(&mut self, text: &str, x: i32, y: i32, color: u32) {
+        let (w, h) = (self.screen_w, self.screen_h);
+        let (tw, th) = font::measure(font::FONT_MICRO, text);
+        for py in (y - 1).max(0)..(y + th + 1).min(h as i32) {
+            for px in (x - 1).max(0)..(x + tw + 2).min(w as i32) {
+                self.screen[py as usize * w + px as usize] = 0;
+            }
+        }
+        font::draw_overlay(&mut self.screen, w, h, x, y, text, color);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(cart: &Path) -> Args {
+        Args { cart: Some(cart.to_path_buf()), seed: Some(3), mute: true, fuel: 10_000_000, ..Default::default() }
+    }
+
+    fn caps() -> Caps {
+        Caps { name: "test", shaders: &Shader::ALL, default_shader: Shader::Sharp, fullscreen: true }
+    }
+
+    /// Press and release `k` without letting time pass, so no frame runs.
+    fn press(f: &mut Frontend, inp: &mut HostInput, t: &mut Instant, k: u8) {
+        inp.keys[k as usize] = true;
+        f.tick(inp, *t);
+        inp.keys[k as usize] = false;
+        f.tick(inp, *t);
+    }
+
+    #[test]
+    fn pause_step_fast_forward_and_states() {
+        let dir = std::env::temp_dir().join(format!("lumen-fe-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cart = dir.join("counter.wat");
+        std::fs::write(&cart, crate::cart::tests::STATEFUL).unwrap();
+        let mut f = Frontend::new(&args(&cart), caps());
+        let mut inp = HostInput { window: (640.0, 360.0), ..Default::default() };
+        let mut t = Instant::now();
+        let frame = |f: &Frontend| f.shell.cart.as_ref().unwrap().rt.console().frame;
+        let pixels = |f: &Frontend| {
+            let mut v = Vec::new();
+            f.shell.gfx().to_rgb(&mut v);
+            v
+        };
+        for _ in 0..10 {
+            t += Duration::from_nanos(16_666_667);
+            f.tick(&inp, t);
+        }
+        assert_eq!(frame(&f), 10, "one frame per 60 Hz tick");
+
+        // Save, run on, load: back to the saved frame and screen.
+        press(&mut f, &mut inp, &mut t, key::f(6));
+        let saved = (frame(&f), pixels(&f));
+        assert!(state_path(&cart, 1).exists());
+        for _ in 0..7 {
+            t += Duration::from_nanos(16_666_667);
+            f.tick(&inp, t);
+        }
+        assert_ne!(frame(&f), saved.0);
+        press(&mut f, &mut inp, &mut t, key::f(7));
+        assert_eq!((frame(&f), pixels(&f)), saved);
+
+        // Pause stops time; Ctrl+N steps exactly one frame.
+        inp.keys[key::CTRL as usize] = true;
+        press(&mut f, &mut inp, &mut t, b'P');
+        let paused_at = frame(&f);
+        for _ in 0..5 {
+            t += Duration::from_millis(16);
+            f.tick(&inp, t);
+        }
+        assert_eq!(frame(&f), paused_at);
+        press(&mut f, &mut inp, &mut t, b'N');
+        assert_eq!(frame(&f), paused_at + 1);
+        press(&mut f, &mut inp, &mut t, b'P');
+        inp.keys[key::CTRL as usize] = false;
+
+        // Fast forward runs four frames per tick.
+        let before = frame(&f);
+        inp.keys[key::BACKQUOTE as usize] = true;
+        for _ in 0..10 {
+            t += Duration::from_nanos(16_666_667);
+            f.tick(&inp, t);
+        }
+        inp.keys[key::BACKQUOTE as usize] = false;
+        let ran = frame(&f) - before;
+        assert!((38..=42).contains(&ran), "fast forward ran {ran} frames");
+        // The cart never sees host keys.
+        assert!(!f.shell.cart.as_ref().unwrap().rt.console().input.keys[key::BACKQUOTE as usize]);
+
+        // Slots cycle 1..4.
+        press(&mut f, &mut inp, &mut t, key::f(8));
+        press(&mut f, &mut inp, &mut t, key::f(7));
+        assert!(f.osd.as_ref().unwrap().0.contains("SLOT 2 IS EMPTY"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn mouse_maps_through_the_letterbox() {
+        let dir = std::env::temp_dir().join(format!("lumen-fe-m-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cart = dir.join("counter.wat");
+        std::fs::write(&cart, crate::cart::tests::STATEFUL).unwrap();
+        let mut f = Frontend::new(&args(&cart), caps());
+        let (gw, gh) = (f.shell.gfx().w as f32, f.shell.gfx().h as f32);
+        // A window twice as wide as the screen's aspect: bars left and right.
+        let (ww, wh) = (gw * 4.0, gh * 2.0);
+        let mut inp = HostInput { window: (ww, wh), mouse: Some((gw + 2.0 * 10.0 + 1.0, 2.0 * 7.0 + 1.0)), ..Default::default() };
+        inp.mouse_buttons = 1;
+        f.tick(&inp, Instant::now());
+        let i = &f.shell.cart.as_ref().unwrap().rt.console().input;
+        assert_eq!(i.mouse, (10, 7));
+        assert!(i.mouse_inside);
+        assert_eq!(i.mouse_pressed(), 1);
+        inp.mouse = Some((5.0, 5.0));
+        f.tick(&inp, Instant::now() + Duration::from_millis(17));
+        let i = &f.shell.cart.as_ref().unwrap().rt.console().input;
+        assert!(!i.mouse_inside);
+        assert_eq!(i.mouse_pressed(), 0);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}

@@ -15,5 +15,9 @@ font8x8 = "0.3"
 wat = "1"
 
 [features]
-default = ["window"]
-window = ["dep:minifb"]
+default = ["gl", "audio"]
+# Window backends; build any combination and pick one with --backend.
+gl = ["dep:miniquad"]
+minifb = ["dep:minifb"]
+# Sound output through the system audio device (needs libasound2-dev on Linux).
+audio = ["dep:cpal"]

@@ -95,6 +95,10 @@ LUMEN_IMPORT(mouse_x)       int32_t mouse_x(void);
 LUMEN_IMPORT(mouse_y)       int32_t mouse_y(void);
 LUMEN_IMPORT(mouse_buttons) int32_t mouse_buttons(void);
 LUMEN_IMPORT(mouse_wheel)   int32_t mouse_wheel(void);
+LUMEN_IMPORT(mouse_pressed)  int32_t mouse_pressed(void);  /* buttons that went down this frame */
+LUMEN_IMPORT(mouse_released) int32_t mouse_released(void); /* buttons that went up this frame */
+LUMEN_IMPORT(mouse_inside)   int32_t mouse_inside(void);   /* pointer is over the screen */
+LUMEN_IMPORT(cursor)         void cursor(int32_t show);    /* show/hide the host pointer */
 
 /* audio: four channels (0-3), each a wavetable or noise, with an ADSR
    envelope and a resonant filter. Wavetables are 1-64 signed 8-bit samples. */

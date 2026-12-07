@@ -106,6 +106,10 @@ pub mod sys {
         pub fn mouse_y() -> i32;
         pub fn mouse_buttons() -> i32;
         pub fn mouse_wheel() -> i32;
+        pub fn mouse_pressed() -> i32;
+        pub fn mouse_released() -> i32;
+        pub fn mouse_inside() -> i32;
+        pub fn cursor(show: i32);
 
         pub fn snd_wave(ch: i32, ptr: *const i8, len: i32) -> i32;
         pub fn snd_noise(ch: i32, short: i32);
@@ -166,6 +170,16 @@ pub mod keys {
     pub const SHIFT: u32 = 132;
     pub const CTRL: u32 = 133;
     pub const ALT: u32 = 134;
+    pub const DELETE: u32 = 135;
+    pub const HOME: u32 = 136;
+    pub const END: u32 = 137;
+    pub const PAGE_UP: u32 = 138;
+    pub const PAGE_DOWN: u32 = 139;
+    /// F1-F4 (140-143). F5-F12 belong to the host.
+    pub const F1: u32 = 140;
+    pub const F2: u32 = 141;
+    pub const F3: u32 = 142;
+    pub const F4: u32 = 143;
 }
 
 pub const MOUSE_LEFT: u32 = 1;
@@ -392,6 +406,14 @@ pub fn keyp(k: u32) -> bool { unsafe { sys::keyp(k as i32) != 0 } }
 pub fn mouse() -> (i32, i32) { unsafe { (sys::mouse_x(), sys::mouse_y()) } }
 pub fn mouse_buttons() -> u32 { unsafe { sys::mouse_buttons() as u32 } }
 pub fn mouse_wheel() -> i32 { unsafe { sys::mouse_wheel() } }
+/// Mouse buttons that went down this frame (`MOUSE_*` bits).
+pub fn mouse_pressed() -> u32 { unsafe { sys::mouse_pressed() as u32 } }
+/// Mouse buttons that went up this frame.
+pub fn mouse_released() -> u32 { unsafe { sys::mouse_released() as u32 } }
+/// Whether the pointer is over the screen.
+pub fn mouse_inside() -> bool { unsafe { sys::mouse_inside() != 0 } }
+/// Show or hide the host pointer while it is over the screen.
+pub fn cursor(show: bool) { unsafe { sys::cursor(show as i32) } }
 
 // -------------------------------------------------------------------- helpers
 

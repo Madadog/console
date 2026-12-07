@@ -2,20 +2,27 @@
 
 // Drawing calls naturally take many coordinates.
 #![allow(clippy::too_many_arguments)]
-// Keyboard mapping and overlays are only used by the window frontend.
-#![cfg_attr(not(feature = "window"), allow(dead_code))]
+// Without a window backend, the frontend and overlays go unused.
+#![cfg_attr(not(any(feature = "gl", feature = "minifb")), allow(dead_code))]
 
 mod audio;
+#[cfg(feature = "audio")]
+mod audio_out;
+#[cfg(feature = "gl")]
+mod backend_gl;
+#[cfg(feature = "minifb")]
+mod backend_minifb;
 mod browser;
 mod cart;
 mod font;
+mod frontend;
 mod gfx;
 mod input;
+mod post;
 mod shell;
 mod shot;
 mod state;
-#[cfg(feature = "window")]
-mod window;
+mod wav;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -30,6 +37,10 @@ With no cart, lumen opens a cart browser on the current folder (or on FOLDER),
 listing every .wasm and .wat file below it. Esc in a cart returns to the list.
 
 OPTIONS:
+    --backend NAME      window backend: gl or minifb (default: the first built in)
+    --shader NAME       nearest, sharp, scanlines, lcd or crt (gl: all; minifb:
+                        all but sharp). F9 cycles through them.
+    --mute              no sound
     --scale N           initial window scale (default 3)
     --fuel N            instruction budget per callback (default 500000000)
     --seed N            random seed (default: time-based; 1 in headless mode)
@@ -41,16 +52,41 @@ OPTIONS:
     --hold BUTTONS      headless: buttons held all run, e.g. RIGHT,A
     --at N[-M]:BUTTONS  headless: press buttons on frame N (or frames N..=M);
                         repeatable, e.g. --at 10:A --at 40-90:RIGHT,A
+    --mouse N[-M]:X,Y[:LRM]
+                        headless: put the pointer at X,Y on frames N..=M,
+                        holding the given buttons; repeatable
+    --wav FILE          headless: record the sound to a 48 kHz stereo WAV
     -h, --help          show this help
 
 KEYS (window):
     arrows        d-pad          Z / Space   A        X   B
     A             X              S           Y
     Enter         START          Tab         SELECT
-    F5 reload cart / rescan   F10 perf overlay   F12 screenshot
-    Esc back to the browser   Ctrl+Q quit
+    F5  reload cart / rescan     F6  save state      F7  load state
+    F8  next state slot (1-4)    F9  next shader     F10 perf overlay
+    F11 fullscreen (gl)          F12 screenshot      hold ` fast forward
+    Ctrl+P / Pause  pause        Ctrl+N  step one frame
+    Esc back to the browser      Ctrl+Q quit
 ";
 
+/// Window backends compiled into this build, in order of preference.
+const BACKENDS: &[&str] = &[
+    #[cfg(feature = "gl")]
+    "gl",
+    #[cfg(feature = "minifb")]
+    "minifb",
+];
+
+/// A scripted pointer for headless runs.
+pub struct MouseAt {
+    pub first: u32,
+    pub last: u32,
+    pub x: i32,
+    pub y: i32,
+    pub buttons: u32,
+}
+
+#[derive(Default)]
 pub struct Args {
     /// A cart file, a folder to browse, or `None` to browse the current folder.
     pub cart: Option<PathBuf>,
@@ -65,23 +101,16 @@ pub struct Args {
     pub hold: u32,
     /// Scripted presses for headless runs: (first frame, last frame, buttons).
     pub at: Vec<(u32, u32, u32)>,
+    pub mouse: Vec<MouseAt>,
+    pub wav: Option<PathBuf>,
+    pub backend: Option<String>,
+    pub shader: Option<post::Shader>,
+    pub mute: bool,
 }
 
 fn parse_args() -> Result<Args, String> {
     let mut it = std::env::args().skip(1);
-    let mut a = Args {
-        cart: None,
-        scale: 3,
-        fuel: 500_000_000,
-        seed: None,
-        watch: true,
-        headless: false,
-        frames: 60,
-        screenshot: None,
-        shot_scale: None,
-        hold: 0,
-        at: Vec::new(),
-    };
+    let mut a = Args { scale: 3, fuel: 500_000_000, watch: true, frames: 60, ..Default::default() };
     let mut cart = None;
     fn num<T: std::str::FromStr>(flag: &str, v: Option<String>) -> Result<T, String> {
         let v = v.ok_or_else(|| format!("{flag} needs a value"))?;
@@ -103,6 +132,23 @@ fn parse_args() -> Result<Args, String> {
             "--shot-scale" => a.shot_scale = Some(num::<u32>(&arg, it.next())?.clamp(1, 16)),
             "--hold" => a.hold = input::parse_buttons(&it.next().ok_or("--hold needs buttons")?)?,
             "--at" => a.at.push(parse_at(&it.next().ok_or("--at needs FRAME:BUTTONS")?)?),
+            "--mouse" => a.mouse.push(parse_mouse(&it.next().ok_or("--mouse needs FRAME:X,Y")?)?),
+            "--wav" => a.wav = Some(it.next().ok_or("--wav needs a path")?.into()),
+            "--mute" => a.mute = true,
+            "--backend" => {
+                let b = it.next().ok_or("--backend needs a name")?;
+                if !BACKENDS.contains(&b.as_str()) {
+                    return Err(format!("backend '{b}' is not in this build (have: {})", BACKENDS.join(", ")));
+                }
+                a.backend = Some(b);
+            }
+            "--shader" => {
+                let s = it.next().ok_or("--shader needs a name")?;
+                a.shader = Some(post::Shader::from_name(&s).ok_or_else(|| {
+                    let names: Vec<_> = post::Shader::ALL.iter().map(|s| s.name()).collect();
+                    format!("unknown shader '{s}' (expected one of {})", names.join(", "))
+                })?);
+            }
             s if s.starts_with('-') => return Err(format!("unknown option {s}")),
             _ if cart.is_none() => cart = Some(PathBuf::from(arg)),
             _ => return Err(format!("unexpected argument {arg}")),
@@ -117,15 +163,32 @@ fn parse_args() -> Result<Args, String> {
     Ok(a)
 }
 
+/// Parse `N` or `N-M` into a frame range.
+fn parse_frames(flag: &str, frames: &str) -> Result<(u32, u32), String> {
+    let frame = |f: &str| f.trim().parse::<u32>().map_err(|_| format!("{flag}: invalid frame '{f}'"));
+    Ok(match frames.split_once('-') {
+        Some((lo, hi)) => (frame(lo)?, frame(hi)?),
+        None => (frame(frames)?, frame(frames)?),
+    })
+}
+
 /// Parse `N:BUTTONS` or `N-M:BUTTONS`.
 fn parse_at(s: &str) -> Result<(u32, u32, u32), String> {
     let (frames, buttons) = s.split_once(':').ok_or_else(|| format!("--at: expected FRAME:BUTTONS, got '{s}'"))?;
-    let frame = |f: &str| f.trim().parse::<u32>().map_err(|_| format!("--at: invalid frame '{f}'"));
-    let (lo, hi) = match frames.split_once('-') {
-        Some((lo, hi)) => (frame(lo)?, frame(hi)?),
-        None => (frame(frames)?, frame(frames)?),
-    };
+    let (lo, hi) = parse_frames("--at", frames)?;
     Ok((lo, hi, input::parse_buttons(buttons)?))
+}
+
+/// Parse `N[-M]:X,Y[:BUTTONS]`.
+fn parse_mouse(s: &str) -> Result<MouseAt, String> {
+    let mut parts = s.splitn(3, ':');
+    let frames = parts.next().unwrap_or_default();
+    let pos = parts.next().ok_or_else(|| format!("--mouse: expected FRAME:X,Y, got '{s}'"))?;
+    let (first, last) = parse_frames("--mouse", frames)?;
+    let (x, y) = pos.split_once(',').ok_or_else(|| format!("--mouse: expected X,Y, got '{pos}'"))?;
+    let coord = |c: &str| c.trim().parse::<i32>().map_err(|_| format!("--mouse: invalid coordinate '{c}'"));
+    let buttons = input::parse_mouse_buttons(parts.next().unwrap_or(""))?;
+    Ok(MouseAt { first, last, x: coord(x)?, y: coord(y)?, buttons })
 }
 
 fn run_headless(a: &Args) -> Result<(), String> {
@@ -134,6 +197,7 @@ fn run_headless(a: &Args) -> Result<(), String> {
     if let Some(b) = &mut sh.browser {
         b.wait_for_previews();
     }
+    let mut sound = Vec::new();
     for f in 0..a.frames {
         if sh.error().is_some() || sh.quit {
             break;
@@ -141,7 +205,22 @@ fn run_headless(a: &Args) -> Result<(), String> {
         let inp = sh.input_mut();
         inp.begin_frame();
         inp.buttons = a.at.iter().filter(|(lo, hi, _)| (*lo..=*hi).contains(&f)).fold(a.hold, |m, at| m | at.2);
+        inp.mouse_buttons = 0;
+        inp.mouse_inside = false;
+        for m in a.mouse.iter().filter(|m| (m.first..=m.last).contains(&f)) {
+            inp.mouse = (m.x, m.y);
+            inp.mouse_inside = true;
+            inp.mouse_buttons |= m.buttons;
+        }
         sh.frame();
+        let s = sh.take_audio();
+        if a.wav.is_some() {
+            sound.extend(s);
+        }
+    }
+    if let Some(path) = &a.wav {
+        wav::write(path, &sound)?;
+        eprintln!("lumen: wrote {} ({:.2} s of sound)", path.display(), sound.len() as f32 / 2.0 / audio::RATE as f32);
     }
     let g = sh.gfx();
     if let Some(path) = &a.screenshot {
@@ -156,6 +235,17 @@ fn run_headless(a: &Args) -> Result<(), String> {
     }
 }
 
+fn run_window(a: &Args) -> Result<(), String> {
+    let backend = a.backend.as_deref().or(BACKENDS.first().copied());
+    match backend {
+        #[cfg(feature = "gl")]
+        Some("gl") => backend_gl::run(a),
+        #[cfg(feature = "minifb")]
+        Some("minifb") => backend_minifb::run(a),
+        _ => Err("built without a window backend (features `gl` or `minifb`); use --headless".to_string()),
+    }
+}
+
 fn main() -> ExitCode {
     let args = match parse_args() {
         Ok(a) => a,
@@ -167,14 +257,7 @@ fn main() -> ExitCode {
     let result = if args.headless {
         run_headless(&args)
     } else {
-        #[cfg(feature = "window")]
-        {
-            window::run(&args)
-        }
-        #[cfg(not(feature = "window"))]
-        {
-            Err("built without the `window` feature; use --headless".to_string())
-        }
+        run_window(&args)
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

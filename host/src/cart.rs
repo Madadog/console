@@ -714,6 +714,10 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
     con!(l, "mouse_y", |c| c.input.mouse.1);
     con!(l, "mouse_buttons", |c| c.input.mouse_buttons as i32);
     con!(l, "mouse_wheel", |c| c.input.wheel);
+    con!(l, "mouse_pressed", |c| c.input.mouse_pressed() as i32);
+    con!(l, "mouse_released", |c| c.input.mouse_released() as i32);
+    con!(l, "mouse_inside", |c| c.input.mouse_inside as i32);
+    con!(l, "cursor", |c, show: i32| c.input.cursor = show != 0);
     Ok(())
 }
 
@@ -735,7 +739,7 @@ fn draw_sprite(mem: &[u8], g: &mut Gfx, n: i32, x: i32, y: i32, cw: i32, ch: i32
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn run_wat(name: &str, wat: &str, frames: u32) -> Runtime {
@@ -759,7 +763,7 @@ mod tests {
 
     /// A cart whose state lives in a non-exported global and in memory, and
     /// which also drives the sound chip.
-    const STATEFUL: &str = r#"(module
+    pub(crate) const STATEFUL: &str = r#"(module
         (import "lumen" "set_mode" (func $set_mode (param i32 i32 i32) (result i32)))
         (import "lumen" "rectfill" (func $rectfill (param i32 i32 i32 i32 i32)))
         (import "lumen" "random" (func $random (result i32)))
@@ -787,7 +791,7 @@ mod tests {
         let mut rt = run_wat("stateful", STATEFUL, 10);
         assert!(rt.error.is_none(), "{:?}", rt.error);
         let snap = rt.snapshot().unwrap();
-        let mut run = |rt: &mut Runtime| {
+        let run = |rt: &mut Runtime| {
             let mut audio = Vec::new();
             for _ in 0..17 {
                 rt.frame();
