@@ -6,6 +6,8 @@ pub mod sim;
 
 #[cfg(target_arch = "wasm32")]
 mod game;
+#[cfg(target_arch = "wasm32")]
+mod sfx;
 
 #[cfg(test)]
 mod tests;

@@ -832,6 +832,7 @@ struct Game {
     demo_tiles: Vec<u8>,
     minimaps: Vec<MiniMap>,
     run: Option<Run>,
+    sfx: crate::sfx::Sfx,
 }
 
 fn pad() -> Input {
@@ -870,6 +871,33 @@ impl Game {
     }
 
     // ------------------------------------------------------------ update
+
+    /// One frame of whichever scene is showing, including fades.
+    fn step(&mut self) {
+        // Fade out, switch scene, fade back in.
+        if let Some(s) = self.next {
+            self.fade += 2;
+            if self.fade >= 16 {
+                self.scene = s;
+                self.next = None;
+                match s {
+                    Scene::Play => self.start_run(),
+                    Scene::Select => self.demo = Demo::new(self.sel),
+                    Scene::Levels => self.lsel = self.lsel.min(self.progress.unlocked - 1),
+                    Scene::Title => {}
+                }
+            }
+            return;
+        }
+        self.fade = self.fade.saturating_sub(2);
+        match self.scene {
+            Scene::Title => self.update_title(),
+            Scene::Select => self.update_select(),
+            Scene::Levels => self.update_levels(),
+            Scene::Play => self.update_play(),
+        }
+    }
+
 
     fn update_title(&mut self) {
         if confirm() {
@@ -949,9 +977,13 @@ impl Game {
             }
             if btnp(START) || btnp(BTN_B) {
                 run.paused = false;
+                self.sfx.pause();
             } else if btnp(BTN_A) {
                 match run.menu {
-                    0 => run.paused = false,
+                    0 => {
+                        run.paused = false;
+                        self.sfx.pause();
+                    }
                     1 => return Some(Scene::Play),
                     2 => return Some(Scene::Levels),
                     _ => return Some(Scene::Select),
@@ -962,10 +994,12 @@ impl Game {
         if btnp(START) {
             run.paused = true;
             run.menu = 0;
+            self.sfx.pause();
             return None;
         }
 
         run.w.step(&pad());
+        self.sfx.events(&run.w.events);
         run.fx.events(&run.w);
         run.fx.tick(&run.w);
         let mut dirty = false;
@@ -1330,6 +1364,7 @@ impl Cart for Game {
             demo_tiles,
             minimaps,
             run: None,
+            sfx: Default::default(),
         };
         Image::new(&g.sheet, 8, 64, rows * 8).use_as_sheet(8, 8);
         g
@@ -1337,27 +1372,20 @@ impl Cart for Game {
 
     fn update(&mut self) {
         self.t += 1;
-        // Fade out, switch scene, fade back in.
-        if let Some(s) = self.next {
-            self.fade += 2;
-            if self.fade >= 16 {
-                self.scene = s;
-                self.next = None;
-                match s {
-                    Scene::Play => self.start_run(),
-                    Scene::Select => self.demo = Demo::new(self.sel),
-                    Scene::Levels => self.lsel = self.lsel.min(self.progress.unlocked - 1),
-                    Scene::Title => {}
-                }
+        self.sfx.tick();
+        let menu = |g: &Game| (g.sel, g.lsel, g.run.as_ref().map_or(0, |r| r.menu));
+        let before = (menu(self), self.next.is_some());
+        self.step();
+        let after = (menu(self), self.next.is_some());
+        if !before.1 && after.1 {
+            // A scene change: going back is a lower blip.
+            if btnp(BTN_B) {
+                self.sfx.menu_back();
+            } else {
+                self.sfx.menu_ok();
             }
-            return;
-        }
-        self.fade = self.fade.saturating_sub(2);
-        match self.scene {
-            Scene::Title => self.update_title(),
-            Scene::Select => self.update_select(),
-            Scene::Levels => self.update_levels(),
-            Scene::Play => self.update_play(),
+        } else if after.0 != before.0 {
+            self.sfx.menu_move();
         }
     }
 
