@@ -152,7 +152,7 @@ impl Dodge {
                 spin: random() % 4,
             });
         }
-        if self.t % 60 == 0 {
+        if self.t.is_multiple_of(60) {
             self.score += 1;
         }
         if self.hurt > 0 {

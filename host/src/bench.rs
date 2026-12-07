@@ -1,0 +1,322 @@
+//! `lumen --bench`: timings for every drawing primitive in both colour modes,
+//! and optionally for whole carts.
+
+use crate::cart::{Options, Runtime};
+use crate::gfx::{ColorMode, Gfx, Sheet, Src};
+use std::hint::black_box;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+const W: i32 = 320;
+const H: i32 = 180;
+
+/// xorshift64. With `opaque`, colours have full alpha (the common case);
+/// without, alpha is random too, to exercise blending.
+struct Rng(u64, bool);
+
+impl Rng {
+    fn next(&mut self) -> u32 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 32) as u32
+    }
+    fn range(&mut self, lo: i32, hi: i32) -> i32 {
+        lo + (self.next() % (hi - lo) as u32) as i32
+    }
+    /// A colour for either mode: an index in the low byte, opaque RGBA above.
+    fn color(&mut self) -> u32 {
+        let alpha = if self.1 { 0xFF } else { self.next() & 0xFF };
+        (self.next() & 0xFFFF_FF00) | alpha
+    }
+}
+
+/// Fake cart memory: an 8bpp 128x128 sheet (index 0 = transparent), a 4bpp
+/// copy at 0x4000, a 32x32 RGBA image at 0x8000, and a tile map at 0x10000.
+fn memory() -> Vec<u8> {
+    let mut m = vec![0u8; 0x12000];
+    let mut r = Rng(99, true);
+    for y in 0..128 {
+        for x in 0..128 {
+            // Sprites with transparent corners, like real art.
+            let (cx, cy) = (x % 8, y % 8);
+            let edge = (cx == 0 || cx == 7) && (cy == 0 || cy == 7);
+            m[y * 128 + x] = if edge { 0 } else { (r.next() % 15 + 1) as u8 };
+        }
+    }
+    for i in 0..128 * 128 / 2 {
+        m[0x4000 + i] = (m[i * 2] << 4) | (m[i * 2 + 1] & 0xF);
+    }
+    for i in 0..32 * 32 {
+        let a = if i % 32 < 4 { 0x40 } else { 0xFF };
+        m[0x8000 + i * 4..0x8000 + i * 4 + 4].copy_from_slice(&[(i * 7) as u8, (i * 3) as u8, 200, a]);
+    }
+    for i in 0..64 * 32 {
+        m[0x10000 + i] = (r.next() % 64) as u8;
+    }
+    m
+}
+
+type Case = (&'static str, u32, fn(&mut Gfx, &[u8], &mut Rng));
+
+fn cases() -> Vec<Case> {
+    vec![
+        ("cls", 2_000, |g, _, r| g.cls(r.color())),
+        ("pset", 200_000, |g, _, r| g.pset(r.range(-4, W + 4), r.range(-4, H + 4), r.color())),
+        ("line 100px", 20_000, |g, _, r| {
+            let (x, y) = (r.range(0, W), r.range(0, H));
+            g.line(x, y, x + r.range(-70, 70), y + r.range(-70, 70), r.color())
+        }),
+        ("rect 32x24", 50_000, |g, _, r| g.rect(r.range(-16, W), r.range(-12, H), 32, 24, r.color())),
+        ("rectfill 32x24", 50_000, |g, _, r| g.rectfill(r.range(-16, W), r.range(-12, H), 32, 24, r.color())),
+        ("rectfill 32x24 alpha", 50_000, |g, _, r| {
+            g.rectfill(r.range(-16, W), r.range(-12, H), 32, 24, (r.color() & 0xFFFF_FF00) | 0x80)
+        }),
+        ("rectfill 32x24 pattern", 50_000, |g, _, r| {
+            g.set_pattern(0xA5A5, None);
+            g.rectfill(r.range(-16, W), r.range(-12, H), 32, 24, r.color());
+            g.set_pattern(0, None);
+        }),
+        ("rectfill full screen", 2_000, |g, _, r| g.rectfill(0, 0, W, H, r.color())),
+        ("circ r12", 50_000, |g, _, r| g.circ(r.range(0, W), r.range(0, H), 12, r.color())),
+        ("circfill r12", 50_000, |g, _, r| g.circfill(r.range(0, W), r.range(0, H), 12, r.color())),
+        ("ellipse 30x12", 20_000, |g, _, r| g.ellipse(r.range(0, W), r.range(0, H), 30, 12, r.color())),
+        ("rrectfill 40x20 r5", 50_000, |g, _, r| g.rrectfill(r.range(-20, W), r.range(-10, H), 40, 20, 5, r.color())),
+        ("trifill ~40px", 50_000, |g, _, r| {
+            let (x, y) = (r.range(0, W), r.range(0, H));
+            g.trifill(x, y, x + r.range(-40, 40), y + r.range(-40, 40), x + r.range(-40, 40), y + r.range(-40, 40), r.color())
+        }),
+        ("polyfill hexagon r20", 20_000, |g, _, r| {
+            let (x, y) = (r.range(0, W), r.range(0, H));
+            let pts = [(x + 20, y), (x + 10, y + 17), (x - 10, y + 17), (x - 20, y), (x - 10, y - 17), (x + 10, y - 17)];
+            g.polyfill(&pts, r.color())
+        }),
+        ("gradient 64x64", 5_000, |g, _, r| {
+            let vertical = r.next() & 1 == 0;
+            g.gradient(r.range(-32, W), r.range(-32, H), 64, 64, r.color(), r.color(), vertical)
+        }),
+        ("text 8x8, 16 chars", 20_000, |g, _, r| {
+            g.set_font(0, 1);
+            g.text("HELLO, LUMEN 123", r.range(-64, W), r.range(-8, H), r.color());
+        }),
+        ("text micro, 16 chars", 20_000, |g, _, r| {
+            g.set_font(1, 1);
+            g.text("HELLO, LUMEN 123", r.range(-32, W), r.range(-6, H), r.color());
+            g.set_font(0, 1);
+        }),
+        ("spr 8x8 8bpp", 200_000, |g, m, r| {
+            g.sprite(m, r.range(0, 256), r.range(-8, W), r.range(-8, H), 1, 1, 1, 0).unwrap()
+        }),
+        ("spr 16x16 8bpp flip", 100_000, |g, m, r| {
+            g.sprite(m, r.range(0, 64) * 2, r.range(-16, W), r.range(-16, H), 2, 2, 1, 1).unwrap()
+        }),
+        ("spr 16x16 4bpp", 100_000, |g, m, r| {
+            g.sheet = Some(Sheet { ptr: 0x4000, bpp: 4, w: 128, h: 128, cw: 8, ch: 8 });
+            g.sprite(m, r.range(0, 64) * 2, r.range(-16, W), r.range(-16, H), 2, 2, 1, 0).unwrap();
+            g.sheet = Some(Sheet { ptr: 0, bpp: 8, w: 128, h: 128, cw: 8, ch: 8 });
+        }),
+        ("spr 8x8 scaled x4", 20_000, |g, m, r| {
+            g.sprite(m, r.range(0, 256), r.range(-32, W), r.range(-32, H), 1, 1, 4, 0).unwrap()
+        }),
+        ("blit 32x32 rgba", 20_000, |g, m, r| {
+            let src = Src::new(m, 0x8000, 32, 32, 32).unwrap();
+            g.blit(&src, 0, 0, 32, 32, r.range(-32, W), r.range(-32, H), 32, 32, 0)
+        }),
+        ("blit 64x64 rotated", 5_000, |g, m, r| {
+            let src = Src::new(m, 0, 8, 128, 128).unwrap();
+            g.blit(&src, 0, 0, 64, 64, r.range(-64, W), r.range(-64, H), 64, 64, 4)
+        }),
+        ("map 41x24 tiles (screen)", 500, |g, m, r| {
+            let tiles = &m[0x10000..0x10000 + 64 * 32];
+            g.map(m, tiles, 64, 0, 0, 64, 32, -r.range(0, 8), -r.range(0, 8), 0).unwrap()
+        }),
+        ("to_rgb (present)", 2_000, |g, _, _| {
+            let mut v = Vec::new();
+            g.to_rgb(&mut v);
+            black_box(v);
+        }),
+        // Added after the golden hashes were first recorded; keep new cases last.
+        ("vline / hline 60px", 50_000, |g, _, r| {
+            let (x, y) = (r.range(-8, W), r.range(-30, H));
+            g.line(x, y, x, y + 60, r.color());
+            g.line(y, x / 2, y + 60, x / 2, r.color());
+        }),
+    ]
+}
+
+/// Run each case `n` times (after a short warm-up), returning ns per call.
+fn time(g: &mut Gfx, mem: &[u8], case: &Case, scale: f64) -> f64 {
+    let n = ((case.1 as f64 * scale) as u32).max(1);
+    let mut r = Rng(12345, true);
+    for _ in 0..n / 10 {
+        (case.2)(g, mem, &mut r);
+    }
+    let t = Instant::now();
+    for _ in 0..n {
+        (case.2)(g, mem, &mut r);
+    }
+    t.elapsed().as_secs_f64() * 1e9 / n as f64
+}
+
+fn setup(mode: ColorMode) -> Gfx {
+    let mut g = Gfx::new(W, H, mode);
+    g.sheet = Some(Sheet { ptr: 0, bpp: 8, w: 128, h: 128, cw: 8, ch: 8 });
+    g.palt(0, true);
+    g
+}
+
+pub fn run(filter: Option<&str>, carts: Option<&Path>, scale: f64) -> Result<(), String> {
+    let mem = memory();
+    println!("Lumen drawing benchmark, {W}x{H}. Times are per call (lower is better).\n");
+    println!("{:<26} {:>12} {:>12}", "primitive", "indexed", "rgba");
+    let mut total = [0.0f64; 2];
+    for case in cases() {
+        if filter.is_some_and(|f| !case.0.contains(f)) {
+            continue;
+        }
+        let mut t = [0.0; 2];
+        for (i, mode) in [ColorMode::Indexed, ColorMode::Rgba].into_iter().enumerate() {
+            let mut g = setup(mode);
+            t[i] = time(&mut g, &mem, &case, scale);
+            total[i] += t[i].ln();
+        }
+        println!("{:<26} {:>12} {:>12}", case.0, fmt_ns(t[0]), fmt_ns(t[1]));
+    }
+    let n = cases().iter().filter(|c| filter.is_none_or(|f| c.0.contains(f))).count().max(1) as f64;
+    println!("{:<26} {:>12} {:>12}", "geometric mean", fmt_ns((total[0] / n).exp()), fmt_ns((total[1] / n).exp()));
+
+    let Some(target) = carts else { return Ok(()) };
+    let list: Vec<PathBuf> = if target.is_dir() {
+        let mut v: Vec<_> = std::fs::read_dir(target)
+            .map_err(|e| e.to_string())?
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| matches!(p.extension().and_then(|e| e.to_str()), Some("wasm" | "wat")))
+            .collect();
+        v.sort();
+        v
+    } else {
+        vec![target.to_path_buf()]
+    };
+    println!("\n{:<26} {:>12} {:>12}", "cart (300 frames)", "per frame", "fuel/frame");
+    for path in list {
+        let mut rt = Runtime::load(&path, &Options { fuel: 500_000_000, seed: 1, persist: false });
+        for _ in 0..30 {
+            rt.frame();
+        }
+        let (mut fuel, t) = (0, Instant::now());
+        for _ in 0..300 {
+            rt.frame();
+            fuel += rt.fuel_used();
+            rt.console_mut().audio.take();
+        }
+        let per = t.elapsed().as_secs_f64() * 1e9 / 300.0;
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        match &rt.error {
+            Some(e) => println!("{name:<26} error: {e}"),
+            None => println!("{name:<26} {:>12} {:>11}K", fmt_ns(per), fuel / 300 / 1000),
+        }
+    }
+    Ok(())
+}
+
+fn fmt_ns(ns: f64) -> String {
+    if ns >= 1e6 {
+        format!("{:.2} ms", ns / 1e6)
+    } else if ns >= 1e3 {
+        format!("{:.2} µs", ns / 1e3)
+    } else {
+        format!("{ns:.0} ns")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fnv(h: &mut u64, bytes: &[u8]) {
+        for &b in bytes {
+            *h ^= b as u64;
+            *h = h.wrapping_mul(0x100000001b3);
+        }
+    }
+
+    /// Every primitive under several draw states, hashed. The constants were
+    /// recorded before the drawing code was optimised: optimisations must
+    /// not change a single pixel.
+    #[test]
+    fn optimisations_preserve_pixels() {
+        let mem = memory();
+        let mut report = String::new();
+        let mut failed = false;
+        for (ci, case) in cases().iter().enumerate() {
+            if case.0.starts_with("to_rgb") {
+                continue;
+            }
+            let mut h = 0xcbf29ce484222325u64;
+            for mode in [ColorMode::Indexed, ColorMode::Rgba] {
+                for config in 0..4 {
+                    let mut g = setup(mode);
+                    g.cls(0x10203040 | 0xFF);
+                    match config {
+                        1 => {
+                            g.camera(5, -3);
+                            g.clip(11, 7, 250, 150);
+                        }
+                        2 => g.set_pattern(0x5A3C, Some(0x33669980)),
+                        3 => {
+                            g.set_blend(2);
+                            g.pal(3, 9);
+                            g.palt(5, true);
+                        }
+                        _ => {}
+                    }
+                    let mut r = Rng(777 + ci as u64, false);
+                    for _ in 0..150 {
+                        (case.2)(&mut g, &mem, &mut r);
+                    }
+                    let mut px = vec![0u8; g.fb_bytes()];
+                    g.fb_read(&mut px);
+                    fnv(&mut h, &px);
+                }
+            }
+            let want = GOLDEN.iter().find(|g| g.0 == case.0).map(|g| g.1);
+            report += &format!("        (\"{}\", {h:#018x}),\n", case.0);
+            if want != Some(h) {
+                failed = true;
+                eprintln!("{}: got {h:#018x}, want {want:x?}", case.0);
+            }
+        }
+        if failed {
+            eprintln!("const GOLDEN: &[(&str, u64)] = &[\n{report}    ];");
+            panic!("drawing output changed");
+        }
+    }
+
+    const GOLDEN: &[(&str, u64)] = &[
+        ("cls", 0x9e084b3d8694ab25),
+        ("pset", 0x7750be25da3d0ec7),
+        ("line 100px", 0xfe1ea745120d31b6),
+        ("rect 32x24", 0x5d97d02be3c3bf1b),
+        ("rectfill 32x24", 0x0e9a6f9fa5ced8d1),
+        ("rectfill 32x24 alpha", 0x8cbf43b783270dfd),
+        ("rectfill 32x24 pattern", 0xfdb0e9e1d9d5a9b5),
+        ("rectfill full screen", 0xbfb746d9ed18ccd1),
+        ("circ r12", 0x6c416e9a026dde3c),
+        ("circfill r12", 0xe3022f01d997df2c),
+        ("ellipse 30x12", 0xd56341ec4445dd5c),
+        ("rrectfill 40x20 r5", 0xb11e411d4a43e83f),
+        ("trifill ~40px", 0x61472b655ff6e332),
+        ("polyfill hexagon r20", 0x15d4da02a3d19a7e),
+        ("gradient 64x64", 0xb41668b78d27bc64), // re-recorded when the case gained horizontal gradients; see gfx::tests::fast_paths_match_reference
+        ("text 8x8, 16 chars", 0x395e636ed146ce22),
+        ("text micro, 16 chars", 0x310025f5d8b87911),
+        ("spr 8x8 8bpp", 0x4868caea4d2a8f7b),
+        ("spr 16x16 8bpp flip", 0x34dc6df473ac94de),
+        ("spr 16x16 4bpp", 0x56d25f7cf1ced486),
+        ("spr 8x8 scaled x4", 0xc831c903a868ef3f),
+        ("blit 32x32 rgba", 0x224e683213bd3943),
+        ("blit 64x64 rotated", 0xb9a01415a3cf6f1c),
+        ("map 41x24 tiles (screen)", 0xdea6c820c77b20db),
+        ("vline / hline 60px", 0x1ac424a7a42879b3), // checked against Bresenham in gfx::tests
+    ];
+}

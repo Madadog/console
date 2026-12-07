@@ -184,12 +184,13 @@ impl Loopbox {
         snd::master(0.9);
     }
 
-    fn trigger(&mut self, step: usize) {
+    /// Play every track's note at `step` (or just track `only`'s).
+    fn trigger(&mut self, step: usize, only: Option<usize>) {
         let frames_per_step = 3600.0 / (bpm(self.tempo) * 4.0);
         for ch in 0..4 {
             let t = &mut self.tracks[ch];
             let v = t.steps[step];
-            if v == 0 || t.mute {
+            if v == 0 || only.is_some_and(|o| o != ch) || (only.is_none() && t.mute) {
                 continue;
             }
             let c = ch as i32;
@@ -338,14 +339,7 @@ impl Loopbox {
                             let st = self.step;
                             let saved = self.tracks[self.sel].steps[st];
                             self.tracks[self.sel].steps[st] = new;
-                            let others: [bool; 4] = core::array::from_fn(|i| self.tracks[i].mute);
-                            for i in 0..4 {
-                                self.tracks[i].mute = i != self.sel;
-                            }
-                            self.trigger(st);
-                            for i in 0..4 {
-                                self.tracks[i].mute = others[i];
-                            }
+                            self.trigger(st, Some(self.sel));
                             self.tracks[self.sel].steps[st] = saved;
                         }
                     }
@@ -471,7 +465,7 @@ impl Cart for Loopbox {
             self.clock = 0.0;
             self.step = 0;
         }
-        for (i, k) in [b'1', b'2', b'3', b'4'].iter().enumerate() {
+        for (i, k) in b"1234".iter().enumerate() {
             if keyp(*k as u32) {
                 self.sel = i;
             }
@@ -504,7 +498,7 @@ impl Cart for Loopbox {
         }
         if self.playing {
             if self.clock == 0.0 {
-                self.trigger(self.step);
+                self.trigger(self.step, None);
             }
             self.clock += 1.0;
             if self.clock >= 3600.0 / (bpm(self.tempo) * 4.0) {
@@ -569,7 +563,7 @@ impl Cart for Loopbox {
                 let row = (rows - r) as u8;
                 let (x, y) = (GX + s * CW, GY + r * rh);
                 let beat = s % 4 == 0;
-                let root = t.kind != Kind::Drums && (row - 1) % 5 == 0;
+                let root = t.kind != Kind::Drums && (row - 1).is_multiple_of(5);
                 let c = if self.playing && s as usize == self.step {
                     col::SLATE
                 } else if beat || root {

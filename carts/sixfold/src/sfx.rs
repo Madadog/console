@@ -122,7 +122,7 @@ impl Sfx {
                 snd::off(ch as i32);
             } else {
                 // Retrigger each arpeggio note so it plucks.
-                let pluck = !p.arp.is_empty() && v.t % p.rate == 0;
+                let pluck = !p.arp.is_empty() && v.t.is_multiple_of(p.rate);
                 self.set_pitch(ch);
                 if pluck {
                     snd::on(ch as i32);

@@ -6,7 +6,6 @@
 //! * RGBA: `0xRRGGBBAA`, composited with the current blend mode.
 
 use crate::font;
-use std::collections::HashMap;
 
 pub const MIN_DIM: i32 = 16;
 pub const MAX_W: i32 = 1280;
@@ -53,19 +52,6 @@ impl<'a> Src<'a> {
         }
         Ok(Src { data: &mem[ptr as usize..end as usize], bpp, stride })
     }
-
-    #[inline]
-    fn fetch(&self, x: u32, y: u32) -> u32 {
-        let i = (y * self.stride + x) as usize;
-        let d = self.data;
-        match self.bpp {
-            1 => ((d[i >> 3] >> (7 - (i & 7))) & 1) as u32,
-            2 => ((d[i >> 2] >> (6 - 2 * (i & 3))) & 3) as u32,
-            4 => ((d[i >> 1] >> if i & 1 == 0 { 4 } else { 0 }) & 0xF) as u32,
-            8 => d[i] as u32,
-            _ => u32::from_be_bytes([d[i * 4], d[i * 4 + 1], d[i * 4 + 2], d[i * 4 + 3]]),
-        }
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -96,8 +82,15 @@ pub struct Gfx {
     font: u8,
     font_scale: i32,
     pub sheet: Option<Sheet>,
-    nearest: HashMap<u32, u8>,
+    /// Direct-mapped cache of RGB -> nearest palette index (key 0 = empty).
+    nearest: Vec<(u32, u8)>,
+    /// Reused buffers, so drawing never allocates in steady state.
+    scratch_a: Vec<u32>,
+    scratch_b: Vec<u32>,
+    rows: Vec<(i32, i32)>,
 }
+
+const NEAREST_SLOTS: usize = 4096;
 
 impl Gfx {
     pub fn new(w: i32, h: i32, mode: ColorMode) -> Gfx {
@@ -118,7 +111,10 @@ impl Gfx {
             font: 0,
             font_scale: 1,
             sheet: None,
-            nearest: HashMap::new(),
+            nearest: Vec::new(),
+            scratch_a: Vec::new(),
+            scratch_b: Vec::new(),
+            rows: Vec::new(),
         };
         g.set_mode(w, h, mode).expect("valid default mode");
         g
@@ -334,15 +330,6 @@ impl Gfx {
         }
     }
 
-    /// World-space plot without the fill pattern (text, images).
-    #[inline]
-    fn plot_np(&mut self, x: i32, y: i32, c: u32) {
-        let (x, y) = (x - self.cam.0, y - self.cam.1);
-        if self.in_clip(x, y) {
-            self.put(x, y, c);
-        }
-    }
-
     /// Horizontal span x0..=x1 in world space.
     fn span(&mut self, x0: i32, x1: i32, y: i32, c: u32) {
         let (mut a, mut b) = if x0 <= x1 { (x0, x1) } else { (x1, x0) };
@@ -355,15 +342,58 @@ impl Gfx {
         if a > b {
             return;
         }
-        if self.pattern == 0 && self.mode == ColorMode::Indexed {
-            let v = self.draw_pal[(c & 0xFF) as usize];
-            let row = (y * self.w) as usize;
-            self.idx[row + a as usize..=row + b as usize].fill(v);
+        let row = (y * self.w) as usize;
+        let (i0, i1) = (row + a as usize, row + b as usize + 1);
+        if self.pattern == 0 {
+            match self.mode {
+                ColorMode::Indexed => self.idx[i0..i1].fill(self.draw_pal[(c & 0xFF) as usize]),
+                ColorMode::Rgba => fill_rgba(&mut self.rgba[i0..i1], self.blend, c),
+            }
             return;
         }
-        for x in a..=b {
-            if let Some(c) = self.pattern_color(x, y, c) {
-                self.put(x, y, c);
+        // The pattern's four bits for this row, leftmost pixel in bit 3,
+        // resolved to a colour (or nothing) per column phase.
+        let bits = (self.pattern >> (12 - (y & 3) * 4)) & 0xF;
+        let phase: [Option<u32>; 4] = std::array::from_fn(|k| if bits & (8 >> k) == 0 { Some(c) } else { self.pattern_alt });
+        match self.mode {
+            ColorMode::Indexed => {
+                let ph = phase.map(|p| p.map(|c| self.draw_pal[(c & 0xFF) as usize]));
+                for (x, o) in (a..=b).zip(&mut self.idx[i0..i1]) {
+                    if let Some(v) = ph[(x & 3) as usize] {
+                        *o = v;
+                    }
+                }
+            }
+            ColorMode::Rgba => {
+                let mode = self.blend;
+                for (x, o) in (a..=b).zip(&mut self.rgba[i0..i1]) {
+                    if let Some(c) = phase[(x & 3) as usize] {
+                        *o = blend(mode, *o, c);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Vertical run ya..=yb at column x, in world space.
+    fn vline(&mut self, x: i32, ya: i32, yb: i32, c: u32) {
+        let sx = x - self.cam.0;
+        if sx < self.clip.0 || sx >= self.clip.2 {
+            return;
+        }
+        let a = (ya - self.cam.1).max(self.clip.1);
+        let b = (yb - self.cam.1).min(self.clip.3 - 1);
+        if self.pattern == 0 && self.mode == ColorMode::Indexed {
+            let v = self.draw_pal[(c & 0xFF) as usize];
+            let w = self.w as usize;
+            for sy in a..=b {
+                self.idx[sy as usize * w + sx as usize] = v;
+            }
+            return;
+        }
+        for sy in a..=b {
+            if let Some(c) = self.pattern_color(sx, sy, c) {
+                self.put(sx, sy, c);
             }
         }
     }
@@ -402,6 +432,15 @@ impl Gfx {
     }
 
     fn line_impl(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, c: u32, last: bool) {
+        // Axis-aligned lines cover the same pixels as Bresenham; draw them as runs.
+        if y0 == y1 && (last || x0 != x1) {
+            let x1 = if last { x1 } else { x1 - (x1 - x0).signum() };
+            return self.span(x0, x1, y0, c);
+        }
+        if x0 == x1 && y0 != y1 {
+            let y1 = if last { y1 } else { y1 - (y1 - y0).signum() };
+            return self.vline(x0, y0.min(y1), y0.max(y1), c);
+        }
         let dx = (x1 - x0).abs();
         let dy = -(y1 - y0).abs();
         let sx = if x0 < x1 { 1 } else { -1 };
@@ -457,63 +496,88 @@ impl Gfx {
         }
     }
 
-    /// First-quadrant outline points of an ellipse (both axis scans, so no gaps).
-    fn quadrant(rx: i32, ry: i32) -> Vec<(i32, i32)> {
-        let mut pts = Vec::new();
+    /// For each row `dy` in 0..=ry, the range of |dx| covered by the
+    /// first-quadrant outline of an ellipse (both axis scans, so no gaps).
+    /// Rows with no outline pixel hold (i32::MAX, -1).
+    fn ellipse_rows(&mut self, rx: i32, ry: i32) {
+        let rows = &mut self.rows;
+        rows.clear();
+        rows.resize(ry as usize + 1, (i32::MAX, -1));
+        let mut add = |x: i32, y: i32| {
+            let r = &mut rows[y as usize];
+            r.0 = r.0.min(x);
+            r.1 = r.1.max(x);
+        };
         if rx == 0 || ry == 0 {
             for x in 0..=rx {
-                pts.push((x, 0));
+                add(x, 0);
             }
             for y in 0..=ry {
-                pts.push((0, y));
+                add(0, y);
             }
-            return pts;
+            return;
         }
         let (fx, fy) = (rx as f32, ry as f32);
         for x in 0..=rx {
             let t = x as f32 / fx;
-            pts.push((x, (fy * (1.0 - t * t).max(0.0).sqrt()).round() as i32));
+            add(x, (fy * (1.0 - t * t).max(0.0).sqrt()).round() as i32);
         }
         for y in 0..=ry {
             let t = y as f32 / fy;
-            pts.push(((fx * (1.0 - t * t).max(0.0).sqrt()).round() as i32, y));
+            add((fx * (1.0 - t * t).max(0.0).sqrt()).round() as i32, y);
         }
-        pts
-    }
-
-    /// Per-row half widths (index = |dy|) derived from the quadrant outline.
-    fn row_extents(rx: i32, ry: i32) -> Vec<i32> {
-        let mut rows = vec![-1; ry as usize + 1];
-        for (x, y) in Self::quadrant(rx, ry) {
-            let r = &mut rows[y as usize];
-            *r = (*r).max(x);
-        }
-        rows
     }
 
     pub fn ellipse(&mut self, cx: i32, cy: i32, rx: i32, ry: i32, c: u32) {
         if rx < 0 || ry < 0 {
             return;
         }
-        let mut pts = Vec::new();
-        for (x, y) in Self::quadrant(rx, ry) {
-            pts.extend_from_slice(&[(cx + x, cy + y), (cx - x, cy + y), (cx + x, cy - y), (cx - x, cy - y)]);
+        self.ellipse_rows(rx, ry);
+        let rows = std::mem::take(&mut self.rows);
+        for (dy, &(lo, hi)) in rows.iter().enumerate() {
+            let dy = dy as i32;
+            for dx in lo..=hi {
+                self.plot(cx + dx, cy + dy, c);
+                if dx != 0 {
+                    self.plot(cx - dx, cy + dy, c);
+                }
+                if dy != 0 {
+                    self.plot(cx + dx, cy - dy, c);
+                    if dx != 0 {
+                        self.plot(cx - dx, cy - dy, c);
+                    }
+                }
+            }
         }
-        self.plot_points(&mut pts, c);
+        self.rows = rows;
     }
 
     pub fn ellipsefill(&mut self, cx: i32, cy: i32, rx: i32, ry: i32, c: u32) {
         if rx < 0 || ry < 0 {
             return;
         }
-        let rows = Self::row_extents(rx, ry);
-        for (dy, &hw) in rows.iter().enumerate() {
+        self.ellipse_rows(rx, ry);
+        let rows = std::mem::take(&mut self.rows);
+        for (dy, &(_, hw)) in rows.iter().enumerate() {
             let dy = dy as i32;
             self.span(cx - hw, cx + hw, cy + dy, c);
             if dy != 0 {
                 self.span(cx - hw, cx + hw, cy - dy, c);
             }
         }
+        self.rows = rows;
+    }
+
+    /// First-quadrant outline points (used by the rounded rectangle outline).
+    fn quadrant(&mut self, r: i32) -> Vec<(i32, i32)> {
+        self.ellipse_rows(r, r);
+        let mut pts = Vec::new();
+        for (y, &(lo, hi)) in self.rows.iter().enumerate() {
+            for x in lo..=hi {
+                pts.push((x, y as i32));
+            }
+        }
+        pts
     }
 
     pub fn circ(&mut self, cx: i32, cy: i32, r: i32, c: u32) {
@@ -531,7 +595,7 @@ impl Gfx {
         let r = r.clamp(0, (w.min(h) - 1) / 2);
         let (l, t, rr, b) = (x + r, y + r, x + w - 1 - r, y + h - 1 - r);
         let mut pts = Vec::new();
-        for (px, py) in Self::quadrant(r, r) {
+        for (px, py) in self.quadrant(r) {
             pts.extend_from_slice(&[(l - px, t - py), (rr + px, t - py), (l - px, b + py), (rr + px, b + py)]);
         }
         for xx in l..=rr {
@@ -550,7 +614,8 @@ impl Gfx {
             return;
         }
         let r = r.clamp(0, (w.min(h) - 1) / 2);
-        let rows = Self::row_extents(r, r);
+        self.ellipse_rows(r, r);
+        let rows: Vec<i32> = self.rows.iter().map(|r| r.1).collect();
         let (l, rr) = (x + r, x + w - 1 - r);
         for yy in y..y + h {
             let d = if yy < y + r {
@@ -623,19 +688,59 @@ impl Gfx {
             return;
         }
         let len = if vertical { h } else { w };
-        for yy in y..y + h {
-            for xx in x..x + w {
-                let i = if vertical { yy - y } else { xx - x };
-                let t = if len > 1 { i as f32 / (len - 1) as f32 } else { 0.0 };
-                let col = match self.mode {
-                    ColorMode::Rgba => lerp_rgba(c0, c1, t),
-                    ColorMode::Indexed => {
-                        let (sx, sy) = (xx - self.cam.0, yy - self.cam.1);
-                        let threshold = (BAYER4[(sy & 3) as usize][(sx & 3) as usize] as f32 + 0.5) / 16.0;
-                        if t > threshold { c1 } else { c0 }
+        // Clip in screen space.
+        let (sx0, sy0) = ((x - self.cam.0).max(self.clip.0), (y - self.cam.1).max(self.clip.1));
+        let (sx1, sy1) = ((x + w - self.cam.0).min(self.clip.2), (y + h - self.cam.1).min(self.clip.3));
+        if sx0 >= sx1 || sy0 >= sy1 {
+            return;
+        }
+        // Per step along the gradient: its colour (RGBA) or its t (indexed).
+        let t = |i: i32| if len > 1 { i as f32 / (len - 1) as f32 } else { 0.0 };
+        let (ox, oy) = (x - self.cam.0, y - self.cam.1);
+        match self.mode {
+            ColorMode::Rgba => {
+                let mut cols = std::mem::take(&mut self.scratch_a);
+                cols.clear();
+                cols.extend((0..len).map(|i| lerp_rgba(c0, c1, t(i))));
+                let w = self.w as usize;
+                for sy in sy0..sy1 {
+                    let row = &mut self.rgba[sy as usize * w + sx0 as usize..sy as usize * w + sx1 as usize];
+                    if vertical {
+                        fill_rgba(row, self.blend, cols[(sy - oy) as usize]);
+                    } else {
+                        for (sx, o) in (sx0..sx1).zip(row) {
+                            *o = blend(self.blend, *o, cols[(sx - ox) as usize]);
+                        }
                     }
-                };
-                self.plot_np(xx, yy, col);
+                }
+                self.scratch_a = cols;
+            }
+            ColorMode::Indexed => {
+                // 4x4 ordered dither: pick c1 where t exceeds the Bayer threshold.
+                let (a, b) = (self.draw_pal[(c0 & 0xFF) as usize], self.draw_pal[(c1 & 0xFF) as usize]);
+                let mut ts = std::mem::take(&mut self.scratch_a);
+                ts.clear();
+                ts.extend((0..len).map(|i| t(i).to_bits()));
+                let thresholds = BAYER4.map(|r| r.map(|v| (v as f32 + 0.5) / 16.0));
+                for sy in sy0..sy1 {
+                    let th = &thresholds[(sy & 3) as usize];
+                    let row = (sy * self.w) as usize;
+                    let out = &mut self.idx[row + sx0 as usize..row + sx1 as usize];
+                    if vertical {
+                        // t is constant along the row: four phases repeat.
+                        let tv = f32::from_bits(ts[(sy - oy) as usize]);
+                        let phase = th.map(|t| if tv > t { b } else { a });
+                        for (sx, o) in (sx0..sx1).zip(out) {
+                            *o = phase[(sx & 3) as usize];
+                        }
+                    } else {
+                        for (sx, o) in (sx0..sx1).zip(out) {
+                            let tv = f32::from_bits(ts[(sx - ox) as usize]);
+                            *o = if tv > th[(sx & 3) as usize] { b } else { a };
+                        }
+                    }
+                }
+                self.scratch_a = ts;
             }
         }
     }
@@ -646,6 +751,8 @@ impl Gfx {
     pub fn text(&mut self, s: &str, x: i32, y: i32, c: u32) -> i32 {
         let m = font::metrics(self.font);
         let scale = self.font_scale;
+        let font = self.font;
+        let (gw, gh) = if font == font::FONT_MICRO { (3, 5) } else { (8, 8) };
         let (mut cx, mut cy) = (x, y);
         for ch in s.chars() {
             if ch == '\n' {
@@ -653,15 +760,27 @@ impl Gfx {
                 cy += m.line_height * scale;
                 continue;
             }
-            let font = self.font;
-            let mut pts: Vec<(i32, i32)> = Vec::new();
-            font::for_each_pixel(font, ch, |px, py| pts.push((px, py)));
-            for (px, py) in pts {
-                for sy in 0..scale {
-                    for sx in 0..scale {
-                        self.plot_np(cx + px * scale + sx, cy + py * scale + sy, c);
+            // Glyphs fully inside the clip skip the per-pixel clip test.
+            let (sx, sy) = (cx - self.cam.0, cy - self.cam.1);
+            let inside = sx >= self.clip.0
+                && sy >= self.clip.1
+                && sx + gw * scale <= self.clip.2
+                && sy + gh * scale <= self.clip.3;
+            let visible = sx + gw * scale > self.clip.0
+                && sy + gh * scale > self.clip.1
+                && sx < self.clip.2
+                && sy < self.clip.3;
+            if visible {
+                font::for_each_pixel(font, ch, |px, py| {
+                    for yy in 0..scale {
+                        for xx in 0..scale {
+                            let (ax, ay) = (sx + px * scale + xx, sy + py * scale + yy);
+                            if inside || self.in_clip(ax, ay) {
+                                self.put(ax, ay, c);
+                            }
+                        }
                     }
-                }
+                });
             }
             cx += m.advance * scale;
         }
@@ -674,43 +793,15 @@ impl Gfx {
 
     // ----------------------------------------------------------------- images
 
-    /// Draw a source value (palette index or RGBA, depending on `bpp`).
-    #[inline]
-    fn put_src(&mut self, x: i32, y: i32, v: u32, rgba_src: bool) {
-        if rgba_src {
-            match self.mode {
-                ColorMode::Rgba => {
-                    let i = (y * self.w + x) as usize;
-                    self.rgba[i] = blend(self.blend, self.rgba[i], v);
-                }
-                ColorMode::Indexed => {
-                    // Ordered-dither the alpha channel so soft edges survive quantisation.
-                    let threshold = BAYER4[(y & 3) as usize][(x & 3) as usize] as u32 * 16 + 8;
-                    if v & 0xFF > threshold {
-                        let n = self.nearest_index(v);
-                        self.idx[(y * self.w + x) as usize] = n;
-                    }
-                }
-            }
-        } else {
-            if self.transparent[v as usize] {
-                return;
-            }
-            let c = self.draw_pal[v as usize];
-            let i = (y * self.w + x) as usize;
-            match self.mode {
-                ColorMode::Indexed => self.idx[i] = c,
-                ColorMode::Rgba => {
-                    self.rgba[i] = blend(self.blend, self.rgba[i], (self.palette[c as usize] << 8) | 0xFF)
-                }
-            }
-        }
-    }
-
+    /// Palette index closest to an RGBA colour, via a direct-mapped cache.
     fn nearest_index(&mut self, rgba: u32) -> u8 {
         let key = rgba | 0xFF;
-        if let Some(&n) = self.nearest.get(&key) {
-            return n;
+        if self.nearest.is_empty() {
+            self.nearest = vec![(0, 0); NEAREST_SLOTS];
+        }
+        let slot = (key.wrapping_mul(0x9E37_79B1) >> 20) as usize % NEAREST_SLOTS;
+        if self.nearest[slot].0 == key {
+            return self.nearest[slot].1;
         }
         let (r, g, b) = ((rgba >> 24) as i32, ((rgba >> 16) & 0xFF) as i32, ((rgba >> 8) & 0xFF) as i32);
         let mut best = (i32::MAX, 0u8);
@@ -721,10 +812,7 @@ impl Gfx {
                 best = (d, i as u8);
             }
         }
-        if self.nearest.len() > 65536 {
-            self.nearest.clear();
-        }
-        self.nearest.insert(key, best.1);
+        self.nearest[slot] = (key, best.1);
         best.1
     }
 
@@ -738,27 +826,165 @@ impl Gfx {
         }
         let rot = flags & ROT_90 != 0;
         let (ow, oh) = if rot { (sh, sw) } else { (sw, sh) };
-        let rgba_src = src.bpp == 32;
         let (x0, y0) = (dx - self.cam.0, dy - self.cam.1);
         let lx0 = (self.clip.0 - x0).max(0);
         let ly0 = (self.clip.1 - y0).max(0);
         let lx1 = (self.clip.2 - x0).min(dw);
         let ly1 = (self.clip.3 - y0).min(dh);
+        if lx0 >= lx1 || ly0 >= ly1 {
+            return;
+        }
+        // Each destination pixel reads source pixel `rows[ly] + cols[lx]`
+        // (an index in pixels): scaling, flips and rotation are folded into
+        // these two tables, so the inner loop is a lookup and an add.
+        let stride = src.stride;
+        let mut cols = std::mem::take(&mut self.scratch_a);
+        let mut rows = std::mem::take(&mut self.scratch_b);
+        cols.clear();
+        rows.clear();
+        // Unscaled blits (sprites, tiles) need no division.
+        let scale = |l: i32, o: u32, d: i32| if o == d as u32 { l as u32 } else { (l as u64 * o as u64 / d as u64) as u32 };
+        for lx in lx0..lx1 {
+            let mut ox = scale(lx, ow, dw);
+            if flags & FLIP_X != 0 {
+                ox = ow - 1 - ox;
+            }
+            cols.push(if rot { (sy + sh - 1 - ox) * stride + sx } else { ox });
+        }
         for ly in ly0..ly1 {
-            let mut oy = (ly as u64 * oh as u64 / dh as u64) as u32;
+            let mut oy = scale(ly, oh, dh);
             if flags & FLIP_Y != 0 {
                 oy = oh - 1 - oy;
             }
-            for lx in lx0..lx1 {
-                let mut ox = (lx as u64 * ow as u64 / dw as u64) as u32;
-                if flags & FLIP_X != 0 {
-                    ox = ow - 1 - ox;
+            rows.push(if rot { oy } else { (sy + oy) * stride + sx });
+        }
+        let d = src.data;
+        match src.bpp {
+            8 => self.blit_indexed(&rows, &cols, x0 + lx0, y0 + ly0, |i| d[i] as u32),
+            4 => self.blit_indexed(&rows, &cols, x0 + lx0, y0 + ly0, |i| ((d[i >> 1] >> if i & 1 == 0 { 4 } else { 0 }) & 0xF) as u32),
+            2 => self.blit_indexed(&rows, &cols, x0 + lx0, y0 + ly0, |i| ((d[i >> 2] >> (6 - 2 * (i & 3))) & 3) as u32),
+            1 => self.blit_indexed(&rows, &cols, x0 + lx0, y0 + ly0, |i| ((d[i >> 3] >> (7 - (i & 7))) & 1) as u32),
+            _ => self.blit_rgba(&rows, &cols, x0 + lx0, y0 + ly0, |i| {
+                u32::from_be_bytes([d[i * 4], d[i * 4 + 1], d[i * 4 + 2], d[i * 4 + 3]])
+            }),
+        }
+        self.scratch_a = cols;
+        self.scratch_b = rows;
+    }
+
+    /// Inner blit loop for palette-index sources; `fetch` reads pixel `i`.
+    #[inline(always)]
+    fn blit_indexed(&mut self, rows: &[u32], cols: &[u32], x: i32, y: i32, fetch: impl Fn(usize) -> u32) {
+        let w = self.w as usize;
+        match self.mode {
+            ColorMode::Indexed => {
+                for (r, &base) in rows.iter().enumerate() {
+                    let out = &mut self.idx[(y as usize + r) * w + x as usize..][..cols.len()];
+                    for (o, &c) in out.iter_mut().zip(cols) {
+                        let v = fetch((base + c) as usize);
+                        if !self.transparent[v as usize] {
+                            *o = self.draw_pal[v as usize];
+                        }
+                    }
                 }
-                let (px, py) = if rot { (oy, sh - 1 - ox) } else { (ox, oy) };
-                let v = src.fetch(sx + px, sy + py);
-                self.put_src(x0 + lx, y0 + ly, v, rgba_src);
+            }
+            ColorMode::Rgba => {
+                let mode = self.blend;
+                // Palette colours are opaque: alpha blending them is a plain store.
+                let store = matches!(mode, Blend::Alpha | Blend::Replace);
+                for (r, &base) in rows.iter().enumerate() {
+                    let out = &mut self.rgba[(y as usize + r) * w + x as usize..][..cols.len()];
+                    for (o, &c) in out.iter_mut().zip(cols) {
+                        let v = fetch((base + c) as usize);
+                        if !self.transparent[v as usize] {
+                            let p = (self.palette[self.draw_pal[v as usize] as usize] << 8) | 0xFF;
+                            *o = if store { p } else { blend(mode, *o, p) };
+                        }
+                    }
+                }
             }
         }
+    }
+
+    /// Inner blit loop for RGBA sources.
+    #[inline(always)]
+    fn blit_rgba(&mut self, rows: &[u32], cols: &[u32], x: i32, y: i32, fetch: impl Fn(usize) -> u32) {
+        let w = self.w as usize;
+        match self.mode {
+            ColorMode::Rgba => {
+                let mode = self.blend;
+                for (r, &base) in rows.iter().enumerate() {
+                    let out = &mut self.rgba[(y as usize + r) * w + x as usize..][..cols.len()];
+                    for (o, &c) in out.iter_mut().zip(cols) {
+                        *o = blend(mode, *o, fetch((base + c) as usize));
+                    }
+                }
+            }
+            ColorMode::Indexed => {
+                for (r, &base) in rows.iter().enumerate() {
+                    let py = y + r as i32;
+                    for (k, &c) in cols.iter().enumerate() {
+                        let v = fetch((base + c) as usize);
+                        let px = x + k as i32;
+                        // Ordered-dither the alpha channel so soft edges survive quantisation.
+                        let threshold = BAYER4[(py & 3) as usize][(px & 3) as usize] as u32 * 16 + 8;
+                        if v & 0xFF > threshold {
+                            let n = self.nearest_index(v);
+                            self.idx[py as usize * w + px as usize] = n;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Draw sprite `n` of the current sheet, `cw`x`ch` cells, scaled by `scale`.
+    pub fn sprite(&mut self, mem: &[u8], n: i32, x: i32, y: i32, cw: i32, ch: i32, scale: i32, flags: u32) -> Result<(), String> {
+        let s = self.sheet.ok_or("spr: no sprite sheet set (call `sheet` first)")?;
+        let cols = (s.w / s.cw).max(1) as i32;
+        let (cw, ch, scale) = (cw.max(1) as u32, ch.max(1) as u32, scale.max(1));
+        let (sx, sy) = ((n.max(0) % cols) as u32 * s.cw, (n.max(0) / cols) as u32 * s.ch);
+        let (sw, sh) = (s.cw * cw, s.ch * ch);
+        if sx + sw > s.w || sy + sh > s.h {
+            return Err(format!("spr: sprite {n} ({cw}x{ch} cells) is outside the sheet"));
+        }
+        let src = Src::new(mem, s.ptr, s.bpp, s.w, s.h)?;
+        let rot = flags & ROT_90 != 0;
+        let (dw, dh) = if rot { (sh, sw) } else { (sw, sh) };
+        self.blit(&src, sx, sy, sw, sh, x, y, dw as i32 * scale, dh as i32 * scale, flags);
+        Ok(())
+    }
+
+    /// Draw the `mw`x`mh` region at (`mx`,`my`) of a tile map `map_w` tiles
+    /// wide, one sheet cell per tile, with its top-left at (`dx`,`dy`).
+    /// Tiles equal to `empty` are skipped.
+    pub fn map(&mut self, mem: &[u8], tiles: &[u8], map_w: i32, mx: i32, my: i32, mw: i32, mh: i32, dx: i32, dy: i32, empty: i32) -> Result<(), String> {
+        let s = self.sheet.ok_or("map: no sprite sheet set")?;
+        let src = Src::new(mem, s.ptr, s.bpp, s.w, s.h)?;
+        let cols = (s.w / s.cw).max(1);
+        let (tw, th) = (s.cw as i32, s.ch as i32);
+        // Only tiles that overlap the clip rectangle.
+        let (vx0, vy0) = (self.clip.0 + self.cam.0 - dx, self.clip.1 + self.cam.1 - dy);
+        let (vx1, vy1) = (self.clip.2 + self.cam.0 - dx, self.clip.3 + self.cam.1 - dy);
+        let tx0 = vx0.div_euclid(tw).max(0);
+        let ty0 = vy0.div_euclid(th).max(0);
+        let tx1 = (vx1 + tw - 1).div_euclid(tw).min(mw);
+        let ty1 = (vy1 + th - 1).div_euclid(th).min(mh);
+        for ty in ty0..ty1 {
+            let row = ((my + ty) * map_w + mx) as usize;
+            for tx in tx0..tx1 {
+                let t = tiles[row + tx as usize] as i32;
+                if t == empty {
+                    continue;
+                }
+                let (sx, sy) = ((t as u32 % cols) * s.cw, (t as u32 / cols) * s.ch);
+                if sx + s.cw > s.w || sy + s.ch > s.h {
+                    return Err(format!("map: tile {t} is outside the sheet"));
+                }
+                self.blit(&src, sx, sy, s.cw, s.ch, dx + tx * tw, dy + ty * th, tw, th, 0);
+            }
+        }
+        Ok(())
     }
 
     // ------------------------------------------------------------ framebuffer
@@ -837,6 +1063,44 @@ fn pack(r: u32, g: u32, b: u32, a: u32) -> u32 {
     (r.min(255) << 24) | (g.min(255) << 16) | (b.min(255) << 8) | a.min(255)
 }
 
+/// `(x + 127) / 255` (i.e. x / 255 rounded) without a division, for x <= 255 * 255.
+#[inline(always)]
+fn div255_round(x: u32) -> u32 {
+    let x = x + 128;
+    (x + (x >> 8)) >> 8
+}
+
+/// `x / 255` rounded down, without a division, for x <= 255 * 255.
+#[inline(always)]
+fn div255_floor(x: u32) -> u32 {
+    (x + 1 + (x >> 8)) >> 8
+}
+
+/// Composite `c` over every pixel of `out`.
+fn fill_rgba(out: &mut [u32], mode: Blend, c: u32) {
+    let sa = c & 0xFF;
+    match mode {
+        Blend::Replace => out.fill(c),
+        Blend::Alpha if sa == 255 => out.fill(c),
+        Blend::Alpha if sa == 0 => {}
+        Blend::Alpha => {
+            // Premultiply the source once.
+            let ia = 255 - sa;
+            let (r, g, b) = (ch(c, 24) * sa, ch(c, 16) * sa, ch(c, 8) * sa);
+            for d in out {
+                let dv = *d;
+                let mix = |s: u32, sv: u32| div255_round(sv + ch(dv, s) * ia);
+                *d = pack(mix(24, r), mix(16, g), mix(8, b), sa + div255_round(ch(dv, 0) * ia));
+            }
+        }
+        _ => {
+            for d in out {
+                *d = blend(mode, *d, c);
+            }
+        }
+    }
+}
+
 #[inline]
 pub fn blend(mode: Blend, dst: u32, src: u32) -> u32 {
     let sa = src & 0xFF;
@@ -850,18 +1114,18 @@ pub fn blend(mode: Blend, dst: u32, src: u32) -> u32 {
                 return dst;
             }
             let ia = 255 - sa;
-            let mix = |s| (ch(src, s) * sa + ch(dst, s) * ia + 127) / 255;
+            let mix = |s| div255_round(ch(src, s) * sa + ch(dst, s) * ia);
             let da = dst & 0xFF;
-            pack(mix(24), mix(16), mix(8), sa + (da * ia + 127) / 255)
+            pack(mix(24), mix(16), mix(8), sa + div255_round(da * ia))
         }
         Blend::Add => {
-            let add = |s| ch(dst, s) + (ch(src, s) * sa + 127) / 255;
+            let add = |s| ch(dst, s) + div255_round(ch(src, s) * sa);
             pack(add(24), add(16), add(8), dst & 0xFF)
         }
         Blend::Multiply => {
             let mul = |s| {
-                let m = ch(dst, s) * ch(src, s) / 255;
-                (m * sa + ch(dst, s) * (255 - sa) + 127) / 255
+                let m = div255_floor(ch(dst, s) * ch(src, s));
+                div255_round(m * sa + ch(dst, s) * (255 - sa))
             };
             pack(mul(24), mul(16), mul(8), dst & 0xFF)
         }
@@ -879,6 +1143,128 @@ fn lerp_rgba(a: u32, b: u32, t: f32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn division_free_255_is_exact() {
+        for x in 0..=255 * 255u32 {
+            assert_eq!(div255_round(x), (x + 127) / 255, "round {x}");
+        }
+        for x in 0..=255 * 255u32 {
+            assert_eq!(div255_floor(x), x / 255, "floor {x}");
+        }
+    }
+
+    /// The old outline: every quadrant point, mirrored, sorted, deduplicated.
+    #[test]
+    fn ellipse_rows_match_point_outline() {
+        for rx in 0..40 {
+            for ry in 0..40 {
+                let mut g = Gfx::new(100, 100, ColorMode::Indexed);
+                g.ellipse(50, 50, rx, ry, 7);
+                let mut want = Gfx::new(100, 100, ColorMode::Indexed);
+                let (fx, fy) = (rx as f32, ry as f32);
+                let mut q = Vec::new();
+                if rx == 0 || ry == 0 {
+                    q.extend((0..=rx).map(|x| (x, 0)));
+                    q.extend((0..=ry).map(|y| (0, y)));
+                } else {
+                    for x in 0..=rx {
+                        let t = x as f32 / fx;
+                        q.push((x, (fy * (1.0 - t * t).max(0.0).sqrt()).round() as i32));
+                    }
+                    for y in 0..=ry {
+                        let t = y as f32 / fy;
+                        q.push(((fx * (1.0 - t * t).max(0.0).sqrt()).round() as i32, y));
+                    }
+                }
+                for (x, y) in q {
+                    for (sx, sy) in [(1, 1), (-1, 1), (1, -1), (-1, -1)] {
+                        want.pset(50 + sx * x, 50 + sy * y, 7);
+                    }
+                }
+                assert_eq!(g.idx, want.idx, "ellipse {rx}x{ry}");
+            }
+        }
+    }
+
+    /// Axis-aligned lines and gradients against the original per-pixel code.
+    #[test]
+    fn fast_paths_match_reference() {
+        let mut seed = 0x1234_5678u32;
+        let mut rnd = |n: i32| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            (seed % n as u32) as i32
+        };
+        for mode in [ColorMode::Indexed, ColorMode::Rgba] {
+            for config in 0..4 {
+                let mut fast = Gfx::new(64, 48, mode);
+                let setup = |g: &mut Gfx| match config {
+                    1 => {
+                        g.camera(3, -2);
+                        g.clip(5, 4, 50, 36);
+                    }
+                    2 => g.set_pattern(0x5A3C, Some(0x11223380)),
+                    3 => g.set_blend(2),
+                    _ => {}
+                };
+                setup(&mut fast);
+                let mut slow = Gfx::new(64, 48, mode);
+                setup(&mut slow);
+                for _ in 0..300 {
+                    let (x0, y0, len) = (rnd(80) - 8, rnd(70) - 8, rnd(40) - 20);
+                    let c = (rnd(0xFFFFFF) as u32) << 8 | rnd(256) as u32;
+                    let horizontal = rnd(2) == 0;
+                    let (x1, y1) = if horizontal { (x0 + len, y0) } else { (x0, y0 + len) };
+                    fast.line(x0, y0, x1, y1, c);
+                    // Bresenham on an axis visits every pixel between the ends.
+                    for k in 0..=len.abs() {
+                        let (px, py) = if horizontal { (x0 + k * len.signum(), y0) } else { (x0, y0 + k * len.signum()) };
+                        slow.pset(px, py, c);
+                    }
+                    // Polygon edges leave out their last pixel.
+                    fast.tri(x0, y0, x1, y1, x0, y0, c ^ 0x5500);
+                    let n = len.abs();
+                    for k in 0..n {
+                        let (px, py) = if horizontal { (x0 + k * len.signum(), y0) } else { (x0, y0 + k * len.signum()) };
+                        slow.pset(px, py, c ^ 0x5500);
+                    }
+                    for k in (1..=n).rev() {
+                        let (px, py) = if horizontal { (x0 + k * len.signum(), y0) } else { (x0, y0 + k * len.signum()) };
+                        slow.pset(px, py, c ^ 0x5500);
+                    }
+                    if n == 0 {
+                        slow.pset(x0, y0, c ^ 0x5500);
+                    }
+
+                    let (gx, gy, gw, gh) = (rnd(80) - 10, rnd(60) - 10, rnd(40) + 1, rnd(30) + 1);
+                    let (c0, c1) = ((rnd(0xFFFFFF) as u32) << 8 | 0xFF, (rnd(0xFFFFFF) as u32) << 8 | rnd(256) as u32);
+                    let vertical = rnd(2) == 0;
+                    fast.gradient(gx, gy, gw, gh, c0, c1, vertical);
+                    let len = if vertical { gh } else { gw };
+                    for yy in gy..gy + gh {
+                        for xx in gx..gx + gw {
+                            let i = if vertical { yy - gy } else { xx - gx };
+                            let t = if len > 1 { i as f32 / (len - 1) as f32 } else { 0.0 };
+                            let (sx, sy) = (xx - slow.cam.0, yy - slow.cam.1);
+                            let col = match mode {
+                                ColorMode::Rgba => lerp_rgba(c0, c1, t),
+                                ColorMode::Indexed => {
+                                    let threshold = (BAYER4[(sy & 3) as usize][(sx & 3) as usize] as f32 + 0.5) / 16.0;
+                                    if t > threshold { c1 } else { c0 }
+                                }
+                            };
+                            if slow.in_clip(sx, sy) {
+                                slow.put(sx, sy, col);
+                            }
+                        }
+                    }
+                }
+                assert!(fast.idx == slow.idx && fast.rgba == slow.rgba, "{mode:?} config {config}");
+            }
+        }
+    }
 
     #[test]
     fn blend_alpha_half() {

@@ -12,6 +12,7 @@ mod audio_out;
 mod backend_gl;
 #[cfg(feature = "minifb")]
 mod backend_minifb;
+mod bench;
 mod browser;
 mod cart;
 mod font;
@@ -56,6 +57,8 @@ OPTIONS:
                         headless: put the pointer at X,Y on frames N..=M,
                         holding the given buttons; repeatable
     --wav FILE          headless: record the sound to a 48 kHz stereo WAV
+    --bench [FILTER]    time every drawing primitive in both colour modes; with
+                        a CART or FOLDER, also time whole carts per frame
     -h, --help          show this help
 
 KEYS (window):
@@ -106,6 +109,7 @@ pub struct Args {
     pub backend: Option<String>,
     pub shader: Option<post::Shader>,
     pub mute: bool,
+    pub bench: Option<String>,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -116,7 +120,8 @@ fn parse_args() -> Result<Args, String> {
         let v = v.ok_or_else(|| format!("{flag} needs a value"))?;
         v.replace('_', "").parse().map_err(|_| format!("{flag}: invalid number '{v}'"))
     }
-    while let Some(arg) = it.next() {
+    let mut rest: Vec<String> = Vec::new();
+    while let Some(arg) = rest.pop().or_else(|| it.next()) {
         match arg.as_str() {
             "-h" | "--help" => {
                 print!("{USAGE}");
@@ -135,6 +140,17 @@ fn parse_args() -> Result<Args, String> {
             "--mouse" => a.mouse.push(parse_mouse(&it.next().ok_or("--mouse needs FRAME:X,Y")?)?),
             "--wav" => a.wav = Some(it.next().ok_or("--wav needs a path")?.into()),
             "--mute" => a.mute = true,
+            "--bench" => {
+                a.bench = Some(String::new());
+                // An optional filter word follows, unless it is a path.
+                if let Some(f) = it.next() {
+                    if f.starts_with('-') || std::path::Path::new(&f).exists() {
+                        rest.push(f);
+                    } else {
+                        a.bench = Some(f);
+                    }
+                }
+            }
             "--backend" => {
                 let b = it.next().ok_or("--backend needs a name")?;
                 if !BACKENDS.contains(&b.as_str()) {
@@ -254,7 +270,9 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let result = if args.headless {
+    let result = if let Some(f) = &args.bench {
+        bench::run((!f.is_empty()).then_some(f.as_str()), args.cart.as_deref(), 1.0)
+    } else if args.headless {
         run_headless(&args)
     } else {
         run_window(&args)

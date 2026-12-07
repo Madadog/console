@@ -618,23 +618,12 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
          empty: i32|
          -> Result<(), Error> {
             let (mem, c) = split(&mut caller)?;
-            let sheet = c.gfx.sheet.ok_or_else(|| Error::new("map: no sprite sheet set"))?;
             let (mx, my, mw, mh, map_w) = (mx.max(0), my.max(0), mw.max(0), mh.max(0), map_w.max(0));
             if mx + mw > map_w {
                 return Err(Error::new("map: region wider than map"));
             }
-            let tiles = &mem[range(mem.len(), ptr, (my + mh) * map_w)?].to_vec();
-            for ty in 0..mh {
-                for tx in 0..mw {
-                    let t = tiles[((my + ty) * map_w + mx + tx) as usize] as i32;
-                    if t == empty {
-                        continue;
-                    }
-                    let (x, y) = (dx + tx * sheet.cw as i32, dy + ty * sheet.ch as i32);
-                    draw_sprite(mem, &mut c.gfx, t, x, y, 1, 1, 1, 0)?;
-                }
-            }
-            Ok(())
+            let r = range(mem.len(), ptr, (my + mh) * map_w)?;
+            c.gfx.map(mem, &mem[r], map_w, mx, my, mw, mh, dx, dy, empty).map_err(host_err)
         },
     )?;
     l.func_wrap("lumen", "fb_write", |mut caller: C<'_>, ptr: i32| -> Result<(), Error> {
@@ -723,19 +712,7 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
 
 #[allow(clippy::too_many_arguments)]
 fn draw_sprite(mem: &[u8], g: &mut Gfx, n: i32, x: i32, y: i32, cw: i32, ch: i32, scale: i32, flags: i32) -> Result<(), Error> {
-    let s = g.sheet.ok_or_else(|| Error::new("spr: no sprite sheet set (call `sheet` first)"))?;
-    let cols = (s.w / s.cw).max(1) as i32;
-    let (cw, ch, scale) = (cw.max(1) as u32, ch.max(1) as u32, scale.max(1));
-    let (sx, sy) = ((n.max(0) % cols) as u32 * s.cw, (n.max(0) / cols) as u32 * s.ch);
-    let (sw, sh) = (s.cw * cw, s.ch * ch);
-    if sx + sw > s.w || sy + sh > s.h {
-        return Err(Error::new(format!("spr: sprite {n} ({cw}x{ch} cells) is outside the sheet")));
-    }
-    let src = Src::new(mem, s.ptr, s.bpp, s.w, s.h).map_err(host_err)?;
-    let rot = flags as u32 & crate::gfx::ROT_90 != 0;
-    let (dw, dh) = if rot { (sh, sw) } else { (sw, sh) };
-    g.blit(&src, sx, sy, sw, sh, x, y, dw as i32 * scale, dh as i32 * scale, flags as u32);
-    Ok(())
+    g.sprite(mem, n, x, y, cw, ch, scale, flags as u32).map_err(host_err)
 }
 
 #[cfg(test)]

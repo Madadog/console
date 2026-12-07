@@ -83,7 +83,7 @@ impl Showcase {
                 10 | 11 => {
                     let mut pts = [[0i32; 2]; 10];
                     for (k, p) in pts.iter_mut().enumerate() {
-                        let a = k as f32 * core::f32::consts::PI / 5.0 - 1.5708 + t * 0.5;
+                        let a = k as f32 * core::f32::consts::PI / 5.0 - core::f32::consts::FRAC_PI_2 + t * 0.5;
                         let rr = if k % 2 == 0 { r as f32 } else { r as f32 * 0.45 };
                         *p = [cx + (cos(a) * rr) as i32, cy + (sin(a) * rr) as i32];
                     }
@@ -91,7 +91,7 @@ impl Showcase {
                 }
                 12 => {
                     for k in 0..12 {
-                        let a = k as f32 * 0.5236 + t * 0.3;
+                        let a = k as f32 * core::f32::consts::FRAC_PI_6 + t * 0.3;
                         line(cx, cy, cx + (cos(a) * r as f32) as i32, cy + (sin(a) * r as f32) as i32, colr);
                     }
                     "LINE"

@@ -36,20 +36,30 @@ both at any time:
 * **Images:** blit from cart memory at 1/2/4/8 bpp (palette indices) or
   32 bpp (RGBA), with sub-rects, scaling, flip X/Y and 90° rotation. Sprite
   sheets, tilemaps, and direct framebuffer read/write for software renderers.
+* **Sound:** a four-channel chip. Each channel plays a wavetable (1–64
+  samples) or LFSR noise, through an ADSR envelope and a resonant
+  low/high/band/notch filter, with stereo pan. The oscillators are
+  band-limited (BLEP), so high notes don't alias.
 * **Input:** a 10-button virtual pad, raw keyboard, and mouse (position,
-  buttons, wheel).
+  buttons, presses and releases, wheel, a hideable pointer).
+* **Emulator comforts:** pause and frame step, fast forward, four save-state
+  slots per cart, and screen shaders (sharp pixels, scanlines, LCD grid, CRT).
+* **Backends chosen at compile time:** an OpenGL window (miniquad) that scales
+  on the GPU and runs the shaders as GLSL, and a software window (minifb).
 * **Sandboxing:** the wasmi interpreter with a per-callback instruction budget,
   so a runaway loop halts the cart instead of hanging the console. Every
   memory access is bounds-checked. When a cart crashes, the console shows the
   error and the cart's last log lines on screen.
 * **Developer workflow:** hot reload when the cart file changes (or press F5),
-  PNG screenshots (F12), a perf overlay (F10), persistent save data, and a
-  headless mode for CI and screenshots.
+  PNG screenshots (F12), a perf overlay (F10), persistent save data, a
+  headless mode for CI (scripted buttons and mouse, WAV capture), and a
+  drawing benchmark.
 
 ## Quick start
 
 ```sh
-# Host (needs X11 or Wayland at runtime for the window)
+# Host. Sound needs the ALSA headers on Linux (libasound2-dev / alsa-lib-devel).
+# The window needs X11 or Wayland and OpenGL 2.1+ at runtime.
 cargo build --release
 
 # Example carts (needs the wasm target once: rustup target add wasm32-unknown-unknown)
@@ -63,8 +73,66 @@ target/release/lumen carts/out/showcase.wasm
 target/release/lumen carts/out/dodge.wasm
 target/release/lumen carts/out/sixfold.wasm
 target/release/lumen carts/out/plasma.wasm
+target/release/lumen carts/out/loopbox.wasm
 target/release/lumen carts/wat/bounce.wat
 ```
+
+### Backends and build features
+
+| Feature | Default | What it adds |
+|---|---|---|
+| `gl` | yes | OpenGL window via miniquad. The screen is a texture on one quad, scaled on the GPU, with GLSL shaders and fullscreen (F11). |
+| `minifb` | no | Software window via minifb. Scaling happens on the CPU; shaders run on the CPU at an integer scale of 3–4. |
+| `audio` | yes | Sound output via cpal. |
+
+Build any combination. With more than one window backend, `--backend gl` or
+`--backend minifb` picks one (the default is the first in the table). For
+example:
+
+```sh
+cargo build --release --no-default-features --features minifb        # software only, silent
+cargo build --release --features minifb                              # both windows, with sound
+cargo build --release --no-default-features                          # headless only
+```
+
+The console core does not know which backend runs it. A backend only turns
+key, mouse and window events into a `HostInput`, and shows the screen that
+`Frontend` hands back (`host/src/frontend.rs`). A new backend, such as SDL or
+a web canvas, is one file of about 200 lines.
+
+### Shaders
+
+`--shader NAME` picks one at startup, and F9 cycles through them.
+
+![shaders](docs/shaders.png)
+
+| Shader | Look | gl | minifb |
+|---|---|---|---|
+| `nearest` | Square pixels, nearest-neighbour | ✓ | ✓ (default) |
+| `sharp` | Square pixels with one-pixel anti-aliased edges, so uneven scales stay even | ✓ (default) | |
+| `scanlines` | Dark gaps between rows; bright rows bloom wider | ✓ | ✓ |
+| `lcd` | Visible pixel grid with a faint backlight | ✓ | ✓ |
+| `crt` | Curved glass, Gaussian scanlines, aperture grille, vignette | ✓ | ✓ (no curvature) |
+
+### Pause, fast forward and save states
+
+| Action | Keys |
+|---|---|
+| Pause / resume | Ctrl+P or Pause |
+| Step one frame (pauses first) | Ctrl+N |
+| Fast forward ×4 | hold ` (backquote) |
+| Save state to the current slot | F6 |
+| Load state from the current slot | F7 |
+| Next slot (1–4) | F8 |
+
+A save state holds the cart's whole linear memory, every mutable wasm global,
+the screen and draw state, input, the random seed and clock, and the sound
+chip. Lumen reaches globals the cart doesn't export by adding them to the
+module's export section when it loads the cart. States are files next to the cart
+(`game.state1` … `game.state4`), keyed to a hash of the cart binary, so a
+state from another build of the cart is refused rather than loaded wrong.
+While fast-forwarding, sound plays one frame in four, so the pitch stays the
+same.
 
 ### Cart browser
 
@@ -90,7 +158,8 @@ lumen carts/out/showcase.wasm --headless --frames 120 --hold RIGHT \
 
 `--at N:BUTTONS` (or `--at N-M:BUTTONS`, repeatable) presses buttons on
 specific frames, so a headless run can step through menus or replay a recorded
-input sequence:
+input sequence. `--mouse N[-M]:X,Y[:LRM]` places the pointer (and holds mouse
+buttons) on given frames. `--wav FILE` records the sound.
 
 ```sh
 lumen carts/out/sixfold.wasm --headless --frames 200 --at 10:A --at 60:RIGHT \
@@ -101,18 +170,44 @@ Without a cart, a headless run drives the browser instead (it waits for every
 preview first, so screenshots are repeatable). Pressing A there launches the
 highlighted cart, so one run can go from the browser into a game.
 
-Exit status is non-zero if the cart traps. Build without the window
-dependency using `cargo build --no-default-features`.
+Exit status is non-zero if the cart traps.
 
 ### Controls
 
 | Pad | Keys | | Host | Keys |
 |---|---|---|---|---|
 | D-pad | arrows | | Reload cart, or rescan | F5 |
-| A / B | Z or Space / X | | Perf overlay | F10 |
-| X / Y | A / S | | Screenshot | F12 |
-| Start / Select | Enter / Tab | | Back to browser | Esc |
+| A / B | Z or Space / X | | Save / load state, next slot | F6 / F7 / F8 |
+| X / Y | A / S | | Next shader | F9 |
+| Start / Select | Enter / Tab | | Perf overlay | F10 |
+| | | | Fullscreen (gl) | F11 |
+| | | | Screenshot | F12 |
+| | | | Pause / step | Ctrl+P / Ctrl+N |
+| | | | Fast forward | hold ` |
+| | | | Back to browser | Esc |
 | | | | Quit | Ctrl+Q |
+
+Carts see F1–F4; F5–F12, Pause and ` belong to the host.
+
+## LOOPBOX: the mouse and sound demo
+
+`carts/loopbox` is a four-track step sequencer played with the mouse, one
+track per sound channel. Lead, bass and pad are wavetables through filters.
+The drum track switches its channel between noise (hats, snare) and a swept
+sine (kick).
+
+![loopbox](docs/loopbox.png)
+
+* Click or drag in the grid to place notes; right-drag erases. The wheel over
+  a note moves it up or down the scale.
+* Drag a knob vertically, or use the wheel on it, to change cutoff, resonance,
+  volume or tempo.
+* Click a track to edit it, and its box to mute it. The WAVE and FILTER
+  buttons cycle the track's waveform and filter type.
+* Space plays and stops, 1–4 pick a track, and C clears it. The pattern is
+  saved as you edit.
+
+It hides the host pointer with `cursor(0)` and draws its own.
 
 ## SIXFOLD: the example platformer
 
@@ -155,6 +250,9 @@ The tests:
   stage with every runner, with zero deaths allowed;
 * replay a scripted input proof that some runner can reach each of the 15 gems;
 * check that each character select demo actually shows that runner's move.
+
+Every move, pickup, death and menu choice has a sound effect: a short pitch
+sweep or arpeggio on the chip (`sfx.rs`).
 
 Run the ignored `bot_replay` test with `BOT=level,char` to export the bot's
 run as `--at` arguments, then replay it through the real cart.
@@ -287,8 +385,35 @@ pad. Button indices: 0 left, 1 right, 2 up, 3 down, 4 A, 5 B, 6 X, 7 Y,
 `key(k)` and `keyp(k)` read the keyboard. Letters and digits use uppercase
 ASCII; other keys use the codes in `lumen_sdk::keys`.
 
-`mouse_x()`, `mouse_y()`, `mouse_buttons()` (1 left, 2 right, 4 middle), and
-`mouse_wheel()` read the mouse.
+`mouse_x()`, `mouse_y()` (screen pixels), `mouse_buttons()` (1 left,
+2 right, 4 middle), `mouse_pressed()` and `mouse_released()` (buttons that
+changed this frame), `mouse_wheel()` (clicks this frame, positive away from
+the user), and `mouse_inside()` (pointer over the screen) read the mouse.
+`cursor(show)` shows or hides the host pointer over the screen, for carts that
+draw their own.
+
+### Sound
+Four channels, 0–3, mixed in stereo at 48 kHz. Each channel plays either a
+wavetable or noise.
+
+| Function | Notes |
+|---|---|
+| `snd_wave(ch, ptr, len) -> i32` | Use 1–64 signed 8-bit samples (one cycle) as the channel's wavetable |
+| `snd_noise(ch, short)` | Switch to LFSR noise; `short` = 7-bit metallic noise. The frequency sets the noise clock |
+| `snd_freq(ch, hz: f32)` | Pitch (wavetable: cycles per second) |
+| `snd_vol(ch, v: f32)`, `snd_pan(ch, p: f32)` | Volume 0–1, pan -1 (left) to 1 (right), smoothed |
+| `snd_env(ch, a, d, s, r: f32)` | ADSR: attack, decay and release in seconds, sustain level 0–1 |
+| `snd_filter(ch, mode, cutoff: f32, res: f32)` | 0 off, 1 low-pass, 2 high-pass, 3 band-pass, 4 notch; resonance 0–1 |
+| `snd_on(ch)`, `snd_off(ch)` | Note on (start the envelope), note off (release) |
+| `snd_master(v: f32)` | Master volume 0–1 |
+
+Wavetables are played as a staircase, so a 2-sample table is a true square
+wave. Each step is corrected with a band-limited step (a 32-tap
+Kaiser-windowed sinc), which removes the aliasing a naive oscillator makes: a
+3.3 kHz square aliases at -13 dB without it and -99 dB with it. The filter is
+a state-variable filter (Simper's form) that stays stable when swept. The
+Rust SDK adds `snd::note(ch, midi)`, `snd::note_hz` and ready-made waves in
+`snd::waves`.
 
 ## Default palette
 
@@ -298,28 +423,84 @@ ASCII; other keys use the codes in `lumen_sdk::keys`.
 | 16–231 | 6x6x6 colour cube (`col::cube(r, g, b)`) |
 | 232–255 | 24-step grey ramp |
 
+## Performance
+
+`lumen --bench` times every drawing primitive in both colour modes, and with a
+cart file or folder also times whole carts per frame:
+
+```sh
+target/release/lumen --bench              # all primitives
+target/release/lumen --bench spr          # only names containing "spr"
+target/release/lumen --bench carts/out    # primitives, then every cart
+```
+
+The drawing code was optimised against this benchmark. A golden-hash test
+(`bench::tests`) renders every case under several draw states, and checks that
+the output matches the original code pixel for pixel. Before and after, on one
+core of the build machine (320x180, per call):
+
+| Primitive | Indexed before | Indexed after | RGBA before | RGBA after |
+|---|---|---|---|---|
+| rectfill full screen | 1.04 µs | 1.4 µs | 258 µs | 3.8 µs |
+| rectfill 32x24 | 99 ns | 90 ns | 3.05 µs | 130 ns |
+| circ r12 | 1.29 µs | 272 ns | 1.58 µs | 378 ns |
+| circfill r12 | 290 ns | 267 ns | 2.47 µs | 319 ns |
+| gradient 64x64 | 6.3 µs | 1.4 µs | 73.9 µs | 3.4 µs |
+| text 8x8, 16 chars | 2.11 µs | 1.38 µs | 3.56 µs | 1.41 µs |
+| spr 8x8 | 223 ns | 88 ns | 343 ns | 95 ns |
+| spr 16x16 4bpp | 942 ns | 302 ns | 1.25 µs | 365 ns |
+| blit 32x32 RGBA image | 9.5 µs | 2.1 µs | 4.2 µs | 2.4 µs |
+| map, a screen of 8x8 tiles | 204 µs | 74 µs | 313 µs | 77 µs |
+| geometric mean of all cases | 933 ns | 477 ns | 3.00 µs | 656 ns |
+
+What changed:
+* RGBA fills write whole rows: opaque colours are a plain fill, and
+  translucent ones premultiply the source once. Blending divides by 255
+  without a division.
+* Blits work out the source column and row offsets once per call (flips,
+  rotation and scaling folded in), then run a tight loop built for each
+  bit depth and screen mode. Tile maps skip tiles outside the clip.
+* Circles and ellipses build one span per row instead of collecting, sorting
+  and deduplicating points. Text, polygons and gradients reuse buffers, and
+  never allocate once warmed up.
+* Horizontal and vertical lines are runs, not Bresenham steps. Fill patterns
+  and dithered gradients are worked out once per row, not per pixel.
+
+A full SIXFOLD gameplay frame went from 527 µs to 389 µs. Most of what remains
+is the wasm interpreter running the game's own code.
+
 ## Layout
 
 ```
-host/     the console (wasmi runtime, video chip, minifb window, headless runner)
-  src/gfx.rs    framebuffer, primitives, blitting, palette, blending
-  src/cart.rs   cart loading, fuel limits, host API bindings
-  src/window.rs desktop frontend
-  src/browser.rs cart browser (shown when no cart is given)
-  src/shell.rs  switches between the browser and a running cart
+host/     the console
+  src/gfx.rs       framebuffer, primitives, blitting, palette, blending
+  src/audio.rs     the sound chip (wavetables, noise, BLEP, filters, envelopes)
+  src/cart.rs      cart loading, fuel limits, host API bindings, save states
+  src/state.rs     save-state encoding and the wasm global-export patcher
+  src/frontend.rs  backend-independent window logic: pacing, hotkeys, states, OSD
+  src/backend_gl.rs, src/backend_minifb.rs   window backends
+  src/post.rs      shaders (GLSL and CPU versions)
+  src/audio_out.rs sound output (cpal) with drift-correcting resampling
+  src/browser.rs   cart browser (shown when no cart is given)
+  src/shell.rs     switches between the browser and a running cart
+  src/bench.rs     `--bench`
 sdk/      lumen-sdk crate (Rust bindings) + lumen.h (C bindings)
-carts/    example carts: showcase, plasma, dodge, sixfold (Rust), wat/, c/
+carts/    example carts: showcase, plasma, dodge, sixfold, loopbox (Rust), wat/, c/
   sixfold/src/sim.rs     platformer rules and physics (native-testable)
   sixfold/src/levels.rs  stage maps (ASCII)
   sixfold/src/game.rs    sprites, rendering, menus (wasm only)
 ```
 
-Run the tests with `cargo test`. They cover the rasterisation rules, blitting,
-blending, and runtime failure modes (fuel exhaustion, out-of-bounds pointers,
-bad modes).
+Run the tests with `cargo test`. They cover:
+* the rasterisation rules, blitting and blending, and pixel-exact output of
+  the optimised drawing code;
+* runtime failure modes (fuel exhaustion, out-of-bounds pointers, bad modes);
+* save-state round trips;
+* the sound chip: aliasing, filters, envelopes, and frame pacing;
+* the frontend: pause, step, fast forward, save slots, and mouse mapping
+  through the letterbox.
 
 ## Not included (yet)
 
-Audio, gamepads (keyboard only for now), and fullscreen toggling. The window
-uses `minifb`; a `gilrs` gamepad backend or a `cpal` sound chip would slot in
-alongside `window.rs`.
+Gamepads (keyboard only for now). A `gilrs` backend would feed `HostInput` in
+`frontend.rs` like the keyboard does.
