@@ -1,0 +1,14 @@
+# Example carts. Built for wasm32 (see .cargo/config.toml): `cargo build --release`
+[workspace]
+resolver = "2"
+members = ["showcase", "plasma", "dodge", "sixfold"]
+
+[workspace.dependencies]
+lumen-sdk = { path = "../sdk" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

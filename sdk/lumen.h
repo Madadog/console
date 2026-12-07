@@ -1,0 +1,99 @@
+/* lumen.h — C bindings for Lumen carts.
+ *
+ * Build (clang):
+ *   clang --target=wasm32 -O2 -nostdlib -Wl,--no-entry \
+ *         -Wl,--export=init -Wl,--export=update -Wl,--export=draw \
+ *         -Wl,--allow-undefined -o cart.wasm cart.c
+ *
+ * Colours are uint32_t: a palette index in indexed mode, 0xRRGGBBAA in RGBA mode.
+ */
+#ifndef LUMEN_H
+#define LUMEN_H
+#include <stdint.h>
+
+#define LUMEN_IMPORT(name) __attribute__((import_module("lumen"), import_name(#name)))
+
+enum { LUMEN_INDEXED = 0, LUMEN_RGBA = 1 };
+enum { BTN_LEFT, BTN_RIGHT, BTN_UP, BTN_DOWN, BTN_A, BTN_B, BTN_X, BTN_Y, BTN_START, BTN_SELECT };
+enum { FLIP_X = 1, FLIP_Y = 2, ROT_90 = 4 };
+enum { BLEND_REPLACE, BLEND_ALPHA, BLEND_ADD, BLEND_MULTIPLY };
+enum { FONT_8X8 = 0, FONT_MICRO = 1 };
+
+/* system */
+LUMEN_IMPORT(set_mode)   int32_t set_mode(int32_t w, int32_t h, int32_t mode);
+LUMEN_IMPORT(width)      int32_t width(void);
+LUMEN_IMPORT(height)     int32_t height(void);
+LUMEN_IMPORT(color_mode) int32_t color_mode(void);
+LUMEN_IMPORT(set_fps)    void    set_fps(int32_t fps);
+LUMEN_IMPORT(time)       double  time(void);
+LUMEN_IMPORT(frame)      int32_t frame(void);
+LUMEN_IMPORT(random)     int32_t random(void);
+LUMEN_IMPORT(quit)       void    quit(void);
+LUMEN_IMPORT(trace)      void    trace(const char *s, int32_t len);
+LUMEN_IMPORT(save)       int32_t save(const void *data, int32_t len);
+LUMEN_IMPORT(load)       int32_t load(void *buf, int32_t cap);
+
+/* draw state */
+LUMEN_IMPORT(cls)           void cls(uint32_t c);
+LUMEN_IMPORT(clip)          void clip(int32_t x, int32_t y, int32_t w, int32_t h);
+LUMEN_IMPORT(noclip)        void noclip(void);
+LUMEN_IMPORT(camera)        void camera(int32_t x, int32_t y);
+LUMEN_IMPORT(pattern)       void pattern(uint32_t bits);
+LUMEN_IMPORT(pattern_alt)   void pattern_alt(uint32_t bits, uint32_t alt);
+LUMEN_IMPORT(blend)         void blend(int32_t mode);
+LUMEN_IMPORT(pal)           void pal(uint32_t from, uint32_t to);
+LUMEN_IMPORT(palt)          void palt(uint32_t c, int32_t transparent);
+LUMEN_IMPORT(pal_reset)     void pal_reset(void);
+LUMEN_IMPORT(palette_set)   void palette_set(uint32_t i, uint32_t rgb);
+LUMEN_IMPORT(palette_get)   uint32_t palette_get(uint32_t i);
+LUMEN_IMPORT(palette_reset) void palette_reset(void);
+LUMEN_IMPORT(palette_load)  void palette_load(const uint32_t *rgb, int32_t count);
+LUMEN_IMPORT(font)          void font(int32_t id, int32_t scale);
+
+/* primitives */
+LUMEN_IMPORT(pset)        void pset(int32_t x, int32_t y, uint32_t c);
+LUMEN_IMPORT(pget)        uint32_t pget(int32_t x, int32_t y);
+LUMEN_IMPORT(line)        void line(int32_t x0, int32_t y0, int32_t x1, int32_t y1, uint32_t c);
+LUMEN_IMPORT(rect)        void rect(int32_t x, int32_t y, int32_t w, int32_t h, uint32_t c);
+LUMEN_IMPORT(rectfill)    void rectfill(int32_t x, int32_t y, int32_t w, int32_t h, uint32_t c);
+LUMEN_IMPORT(rrect)       void rrect(int32_t x, int32_t y, int32_t w, int32_t h, int32_t r, uint32_t c);
+LUMEN_IMPORT(rrectfill)   void rrectfill(int32_t x, int32_t y, int32_t w, int32_t h, int32_t r, uint32_t c);
+LUMEN_IMPORT(circ)        void circ(int32_t x, int32_t y, int32_t r, uint32_t c);
+LUMEN_IMPORT(circfill)    void circfill(int32_t x, int32_t y, int32_t r, uint32_t c);
+LUMEN_IMPORT(ellipse)     void ellipse(int32_t x, int32_t y, int32_t rx, int32_t ry, uint32_t c);
+LUMEN_IMPORT(ellipsefill) void ellipsefill(int32_t x, int32_t y, int32_t rx, int32_t ry, uint32_t c);
+LUMEN_IMPORT(tri)         void tri(int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t x2, int32_t y2, uint32_t c);
+LUMEN_IMPORT(trifill)     void trifill(int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t x2, int32_t y2, uint32_t c);
+LUMEN_IMPORT(poly)        void poly(const int32_t *xy, int32_t n, uint32_t c);
+LUMEN_IMPORT(polyfill)    void polyfill(const int32_t *xy, int32_t n, uint32_t c);
+LUMEN_IMPORT(gradient)    void gradient(int32_t x, int32_t y, int32_t w, int32_t h, uint32_t c0, uint32_t c1, int32_t vertical);
+
+/* text */
+LUMEN_IMPORT(text)       int32_t text(const char *s, int32_t len, int32_t x, int32_t y, uint32_t c);
+LUMEN_IMPORT(text_width) int32_t text_width(const char *s, int32_t len);
+
+/* images: bpp is 1, 2, 4, 8 (palette indices, packed MSB-first) or 32 (R,G,B,A bytes) */
+LUMEN_IMPORT(blit)     void blit(const void *px, int32_t bpp, int32_t w, int32_t h, int32_t x, int32_t y, int32_t flags);
+LUMEN_IMPORT(blit_ex)  void blit_ex(const void *px, int32_t bpp, int32_t stride,
+                                    int32_t sx, int32_t sy, int32_t sw, int32_t sh,
+                                    int32_t dx, int32_t dy, int32_t dw, int32_t dh, int32_t flags);
+LUMEN_IMPORT(sheet)    void sheet(const void *px, int32_t bpp, int32_t w, int32_t h, int32_t cw, int32_t ch);
+LUMEN_IMPORT(spr)      void spr(int32_t n, int32_t x, int32_t y, int32_t flags);
+LUMEN_IMPORT(spr_ex)   void spr_ex(int32_t n, int32_t x, int32_t y, int32_t cw, int32_t ch, int32_t scale, int32_t flags);
+LUMEN_IMPORT(map)      void map(const uint8_t *tiles, int32_t map_w, int32_t mx, int32_t my, int32_t mw, int32_t mh,
+                                int32_t dx, int32_t dy, int32_t empty);
+LUMEN_IMPORT(fb_write) void fb_write(const void *buf);
+LUMEN_IMPORT(fb_read)  void fb_read(void *buf);
+
+/* input */
+LUMEN_IMPORT(btn)           int32_t btn(int32_t i);
+LUMEN_IMPORT(btnp)          int32_t btnp(int32_t i);
+LUMEN_IMPORT(buttons)       int32_t buttons(void);
+LUMEN_IMPORT(key)           int32_t key(int32_t k);
+LUMEN_IMPORT(keyp)          int32_t keyp(int32_t k);
+LUMEN_IMPORT(mouse_x)       int32_t mouse_x(void);
+LUMEN_IMPORT(mouse_y)       int32_t mouse_y(void);
+LUMEN_IMPORT(mouse_buttons) int32_t mouse_buttons(void);
+LUMEN_IMPORT(mouse_wheel)   int32_t mouse_wheel(void);
+
+#endif

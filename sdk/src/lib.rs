@@ -1,0 +1,537 @@
+//! Cart-side bindings for the Lumen fantasy console.
+//!
+//! Build carts as `cdylib` for `wasm32-unknown-unknown`. The quickest way to
+//! write one is to implement [`Cart`] and invoke [`cart!`]:
+//!
+//! ```ignore
+//! use lumen_sdk::*;
+//!
+//! struct Game { x: i32 }
+//!
+//! impl Cart for Game {
+//!     fn init() -> Self {
+//!         set_mode(320, 180, Mode::Indexed);
+//!         Game { x: 0 }
+//!     }
+//!     fn update(&mut self) { if btn(RIGHT) { self.x += 1 } }
+//!     fn draw(&mut self) {
+//!         cls(1);
+//!         circfill(self.x, 90, 8, 6);
+//!     }
+//! }
+//!
+//! cart!(Game);
+//! ```
+//!
+//! Colours are `u32`. In [`Mode::Indexed`] only the low byte is used (a
+//! palette index). In [`Mode::Rgba`] they are `0xRRGGBBAA`; see [`rgba`]/[`rgb`].
+
+#![no_std]
+
+#[cfg(feature = "std")]
+extern crate std;
+
+/// Raw imports. Prefer the safe wrappers at the crate root.
+pub mod sys {
+    #[link(wasm_import_module = "lumen")]
+    extern "C" {
+        pub fn set_mode(w: i32, h: i32, mode: i32) -> i32;
+        pub fn width() -> i32;
+        pub fn height() -> i32;
+        pub fn color_mode() -> i32;
+        pub fn set_fps(fps: i32);
+        pub fn time() -> f64;
+        pub fn frame() -> i32;
+        pub fn random() -> i32;
+        pub fn quit();
+        pub fn trace(ptr: *const u8, len: i32);
+        pub fn save(ptr: *const u8, len: i32) -> i32;
+        pub fn load(ptr: *mut u8, cap: i32) -> i32;
+
+        pub fn cls(c: u32);
+        pub fn clip(x: i32, y: i32, w: i32, h: i32);
+        pub fn noclip();
+        pub fn camera(x: i32, y: i32);
+        pub fn pattern(bits: u32);
+        pub fn pattern_alt(bits: u32, alt: u32);
+        pub fn blend(mode: i32);
+        pub fn pal(from: u32, to: u32);
+        pub fn palt(c: u32, transparent: i32);
+        pub fn pal_reset();
+        pub fn palette_set(i: u32, rgb: u32);
+        pub fn palette_get(i: u32) -> u32;
+        pub fn palette_reset();
+        pub fn palette_load(ptr: *const u32, count: i32);
+        pub fn font(id: i32, scale: i32);
+
+        pub fn pset(x: i32, y: i32, c: u32);
+        pub fn pget(x: i32, y: i32) -> u32;
+        pub fn line(x0: i32, y0: i32, x1: i32, y1: i32, c: u32);
+        pub fn rect(x: i32, y: i32, w: i32, h: i32, c: u32);
+        pub fn rectfill(x: i32, y: i32, w: i32, h: i32, c: u32);
+        pub fn rrect(x: i32, y: i32, w: i32, h: i32, r: i32, c: u32);
+        pub fn rrectfill(x: i32, y: i32, w: i32, h: i32, r: i32, c: u32);
+        pub fn circ(x: i32, y: i32, r: i32, c: u32);
+        pub fn circfill(x: i32, y: i32, r: i32, c: u32);
+        pub fn ellipse(x: i32, y: i32, rx: i32, ry: i32, c: u32);
+        pub fn ellipsefill(x: i32, y: i32, rx: i32, ry: i32, c: u32);
+        pub fn tri(x0: i32, y0: i32, x1: i32, y1: i32, x2: i32, y2: i32, c: u32);
+        pub fn trifill(x0: i32, y0: i32, x1: i32, y1: i32, x2: i32, y2: i32, c: u32);
+        pub fn poly(pts: *const i32, n: i32, c: u32);
+        pub fn polyfill(pts: *const i32, n: i32, c: u32);
+        pub fn gradient(x: i32, y: i32, w: i32, h: i32, c0: u32, c1: u32, vertical: i32);
+
+        pub fn text(ptr: *const u8, len: i32, x: i32, y: i32, c: u32) -> i32;
+        pub fn text_width(ptr: *const u8, len: i32) -> i32;
+
+        pub fn blit(ptr: *const u8, bpp: i32, w: i32, h: i32, x: i32, y: i32, flags: i32);
+        pub fn blit_ex(
+            ptr: *const u8, bpp: i32, stride: i32,
+            sx: i32, sy: i32, sw: i32, sh: i32,
+            dx: i32, dy: i32, dw: i32, dh: i32, flags: i32,
+        );
+        pub fn sheet(ptr: *const u8, bpp: i32, w: i32, h: i32, cw: i32, ch: i32);
+        pub fn spr(n: i32, x: i32, y: i32, flags: i32);
+        pub fn spr_ex(n: i32, x: i32, y: i32, cw: i32, ch: i32, scale: i32, flags: i32);
+        pub fn map(ptr: *const u8, map_w: i32, mx: i32, my: i32, mw: i32, mh: i32, dx: i32, dy: i32, empty: i32);
+        pub fn fb_write(ptr: *const u8);
+        pub fn fb_read(ptr: *mut u8);
+
+        pub fn btn(i: i32) -> i32;
+        pub fn btnp(i: i32) -> i32;
+        pub fn buttons() -> i32;
+        pub fn key(k: i32) -> i32;
+        pub fn keyp(k: i32) -> i32;
+        pub fn mouse_x() -> i32;
+        pub fn mouse_y() -> i32;
+        pub fn mouse_buttons() -> i32;
+        pub fn mouse_wheel() -> i32;
+    }
+}
+
+// ------------------------------------------------------------------ constants
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mode {
+    /// 8-bit palette indices; 256-entry editable palette.
+    Indexed = 0,
+    /// 32-bit `0xRRGGBBAA` with blending.
+    Rgba = 1,
+}
+
+/// Common resolutions. Any size from 16x16 up to 1280x720 is accepted.
+pub mod res {
+    pub const TINY: (i32, i32) = (128, 128);
+    pub const POCKET: (i32, i32) = (160, 144);
+    pub const CLASSIC: (i32, i32) = (256, 224);
+    pub const WIDE: (i32, i32) = (320, 180);
+    pub const VGA_LO: (i32, i32) = (320, 240);
+    pub const WIDE_HI: (i32, i32) = (480, 270);
+    pub const HD_LO: (i32, i32) = (640, 360);
+}
+
+pub const LEFT: u32 = 0;
+pub const RIGHT: u32 = 1;
+pub const UP: u32 = 2;
+pub const DOWN: u32 = 3;
+pub const BTN_A: u32 = 4;
+pub const BTN_B: u32 = 5;
+pub const BTN_X: u32 = 6;
+pub const BTN_Y: u32 = 7;
+pub const START: u32 = 8;
+pub const SELECT: u32 = 9;
+
+/// Keyboard codes for [`key`]/[`keyp`]. Letters and digits use uppercase ASCII (`b'A'`).
+pub mod keys {
+    pub const BACKSPACE: u32 = 8;
+    pub const TAB: u32 = 9;
+    pub const ENTER: u32 = 13;
+    pub const ESCAPE: u32 = 27;
+    pub const SPACE: u32 = 32;
+    pub const LEFT: u32 = 128;
+    pub const RIGHT: u32 = 129;
+    pub const UP: u32 = 130;
+    pub const DOWN: u32 = 131;
+    pub const SHIFT: u32 = 132;
+    pub const CTRL: u32 = 133;
+    pub const ALT: u32 = 134;
+}
+
+pub const MOUSE_LEFT: u32 = 1;
+pub const MOUSE_RIGHT: u32 = 2;
+pub const MOUSE_MIDDLE: u32 = 4;
+
+/// Blit/sprite flags.
+pub const FLIP_X: u32 = 1;
+pub const FLIP_Y: u32 = 2;
+pub const ROT_90: u32 = 4;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Blend {
+    Replace = 0,
+    Alpha = 1,
+    Add = 2,
+    Multiply = 3,
+}
+
+pub const FONT_8X8: i32 = 0;
+pub const FONT_MICRO: i32 = 1;
+
+/// Base palette indices (0-15). 16-231 are a 6x6x6 colour cube, 232-255 a grey ramp.
+pub mod col {
+    pub const BLACK: u32 = 0;
+    pub const NAVY: u32 = 1;
+    pub const PURPLE: u32 = 2;
+    pub const WINE: u32 = 3;
+    pub const RED: u32 = 4;
+    pub const ORANGE: u32 = 5;
+    pub const YELLOW: u32 = 6;
+    pub const WHITE: u32 = 7;
+    pub const LIME: u32 = 8;
+    pub const GREEN: u32 = 9;
+    pub const TEAL: u32 = 10;
+    pub const BLUE: u32 = 11;
+    pub const SKY: u32 = 12;
+    pub const GREY: u32 = 13;
+    pub const SLATE: u32 = 14;
+    pub const PINK: u32 = 15;
+
+    /// Palette index of the colour-cube entry (r, g, b each 0..=5).
+    pub const fn cube(r: u32, g: u32, b: u32) -> u32 {
+        16 + r * 36 + g * 6 + b
+    }
+    /// Palette index of grey level 0..=23.
+    pub const fn grey(level: u32) -> u32 {
+        232 + level
+    }
+}
+
+#[inline]
+pub const fn rgba(r: u8, g: u8, b: u8, a: u8) -> u32 {
+    (r as u32) << 24 | (g as u32) << 16 | (b as u32) << 8 | a as u32
+}
+
+#[inline]
+pub const fn rgb(r: u8, g: u8, b: u8) -> u32 {
+    rgba(r, g, b, 255)
+}
+
+/// Convert `0xRRGGBB` to an opaque RGBA colour.
+#[inline]
+pub const fn hex(rgb: u32) -> u32 {
+    (rgb << 8) | 0xFF
+}
+
+/// Replace the alpha of an RGBA colour.
+#[inline]
+pub const fn with_alpha(c: u32, a: u8) -> u32 {
+    (c & 0xFFFF_FF00) | a as u32
+}
+
+// -------------------------------------------------------------- safe wrappers
+
+/// Switch resolution and colour mode. Returns false if the size is out of range.
+pub fn set_mode(w: i32, h: i32, mode: Mode) -> bool {
+    unsafe { sys::set_mode(w, h, mode as i32) == 0 }
+}
+pub fn width() -> i32 { unsafe { sys::width() } }
+pub fn height() -> i32 { unsafe { sys::height() } }
+pub fn color_mode() -> Mode {
+    if unsafe { sys::color_mode() } == 1 { Mode::Rgba } else { Mode::Indexed }
+}
+/// Target frame rate (1-240, default 60).
+pub fn set_fps(fps: i32) { unsafe { sys::set_fps(fps) } }
+/// Seconds of game time since boot (advances 1/fps per frame).
+pub fn time() -> f64 { unsafe { sys::time() } }
+pub fn frame() -> u32 { unsafe { sys::frame() as u32 } }
+pub fn random() -> u32 { unsafe { sys::random() as u32 } }
+/// Random integer in `lo..hi` (returns `lo` if the range is empty).
+pub fn rnd_range(lo: i32, hi: i32) -> i32 {
+    if hi <= lo { lo } else { lo + (random() % (hi - lo) as u32) as i32 }
+}
+/// Random float in `0.0..1.0`.
+pub fn rnd() -> f32 { (random() >> 8) as f32 / (1u32 << 24) as f32 }
+pub fn quit() { unsafe { sys::quit() } }
+/// Write a line to the host console (and the error screen's log).
+pub fn trace(s: &str) { unsafe { sys::trace(s.as_ptr(), s.len() as i32) } }
+/// Persist up to 64 KiB next to the cart (`<cart>.sav`).
+pub fn save(data: &[u8]) -> bool { unsafe { sys::save(data.as_ptr(), data.len() as i32) == 0 } }
+/// Load saved data into `buf`; returns the number of bytes read, or `None` if there is no save.
+pub fn load(buf: &mut [u8]) -> Option<usize> {
+    let n = unsafe { sys::load(buf.as_mut_ptr(), buf.len() as i32) };
+    (n >= 0).then_some(n as usize)
+}
+
+pub fn cls(c: u32) { unsafe { sys::cls(c) } }
+pub fn clip(x: i32, y: i32, w: i32, h: i32) { unsafe { sys::clip(x, y, w, h) } }
+pub fn noclip() { unsafe { sys::noclip() } }
+pub fn camera(x: i32, y: i32) { unsafe { sys::camera(x, y) } }
+/// 4x4 fill pattern for primitives (bit 15 = top-left). Set bits are skipped; 0 = solid.
+pub fn pattern(bits: u16) { unsafe { sys::pattern(bits as u32) } }
+/// Like [`pattern`] but set bits are drawn with `alt` instead of skipped.
+pub fn pattern_alt(bits: u16, alt: u32) { unsafe { sys::pattern_alt(bits as u32, alt) } }
+/// RGBA blend mode (ignored in indexed mode). Default [`Blend::Alpha`].
+pub fn blend(mode: Blend) { unsafe { sys::blend(mode as i32) } }
+/// Remap palette index `from` to `to` for subsequent drawing.
+pub fn pal(from: u32, to: u32) { unsafe { sys::pal(from, to) } }
+/// Mark a palette index transparent for images and sprites (index 0 is by default).
+pub fn palt(c: u32, transparent: bool) { unsafe { sys::palt(c, transparent as i32) } }
+/// Reset `pal` remaps and `palt` transparency.
+pub fn pal_reset() { unsafe { sys::pal_reset() } }
+/// Set the display colour (`0xRRGGBB`) of a palette entry.
+pub fn palette_set(i: u32, rgb: u32) { unsafe { sys::palette_set(i, rgb) } }
+pub fn palette_get(i: u32) -> u32 { unsafe { sys::palette_get(i) } }
+pub fn palette_reset() { unsafe { sys::palette_reset() } }
+/// Load consecutive palette entries starting at 0.
+pub fn palette_load(colors: &[u32]) { unsafe { sys::palette_load(colors.as_ptr(), colors.len() as i32) } }
+/// Select the font ([`FONT_8X8`] or [`FONT_MICRO`]) and integer scale.
+pub fn font(id: i32, scale: i32) { unsafe { sys::font(id, scale) } }
+
+pub fn pset(x: i32, y: i32, c: u32) { unsafe { sys::pset(x, y, c) } }
+/// Read a screen pixel (screen coordinates; camera is ignored).
+pub fn pget(x: i32, y: i32) -> u32 { unsafe { sys::pget(x, y) } }
+pub fn line(x0: i32, y0: i32, x1: i32, y1: i32, c: u32) { unsafe { sys::line(x0, y0, x1, y1, c) } }
+pub fn rect(x: i32, y: i32, w: i32, h: i32, c: u32) { unsafe { sys::rect(x, y, w, h, c) } }
+pub fn rectfill(x: i32, y: i32, w: i32, h: i32, c: u32) { unsafe { sys::rectfill(x, y, w, h, c) } }
+pub fn rrect(x: i32, y: i32, w: i32, h: i32, r: i32, c: u32) { unsafe { sys::rrect(x, y, w, h, r, c) } }
+pub fn rrectfill(x: i32, y: i32, w: i32, h: i32, r: i32, c: u32) { unsafe { sys::rrectfill(x, y, w, h, r, c) } }
+pub fn circ(x: i32, y: i32, r: i32, c: u32) { unsafe { sys::circ(x, y, r, c) } }
+pub fn circfill(x: i32, y: i32, r: i32, c: u32) { unsafe { sys::circfill(x, y, r, c) } }
+pub fn ellipse(x: i32, y: i32, rx: i32, ry: i32, c: u32) { unsafe { sys::ellipse(x, y, rx, ry, c) } }
+pub fn ellipsefill(x: i32, y: i32, rx: i32, ry: i32, c: u32) { unsafe { sys::ellipsefill(x, y, rx, ry, c) } }
+pub fn tri(x0: i32, y0: i32, x1: i32, y1: i32, x2: i32, y2: i32, c: u32) { unsafe { sys::tri(x0, y0, x1, y1, x2, y2, c) } }
+pub fn trifill(x0: i32, y0: i32, x1: i32, y1: i32, x2: i32, y2: i32, c: u32) { unsafe { sys::trifill(x0, y0, x1, y1, x2, y2, c) } }
+/// Closed outline through `[x, y]` points.
+pub fn poly(pts: &[[i32; 2]], c: u32) { unsafe { sys::poly(pts.as_ptr() as *const i32, pts.len() as i32, c) } }
+/// Even-odd filled polygon through `[x, y]` points.
+pub fn polyfill(pts: &[[i32; 2]], c: u32) { unsafe { sys::polyfill(pts.as_ptr() as *const i32, pts.len() as i32, c) } }
+/// Two-colour gradient; interpolated in RGBA mode, ordered-dithered in indexed mode.
+pub fn gradient(x: i32, y: i32, w: i32, h: i32, c0: u32, c1: u32, vertical: bool) {
+    unsafe { sys::gradient(x, y, w, h, c0, c1, vertical as i32) }
+}
+
+/// Draw text (supports `\n`); returns the x position after the last glyph.
+pub fn text(s: &str, x: i32, y: i32, c: u32) -> i32 { unsafe { sys::text(s.as_ptr(), s.len() as i32, x, y, c) } }
+pub fn text_width(s: &str) -> i32 { unsafe { sys::text_width(s.as_ptr(), s.len() as i32) } }
+/// Draw text centred horizontally on `cx`.
+pub fn text_centered(s: &str, cx: i32, y: i32, c: u32) -> i32 { text(s, cx - text_width(s) / 2, y, c) }
+
+/// An image in cart memory. `bpp` is 1, 2, 4 or 8 (palette indices, packed
+/// MSB-first) or 32 (bytes R,G,B,A).
+#[derive(Clone, Copy)]
+pub struct Image<'a> {
+    pub data: &'a [u8],
+    pub bpp: i32,
+    pub w: i32,
+    pub h: i32,
+}
+
+impl<'a> Image<'a> {
+    pub const fn new(data: &'a [u8], bpp: i32, w: i32, h: i32) -> Self { Image { data, bpp, w, h } }
+    pub fn draw(&self, x: i32, y: i32, flags: u32) {
+        unsafe { sys::blit(self.data.as_ptr(), self.bpp, self.w, self.h, x, y, flags as i32) }
+    }
+    /// Draw sub-rect `(sx,sy,sw,sh)` scaled into `(dx,dy,dw,dh)`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_ex(&self, sx: i32, sy: i32, sw: i32, sh: i32, dx: i32, dy: i32, dw: i32, dh: i32, flags: u32) {
+        unsafe {
+            sys::blit_ex(self.data.as_ptr(), self.bpp, self.w, sx, sy, sw, sh, dx, dy, dw, dh, flags as i32)
+        }
+    }
+    /// Make this image the sprite sheet, cut into `cw`x`ch` cells.
+    /// The data must stay alive (use a `static`).
+    pub fn use_as_sheet(&self, cw: i32, ch: i32) {
+        unsafe { sys::sheet(self.data.as_ptr(), self.bpp, self.w, self.h, cw, ch) }
+    }
+}
+
+/// Draw sheet cell `n`.
+pub fn spr(n: i32, x: i32, y: i32, flags: u32) { unsafe { sys::spr(n, x, y, flags as i32) } }
+/// Draw a `cw`x`ch`-cell block starting at cell `n`, integer scaled.
+pub fn spr_ex(n: i32, x: i32, y: i32, cw: i32, ch: i32, scale: i32, flags: u32) {
+    unsafe { sys::spr_ex(n, x, y, cw, ch, scale, flags as i32) }
+}
+/// Draw a region of a byte tilemap (`map_w` tiles wide) using the sprite sheet.
+/// Tiles equal to `empty` (or pass `-1`) are skipped.
+#[allow(clippy::too_many_arguments)]
+pub fn map(tiles: &[u8], map_w: i32, mx: i32, my: i32, mw: i32, mh: i32, dx: i32, dy: i32, empty: i32) {
+    unsafe { sys::map(tiles.as_ptr(), map_w, mx, my, mw, mh, dx, dy, empty) }
+}
+/// Bytes needed for a full-screen buffer in the current mode.
+pub fn fb_size() -> usize {
+    let n = (width() * height()) as usize;
+    if color_mode() == Mode::Rgba { n * 4 } else { n }
+}
+/// Copy a full-screen buffer (indices, or R,G,B,A bytes) to the screen.
+pub fn fb_write(buf: &[u8]) {
+    assert!(buf.len() >= fb_size(), "fb_write: buffer too small");
+    unsafe { sys::fb_write(buf.as_ptr()) }
+}
+/// Copy the screen into `buf`.
+pub fn fb_read(buf: &mut [u8]) {
+    assert!(buf.len() >= fb_size(), "fb_read: buffer too small");
+    unsafe { sys::fb_read(buf.as_mut_ptr()) }
+}
+
+pub fn btn(i: u32) -> bool { unsafe { sys::btn(i as i32) != 0 } }
+pub fn btnp(i: u32) -> bool { unsafe { sys::btnp(i as i32) != 0 } }
+pub fn buttons() -> u32 { unsafe { sys::buttons() as u32 } }
+pub fn key(k: u32) -> bool { unsafe { sys::key(k as i32) != 0 } }
+pub fn keyp(k: u32) -> bool { unsafe { sys::keyp(k as i32) != 0 } }
+pub fn mouse() -> (i32, i32) { unsafe { (sys::mouse_x(), sys::mouse_y()) } }
+pub fn mouse_buttons() -> u32 { unsafe { sys::mouse_buttons() as u32 } }
+pub fn mouse_wheel() -> i32 { unsafe { sys::mouse_wheel() } }
+
+// -------------------------------------------------------------------- helpers
+
+/// Fixed-capacity string for formatting without an allocator.
+pub struct StrBuf<const N: usize> {
+    buf: [u8; N],
+    len: usize,
+}
+
+impl<const N: usize> StrBuf<N> {
+    pub const fn new() -> Self { StrBuf { buf: [0; N], len: 0 } }
+    pub fn as_str(&self) -> &str { unsafe { core::str::from_utf8_unchecked(&self.buf[..self.len]) } }
+}
+
+impl<const N: usize> Default for StrBuf<N> {
+    fn default() -> Self { Self::new() }
+}
+
+impl<const N: usize> core::fmt::Write for StrBuf<N> {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        // Truncate on a char boundary when full.
+        let mut n = s.len().min(N - self.len);
+        while !s.is_char_boundary(n) {
+            n -= 1;
+        }
+        self.buf[self.len..self.len + n].copy_from_slice(&s.as_bytes()[..n]);
+        self.len += n;
+        Ok(())
+    }
+}
+
+/// `text!(x, y, color, "score {}", n)` — formatted text without allocation.
+#[macro_export]
+macro_rules! text {
+    ($x:expr, $y:expr, $c:expr, $($fmt:tt)*) => {{
+        let mut s = $crate::StrBuf::<256>::new();
+        let _ = core::fmt::Write::write_fmt(&mut s, format_args!($($fmt)*));
+        $crate::text(s.as_str(), $x, $y, $c)
+    }};
+}
+
+/// `log!("x = {}", x)` — formatted [`trace`].
+#[macro_export]
+macro_rules! log {
+    ($($fmt:tt)*) => {{
+        let mut s = $crate::StrBuf::<256>::new();
+        let _ = core::fmt::Write::write_fmt(&mut s, format_args!($($fmt)*));
+        $crate::trace(s.as_str())
+    }};
+}
+
+/// Turn pixel art into palette indices at compile time.
+/// `.` or space-separated `0` = 0, hex digits `0-9a-f` = index; whitespace is ignored.
+///
+/// ```ignore
+/// static SHIP: [u8; 16] = art("
+///     .77.
+///     7cc7
+///     7777
+///     5..5");
+/// ```
+pub const fn art<const N: usize>(s: &str) -> [u8; N] {
+    let b = s.as_bytes();
+    let mut out = [0u8; N];
+    let (mut i, mut n) = (0, 0);
+    while i < b.len() {
+        let v = match b[i] {
+            b'.' => Some(0),
+            c @ b'0'..=b'9' => Some(c - b'0'),
+            c @ b'a'..=b'f' => Some(c - b'a' + 10),
+            c @ b'A'..=b'F' => Some(c - b'A' + 10),
+            _ => None,
+        };
+        if let Some(v) = v {
+            assert!(n < N, "art: more pixels than the array holds");
+            out[n] = v;
+            n += 1;
+        }
+        i += 1;
+    }
+    assert!(n == N, "art: fewer pixels than the array holds");
+    out
+}
+
+/// Integer sine/cosine-free helpers are left to the cart; these are tiny f32 ones
+/// usable in `no_std` without libm.
+pub mod math {
+    /// Fast sine approximation (max error ~0.001), `x` in radians.
+    pub fn sin(x: f32) -> f32 {
+        const TAU: f32 = core::f32::consts::TAU;
+        const PI: f32 = core::f32::consts::PI;
+        let mut x = x % TAU;
+        if x < -PI {
+            x += TAU;
+        } else if x > PI {
+            x -= TAU;
+        }
+        let y = 4.0 / PI * x - 4.0 / (PI * PI) * x * if x < 0.0 { -x } else { x };
+        0.225 * (y * if y < 0.0 { -y } else { y } - y) + y
+    }
+    pub fn cos(x: f32) -> f32 {
+        sin(x + core::f32::consts::FRAC_PI_2)
+    }
+}
+
+/// Implement this for your game state and export it with [`cart!`].
+pub trait Cart: Sized + 'static {
+    /// Called once at boot. Set the video mode here.
+    fn init() -> Self;
+    /// Called every frame before [`Cart::draw`].
+    fn update(&mut self) {}
+    /// Called every frame after [`Cart::update`].
+    fn draw(&mut self);
+}
+
+#[doc(hidden)]
+pub fn __install_panic_hook() {
+    #[cfg(feature = "std")]
+    std::panic::set_hook(std::boxed::Box::new(|info| {
+        let msg = std::format!("panic: {info}");
+        trace(&msg);
+    }));
+}
+
+/// Export `init`/`update`/`draw` for a type implementing [`Cart`].
+#[macro_export]
+macro_rules! cart {
+    ($t:ty) => {
+        static mut __LUMEN_CART: Option<$t> = None;
+
+        #[allow(static_mut_refs)]
+        fn __lumen_cart() -> &'static mut $t {
+            // SAFETY: wasm32 carts are single-threaded and the host never re-enters.
+            unsafe { (*core::ptr::addr_of_mut!(__LUMEN_CART)).as_mut().expect("cart not initialised") }
+        }
+
+        #[no_mangle]
+        pub extern "C" fn init() {
+            $crate::__install_panic_hook();
+            let cart = <$t as $crate::Cart>::init();
+            unsafe { *core::ptr::addr_of_mut!(__LUMEN_CART) = Some(cart) };
+        }
+
+        #[no_mangle]
+        pub extern "C" fn update() {
+            $crate::Cart::update(__lumen_cart());
+        }
+
+        #[no_mangle]
+        pub extern "C" fn draw() {
+            $crate::Cart::draw(__lumen_cart());
+        }
+    };
+}
