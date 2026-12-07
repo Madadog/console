@@ -5,10 +5,12 @@
 // Keyboard mapping and overlays are only used by the window frontend.
 #![cfg_attr(not(feature = "window"), allow(dead_code))]
 
+mod browser;
 mod cart;
 mod font;
 mod gfx;
 mod input;
+mod shell;
 mod shot;
 #[cfg(feature = "window")]
 mod window;
@@ -20,7 +22,10 @@ const USAGE: &str = "\
 lumen — a fantasy console for WebAssembly carts
 
 USAGE:
-    lumen [OPTIONS] <CART.wasm|CART.wat>
+    lumen [OPTIONS] [CART.wasm | CART.wat | FOLDER]
+
+With no cart, lumen opens a cart browser on the current folder (or on FOLDER),
+listing every .wasm and .wat file below it. Esc in a cart returns to the list.
 
 OPTIONS:
     --scale N           initial window scale (default 3)
@@ -40,11 +45,13 @@ KEYS (window):
     arrows        d-pad          Z / Space   A        X   B
     A             X              S           Y
     Enter         START          Tab         SELECT
-    F5 reload cart   F10 perf overlay   F12 screenshot   Ctrl+Q quit
+    F5 reload cart / rescan   F10 perf overlay   F12 screenshot
+    Esc back to the browser   Ctrl+Q quit
 ";
 
 pub struct Args {
-    pub cart: PathBuf,
+    /// A cart file, a folder to browse, or `None` to browse the current folder.
+    pub cart: Option<PathBuf>,
     pub scale: usize,
     pub fuel: u64,
     pub seed: Option<u64>,
@@ -61,7 +68,7 @@ pub struct Args {
 fn parse_args() -> Result<Args, String> {
     let mut it = std::env::args().skip(1);
     let mut a = Args {
-        cart: PathBuf::new(),
+        cart: None,
         scale: 3,
         fuel: 500_000_000,
         seed: None,
@@ -99,7 +106,12 @@ fn parse_args() -> Result<Args, String> {
             _ => return Err(format!("unexpected argument {arg}")),
         }
     }
-    a.cart = cart.ok_or("no cart given")?;
+    if let Some(c) = &cart {
+        if !c.exists() {
+            return Err(format!("{}: no such file or folder", c.display()));
+        }
+    }
+    a.cart = cart;
     Ok(a)
 }
 
@@ -115,31 +127,28 @@ fn parse_at(s: &str) -> Result<(u32, u32, u32), String> {
 }
 
 fn run_headless(a: &Args) -> Result<(), String> {
-    let opts = cart::Options { fuel: a.fuel, seed: a.seed.unwrap_or(1) };
-    let mut rt = cart::Runtime::load(&a.cart, &opts);
+    let opts = cart::Options { fuel: a.fuel, seed: a.seed.unwrap_or(1), persist: true };
+    let mut sh = shell::Shell::new(a.cart.as_deref(), opts);
+    if let Some(b) = &mut sh.browser {
+        b.wait_for_previews();
+    }
     for f in 0..a.frames {
-        if rt.error.is_some() || rt.console().quit {
+        if sh.error().is_some() || sh.quit {
             break;
         }
-        let c = rt.console_mut();
-        c.input.begin_frame();
-        c.input.buttons = a.at.iter().filter(|(lo, hi, _)| (*lo..=*hi).contains(&f)).fold(a.hold, |m, at| m | at.2);
-        rt.frame();
+        let inp = sh.input_mut();
+        inp.begin_frame();
+        inp.buttons = a.at.iter().filter(|(lo, hi, _)| (*lo..=*hi).contains(&f)).fold(a.hold, |m, at| m | at.2);
+        sh.frame();
     }
+    let g = sh.gfx();
     if let Some(path) = &a.screenshot {
-        shot::save_png(&rt.console().gfx, path, a.shot_scale.unwrap_or(1))?;
+        shot::save_png(g, path, a.shot_scale.unwrap_or(1))?;
         eprintln!("lumen: wrote {}", path.display());
     }
-    let c = rt.console();
-    eprintln!(
-        "lumen: {} frames, {}x{} {:?}, last callback used {} fuel",
-        c.frame,
-        c.gfx.w,
-        c.gfx.h,
-        c.gfx.mode,
-        rt.fuel_used()
-    );
-    match &rt.error {
+    let what = sh.cart_path().map_or("browser".to_string(), |p| p.display().to_string());
+    eprintln!("lumen: {what}, {}x{} {:?}, last callback used {} fuel", g.w, g.h, g.mode, sh.fuel_used());
+    match sh.error() {
         Some(e) => Err(e.clone()),
         None => Ok(()),
     }

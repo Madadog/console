@@ -1,10 +1,12 @@
 //! Desktop frontend (minifb): window, keyboard/mouse, hot reload, screenshots.
 
-use crate::cart::{Options, Runtime};
+use crate::cart::Options;
+use crate::shell::Shell;
 use crate::font;
 use crate::input::key;
 use crate::Args;
 use minifb::{Key, KeyRepeat, MouseButton, MouseMode, Scale, ScaleMode, Window, WindowOptions};
+use std::path::PathBuf;
 use std::time::{Instant, SystemTime};
 
 fn map_key(k: Key) -> Option<u8> {
@@ -40,49 +42,67 @@ pub fn run(a: &Args) -> Result<(), String> {
     let seed = a.seed.unwrap_or_else(|| {
         SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(7)
     });
-    let opts = Options { fuel: a.fuel, seed };
-    let mut rt = Runtime::load(&a.cart, &opts);
-    let (w, h) = (rt.console().gfx.w as usize, rt.console().gfx.h as usize);
-    let name = a.cart.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let opts = Options { fuel: a.fuel, seed, persist: true };
+    let mut sh = Shell::new(a.cart.as_deref(), opts);
+    let (w, h) = (sh.gfx().w as usize, sh.gfx().h as usize);
+    let mut title = sh.title();
     let mut window = Window::new(
-        &format!("Lumen — {name}"),
+        &title,
         w * a.scale,
         h * a.scale,
         WindowOptions { resize: true, scale: Scale::X1, scale_mode: ScaleMode::AspectRatioStretch, ..Default::default() },
     )
     .map_err(|e| format!("cannot open window: {e}"))?;
+    window.set_target_fps(60);
 
     let mut buf = Vec::new();
     let mut overlay = false;
-    let mut stamp = mtime(&a.cart);
+    // The cart file being watched for hot reload, and its last modification time.
+    let mut watched: Option<(PathBuf, Option<SystemTime>)> = None;
     let mut fps_meter = (Instant::now(), 0u32, 0.0f32);
     let mut cart_ms = 0.0f32;
+    let mut frame = 0u64;
 
-    while window.is_open() && !rt.console().quit {
+    while window.is_open() && !sh.quit {
+        frame += 1;
         let ctrl = window.is_key_down(Key::LeftCtrl) || window.is_key_down(Key::RightCtrl);
         if ctrl && window.is_key_down(Key::Q) {
             break;
         }
         // Hot reload on F5 or when the cart file changes.
-        let changed = a.watch && rt.console().frame.is_multiple_of(30) && mtime(&a.cart) != stamp;
+        let current = sh.cart_path().map(|p| p.to_path_buf());
+        if watched.as_ref().map(|w| &w.0) != current.as_ref() {
+            watched = current.map(|p| {
+                let t = mtime(&p);
+                (p, t)
+            });
+        }
+        let changed = a.watch
+            && frame.is_multiple_of(30)
+            && watched.as_ref().is_some_and(|(p, t)| mtime(p) != *t);
         if window.is_key_pressed(Key::F5, KeyRepeat::No) || changed {
-            stamp = mtime(&a.cart);
-            rt = Runtime::load(&a.cart, &opts);
-            eprintln!("lumen: reloaded {}", a.cart.display());
+            if let Some((p, t)) = &mut watched {
+                *t = mtime(p);
+                eprintln!("lumen: reloaded {}", p.display());
+            }
+            sh.reload();
         }
         if window.is_key_pressed(Key::F10, KeyRepeat::No) {
             overlay = !overlay;
         }
-        if rt.console().fps_changed {
-            let c = rt.console_mut();
-            c.fps_changed = false;
-            let fps = c.fps as usize;
-            window.set_target_fps(fps);
+        if let Some(c) = &mut sh.cart {
+            let con = c.rt.console_mut();
+            if con.fps_changed {
+                con.fps_changed = false;
+                window.set_target_fps(con.fps as usize);
+            }
+        } else {
+            window.set_target_fps(60);
         }
 
         // Sample input.
         {
-            let (gw, gh) = (rt.console().gfx.w, rt.console().gfx.h);
+            let (gw, gh) = (sh.gfx().w, sh.gfx().h);
             let (ww, wh) = window.get_size();
             let mouse = window.get_mouse_pos(MouseMode::Pass);
             let wheel = window.get_scroll_wheel().map(|(_, y)| y.signum() as i32).unwrap_or(0);
@@ -91,7 +111,7 @@ pub fn run(a: &Args) -> Result<(), String> {
                 .enumerate()
                 .fold(0u32, |m, (i, b)| m | ((window.get_mouse_down(*b) as u32) << i));
             let keys = window.get_keys();
-            let inp = &mut rt.console_mut().input;
+            let inp = sh.input_mut();
             inp.begin_frame();
             inp.keys = [false; 256];
             for k in keys {
@@ -112,19 +132,25 @@ pub fn run(a: &Args) -> Result<(), String> {
         }
 
         let t0 = Instant::now();
-        rt.frame();
+        sh.frame();
         cart_ms = cart_ms * 0.9 + t0.elapsed().as_secs_f32() * 100.0;
+        if sh.title() != title {
+            title = sh.title();
+            window.set_title(&title);
+        }
 
         if window.is_key_pressed(Key::F12, KeyRepeat::No) {
             let ts = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-            let path = a.cart.with_file_name(format!("{name}-{ts}.png"));
-            match crate::shot::save_png(&rt.console().gfx, &path, a.shot_scale.unwrap_or(2)) {
+            let base = sh.cart_path().map_or_else(|| PathBuf::from("lumen"), |p| p.to_path_buf());
+            let stem = base.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            let path = base.with_file_name(format!("{stem}-{ts}.png"));
+            match crate::shot::save_png(sh.gfx(), &path, a.shot_scale.unwrap_or(2)) {
                 Ok(()) => eprintln!("lumen: screenshot {}", path.display()),
                 Err(e) => eprintln!("lumen: screenshot failed: {e}"),
             }
         }
 
-        let g = &rt.console().gfx;
+        let g = sh.gfx();
         let (gw, gh) = (g.w as usize, g.h as usize);
         g.to_rgb(&mut buf);
 
@@ -141,7 +167,7 @@ pub fn run(a: &Args) -> Result<(), String> {
                 gw,
                 gh,
                 if g.mode == crate::gfx::ColorMode::Indexed { "IDX" } else { "RGBA" },
-                rt.fuel_used() / 1000
+                sh.fuel_used() / 1000
             );
             let (tw, th) = font::measure(font::FONT_MICRO, &text);
             for y in 0..(th + 2).min(gh as i32) {

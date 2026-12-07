@@ -62,9 +62,12 @@ impl Console {
     }
 }
 
+#[derive(Clone, Copy)]
 pub struct Options {
     pub fuel: u64,
     pub seed: u64,
+    /// Whether `save`/`load` use `<cart>.sav`. Off for throwaway runs such as previews.
+    pub persist: bool,
 }
 
 pub struct Runtime {
@@ -82,7 +85,7 @@ impl Runtime {
         let mut config = Config::default();
         config.consume_fuel(true);
         let engine = Engine::new(&config);
-        let save_path = Some(path.with_extension("sav"));
+        let save_path = opts.persist.then(|| path.with_extension("sav"));
         let store = Store::new(&engine, Console::new(opts.seed, save_path));
         let mut rt = Runtime { store, update: None, draw: None, fuel: opts.fuel, error: None };
         if let Err(e) = rt.boot(&engine, path) {
@@ -541,7 +544,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(format!("{name}.wat"));
         std::fs::write(&path, wat).unwrap();
-        let mut rt = Runtime::load(&path, &Options { fuel: 1_000_000, seed: 1 });
+        let mut rt = Runtime::load(&path, &Options { fuel: 1_000_000, seed: 1, persist: false });
         for _ in 0..frames {
             rt.frame();
         }

@@ -55,12 +55,31 @@ cargo build --release
 # Example carts (needs the wasm target once: rustup target add wasm32-unknown-unknown)
 carts/build.sh
 
+# Opens the cart browser on the current folder
+target/release/lumen
+
+# Or run a cart directly / browse another folder
 target/release/lumen carts/out/showcase.wasm
 target/release/lumen carts/out/dodge.wasm
 target/release/lumen carts/out/sixfold.wasm
 target/release/lumen carts/out/plasma.wasm
 target/release/lumen carts/wat/bounce.wat
 ```
+
+### Cart browser
+
+Started without a cart file, lumen opens a browser that lists every `.wasm`
+and `.wat` file under the current folder, or under the folder you pass, grouped
+by folder. It looks up to four levels deep, skipping hidden folders, `target`
+and `node_modules`. The highlighted cart shows a live preview, with its
+resolution and colour mode. Previews are made by running each cart for two
+seconds in the background, with saving turned off.
+
+Arrow keys choose a cart; Z or Enter plays it, and so does a double-click or a
+click on the preview. Esc in a cart returns to the list, and Esc in the list
+quits. F5 rescans the folder.
+
+![cart browser](docs/browser.png)
 
 Headless (no window), for example in CI:
 
@@ -78,6 +97,10 @@ lumen carts/out/sixfold.wasm --headless --frames 200 --at 10:A --at 60:RIGHT \
       --screenshot select.png --shot-scale 2
 ```
 
+Without a cart, a headless run drives the browser instead (it waits for every
+preview first, so screenshots are repeatable). Pressing A there launches the
+highlighted cart, so one run can go from the browser into a game.
+
 Exit status is non-zero if the cart traps. Build without the window
 dependency using `cargo build --no-default-features`.
 
@@ -85,10 +108,11 @@ dependency using `cargo build --no-default-features`.
 
 | Pad | Keys | | Host | Keys |
 |---|---|---|---|---|
-| D-pad | arrows | | Reload cart | F5 |
+| D-pad | arrows | | Reload cart, or rescan | F5 |
 | A / B | Z or Space / X | | Perf overlay | F10 |
 | X / Y | A / S | | Screenshot | F12 |
-| Start / Select | Enter / Tab | | Quit | Ctrl+Q |
+| Start / Select | Enter / Tab | | Back to browser | Esc |
+| | | | Quit | Ctrl+Q |
 
 ## SIXFOLD: the example platformer
 
@@ -281,6 +305,8 @@ host/     the console (wasmi runtime, video chip, minifb window, headless runner
   src/gfx.rs    framebuffer, primitives, blitting, palette, blending
   src/cart.rs   cart loading, fuel limits, host API bindings
   src/window.rs desktop frontend
+  src/browser.rs cart browser (shown when no cart is given)
+  src/shell.rs  switches between the browser and a running cart
 sdk/      lumen-sdk crate (Rust bindings) + lumen.h (C bindings)
 carts/    example carts: showcase, plasma, dodge, sixfold (Rust), wat/, c/
   sixfold/src/sim.rs     platformer rules and physics (native-testable)
