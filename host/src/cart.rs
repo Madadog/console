@@ -1,10 +1,12 @@
 //! Cart loading and the host API exposed to WASM under the import module `lumen`.
 
+use crate::audio::{Chip, FilterMode, Source};
 use crate::gfx::{ColorMode, Gfx, Sheet, Src};
 use crate::input::Input;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use wasmi::{Caller, Config, Engine, Error, Linker, Memory, Module, Store, TrapCode, TypedFunc};
+use crate::state::{self, Dec, Enc};
+use wasmi::{Caller, Config, Engine, Error, Instance, Linker, Memory, Module, Store, TrapCode, TypedFunc, Val};
 
 pub const DEFAULT_W: i32 = 320;
 pub const DEFAULT_H: i32 = 180;
@@ -14,6 +16,7 @@ const LOG_LINES: usize = 12;
 /// Everything a cart can touch, owned by the wasmi store.
 pub struct Console {
     pub gfx: Gfx,
+    pub audio: Chip,
     pub input: Input,
     memory: Option<Memory>,
     pub frame: u32,
@@ -30,6 +33,7 @@ impl Console {
     fn new(seed: u64, save_path: Option<PathBuf>) -> Console {
         Console {
             gfx: Gfx::new(DEFAULT_W, DEFAULT_H, ColorMode::Indexed),
+            audio: Chip::default(),
             input: Input::default(),
             memory: None,
             frame: 0,
@@ -72,6 +76,11 @@ pub struct Options {
 
 pub struct Runtime {
     store: Store<Console>,
+    instance: Option<Instance>,
+    /// Export names of every mutable global (see `state::export_globals`).
+    globals: Vec<String>,
+    /// Hash of the cart binary, so states are not loaded into another cart.
+    hash: u64,
     update: Option<TypedFunc<(), ()>>,
     draw: Option<TypedFunc<(), ()>>,
     fuel: u64,
@@ -87,7 +96,16 @@ impl Runtime {
         let engine = Engine::new(&config);
         let save_path = opts.persist.then(|| path.with_extension("sav"));
         let store = Store::new(&engine, Console::new(opts.seed, save_path));
-        let mut rt = Runtime { store, update: None, draw: None, fuel: opts.fuel, error: None };
+        let mut rt = Runtime {
+            store,
+            instance: None,
+            globals: Vec::new(),
+            hash: 0,
+            update: None,
+            draw: None,
+            fuel: opts.fuel,
+            error: None,
+        };
         if let Err(e) = rt.boot(&engine, path) {
             rt.fail(e);
         }
@@ -96,6 +114,11 @@ impl Runtime {
 
     fn boot(&mut self, engine: &Engine, path: &Path) -> Result<(), String> {
         let bytes = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        // Text carts are compiled to binary here so the module can be patched.
+        let bytes = wat::parse_bytes(&bytes).map_err(|e| format!("invalid cart: {e}"))?;
+        self.hash = state::fnv1a(&bytes);
+        let (bytes, globals) = state::export_globals(&bytes);
+        self.globals = globals;
         let module = Module::new(engine, &bytes[..]).map_err(|e| format!("invalid cart: {e}"))?;
         let mut linker = Linker::<Console>::new(engine);
         register(&mut linker).map_err(|e| format!("host API: {e}"))?;
@@ -103,6 +126,7 @@ impl Runtime {
         let instance = linker
             .instantiate_and_start(&mut self.store, &module)
             .map_err(|e| describe(&e, "instantiate"))?;
+        self.instance = Some(instance);
         let memory = instance.get_memory(&self.store, "memory");
         self.store.data_mut().memory = memory;
         let get = |name: &str| instance.get_typed_func::<(), ()>(&self.store, name).ok();
@@ -137,8 +161,125 @@ impl Runtime {
             }
         }
         let c = self.store.data_mut();
+        let fps = c.fps;
+        c.audio.render_frame(fps);
         c.frame = c.frame.wrapping_add(1);
         c.time += 1.0 / c.fps as f64;
+    }
+
+    /// Serialize the running cart: memory, mutable globals and console state.
+    pub fn snapshot(&self) -> Result<Vec<u8>, String> {
+        let instance = self.instance.ok_or("the cart is not running")?;
+        let c = self.store.data();
+        let mut e = Enc::default();
+        e.buf.extend_from_slice(state::MAGIC);
+        e.u64(self.hash);
+        match c.memory {
+            Some(m) => e.sparse(m.data(&self.store)),
+            None => e.sparse(&[]),
+        }
+        let mut globals = Vec::new();
+        for name in &self.globals {
+            if let Some(g) = instance.get_global(&self.store, name) {
+                let (tag, bits) = match g.get(&self.store) {
+                    Val::I32(v) => (0, v as u32 as u64),
+                    Val::I64(v) => (1, v as u64),
+                    Val::F32(v) => (2, v.to_bits() as u64),
+                    Val::F64(v) => (3, v.to_bits()),
+                    _ => continue,
+                };
+                globals.push((name, tag, bits));
+            }
+        }
+        e.u32(globals.len() as u32);
+        for (name, tag, bits) in globals {
+            e.str(name);
+            e.u8(tag);
+            e.u64(bits);
+        }
+        e.u32(c.frame);
+        e.f64(c.time);
+        e.u64(c.rng);
+        e.u32(c.fps);
+        let i = &c.input;
+        e.u32(i.buttons);
+        e.u32(i.prev_buttons);
+        e.bytes(&i.keys.map(|k| k as u8));
+        e.bytes(&i.prev_keys.map(|k| k as u8));
+        c.gfx.save_state(&mut e);
+        state::put_chip(&mut e, &c.audio);
+        Ok(e.buf)
+    }
+
+    /// Restore a snapshot taken by [`Runtime::snapshot`] of the same cart.
+    pub fn restore(&mut self, data: &[u8]) -> Result<(), String> {
+        let instance = self.instance.ok_or("the cart is not running")?;
+        if data.len() < 16 || &data[..8] != state::MAGIC {
+            return Err("not a Lumen save state".into());
+        }
+        let mut d = Dec::new(&data[8..]);
+        if d.u64()? != self.hash {
+            return Err("this state belongs to a different build of the cart".into());
+        }
+        let mem = d.sparse()?;
+        let mut globals = Vec::new();
+        for _ in 0..d.u32()? {
+            globals.push((d.str()?, d.u8()?, d.u64()?));
+        }
+        // Decode everything before touching the running cart.
+        let frame = d.u32()?;
+        let time = d.f64()?;
+        let rng = d.u64()?;
+        let fps = d.u32()?;
+        let (buttons, prev_buttons) = (d.u32()?, d.u32()?);
+        let (keys, prev_keys) = (d.bytes()?, d.bytes()?);
+        let mut gfx = Gfx::new(DEFAULT_W, DEFAULT_H, ColorMode::Indexed);
+        gfx.palette = self.store.data().gfx.palette;
+        gfx.load_state(&mut d)?;
+        let audio = state::get_chip(&mut d)?;
+
+        if let Some(m) = self.store.data().memory {
+            let page = 65536;
+            let have = m.data(&self.store).len();
+            if mem.len() > have {
+                let pages = (mem.len() - have).div_ceil(page);
+                m.grow(&mut self.store, pages as _).map_err(|e| format!("cannot grow memory: {e}"))?;
+            }
+            let dst = m.data_mut(&mut self.store);
+            dst[..mem.len()].copy_from_slice(&mem);
+            dst[mem.len()..].fill(0);
+        }
+        for (name, tag, bits) in globals {
+            let Some(g) = instance.get_global(&self.store, &name) else { continue };
+            let v = match tag {
+                0 => Val::I32(bits as u32 as i32),
+                1 => Val::I64(bits as i64),
+                2 => Val::F32(f32::from_bits(bits as u32).into()),
+                _ => Val::F64(f64::from_bits(bits).into()),
+            };
+            g.set(&mut self.store, v).map_err(|e| format!("cannot restore global {name}: {e}"))?;
+        }
+        let sheet = gfx.sheet;
+        let c = self.store.data_mut();
+        c.frame = frame;
+        c.time = time;
+        c.rng = rng;
+        c.fps = fps.clamp(1, 240);
+        c.fps_changed = true;
+        c.input.buttons = buttons;
+        c.input.prev_buttons = prev_buttons;
+        for (k, &v) in c.input.keys.iter_mut().zip(keys) {
+            *k = v != 0;
+        }
+        for (k, &v) in c.input.prev_keys.iter_mut().zip(prev_keys) {
+            *k = v != 0;
+        }
+        c.gfx = gfx;
+        c.gfx.sheet = sheet;
+        c.audio = audio;
+        c.quit = false;
+        self.error = None;
+        Ok(())
     }
 
     /// Instructions spent on the last callback.
@@ -234,6 +375,10 @@ fn read_points(mem: &[u8], ptr: i32, n: i32) -> Result<Vec<(i32, i32)>, Error> {
             (i32::from_le_bytes([c[0], c[1], c[2], c[3]]), i32::from_le_bytes([c[4], c[5], c[6], c[7]]))
         })
         .collect())
+}
+
+fn finite(x: f32) -> f32 {
+    if x.is_finite() { x } else { 0.0 }
 }
 
 fn host_err(e: String) -> Error {
@@ -511,6 +656,60 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
     con!(l, "buttons", |c| c.input.buttons as i32);
     con!(l, "key", |c, k: i32| c.input.key(k as u32) as i32);
     con!(l, "keyp", |c, k: i32| c.input.keyp(k as u32) as i32);
+    // --------------------------------------------------------------- audio
+    l.func_wrap("lumen", "snd_wave", |mut caller: C<'_>, ch: i32, ptr: i32, len: i32| -> Result<i32, Error> {
+        let (mem, c) = split(&mut caller)?;
+        let r = range(mem.len(), ptr, len)?;
+        Ok(if c.audio.set_wave(ch, &mem[r]) { 0 } else { -1 })
+    })?;
+    con!(l, "snd_noise", |c, ch: i32, short: i32| {
+        if let Some(v) = c.audio.voice(ch) {
+            v.source = Source::Noise { short: short != 0 };
+        }
+    });
+    con!(l, "snd_freq", |c, ch: i32, hz: f32| {
+        if let Some(v) = c.audio.voice(ch) {
+            v.freq = if hz.is_finite() { hz.max(0.0) } else { 0.0 };
+        }
+    });
+    con!(l, "snd_vol", |c, ch: i32, vol: f32| {
+        if let Some(v) = c.audio.voice(ch) {
+            v.volume = finite(vol).clamp(0.0, 1.0);
+        }
+    });
+    con!(l, "snd_pan", |c, ch: i32, pan: f32| {
+        if let Some(v) = c.audio.voice(ch) {
+            v.pan = finite(pan).clamp(-1.0, 1.0);
+        }
+    });
+    con!(l, "snd_env", |c, ch: i32, a: f32, d: f32, s: f32, r: f32| {
+        if let Some(v) = c.audio.voice(ch) {
+            v.attack = finite(a).clamp(0.0, 30.0);
+            v.decay = finite(d).clamp(0.0, 30.0);
+            v.sustain = finite(s).clamp(0.0, 1.0);
+            v.release = finite(r).clamp(0.0, 30.0);
+        }
+    });
+    con!(l, "snd_filter", |c, ch: i32, mode: i32, cutoff: f32, res: f32| {
+        if let Some(v) = c.audio.voice(ch) {
+            v.filter = FilterMode::from_i32(mode);
+            v.cutoff = finite(cutoff).clamp(10.0, 24_000.0);
+            v.resonance = finite(res).clamp(0.0, 1.0);
+        }
+    });
+    con!(l, "snd_on", |c, ch: i32| {
+        if let Some(v) = c.audio.voice(ch) {
+            v.note_on();
+        }
+    });
+    con!(l, "snd_off", |c, ch: i32| {
+        if let Some(v) = c.audio.voice(ch) {
+            v.note_off();
+        }
+    });
+    con!(l, "snd_master", |c, vol: f32| c.audio.master = finite(vol).clamp(0.0, 1.0));
+
+    // --------------------------------------------------------------- mouse
     con!(l, "mouse_x", |c| c.input.mouse.0);
     con!(l, "mouse_y", |c| c.input.mouse.1);
     con!(l, "mouse_buttons", |c| c.input.mouse_buttons as i32);
@@ -557,6 +756,59 @@ mod tests {
         (import "lumen" "text" (func $text (param i32 i32 i32 i32 i32) (result i32)))
         (memory (export "memory") 1)
     "#;
+
+    /// A cart whose state lives in a non-exported global and in memory, and
+    /// which also drives the sound chip.
+    const STATEFUL: &str = r#"(module
+        (import "lumen" "set_mode" (func $set_mode (param i32 i32 i32) (result i32)))
+        (import "lumen" "rectfill" (func $rectfill (param i32 i32 i32 i32 i32)))
+        (import "lumen" "random" (func $random (result i32)))
+        (import "lumen" "snd_freq" (func $freq (param i32 f32)))
+        (import "lumen" "snd_on" (func $on (param i32)))
+        (memory (export "memory") 1)
+        (global $x (mut i32) (i32.const 0))
+        (func (export "init") (drop (call $set_mode (i32.const 32) (i32.const 32) (i32.const 0))) (call $on (i32.const 0)))
+        (func (export "update")
+            (global.set $x (i32.add (global.get $x) (i32.const 1)))
+            (i32.store (i32.const 64) (i32.add (i32.load (i32.const 64)) (call $random)))
+            (call $freq (i32.const 0) (f32.convert_i32_u (i32.and (i32.load (i32.const 64)) (i32.const 1023)))))
+        (func (export "draw")
+            (call $rectfill (i32.rem_u (global.get $x) (i32.const 32)) (i32.const 0) (i32.const 1) (i32.const 32)
+                  (i32.load (i32.const 64)))))"#;
+
+    fn screen(rt: &Runtime) -> Vec<u32> {
+        let mut v = Vec::new();
+        rt.console().gfx.to_rgb(&mut v);
+        v
+    }
+
+    #[test]
+    fn save_state_round_trip() {
+        let mut rt = run_wat("stateful", STATEFUL, 10);
+        assert!(rt.error.is_none(), "{:?}", rt.error);
+        let snap = rt.snapshot().unwrap();
+        let mut run = |rt: &mut Runtime| {
+            let mut audio = Vec::new();
+            for _ in 0..17 {
+                rt.frame();
+                audio.extend(rt.console_mut().audio.take());
+            }
+            (screen(rt), audio, rt.console().frame)
+        };
+        rt.console_mut().audio.take();
+        let first = run(&mut rt);
+        rt.restore(&snap).unwrap();
+        rt.console_mut().audio.take();
+        let second = run(&mut rt);
+        assert_eq!(first.2, second.2);
+        assert!(first.0 == second.0, "screens differ after restore");
+        assert!(first.1 == second.1, "audio differs after restore");
+        assert!(first.1.iter().any(|s| s.abs() > 0.01), "the cart should make sound");
+
+        // A state from one cart must not load into another.
+        let mut other = run_wat("other", &STATEFUL.replace("1023", "511"), 1);
+        other.restore(&snap).expect_err("different cart");
+    }
 
     #[test]
     fn draws_and_switches_mode() {

@@ -217,6 +217,77 @@ impl Gfx {
         self.nearest.clear();
     }
 
+    /// Serialize everything the cart can observe (not the colour-match cache).
+    pub fn save_state(&self, e: &mut crate::state::Enc) {
+        e.i32(self.w);
+        e.i32(self.h);
+        e.u8(self.mode as u8);
+        e.sparse(&self.idx);
+        let rgba: Vec<u8> = self.rgba.iter().flat_map(|p| p.to_le_bytes()).collect();
+        e.sparse(&rgba);
+        for p in self.palette {
+            e.u32(p);
+        }
+        e.bytes(&self.draw_pal);
+        let t: Vec<u8> = self.transparent.iter().map(|&b| b as u8).collect();
+        e.bytes(&t);
+        for v in [self.clip.0, self.clip.1, self.clip.2, self.clip.3, self.cam.0, self.cam.1] {
+            e.i32(v);
+        }
+        e.u32(self.pattern as u32);
+        e.bool(self.pattern_alt.is_some());
+        e.u32(self.pattern_alt.unwrap_or(0));
+        e.u8(self.blend as u8);
+        e.u8(self.font);
+        e.i32(self.font_scale);
+        e.bool(self.sheet.is_some());
+        let s = self.sheet.unwrap_or(Sheet { ptr: 0, bpp: 0, w: 0, h: 0, cw: 0, ch: 0 });
+        for v in [s.ptr, s.bpp, s.w, s.h, s.cw, s.ch] {
+            e.u32(v);
+        }
+    }
+
+    pub fn load_state(&mut self, d: &mut crate::state::Dec) -> crate::state::R<()> {
+        let (w, h) = (d.i32()?, d.i32()?);
+        let mode = if d.u8()? == 1 { ColorMode::Rgba } else { ColorMode::Indexed };
+        self.set_mode(w, h, mode)?;
+        let idx = d.sparse()?;
+        let rgba = d.sparse()?;
+        if idx.len() != self.idx.len() || rgba.len() != self.rgba.len() * 4 {
+            return Err("save state framebuffer size mismatch".into());
+        }
+        self.idx = idx;
+        for (p, c) in self.rgba.iter_mut().zip(rgba.chunks_exact(4)) {
+            *p = u32::from_le_bytes([c[0], c[1], c[2], c[3]]);
+        }
+        for p in self.palette.iter_mut() {
+            *p = d.u32()?;
+        }
+        let dp = d.bytes()?;
+        let t = d.bytes()?;
+        if dp.len() != 256 || t.len() != 256 {
+            return Err("save state palette is corrupt".into());
+        }
+        self.draw_pal.copy_from_slice(dp);
+        for (x, &v) in self.transparent.iter_mut().zip(t) {
+            *x = v != 0;
+        }
+        self.clip = (d.i32()?, d.i32()?, d.i32()?, d.i32()?);
+        self.cam = (d.i32()?, d.i32()?);
+        self.pattern = d.u32()? as u16;
+        let has_alt = d.bool()?;
+        let alt = d.u32()?;
+        self.pattern_alt = has_alt.then_some(alt);
+        self.set_blend(d.u8()? as i32);
+        self.font = d.u8()?;
+        self.font_scale = d.i32()?;
+        let has_sheet = d.bool()?;
+        let v: Vec<u32> = (0..6).map(|_| d.u32()).collect::<Result<_, _>>()?;
+        self.sheet = has_sheet.then_some(Sheet { ptr: v[0], bpp: v[1], w: v[2], h: v[3], cw: v[4], ch: v[5] });
+        self.nearest.clear();
+        Ok(())
+    }
+
     pub fn set_font(&mut self, id: i32, scale: i32) {
         self.font = id.clamp(0, 1) as u8;
         self.font_scale = scale.clamp(1, 16);

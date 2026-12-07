@@ -96,4 +96,18 @@ LUMEN_IMPORT(mouse_y)       int32_t mouse_y(void);
 LUMEN_IMPORT(mouse_buttons) int32_t mouse_buttons(void);
 LUMEN_IMPORT(mouse_wheel)   int32_t mouse_wheel(void);
 
+/* audio: four channels (0-3), each a wavetable or noise, with an ADSR
+   envelope and a resonant filter. Wavetables are 1-64 signed 8-bit samples. */
+enum { LUMEN_FILTER_OFF, LUMEN_LOWPASS, LUMEN_HIGHPASS, LUMEN_BANDPASS, LUMEN_NOTCH };
+LUMEN_IMPORT(snd_wave)   int32_t snd_wave(int32_t ch, const int8_t *samples, int32_t len);
+LUMEN_IMPORT(snd_noise)  void snd_noise(int32_t ch, int32_t short_mode);
+LUMEN_IMPORT(snd_freq)   void snd_freq(int32_t ch, float hz);
+LUMEN_IMPORT(snd_vol)    void snd_vol(int32_t ch, float vol);
+LUMEN_IMPORT(snd_pan)    void snd_pan(int32_t ch, float pan);
+LUMEN_IMPORT(snd_env)    void snd_env(int32_t ch, float attack, float decay, float sustain, float release);
+LUMEN_IMPORT(snd_filter) void snd_filter(int32_t ch, int32_t mode, float cutoff, float resonance);
+LUMEN_IMPORT(snd_on)     void snd_on(int32_t ch);
+LUMEN_IMPORT(snd_off)    void snd_off(int32_t ch);
+LUMEN_IMPORT(snd_master) void snd_master(float vol);
+
 #endif

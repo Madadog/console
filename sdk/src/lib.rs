@@ -106,6 +106,17 @@ pub mod sys {
         pub fn mouse_y() -> i32;
         pub fn mouse_buttons() -> i32;
         pub fn mouse_wheel() -> i32;
+
+        pub fn snd_wave(ch: i32, ptr: *const i8, len: i32) -> i32;
+        pub fn snd_noise(ch: i32, short: i32);
+        pub fn snd_freq(ch: i32, hz: f32);
+        pub fn snd_vol(ch: i32, vol: f32);
+        pub fn snd_pan(ch: i32, pan: f32);
+        pub fn snd_env(ch: i32, attack: f32, decay: f32, sustain: f32, release: f32);
+        pub fn snd_filter(ch: i32, mode: i32, cutoff: f32, resonance: f32);
+        pub fn snd_on(ch: i32);
+        pub fn snd_off(ch: i32);
+        pub fn snd_master(vol: f32);
     }
 }
 
@@ -483,6 +494,125 @@ pub mod math {
     }
     pub fn cos(x: f32) -> f32 {
         sin(x + core::f32::consts::FRAC_PI_2)
+    }
+}
+
+/// The sound chip: four voices (channels 0-3), each playing either a
+/// wavetable or noise through an ADSR envelope and a resonant filter.
+///
+/// ```ignore
+/// snd::wave(0, &snd::waves::PULSE25);
+/// snd::env(0, 0.005, 0.1, 0.4, 0.2);
+/// snd::note(0, 60.0); // middle C
+/// ```
+pub mod snd {
+    use super::sys;
+
+    pub const FILTER_OFF: i32 = 0;
+    pub const LOWPASS: i32 = 1;
+    pub const HIGHPASS: i32 = 2;
+    pub const BANDPASS: i32 = 3;
+    pub const NOTCH: i32 = 4;
+
+    /// Ready-made 32-sample wavetables.
+    pub mod waves {
+        pub const SQUARE: [i8; 32] = pulse(16);
+        pub const PULSE25: [i8; 32] = pulse(8);
+        pub const PULSE12: [i8; 32] = pulse(4);
+        pub const SAW: [i8; 32] = [
+            -127, -119, -111, -102, -94, -86, -78, -70, -61, -53, -45, -37, -29, -20, -12, -4,
+            4, 12, 20, 29, 37, 45, 53, 61, 70, 78, 86, 94, 102, 111, 119, 127,
+        ];
+        pub const TRIANGLE: [i8; 32] = [
+            -127, -111, -95, -79, -64, -48, -32, -16, 0, 16, 32, 48, 64, 79, 95, 111,
+            127, 111, 95, 79, 64, 48, 32, 16, 0, -16, -32, -48, -64, -79, -95, -111,
+        ];
+        pub const SINE: [i8; 32] = [
+            0, 25, 49, 71, 90, 106, 117, 125, 127, 125, 117, 106, 90, 71, 49, 25,
+            0, -25, -49, -71, -90, -106, -117, -125, -127, -125, -117, -106, -90, -71, -49, -25,
+        ];
+
+        /// A pulse that is high for `high` of 32 samples.
+        pub const fn pulse(high: usize) -> [i8; 32] {
+            let mut w = [-127i8; 32];
+            let mut i = 0;
+            while i < high && i < 32 {
+                w[i] = 127;
+                i += 1;
+            }
+            w
+        }
+    }
+
+    /// Play `samples` (1 to 64 signed 8-bit values, one cycle) on a channel.
+    pub fn wave(ch: i32, samples: &[i8]) -> bool {
+        unsafe { sys::snd_wave(ch, samples.as_ptr(), samples.len() as i32) == 0 }
+    }
+    /// Switch a channel to noise. `short` gives metallic, pitched noise.
+    /// For noise, the frequency is the noise clock rate.
+    pub fn noise(ch: i32, short: bool) {
+        unsafe { sys::snd_noise(ch, short as i32) }
+    }
+    pub fn freq(ch: i32, hz: f32) {
+        unsafe { sys::snd_freq(ch, hz) }
+    }
+    /// 0 to 1.
+    pub fn vol(ch: i32, vol: f32) {
+        unsafe { sys::snd_vol(ch, vol) }
+    }
+    /// -1 (left) to 1 (right).
+    pub fn pan(ch: i32, pan: f32) {
+        unsafe { sys::snd_pan(ch, pan) }
+    }
+    /// Attack, decay and release in seconds; sustain level 0 to 1.
+    pub fn env(ch: i32, attack: f32, decay: f32, sustain: f32, release: f32) {
+        unsafe { sys::snd_env(ch, attack, decay, sustain, release) }
+    }
+    /// `mode` is one of the filter constants; resonance 0 to 1.
+    pub fn filter(ch: i32, mode: i32, cutoff_hz: f32, resonance: f32) {
+        unsafe { sys::snd_filter(ch, mode, cutoff_hz, resonance) }
+    }
+    /// Start the envelope (note on).
+    pub fn on(ch: i32) {
+        unsafe { sys::snd_on(ch) }
+    }
+    /// Release the envelope (note off).
+    pub fn off(ch: i32) {
+        unsafe { sys::snd_off(ch) }
+    }
+    pub fn master(vol: f32) {
+        unsafe { sys::snd_master(vol) }
+    }
+    /// Set the pitch from a MIDI note number (69 = A4 = 440 Hz) and start it.
+    pub fn note(ch: i32, midi: f32) {
+        freq(ch, note_hz(midi));
+        on(ch);
+    }
+
+    /// Frequency of a MIDI note number; fractional notes bend the pitch.
+    pub fn note_hz(midi: f32) -> f32 {
+        const SEMI: [f32; 13] = [
+            1.0, 1.059_463_1, 1.122_462, 1.189_207_1, 1.259_921, 1.334_839_9, 1.414_213_5, 1.498_307_1,
+            1.587_401_1, 1.681_792_8, 1.781_797_4, 1.887_748_6, 2.0,
+        ];
+        let x = midi - 69.0;
+        let oct = if x >= 0.0 { (x / 12.0) as i32 } else { (x / 12.0) as i32 - 1 };
+        let rem = x - oct as f32 * 12.0;
+        let i = (rem as usize).min(11);
+        let f = rem - i as f32;
+        // Interpolate in the log domain closely enough: blend the ratios.
+        let ratio = SEMI[i] * (1.0 + f * (SEMI[1] - 1.0));
+        let mut hz = 440.0 * ratio;
+        let mut o = oct;
+        while o > 0 {
+            hz *= 2.0;
+            o -= 1;
+        }
+        while o < 0 {
+            hz *= 0.5;
+            o += 1;
+        }
+        hz
     }
 }
 

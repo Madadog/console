@@ -5,6 +5,7 @@
 // Keyboard mapping and overlays are only used by the window frontend.
 #![cfg_attr(not(feature = "window"), allow(dead_code))]
 
+mod audio;
 mod browser;
 mod cart;
 mod font;
@@ -12,6 +13,7 @@ mod gfx;
 mod input;
 mod shell;
 mod shot;
+mod state;
 #[cfg(feature = "window")]
 mod window;
 
