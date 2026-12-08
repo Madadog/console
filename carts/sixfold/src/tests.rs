@@ -97,7 +97,7 @@ fn bot_input(w: &World, hold: &mut u32) -> Input {
     let (cx, cy) = p.center();
     let foe_ahead = w.enemies.iter().any(|e| {
         let (ex, ey) = e.center();
-        e.alive && e.kind != Kind::Flyer && (ey - cy).abs() < 10.0 && ex > cx && ex - cx < 24.0 + (-e.vx).max(0.0) * 20.0
+        e.alive && !matches!(e.kind, Kind::Flyer | Kind::Shade) && (ey - cy).abs() < 10.0 && ex > cx && ex - cx < 24.0 + (-e.vx).max(0.0) * 20.0
     });
     let shot_ahead = w.bullets.iter().any(|b| (b.y - cy).abs() < 8.0 && b.x > cx && b.x - cx < 40.0 && b.vx < 0.0)
         || w.bullets.iter().any(|b| (b.y - cy).abs() < 8.0 && b.x < cx && cx - b.x < 10.0 && b.vx > 0.0);
@@ -109,10 +109,18 @@ fn bot_input(w: &World, hold: &mut u32) -> Input {
     if p.on_ground && spiky_leaving && *hold == 0 {
         return Input::default();
     }
+    // A zapper ahead: wait until its beam is off with time to get through.
+    let beam_ahead = (1..=7).any(|k| {
+        let tx = ((front + 4.0) / TILE).floor() as i32 + k - 1;
+        lvl.tile(tx, ((feet - 1.0) / TILE).floor() as i32) == Tile::Beam && beam_off_left(w.frames, tx) < 60
+    });
+    if p.on_ground && beam_ahead && *hold == 0 {
+        return Input::default();
+    }
     // Landed right in front of one: back off first.
     let too_close = w.enemies.iter().any(|e| {
         let (ex, ey) = e.center();
-        e.alive && e.kind != Kind::Flyer && (ey - cy).abs() < 10.0 && ex > cx && ex - cx < 13.0
+        e.alive && !matches!(e.kind, Kind::Flyer | Kind::Shade) && (ey - cy).abs() < 10.0 && ex > cx && ex - cx < 13.0
     });
     if p.on_ground && too_close && *hold == 0 {
         return Input { left: true, ..Default::default() };
@@ -169,6 +177,11 @@ fn bot_finishes_every_level_with_every_character() {
                 w.deaths,
                 w.p.x / TILE
             );
+            // Even this bot earns a medal, and the fastest runner a silver one.
+            let medal = crate::levels::medal(lv, w.frames);
+            if w.won && (medal < 1 || (ch == ZIP && medal < 2) || w.deaths > 0) {
+                failures.push(format!("{} / {}: medal {medal}, {} deaths", w.lvl.name, name, w.deaths));
+            }
             if !w.won {
                 failures.push(format!("{} / {} stuck near tile x={:.0} y={:.0}", w.lvl.name, name, w.p.x / TILE, w.p.y / TILE));
             }
@@ -297,6 +310,26 @@ static PROOFS: &[Proof] = &[
     Proof { level: 5, ch: CLINK, gem: (71, 4), start: (67, 19), steps: &[(12, "RA"), (300, "RU")] },
     Proof { level: 5, ch: TUMBLE, gem: (101, 10), start: (99, 19), steps: &[(2, ""), (40, "B"), (30, "R")] },
     Proof { level: 5, ch: HOP, gem: (116, 16), start: (116, 19), steps: &[(2, ""), (20, "A")] },
+    // NEW-PROOFS
+    // MARSH
+    Proof { level: 6, ch: WISP, gem: (23, 13), start: (23, 19), steps: &[(200, "")] },
+    Proof { level: 6, ch: TUMBLE, gem: (45, 15), start: (45, 19), steps: &[(2, ""), (80, "B")] },
+    Proof { level: 6, ch: CLINK, gem: (74, 4), start: (71, 19), steps: &[(12, "RA"), (300, "RU")] },
+    Proof { level: 6, ch: HOP, gem: (87, 7), start: (87, 14), steps: &[(16, "A"), (2, ""), (40, "A")] },
+    Proof { level: 6, ch: CLINK, gem: (140, 13), start: (140, 19), steps: &[(2, ""), (14, "A"), (2, ""), (40, "A")] },
+    // DUNES
+    Proof { level: 7, ch: HOOK, gem: (25, 9), start: (22, 19), steps: &[(2, ""), (70, "UB"), (200, "RB")] },
+    Proof { level: 7, ch: ZIP, gem: (66, 12), start: (66, 19), steps: &[(12, "A"), (30, "AUB")] },
+    Proof { level: 7, ch: CLINK, gem: (92, 4), start: (89, 19), steps: &[(12, "RA"), (300, "RU")] },
+    Proof { level: 7, ch: TUMBLE, gem: (130, 15), start: (130, 19), steps: &[(2, ""), (80, "B")] },
+    Proof { level: 7, ch: ZIP, gem: (165, 12), start: (165, 19), steps: &[(72, ""), (12, "A"), (30, "AUB")] },
+    // ZENITH
+    Proof { level: 8, ch: TUMBLE, gem: (36, 15), start: (36, 19), steps: &[(2, ""), (80, "B")] },
+    Proof { level: 8, ch: CLINK, gem: (76, 4), start: (73, 19), steps: &[(12, "RA"), (300, "RU")] },
+    Proof { level: 8, ch: ZIP, gem: (82, 8), start: (82, 19), steps: &[(40, ""), (12, "UB")] },
+    Proof { level: 8, ch: HOP, gem: (128, 12), start: (128, 19), steps: &[(16, "A"), (2, ""), (40, "A")] },
+    Proof { level: 8, ch: HOOK, gem: (171, 9), start: (168, 19), steps: &[(2, ""), (70, "UB"), (200, "RB")] },
+    // END-PROOFS
 ];
 
 #[test]
@@ -571,6 +604,98 @@ fn deaths_reset_enemies_and_items() {
     hold(&mut w, "", RESPAWN_FRAMES + 2, &mut prev);
     assert!(!w.p.shield && !w.items[0].taken);
 }
+#[test]
+fn fans_lift_and_wisp_rides_highest() {
+    // Drop into a fan's column: the air carries the runner back up, and holds them there.
+    let top = |ch: usize| {
+        let mut rows = vec![""; 20];
+        rows[18] = " S";
+        rows[19] = "#F#";
+        let mut w = World::new(level(&rows), ch);
+        let mut prev = Input::default();
+        let y0 = w.p.y;
+        let mut top = y0;
+        for _ in 0..300 {
+            hold(&mut w, "", 1, &mut prev);
+            top = top.min(w.p.y);
+        }
+        assert_eq!(w.deaths, 0);
+        assert!(w.p.y < y0 - 5.0 * TILE, "{} still aloft", CHARS[ch].name);
+        (y0 - top) / TILE
+    };
+    let (hop, wisp, zip) = (top(HOP), top(WISP), top(ZIP));
+    assert!(hop > FAN_REACH as f32 - 1.0, "lifted {hop} tiles");
+    assert!(wisp > hop && hop > zip, "the light float higher: {wisp} {hop} {zip}");
+    // Nothing blows through a floor.
+    let mut w = World::new(level(&["", "", " S", "###", "", "#F#"]), HOP);
+    let mut prev = Input::default();
+    hold(&mut w, "", 60, &mut prev);
+    assert!(w.p.on_ground);
+}
+
+#[test]
+fn beams_burn_only_while_on() {
+    // Column 3 is on for the first ZAP_ON frames.
+    let map = ["", "   |", "S  |", "########"];
+    assert!(beam_on(0, 3) && !beam_on(ZAP_ON, 3) && beam_on(ZAP_PERIOD, 3));
+    assert_eq!(beam_off_left(ZAP_ON, 3), ZAP_PERIOD - ZAP_ON);
+    assert_ne!(beam_on(60, 3), beam_on(60, 4), "neighbours are out of step");
+    let mut w = World::new(level(&map), HOP);
+    let mut prev = Input::default();
+    hold(&mut w, "R", 40, &mut prev);
+    assert_eq!(w.deaths, 1, "walked into it");
+    let mut w = World::new(level(&map), HOP);
+    hold(&mut w, "", ZAP_ON + 2, &mut prev);
+    hold(&mut w, "R", 40, &mut prev);
+    assert!(w.deaths == 0 && w.p.x > 5.0 * TILE, "through while it was off");
+    assert_eq!(w.lvl.beams, vec![(3, 1, 2)]);
+}
+
+#[test]
+fn shades_haunt_a_spot() {
+    let mut rows = vec![""; 16];
+    rows[4] = "          s";
+    rows[14] = "S";
+    rows[15] = "#######################################################";
+    let mut w = World::new(level(&rows), HOP);
+    let mut prev = Input::default();
+    let home = (w.enemies[0].x, w.enemies[0].y);
+    hold(&mut w, "", 60, &mut prev);
+    assert!(!w.enemies[0].awake() && w.enemies[0].x == home.0, "asleep while the runner is far off");
+    // Come close: it wakes and drifts down, through the air, toward the runner.
+    hold(&mut w, "R", 35, &mut prev);
+    hold(&mut w, "", 60, &mut prev);
+    assert!(w.enemies[0].awake() && w.enemies[0].y > home.1 + 15.0);
+    // Run away: it gives up and goes home.
+    hold(&mut w, "R", 200, &mut prev);
+    assert!(!w.enemies[0].awake());
+    hold(&mut w, "R", 200, &mut prev);
+    assert!((w.enemies[0].y - home.1).abs() < 1.0 && w.deaths == 0);
+    // Stand under it and it comes for you; it can't be stomped.
+    let mut w = World::new(level(&rows), HOP);
+    w.p.x = home.0;
+    hold(&mut w, "", 400, &mut prev);
+    assert_eq!(w.deaths, 1);
+    // But a star sees it off.
+    let mut w = World::new(level(&rows), HOP);
+    w.p.x = home.0;
+    w.p.star_t = STAR_FRAMES;
+    hold(&mut w, "", 400, &mut prev);
+    assert!(w.deaths == 0 && !w.enemies[0].alive);
+}
+
+#[test]
+fn medals_follow_the_clock() {
+    use crate::levels::{medal, medal_time, COUNT};
+    for lv in 0..COUNT {
+        assert!(medal_time(lv, 3) < medal_time(lv, 2) && medal_time(lv, 2) < medal_time(lv, 1));
+        assert_eq!(medal(lv, 0), 0, "not cleared");
+        assert_eq!(medal(lv, medal_time(lv, 3)), 3);
+        assert_eq!(medal(lv, medal_time(lv, 3) + 1), 2);
+        assert_eq!(medal(lv, medal_time(lv, 1) + 1), 0);
+    }
+}
+
 /// Debug aid: `WHY=level` prints what killed the bot, for every runner.
 #[test]
 fn why() {

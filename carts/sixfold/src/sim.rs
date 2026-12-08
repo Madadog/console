@@ -19,6 +19,34 @@ pub const BOOTS_FRAMES: u16 = 600;
 pub const PATROL: f32 = 4.0 * TILE;
 pub const STAR_FRAMES: u16 = 420;
 const BELT_SPEED: f32 = 0.8;
+/// How many tiles of air above a fan it blows through.
+pub const FAN_REACH: i32 = 9;
+const FAN_LIFT: f32 = 0.5;
+const FAN_MAX: f32 = 2.2;
+/// A zapper's beam is on for the first `ZAP_ON` frames of every `ZAP_PERIOD`.
+pub const ZAP_PERIOD: u32 = 160;
+pub const ZAP_ON: u32 = 70;
+/// How close a runner must come to a shade's haunt to wake it, and how far
+/// from the haunt it will follow.
+pub const SHADE_WAKE: f32 = 100.0;
+pub const SHADE_LEASH: f32 = 130.0;
+const SHADE_SPEED: f32 = 0.42;
+
+/// Whether the beam in column `tx` is on at `frame`. Neighbouring columns
+/// are out of step.
+pub fn beam_on(frame: u32, tx: i32) -> bool {
+    beam_phase(frame, tx) < ZAP_ON
+}
+
+/// Frames until the beam in column `tx` next comes on (0 while it is on).
+pub fn beam_off_left(frame: u32, tx: i32) -> u32 {
+    let ph = beam_phase(frame, tx);
+    if ph < ZAP_ON { 0 } else { ZAP_PERIOD - ph }
+}
+
+fn beam_phase(frame: u32, tx: i32) -> u32 {
+    (frame + tx.rem_euclid(3) as u32 * 53) % ZAP_PERIOD
+}
 
 // ------------------------------------------------------------------ level
 
@@ -40,11 +68,15 @@ pub enum Tile {
     Ice,
     /// Invisible: turns moving platforms and walkers around.
     Stop,
+    /// A solid block that blows a column of air upward.
+    Fan,
+    /// Part of a zapper's beam: deadly while it is on.
+    Beam,
 }
 
 impl Tile {
     pub fn solid(self) -> bool {
-        matches!(self, Tile::Solid | Tile::Brick | Tile::Crumble | Tile::BeltL | Tile::BeltR | Tile::Ice)
+        matches!(self, Tile::Solid | Tile::Brick | Tile::Crumble | Tile::BeltL | Tile::BeltR | Tile::Ice | Tile::Fan)
     }
 }
 
@@ -58,6 +90,9 @@ pub enum Kind {
     Flyer,
     /// Sits still, facing left, and fires at a runner in front of it.
     Turret,
+    /// Haunts a spot: drifts through walls after a runner who comes near,
+    /// and goes home when they get away. Can't be stomped.
+    Shade,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -93,6 +128,9 @@ pub struct Level {
     pub platforms: Vec<(i32, i32, i32, Axis)>,
     /// Every crumbling block, for drawing.
     pub crumbles: Vec<(i32, i32)>,
+    pub fans: Vec<(i32, i32)>,
+    /// Zapper beams: column, top row, bottom row.
+    pub beams: Vec<(i32, i32, i32)>,
 }
 
 impl Level {
@@ -101,7 +139,8 @@ impl Level {
     /// `#` ground  `B` brick  `=` one-way platform  `^` spikes  `v` ceiling spikes
     /// `o` spring  `*` gem  `S` spawn  `C` checkpoint  `G` goal (2 tiles tall, bottom here)
     /// `%` crumbling block  `<` `>` conveyor belts  `~` ice  `:` platform stop
-    /// `w` walker  `k` spiky  `f` flyer  `t` turret
+    /// `w` walker  `k` spiky  `f` flyer  `t` turret  `s` shade
+    /// `F` fan (blows upward)  `|` zapper beam
     /// `+` shield  `@` orb  `&` boots  `!` star
     /// `MMM` platform moving sideways, `HHH` platform moving up and down
     pub fn parse(name: &'static str, rows: &[&str]) -> Level {
@@ -120,6 +159,8 @@ impl Level {
             items: Vec::new(),
             platforms: Vec::new(),
             crumbles: Vec::new(),
+            fans: Vec::new(),
+            beams: Vec::new(),
         };
         for (y, row) in rows.iter().enumerate() {
             let bytes = row.as_bytes();
@@ -130,6 +171,7 @@ impl Level {
                     b'k' => Some(Kind::Spiky),
                     b'f' => Some(Kind::Flyer),
                     b't' => Some(Kind::Turret),
+                    b's' => Some(Kind::Shade),
                     _ => None,
                 };
                 if let Some(k) = enemy {
@@ -152,12 +194,23 @@ impl Level {
                 if ch == b'%' {
                     lvl.crumbles.push((x, y));
                 }
+                if ch == b'F' {
+                    lvl.fans.push((x, y));
+                }
+                if ch == b'|' {
+                    match lvl.beams.iter_mut().find(|b| b.0 == x && b.2 == y - 1) {
+                        Some(b) => b.2 = y,
+                        None => lvl.beams.push((x, y, y)),
+                    }
+                }
                 let t = match ch {
                     b'%' => Tile::Crumble,
                     b'<' => Tile::BeltL,
                     b'>' => Tile::BeltR,
                     b'~' => Tile::Ice,
                     b':' => Tile::Stop,
+                    b'F' => Tile::Fan,
+                    b'|' => Tile::Beam,
                     b'#' => Tile::Solid,
                     b'B' => Tile::Brick,
                     b'=' => Tile::OneWay,
@@ -220,6 +273,19 @@ impl Level {
             let t = self.tile(tx, ty);
             t.solid() || t == also
         }))
+    }
+
+    /// Is this point in the air blown up by a fan below it?
+    pub fn draft(&self, x: f32, y: f32) -> bool {
+        let (tx, ty) = ((x / TILE).floor() as i32, (y / TILE).floor() as i32);
+        for k in 0..=FAN_REACH {
+            match self.tile(tx, ty + k) {
+                Tile::Fan => return true,
+                Tile::Empty | Tile::Stop | Tile::Beam | Tile::OneWay => {}
+                _ => return false,
+            }
+        }
+        false
     }
 
     pub fn px_w(&self) -> f32 {
@@ -883,6 +949,12 @@ impl Player {
             };
         } else {
             self.vy += def.gravity * self.grav;
+            let (cx, cy) = self.center();
+            if lvl.draft(cx, cy) {
+                // A fan's air carries the runner up, whatever they hold.
+                self.vy = (self.vy - FAN_LIFT).max(-FAN_MAX);
+                self.boosted = true;
+            }
         }
         let falling = self.vy * self.grav > 0.0;
         self.gliding = ab == Ability::Glide && inp.a && falling && !self.on_ground;
@@ -992,9 +1064,14 @@ impl Enemy {
         (self.x + EW / 2.0, self.y + EH / 2.0)
     }
 
+    /// A shade that has noticed the runner.
+    pub fn awake(&self) -> bool {
+        self.kind == Kind::Shade && self.vy > 0.0
+    }
+
     /// Can it be jumped on?
     pub fn stompable(&self) -> bool {
-        self.kind != Kind::Spiky
+        !matches!(self.kind, Kind::Spiky | Kind::Shade)
     }
 
     fn update(&mut self, lvl: &Level, target: (f32, f32), shots: &mut Vec<Bullet>, ev: &mut Vec<Event>) {
@@ -1037,6 +1114,27 @@ impl Enemy {
                 self.face = if nx > self.x { 1.0 } else { -1.0 };
                 self.x = nx;
                 self.y = self.home.1 + crate::sim::sin(t * 0.07) * 5.0;
+            }
+            Kind::Shade => {
+                let (dx, dy) = (target.0 - self.home.0 - EW / 2.0, target.1 - self.home.1 - EH / 2.0);
+                let near = (dx * dx + dy * dy).sqrt();
+                // `vy` doubles as "awake".
+                if near < SHADE_WAKE {
+                    self.vy = 1.0;
+                } else if near > SHADE_LEASH {
+                    self.vy = 0.0;
+                }
+                let (cx, cy) = self.center();
+                let (gx, gy) = if self.vy > 0.0 { target } else { (self.home.0 + EW / 2.0, self.home.1 + EH / 2.0) };
+                let (dx, dy) = (gx - cx, gy - cy);
+                let d = (dx * dx + dy * dy).sqrt();
+                if d > SHADE_SPEED {
+                    self.x += dx / d * SHADE_SPEED;
+                    self.y += dy / d * SHADE_SPEED;
+                    if dx.abs() > 0.5 {
+                        self.face = dx.signum();
+                    }
+                }
             }
             Kind::Turret => {
                 let (cx, cy) = self.center();
@@ -1274,12 +1372,17 @@ impl World {
         let (c0, c1) = ((px / TILE).floor() as i32, ((px + PW - 0.001) / TILE).floor() as i32);
         let (r0, r1) = ((py / TILE).floor() as i32, ((py + PH - 0.001) / TILE).floor() as i32);
         let mut hurt = None;
+        let mut zapped = false;
         for ty in r0..=r1 {
             for tx in c0..=c1 {
                 let (bx, by) = (tx as f32 * TILE, ty as f32 * TILE);
                 let hit = match self.lvl.tile(tx, ty) {
                     Tile::Spike => overlap(px, py, PW, PH, bx + 1.0, by + 3.0, 6.0, 5.0),
                     Tile::SpikeDown => overlap(px, py, PW, PH, bx + 1.0, by, 6.0, 5.0),
+                    Tile::Beam if beam_on(self.frames, tx) => {
+                        zapped |= overlap(px, py, PW, PH, bx + 2.0, by, 4.0, 8.0);
+                        false
+                    }
                     _ => false,
                 };
                 if hit {
@@ -1290,6 +1393,13 @@ impl World {
         if py > self.lvl.px_h() + 16.0 || py < -64.0 {
             self.die();
             return;
+        }
+        if zapped && hurt.is_none() {
+            // The shield takes one burn and throws the runner clear.
+            self.hurt(self.p.center().0);
+            if self.dead_t > 0 {
+                return;
+            }
         }
         if let Some(x) = hurt {
             if !self.p.safe() && !self.p.shield {

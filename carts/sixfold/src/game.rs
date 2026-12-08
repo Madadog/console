@@ -1,7 +1,7 @@
 //! Presentation and game flow: sprites, tiles, backgrounds, effects, menus.
 //! Everything that touches the console lives here; rules live in `sim`.
 
-use crate::sim::{Event, Input, Kind, Level, Player, Power, Script, Tile, World, CHARS, CRUMBLE_FRAMES, EH, EW, PH, PLAT_H, PW, STAR_FRAMES, BOOTS_FRAMES, TILE};
+use crate::sim::{beam_off_left, beam_on, FAN_REACH, Event, Input, Kind, Level, Player, Power, Script, Tile, World, CHARS, CRUMBLE_FRAMES, EH, EW, PH, PLAT_H, PW, STAR_FRAMES, BOOTS_FRAMES, TILE};
 use crate::{demo, levels};
 use lumen_sdk::*;
 
@@ -35,7 +35,9 @@ const TURRET: u8 = 34;
 /// Power-ups, in `Power` order.
 const POWER0: u8 = 35;
 const PLATFORM: u8 = 39;
-const CELLS: usize = 40;
+const FAN: u8 = 40;
+const SHADE: u8 = 42;
+const CELLS: usize = 44;
 const EMPTY: u8 = 255;
 
 const DIRT_D: u32 = col::cube(2, 1, 0);
@@ -248,7 +250,7 @@ static ART: [[u8; 64]; GLIDE as usize + 1] = [
 
 /// Art for the cells after `GLIDE` (belts are generated).
 #[rustfmt::skip]
-static ART2: [(u8, [u8; 64]); 14] = [
+static ART2: [(u8, [u8; 64]); 18] = [
     (CRUMBLE, art("65555556
                    5535d535
                    55355555
@@ -366,6 +368,40 @@ static ART2: [(u8, [u8; 64]); 14] = [
                     ........
                     ........
                     ........")),
+    // A floor fan, two blade positions.
+    (FAN, art("eddddddd
+               d7.d.7.e
+               d.7d7..e
+               ddd7ddde
+               d.7d7..e
+               d7.d.7.e
+               eeeeeee1
+               1e1e1e11")),
+    (FAN + 1, art("eddddddd
+                   d..7...e
+                   d..7...e
+                   d77777de
+                   d..7...e
+                   d..7...e
+                   eeeeeee1
+                   1e1e1e11")),
+    // A shade: dozing, then awake and hunting (faces left).
+    (SHADE, art("..eeee..
+                 .eeeeee.
+                 eeeeeeee
+                 e11ee11e
+                 eeeeeeee
+                 eeeeeeee
+                 e.ee.eee
+                 ...e..e.")),
+    (SHADE + 1, art("..2222..
+                     .222222.
+                     27722772
+                     24722472
+                     22222222
+                     22111222
+                     2.22.222
+                     2..2..2.")),
 ];
 
 /// Conveyor belt frame `k` (0..4): stripes that shift one pixel per frame.
@@ -464,6 +500,42 @@ static THEMES: [Theme; levels::COUNT] = [
         top: col::PURPLE,
         fill: col::cube(1, 1, 2),
     },
+    // MARSH: moss over dark peat.
+    Theme {
+        remap: &[
+            (col::LIME, col::cube(3, 4, 1)),
+            (col::GREEN, col::cube(1, 3, 1)),
+            (DIRT_D, col::cube(0, 1, 1)),
+            (DIRT_M, col::cube(1, 2, 2)),
+            (DIRT_L, col::cube(2, 3, 2)),
+        ],
+        top: col::cube(1, 3, 1),
+        fill: col::cube(1, 2, 2),
+    },
+    // DUNES: sun-bleached sandstone.
+    Theme {
+        remap: &[
+            (col::LIME, col::cube(5, 5, 3)),
+            (col::GREEN, col::cube(5, 4, 2)),
+            (DIRT_D, col::cube(3, 2, 1)),
+            (DIRT_M, col::cube(4, 3, 1)),
+            (DIRT_L, col::cube(5, 4, 2)),
+        ],
+        top: col::cube(5, 4, 2),
+        fill: col::cube(4, 3, 1),
+    },
+    // ZENITH: starlit plating.
+    Theme {
+        remap: &[
+            (col::LIME, col::WHITE),
+            (col::GREEN, col::SKY),
+            (DIRT_D, col::cube(0, 0, 2)),
+            (DIRT_M, col::cube(1, 1, 3)),
+            (DIRT_L, col::cube(2, 2, 5)),
+        ],
+        top: col::SKY,
+        fill: col::cube(1, 1, 3),
+    },
 ];
 
 fn theme_pal(level: usize) {
@@ -488,8 +560,9 @@ fn render_tiles(lvl: &Level) -> Vec<u8> {
                 Tile::Spring => SPRING,
                 Tile::BeltL | Tile::BeltR => BELT,
                 Tile::Ice => ICE,
-                // Crumbling blocks are drawn one by one; stops are invisible.
-                Tile::Crumble | Tile::Stop | Tile::Empty => EMPTY,
+                Tile::Fan => FAN,
+                // Crumbling blocks and beams are drawn one by one; stops are invisible.
+                Tile::Crumble | Tile::Stop | Tile::Beam | Tile::Empty => EMPTY,
             };
         }
     }
@@ -512,6 +585,8 @@ fn minimap(lvl: &Level, level: usize) -> Vec<u8> {
                 Tile::Crumble => col::ORANGE,
                 Tile::BeltL | Tile::BeltR => col::GREY,
                 Tile::Ice => col::SKY,
+                Tile::Fan => col::WHITE,
+                Tile::Beam => col::YELLOW,
                 Tile::Stop | Tile::Empty => 0,
             };
             out[(ty * lvl.w + tx) as usize] = c as u8;
@@ -735,6 +810,116 @@ fn background(level: usize, cam: (f32, f32), t: u32) {
                     }
                 }
             }
+        }
+        6 => {
+            // A misty bog at dusk: dead trees, reeds and fireflies.
+            gradient(0, 0, W, 100 + vy, col::cube(0, 1, 1), col::cube(1, 3, 2), true);
+            gradient(0, 100 + vy, W, H, col::cube(1, 3, 2), col::cube(3, 4, 2), true);
+            circfill(70 - (cam.0 * 0.03) as i32, 50 + vy, 16, col::cube(4, 5, 3));
+            hills(cam.0, 0.15, 118 + vy, 10.0, 3.0, col::cube(1, 2, 2));
+            let span = 460.0;
+            for i in 0..9 {
+                let h = hash(i + 2600);
+                let x = wrap(h as f32 % span - cam.0 * 0.3, span) as i32 - 50;
+                let top = 70 + (h >> 4) % 40 + vy;
+                let c = col::cube(0, 1, 1);
+                rectfill(x, top, 3, H, c);
+                line(x + 1, top + 10, x - 8, top - 2 + h % 6, c);
+                line(x + 1, top + 18, x + 10, top + 6 + h % 5, c);
+                line(x + 1, top + 4, x + 6, top - 8, c);
+            }
+            hills(cam.0, 0.45, 156 + vy, 6.0, 9.0, col::cube(0, 2, 1));
+            // Mist bands.
+            for k in 0..3 {
+                let y = 104 + k * 18 + vy;
+                let off = wrap(cam.0 * (0.2 + k as f32 * 0.1) + tf * 0.2, 64.0) as i32;
+                pattern(dither(5));
+                for x in (-off..W).step_by(64) {
+                    ellipsefill(x + 20, y, 30, 3, col::cube(3, 4, 3));
+                }
+                pattern(0);
+            }
+            for i in 0..18 {
+                let h = hash(i + 2800);
+                let x = wrap(h as f32 % 360.0 - cam.0 * 0.5 + math::sin(tf * 0.02 + i as f32) * 8.0, 360.0) as i32 - 20;
+                let y = 60 + (h >> 7) % 100 + vy + (math::sin(tf * 0.03 + i as f32 * 2.0) * 5.0) as i32;
+                if (t / 10 + i as u32) % 5 < 3 {
+                    pset(x, y, col::cube(5, 5, 2));
+                }
+            }
+        }
+        7 => {
+            // Desert noon: a huge sun, pyramids and rolling dunes.
+            gradient(0, 0, W, 90 + vy, col::cube(2, 4, 5), col::cube(5, 5, 3), true);
+            gradient(0, 90 + vy, W, H, col::cube(5, 5, 3), col::cube(5, 3, 1), true);
+            let (sx, sy) = (236 - (cam.0 * 0.03) as i32, 44 + vy);
+            circfill(sx, sy, 24, col::cube(5, 5, 3));
+            circfill(sx, sy, 20, col::cube(5, 5, 4));
+            circfill(sx, sy, 15, col::WHITE);
+            let span = 520.0;
+            for i in 0..4 {
+                let h = hash(i + 3100);
+                let x = wrap(h as f32 % span - cam.0 * 0.12, span) as i32 - 80;
+                let half = 28 + h % 26;
+                let base = 128 + vy;
+                trifill(x - half, base, x + half, base, x, base - half, col::cube(4, 3, 2));
+                trifill(x, base, x + half, base, x, base - half, col::cube(3, 2, 1));
+            }
+            hills(cam.0, 0.22, 126 + vy, 9.0, 2.0, col::cube(5, 4, 2));
+            hills(cam.0, 0.4, 144 + vy, 11.0, 6.0, col::cube(4, 3, 1));
+            hills(cam.0, 0.62, 162 + vy, 7.0, 11.0, col::cube(3, 2, 1));
+            // Blown sand.
+            for i in 0..26 {
+                let h = hash(i + 3300);
+                let x = wrap(h as f32 % 360.0 - cam.0 * 0.5 + tf * (0.8 + (h % 3) as f32 * 0.3), 360.0) as i32 - 20;
+                let y = 96 + (h >> 7) % 80 + vy + (math::sin(tf * 0.05 + i as f32) * 2.0) as i32;
+                line(x, y, x + 2, y, col::cube(5, 5, 4));
+            }
+        }
+        8 => {
+            // Above the sky: stars, a ringed world and drifting dust.
+            gradient(0, 0, W, H, col::BLACK, col::cube(0, 0, 2), true);
+            for band in 0..3 {
+                let y = 40 + band * 44 + vy;
+                pattern(dither(3 + band as u8));
+                for x in (0..W).step_by(4) {
+                    let fx = x as f32 + cam.0 * 0.06;
+                    let dy = (math::sin(fx * 0.02 + band as f32 * 2.0) * 12.0) as i32;
+                    rectfill(x, y + dy, 4, 10 + band * 3, [col::cube(1, 0, 2), col::cube(0, 1, 2), col::cube(2, 0, 2)][band as usize]);
+                }
+                pattern(0);
+            }
+            for i in 0..70 {
+                let h = hash(i + 3600);
+                let par = 0.02 + (i % 3) as f32 * 0.03;
+                let x = wrap(h as f32 % 380.0 - cam.0 * par, 380.0) as i32 - 30;
+                let y = (h >> 8) % 190 + vy;
+                if !(t / 5 + i as u32).is_multiple_of(19) {
+                    pset(x, y, [col::WHITE, col::cube(3, 3, 5), col::cube(5, 5, 3)][i as usize % 3]);
+                }
+            }
+            let (px, py) = (90 - (cam.0 * 0.05) as i32, 62 + vy);
+            pattern(dither(8));
+            ellipse(px, py, 44, 9, col::cube(4, 4, 5));
+            ellipse(px, py, 40, 8, col::cube(3, 3, 5));
+            pattern(0);
+            circfill(px, py, 24, col::cube(1, 2, 4));
+            circfill(px - 3, py - 3, 20, col::cube(2, 3, 5));
+            ellipsefill(px - 4, py - 8, 12, 3, col::cube(3, 4, 5));
+            ellipsefill(px + 3, py + 6, 14, 3, col::cube(1, 2, 4));
+            clip(0, py, W, H);
+            ellipse(px, py, 44, 9, col::cube(4, 4, 5));
+            ellipse(px, py, 40, 8, col::cube(3, 3, 5));
+            noclip();
+            circfill(250 - (cam.0 * 0.08) as i32, 120 + vy, 7, col::cube(4, 3, 3));
+            circfill(248 - (cam.0 * 0.08) as i32, 118 + vy, 2, col::cube(3, 2, 2));
+            // Girders of the station, far below.
+            let off = wrap(cam.0 * 0.3, 48.0) as i32;
+            for x in (-off..W).step_by(48) {
+                rectfill(x, 164 + vy, 3, H, col::cube(0, 0, 1));
+                line(x, 164 + vy, x + 48, 176 + vy, col::cube(0, 0, 1));
+            }
+            rectfill(0, 164 + vy, W, 2, col::cube(0, 1, 2));
         }
         _ => {
             let b = [col::NAVY, col::PURPLE, col::WINE, col::ORANGE, col::YELLOW];
@@ -1057,6 +1242,48 @@ fn draw_things(w: &World, t: u32) {
             pattern(0);
         }
     }
+    // Fans: streaks of air rising as far as the draft reaches.
+    for (i, &(tx, ty)) in w.lvl.fans.iter().enumerate() {
+        let reach = (1..=FAN_REACH)
+            .take_while(|&k| matches!(w.lvl.tile(tx, ty - k), Tile::Empty | Tile::Stop | Tile::Beam | Tile::OneWay))
+            .count() as i32;
+        if (t / 3).is_multiple_of(2) {
+            spr(FAN as i32 + 1, tx * 8, ty * 8, 0);
+        }
+        let span = reach * 8;
+        if span > 0 {
+            for k in 0..2 {
+                let h = hash(i as i32 * 7 + k + 50);
+                let rise = (t as i32 * 2 + h % span + k * span / 2) % span;
+                let x = tx * 8 + 1 + (h >> 4) % 6;
+                let y = ty * 8 - 1 - rise;
+                let c = if rise > span * 2 / 3 { col::cube(2, 3, 4) } else { col::WHITE };
+                line(x, y, x, y - 3, c);
+            }
+        }
+    }
+    // Zapper beams between their emitters.
+    for &(tx, ty0, ty1) in &w.lvl.beams {
+        let (x, y0, y1) = (tx * 8 + 3, ty0 * 8, ty1 * 8 + 7);
+        if beam_on(w.frames, tx) {
+            let c = if (t / 2).is_multiple_of(2) { col::YELLOW } else { col::WHITE };
+            pattern(dither(8));
+            rectfill(x - 1, y0, 4, y1 - y0 + 1, col::ORANGE);
+            pattern(0);
+            rectfill(x, y0, 2, y1 - y0 + 1, c);
+            let spark = y0 + (hash(t as i32 + tx) % (y1 - y0 + 1));
+            pset(x - 2 + (hash(t as i32 * 3 + tx) % 6), spark, col::WHITE);
+        } else if beam_off_left(w.frames, tx) < 30 && (t / 3).is_multiple_of(2) {
+            // About to fire: a warning flicker.
+            pattern(dither(6));
+            line(x, y0, x, y1, col::RED);
+            pattern(0);
+        }
+        rectfill(x - 2, y0, 6, 2, col::GREY);
+        rectfill(x - 1, y0 + 2, 4, 1, col::SLATE);
+        rectfill(x - 2, y1 - 1, 6, 2, col::GREY);
+        rectfill(x - 1, y1 - 2, 4, 1, col::SLATE);
+    }
     for (i, it) in w.items.iter().enumerate() {
         if it.taken {
             // A spent orb shows where it'll grow back.
@@ -1082,13 +1309,25 @@ fn draw_things(w: &World, t: u32) {
             Kind::Spiky => SPIKY + ((e.t / 10) % 2) as u8,
             Kind::Flyer => BAT + ((e.t / 6) % 2) as u8,
             Kind::Turret => TURRET,
+            Kind::Shade => SHADE + e.awake() as u8,
         };
         if e.alive {
             // A turret about to fire flashes.
             if e.kind == Kind::Turret && e.t % 100 > 84 && (t / 2).is_multiple_of(2) {
                 pal(col::RED, col::WHITE);
             }
-            spr(cell as i32, x, y, flip);
+            if e.kind == Kind::Shade {
+                // Shades drift and trail wisps.
+                let bob = (math::sin(e.t as f32 * 0.1) * 1.5) as i32;
+                if e.awake() {
+                    pattern(dither(7));
+                    circfill(x + 4 - e.face as i32 * 4, y + 5 + bob, 3, col::PURPLE);
+                    pattern(0);
+                }
+                spr(cell as i32, x, y + bob, flip);
+            } else {
+                spr(cell as i32, x, y, flip);
+            }
             pal_reset();
         } else if e.dead_t < 40 {
             // Knocked out: flip over and fall off the screen.
@@ -1189,7 +1428,23 @@ fn panel(x: i32, y: i32, w: i32, h: i32, border: u32) {
 // -------------------------------------------------------------- overworld
 
 /// Where each stage sits on the world map.
-const NODES: [(i32, i32); levels::COUNT] = [(38, 104), (92, 70), (146, 38), (190, 92), (246, 50), (286, 104)];
+const NODES: [(i32, i32); levels::COUNT] =
+    [(28, 98), (61, 48), (94, 102), (127, 44), (160, 98), (193, 50), (226, 102), (259, 46), (292, 96)];
+
+const MEDAL_NAMES: [&str; 4] = ["", "BRONZE", "SILVER", "GOLD"];
+const MEDAL_COL: [u32; 4] = [col::SLATE, col::cube(4, 2, 1), col::cube(4, 4, 5), col::YELLOW];
+
+/// A little medal disc centred on (x, y).
+fn medal_icon(x: i32, y: i32, m: u8) {
+    if m == 0 {
+        return;
+    }
+    line(x - 1, y - 5, x - 1, y - 3, col::RED);
+    line(x + 1, y - 5, x + 1, y - 3, col::BLUE);
+    circfill(x, y, 3, MEDAL_COL[m as usize]);
+    circ(x, y, 3, col::BLACK);
+    pset(x - 1, y - 1, col::WHITE);
+}
 
 /// A point `f` (0..1) of the way along the path from stage `i` to `i + 1`.
 fn path_point(i: usize, f: f32) -> (i32, i32) {
@@ -1269,7 +1524,7 @@ fn island(i: usize, x: i32, y: i32, t: u32, open: bool) {
             trifill(lx - 1, ly - 4, lx + 5, ly - 4, lx + 2, ly - 10, col::WHITE);
         }
         // The citadel.
-        _ => {
+        5 => {
             let c = col::cube(1, 1, 2);
             rectfill(lx - 12, ly - 6, 22, 10, c);
             for &tx in &[lx - 14, lx + 8] {
@@ -1284,13 +1539,44 @@ fn island(i: usize, x: i32, y: i32, t: u32, open: bool) {
                 pset(lx - 11, ly - 10, col::YELLOW);
             }
         }
+        // A pond with reeds.
+        6 => {
+            ellipsefill(lx - 6, ly + 2, 10, 5, col::cube(0, 2, 2));
+            ellipsefill(lx - 8, ly + 1, 4, 1, col::cube(1, 3, 3));
+            for (k, &dx) in [-16, -13, 3, 6, 9].iter().enumerate() {
+                let sway = ((t / 24 + k as u32) % 2) as i32;
+                line(lx + dx, ly + 2, lx + dx + sway, ly - 7 - (k as i32 % 2) * 3, col::cube(3, 4, 1));
+                rectfill(lx + dx + sway, ly - 9 - (k as i32 % 2) * 3, 1, 3, col::cube(2, 1, 0));
+            }
+        }
+        // Pyramids.
+        7 => {
+            trifill(lx - 18, ly + 4, lx + 2, ly + 4, lx - 8, ly - 12, col::cube(5, 5, 3));
+            trifill(lx - 8, ly + 4, lx + 2, ly + 4, lx - 8, ly - 12, col::cube(3, 2, 1));
+            trifill(lx - 2, ly + 5, lx + 12, ly + 5, lx + 5, ly - 6, col::cube(5, 5, 3));
+            trifill(lx + 5, ly + 5, lx + 12, ly + 5, lx + 5, ly - 6, col::cube(3, 2, 1));
+        }
+        // A spire with a beacon among the stars.
+        _ => {
+            rectfill(lx - 3, ly - 12, 6, 16, col::cube(2, 2, 5));
+            rectfill(lx - 5, ly - 2, 10, 6, col::cube(1, 1, 3));
+            trifill(lx - 3, ly - 12, lx + 3, ly - 12, lx, ly - 22, col::WHITE);
+            let on = (t / 16).is_multiple_of(2);
+            circfill(lx, ly - 24, if on { 2 } else { 1 }, if on { col::YELLOW } else { col::ORANGE });
+            for k in 0..3 {
+                let h = hash(k + 77);
+                if !(t / 12 + k as u32).is_multiple_of(3) {
+                    pset(lx - 16 + h % 30, ly - 20 + (h >> 5) % 10, col::WHITE);
+                }
+            }
+        }
     }
 }
 
 // ------------------------------------------------------------------ save
 
-/// Version 1 saves (three stages) still load.
-const SAVE_VER: u8 = 2;
+/// Version 1 (three stages) and version 2 (six) saves still load.
+const SAVE_VER: u8 = 3;
 
 struct Progress {
     unlocked: usize,
@@ -1305,6 +1591,7 @@ impl Progress {
         let Some(len) = load(&mut buf) else { return p };
         let n = match buf[..3] {
             [b'S', b'6', 1] => 3,
+            [b'S', b'6', 2] => 6,
             [b'S', b'6', SAVE_VER] => levels::COUNT,
             _ => return p,
         };
@@ -1827,7 +2114,10 @@ impl Game {
             let c = if !open {
                 col::SLATE
             } else if cleared {
-                col::YELLOW
+                match levels::medal(i, self.progress.best[i]) {
+                    0 => col::SKY,
+                    m => MEDAL_COL[m as usize],
+                }
             } else {
                 col::WHITE
             };
@@ -1890,8 +2180,16 @@ impl Game {
         }
         small();
         let best = self.progress.best[i];
+        let medal = levels::medal(i, best);
+        if medal < 3 {
+            // The next medal up and the time that earns it.
+            medal_icon(68, 152, medal + 1);
+            text(time_str(levels::medal_time(i, medal + 1)).as_str(), 75, 150, MEDAL_COL[medal as usize + 1]);
+        }
         if best > 0 {
             text!(10, 159, col::GREY, "BEST {}", time_str(best).as_str());
+            medal_icon(68, 162, medal);
+            text(MEDAL_NAMES[medal as usize], 75, 159, MEDAL_COL[medal as usize]);
         } else {
             text("NOT CLEARED", 10, 159, col::SLATE);
         }
@@ -2020,6 +2318,14 @@ impl Game {
             small();
             text("TIME", 104, 70, col::GREY);
             text(time_str(c.time).as_str(), 140, 70, col::WHITE);
+            let medal = levels::medal(run.level, c.time);
+            if medal > 0 {
+                medal_icon(182, 72, medal);
+                text(MEDAL_NAMES[medal as usize], 189, 70, MEDAL_COL[medal as usize]);
+            }
+            if medal < 3 {
+                text(time_str(levels::medal_time(run.level, medal + 1)).as_str(), 189, 78, MEDAL_COL[medal as usize + 1]);
+            }
             if c.new_best {
                 text("NEW BEST!", 140, 78, if (self.t / 8).is_multiple_of(2) { col::LIME } else { col::YELLOW });
             }

@@ -211,7 +211,7 @@ and what their tests cover.
 |---|---|
 | `showcase`, `plasma`, `dodge` | Small demos of drawing, both colour modes, and a first game |
 | [LOOPBOX](carts/README.md#loopbox-the-mouse-and-sound-demo) | A four-track step sequencer played with the mouse |
-| [SIXFOLD](carts/README.md#sixfold-the-example-platformer) | A platformer with six characters and six stages |
+| [SIXFOLD](carts/README.md#sixfold-the-example-platformer) | A platformer with six characters and nine stages |
 | [RELAY](carts/README.md#relay-the-example-shooter) | A first-person shooter |
 | [GLEAN](carts/README.md#glean-the-example-roguelike) | An action roguelike about stacking skills and runes |
 | `c/hello.c`, `wat/bounce.wat` | The same ABI from C and from raw WebAssembly text |

@@ -9,7 +9,7 @@ single file) that builds to a WebAssembly module.
 | `plasma/` | One effect two ways: per-pixel RGBA with additive glows, and indexed palette cycling |
 | `dodge/` | A small complete game in indexed 160x144: sprites, a tilemap, fill patterns, a saved high score |
 | [`loopbox/`](#loopbox-the-mouse-and-sound-demo) | A four-track step sequencer played with the mouse |
-| [`sixfold/`](#sixfold-the-example-platformer) | A platformer with six characters and six stages |
+| [`sixfold/`](#sixfold-the-example-platformer) | A platformer with six characters and nine stages |
 | [`relay/`](#relay-the-example-shooter) | A first-person shooter |
 | [`glean/`](#glean-the-example-roguelike) | An action roguelike about stacking skills and runes |
 | `c/hello.c` | The same ABI from C, through `sdk/lumen.h` |
@@ -51,9 +51,9 @@ It hides the host pointer with `cursor(0)` and draws its own.
 ## SIXFOLD: the example platformer
 
 `sixfold/` is a complete game: a platformer with six playable characters,
-each with a different way of moving. It has six stages on an island world map,
-four kinds of enemy, four powerups, five gems per stage, checkpoints, best
-times, and a save file.
+each with a different way of moving. It has nine stages on an island world map,
+five kinds of enemy, four powerups, five gems per stage, checkpoints, best
+times with medals, and a save file.
 
 | | |
 |---|---|
@@ -61,13 +61,21 @@ times, and a save file.
 | ![](../docs/sixfold-map.png) | ![](../docs/sixfold-foundry.png) |
 | ![](../docs/sixfold-glacier.png) | ![](../docs/sixfold-citadel.png) |
 | ![](../docs/sixfold-cavern.png) | ![](../docs/sixfold-skyway.png) |
+| ![](../docs/sixfold-marsh.png) | ![](../docs/sixfold-dunes.png) |
+| ![](../docs/sixfold-zenith.png) | |
 
-The stages are MEADOW, CAVERN, SKYWAY, FOUNDRY, GLACIER and CITADEL. Each one
-unlocks the next. On the **world map** the arrow keys walk the runner along the
+The stages are MEADOW, CAVERN, SKYWAY, FOUNDRY, GLACIER, CITADEL, MARSH, DUNES
+and ZENITH. Each one unlocks the next. On the **world map** the arrow keys walk the runner along the
 paths between islands. The card at the bottom shows the stage's gems, best
 time and a minimap. Z plays the stage and X goes back to the runner select.
 Clearing a stage walks you to the next island. The pause menu has a WORLD MAP
-item. Saves from the three-stage version carry over.
+item. Saves from the three-stage and six-stage versions carry over: if the old
+last stage was cleared, the first new one is open.
+
+Every stage has a bronze, silver and gold **medal** time. The stage card shows
+the medal you hold and the time for the next one up, and the clear card shows
+the medal a run earned. Bronze is a relaxed clear; gold wants a fast runner
+and a clean line.
 
 | Runner | Move (X) | Feel |
 |---|---|---|
@@ -88,6 +96,7 @@ screen plays a live demo of each runner's move, using the real game physics.
 | **Spiky** | A walker you can't stomp: go over it, dash through it (ZIP) or use a star |
 | **Bat** | Swoops back and forth in the air. Jump on it |
 | **Turret** | Faces one way. Fires a slow shot every 100 frames at a runner in front of it and in range. Jump on it |
+| **Shade** | Dozes over one spot. Come close and it wakes and drifts after you, through walls, slower than any runner; get far enough away and it goes home. Can't be stomped: outrun it, or use a star |
 
 Touching an enemy from the side kills you, unless you have a shield.
 Stomping one bounces you up (higher if you hold jump). Enemies and powerups
@@ -108,12 +117,17 @@ New obstacles:
 * **Ice** is slippery: slow to speed up and slow to stop.
 * **Moving platforms** go back and forth along a track, sideways or up and
   down, and carry whoever is on them.
+* **Fans** blow a column of air nine tiles high. It lifts every runner, and
+  the floaty ones (WISP most of all) ride it highest.
+* **Zapper beams** switch on and off on a fixed rhythm, with neighbouring
+  beams out of step. A beam flickers red just before it fires. Touching a
+  live one costs a shield or a life.
 
 The HUD shows the active powerups, with a bar for the time left.
 
 **Level design rule:** every runner can finish every stage using only run and
 jump, getting past every enemy without a powerup. The specials reach the gems:
-each gem is placed for one or two particular runners, so collecting all 30
+each gem is placed for one or two particular runners, so collecting all 45
 takes several characters.
 
 The game rules (`sim.rs`) are plain Rust with no console calls, so they also
@@ -127,12 +141,14 @@ The tests:
 * measure each runner's jump height;
 * run a simple bot through every stage with every runner, with zero deaths
   allowed. The bot runs right and jumps at walls, gaps, spikes, enemies and
-  shots. It backs off from a foe that is too close and waits for a spiky to
-  walk away;
-* replay a scripted input proof that some runner can reach each of the 30 gems;
+  shots. It backs off from a foe that is too close, waits for a spiky to
+  walk away and waits for a beam to switch off. Every bot run must also earn
+  at least a bronze medal, and ZIP's at least a silver, so the medal times
+  stay reachable;
+* replay a scripted input proof that some runner can reach each of the 45 gems;
 * check each enemy, powerup and obstacle: stomps, shields, spikies vs. stars
-  and dashes, orbs, crumbling, belts, ice, platforms, turrets, boots, and the
-  reset on death;
+  and dashes, orbs, crumbling, belts, ice, platforms, turrets, boots, fans,
+  beams, shades, medal times, and the reset on death;
 * check that each character select demo actually shows that runner's move.
 
 Every move, pickup, death and menu choice has a sound effect: a short pitch
