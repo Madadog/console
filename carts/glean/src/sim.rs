@@ -1189,19 +1189,81 @@ impl Sim {
         }
         false
     }
-    /// Move by `d`, one axis at a time, stopping at walls.
+    fn wall_tile(&self, tx: i32, ty: i32) -> bool {
+        tx < 0 || ty < 0 || tx >= RW as i32 || ty >= RH as i32 || self.tiles[ty as usize * RW + tx as usize] != 0
+    }
+    /// Whether a round body of radius `r` at `p` overlaps a wall. Unlike
+    /// `blocked`, which tests the square around it, this lets a body tuck
+    /// in beside a corner.
+    pub fn hits(&self, p: V2, r: f32) -> bool {
+        self.push_out(p, r).is_some()
+    }
+    /// The nearest way out of the first wall tile a round body overlaps.
+    fn push_out(&self, p: V2, r: f32) -> Option<V2> {
+        let (x0, x1) = (((p.x - r) / TILE).floor() as i32, ((p.x + r) / TILE).floor() as i32);
+        let (y0, y1) = (((p.y - r) / TILE).floor() as i32, ((p.y + r) / TILE).floor() as i32);
+        for ty in y0..=y1 {
+            for tx in x0..=x1 {
+                if !self.wall_tile(tx, ty) {
+                    continue;
+                }
+                let (l, t) = (tx as f32 * TILE, ty as f32 * TILE);
+                let near = v2(p.x.clamp(l, l + TILE), p.y.clamp(t, t + TILE));
+                let d = p - near;
+                let len = d.len();
+                if len >= r {
+                    continue;
+                }
+                if len > 0.001 {
+                    // Outside the tile: straight away from its nearest point,
+                    // which rounds a body off a corner.
+                    return Some(near + d * (r / len));
+                }
+                // Inside it: out through the nearest open side.
+                let sides = [
+                    (p.x - l, v2(l - r, p.y), (-1, 0)),
+                    (l + TILE - p.x, v2(l + TILE + r, p.y), (1, 0)),
+                    (p.y - t, v2(p.x, t - r), (0, -1)),
+                    (t + TILE - p.y, v2(p.x, t + TILE + r), (0, 1)),
+                ];
+                let mut best: Option<(f32, V2)> = None;
+                for (depth, out, (dx, dy)) in sides {
+                    if !self.wall_tile(tx + dx, ty + dy) && best.is_none_or(|b| depth < b.0) {
+                        best = Some((depth, out));
+                    }
+                }
+                return Some(best.map_or(p, |b| b.1));
+            }
+        }
+        None
+    }
+    /// Move a round body by `d`. It stops at walls, slides along them and
+    /// slips round a corner it only clips, rather than snagging on it.
     pub fn slide(&self, p: V2, d: V2, r: f32) -> V2 {
+        const SKIN: f32 = 0.02;
         let mut p = p;
         // Short steps, so nothing fast tunnels through a pillar.
         let n = ((d.len() / (TILE * 0.4)).ceil() as i32).max(1);
         let s = d * (1.0 / n as f32);
         for _ in 0..n {
+            let mut np = p + s;
+            for _ in 0..4 {
+                match self.push_out(np, r) {
+                    Some(out) => np = out,
+                    None => break,
+                }
+            }
+            if !self.hits(np, r - SKIN) {
+                p = np;
+                continue;
+            }
+            // Wedged (a tight corner): fall back to one axis at a time.
             let nx = v2(p.x + s.x, p.y);
-            if !self.blocked(nx, r) {
+            if !self.hits(nx, r - SKIN) {
                 p = nx;
             }
             let ny = v2(p.x, p.y + s.y);
-            if !self.blocked(ny, r) {
+            if !self.hits(ny, r - SKIN) {
                 p = ny;
             }
         }

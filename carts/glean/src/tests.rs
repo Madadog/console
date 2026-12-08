@@ -319,7 +319,7 @@ fn dodging_and_rushing_pass_through_harm() {
     inp.cast[0] = true;
     for _ in 0..30 {
         s.step(&inp);
-        assert!(!s.blocked(s.player.pos, 4.9));
+        assert!(!s.hits(s.player.pos, 4.9));
     }
 }
 
@@ -443,7 +443,7 @@ fn bot_run_as(seed: u32, max_frames: u32, class: Class, tier: u32) -> Run {
         stuck = if stuck.0 == s.depth { (stuck.0, stuck.1 + 1) } else { (s.depth, 0) };
         assert!(stuck.1 < 60 * 300, "seed {seed} stuck in room {} ({:?}, {} foes)", s.depth, s.room_kind, s.enemies.len());
         let p = s.player.pos;
-        assert!(p.x.is_finite() && p.y.is_finite() && !s.blocked(p, 4.9), "player out of the room");
+        assert!(p.x.is_finite() && p.y.is_finite() && !s.hits(p, 4.9), "player out of the room");
         assert!(s.enemies.iter().all(|e| e.pos.x.is_finite() && e.hp.is_finite()));
     }
     assert!(peak[0] <= 360 && peak[1] <= 160 && peak[2] <= 80 && peak[3] <= 300, "{peak:?}");
@@ -902,4 +902,43 @@ fn every_class_and_tier_can_be_played_by_the_bot() {
         println!("{class:?} tier {tier}: {depths:?}");
         assert!(depths[6] >= if tier == 0 { 4 } else { 2 }, "{class:?} tier {tier}: {depths:?}");
     }
+}
+
+#[test]
+fn corners_do_not_snag() {
+    // A lone pillar, and a walker whose edge clips its corner by a few
+    // pixels: they slip round it instead of stopping dead.
+    for clip in [1.0, 2.0, 4.0] {
+        for (dir, side) in [(v2(0.0, -1.0), -1.0), (v2(0.0, 1.0), 1.0), (v2(1.0, 0.0), -1.0), (v2(-1.0, 0.0), 1.0)] {
+            let mut s = with(&[]);
+            s.enemies.clear();
+            for ty in 1..RH - 1 {
+                for tx in 1..RW - 1 {
+                    s.tiles[ty * RW + tx] = 0;
+                }
+            }
+            s.tiles[8 * RW + 10] = 1;
+            let mid = v2(10.5 * TILE, 8.5 * TILE);
+            // Start two tiles short of the pillar, offset sideways so the
+            // body overlaps its corner by `clip`.
+            let off = dir.perp() * (side * (TILE / 2.0 + 5.0 - clip));
+            s.player.pos = mid - dir * (2.0 * TILE) + off;
+            let inp = Input { mx: dir.x, my: dir.y, ..Default::default() };
+            for _ in 0..90 {
+                s.step(&inp);
+                assert!(!s.hits(s.player.pos, 4.9));
+            }
+            let gone = (s.player.pos - mid).x * dir.x + (s.player.pos - mid).y * dir.y;
+            assert!(gone > 2.0 * TILE, "clip {clip} going {dir:?}: only got {gone}");
+        }
+    }
+    // Head-on, a wall still stops you.
+    let mut s = with(&[]);
+    s.enemies.clear();
+    s.tiles[8 * RW + 10] = 1;
+    s.player.pos = v2(10.5 * TILE, 10.0 * TILE);
+    for _ in 0..90 {
+        s.step(&Input { my: -1.0, ..Default::default() });
+    }
+    assert!((s.player.pos.y - (9.0 * TILE + 5.0)).abs() < 0.1 && (s.player.pos.x - 10.5 * TILE).abs() < 0.1);
 }
