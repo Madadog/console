@@ -1,0 +1,324 @@
+# Example carts
+
+The carts that come with [Lumen](../README.md). Each is a small crate (or a
+single file) that builds to a WebAssembly module.
+
+| Cart | |
+|---|---|
+| `showcase/` | Every drawing function, in every resolution, in both colour modes |
+| `plasma/` | One effect two ways: per-pixel RGBA with additive glows, and indexed palette cycling |
+| `dodge/` | A small complete game in indexed 160x144: sprites, a tilemap, fill patterns, a saved high score |
+| [`loopbox/`](#loopbox-the-mouse-and-sound-demo) | A four-track step sequencer played with the mouse |
+| [`sixfold/`](#sixfold-the-example-platformer) | A platformer with six characters and six stages |
+| [`relay/`](#relay-the-example-shooter) | A first-person shooter |
+| [`glean/`](#glean-the-example-roguelike) | An action roguelike about stacking skills and runes |
+| `c/hello.c` | The same ABI from C, through `sdk/lumen.h` |
+| `wat/bounce.wat` | The raw ABI in WebAssembly text; Lumen loads `.wat` files as they are |
+
+Build them all into `out/` and run one (from the repository root; the wasm
+target is needed once: `rustup target add wasm32-unknown-unknown`):
+
+```sh
+carts/build.sh
+target/release/lumen carts/out/glean.wasm
+target/release/lumen carts/wat/bounce.wat
+```
+
+The larger carts keep their rules in a module that makes no console calls,
+so the rules build natively and are tested. The `cargo test` lines below
+are run from this folder.
+
+## LOOPBOX: the mouse and sound demo
+
+`loopbox/` is a four-track step sequencer played with the mouse, one
+track per sound channel. Lead, bass and pad are wavetables through filters.
+The drum track switches its channel between noise (hats, snare) and a swept
+sine (kick).
+
+![loopbox](../docs/loopbox.png)
+
+* Click or drag in the grid to place notes; right-drag erases. The wheel over
+  a note moves it up or down the scale.
+* Drag a knob vertically, or use the wheel on it, to change cutoff, resonance,
+  volume or tempo.
+* Click a track to edit it, and its box to mute it. The WAVE and FILTER
+  buttons cycle the track's waveform and filter type.
+* Space plays and stops, 1–4 pick a track, and C clears it. The pattern is
+  saved as you edit.
+
+It hides the host pointer with `cursor(0)` and draws its own.
+
+## SIXFOLD: the example platformer
+
+`sixfold/` is a complete game: a platformer with six playable characters,
+each with a different way of moving. It has six stages on an island world map,
+four kinds of enemy, four powerups, five gems per stage, checkpoints, best
+times, and a save file.
+
+| | |
+|---|---|
+| ![](../docs/sixfold-title.png) | ![](../docs/sixfold-select.png) |
+| ![](../docs/sixfold-map.png) | ![](../docs/sixfold-foundry.png) |
+| ![](../docs/sixfold-glacier.png) | ![](../docs/sixfold-citadel.png) |
+| ![](../docs/sixfold-cavern.png) | ![](../docs/sixfold-skyway.png) |
+
+The stages are MEADOW, CAVERN, SKYWAY, FOUNDRY, GLACIER and CITADEL. Each one
+unlocks the next. On the **world map** the arrow keys walk the runner along the
+paths between islands. The card at the bottom shows the stage's gems, best
+time and a minimap. Z plays the stage and X goes back to the runner select.
+Clearing a stage walks you to the next island. The pause menu has a WORLD MAP
+item. Saves from the three-stage version carry over.
+
+| Runner | Move (X) | Feel |
+|---|---|---|
+| **HOP**, the double jumper | Press jump again in mid-air | Highest jump, quick |
+| **WISP**, the glider | Hold jump while falling to float | Floaty, low gravity |
+| **CLINK**, the wall climber | Hug walls: UP climbs, DOWN slides, jump kicks off | Grippy |
+| **ZIP**, the dasher | X + direction: 8-way dash, once per airtime | Fastest runner, heavy |
+| **TUMBLE**, the gravity flipper | X on a surface: walk on the ceiling | Steady |
+| **HOOK**, the grappler | Hold X: rope to the ceiling, swing, UP/DOWN reel, jump lets go | Swingy |
+
+Every runner has a variable-height jump (on Z), coyote time, and jump
+buffering. Down + jump drops through wooden platforms. The character select
+screen plays a live demo of each runner's move, using the real game physics.
+
+| Enemy | |
+|---|---|
+| **Walker** (red shell) | Patrols its floor. Turns at walls, ledges, spikes and four tiles from home. Jump on it |
+| **Spiky** | A walker you can't stomp: go over it, dash through it (ZIP) or use a star |
+| **Bat** | Swoops back and forth in the air. Jump on it |
+| **Turret** | Faces one way. Fires a slow shot every 100 frames at a runner in front of it and in range. Jump on it |
+
+Touching an enemy from the side kills you, unless you have a shield.
+Stomping one bounces you up (higher if you hold jump). Enemies and powerups
+reset when you respawn at a checkpoint. The clear card counts FOES knocked
+out.
+
+| Powerup | |
+|---|---|
+| **Shield** (bubble) | Absorbs one hit from an enemy, a shot or spikes |
+| **Orb** | Touch it in mid-air to restore your air move (double jump, dash, ...). Grows back |
+| **Boots** | 10 seconds of faster running |
+| **Star** | 7 seconds of invincibility. Touching an enemy knocks it out, and spikes just bounce you |
+
+New obstacles:
+* **Crumbling blocks** shake and fall a moment after you stand on them, then
+  grow back.
+* **Conveyor belts** carry you left or right.
+* **Ice** is slippery: slow to speed up and slow to stop.
+* **Moving platforms** go back and forth along a track, sideways or up and
+  down, and carry whoever is on them.
+
+The HUD shows the active powerups, with a bar for the time left.
+
+**Level design rule:** every runner can finish every stage using only run and
+jump, getting past every enemy without a powerup. The specials reach the gems:
+each gem is placed for one or two particular runners, so collecting all 30
+takes several characters.
+
+The game rules (`sim.rs`) are plain Rust with no console calls, so they also
+build natively and are tested:
+
+```sh
+cargo test -p sixfold --release --target x86_64-unknown-linux-gnu
+```
+
+The tests:
+* measure each runner's jump height;
+* run a simple bot through every stage with every runner, with zero deaths
+  allowed. The bot runs right and jumps at walls, gaps, spikes, enemies and
+  shots. It backs off from a foe that is too close and waits for a spiky to
+  walk away;
+* replay a scripted input proof that some runner can reach each of the 30 gems;
+* check each enemy, powerup and obstacle: stomps, shields, spikies vs. stars
+  and dashes, orbs, crumbling, belts, ice, platforms, turrets, boots, and the
+  reset on death;
+* check that each character select demo actually shows that runner's move.
+
+Every move, pickup, death and menu choice has a sound effect: a short pitch
+sweep or arpeggio on the chip (`sfx.rs`).
+
+Run the ignored `bot_replay` test with `BOT=level,char` to export the bot's
+run as `--at` arguments, then replay it through the real cart.
+When the bot gets stuck, `WHY=3 cargo test ... why -- --nocapture` replays it
+on stage 3 (counting from 0) with every runner, and prints each runner's last
+40 positions before every death.
+
+## RELAY: the example shooter
+
+`relay/` is a first-person shooter: clear three decks of a silent space
+station, from the docking ring down to the core, and take the lift at the
+end of each. It's a raycaster, built only from the console's own calls.
+
+![relay](../docs/relay.png)
+
+| Keys | |
+|---|---|
+| Mouse | Look (the pointer is grabbed; Esc lets go and pauses) |
+| WASD, Shift | Move and strafe, run |
+| Left click, Ctrl or Space | Fire |
+| 1 2 3, wheel, Q | Pick a weapon: pulse pistol, scattergun, arc rifle |
+| Tab | Map |
+| Arrows, Page Up/Down | Turn and look without a mouse |
+
+The pause screen (Esc) sets mouse speed and inverted look; they're saved.
+
+Enemies: **drones** float, keep their distance and shoot slow plasma bolts;
+**crawlers** rush you; the **Warden** guards the core and fires spreads of
+three. Enemies wake when they see you or hear a shot, then hunt you down a
+flow field (a breadth-first search over the map from your position). Their
+sounds are panned and faded by where they are.
+
+How it draws, each frame:
+* One ray per screen column (DDA on the grid). Each wall column is a single
+  `blit_ex` of a 1-pixel-wide slice of a 64x64 texture, scaled to height.
+* Floor and ceiling are textured per pixel into a frame buffer (16.16 fixed
+  point across each row), sent with `fb_write` before the walls go on top.
+  Rows that walls cover entirely are skipped.
+* Enemies, pickups and shots are billboards drawn column by column, each
+  column checked against the walls' depth.
+* Distance fog uses 16 pre-darkened copies of every texture and sprite, baked
+  at start-up, so nothing blends per pixel. Lights and the lift pad fade less.
+* Every texture and sprite is painted by code at start-up (`art.rs`): no
+  image files.
+
+A frame costs about 1.7 ms of host time. The map, ray casting, collision and
+flow field (`world.rs`) build natively and are tested: every deck parses,
+every open cell and the lift can be reached, rays report perpendicular
+distance (no fisheye), and sliding never enters a wall.
+
+```sh
+cargo test -p relay --target x86_64-unknown-linux-gnu
+```
+
+## GLEAN: the example roguelike
+
+`glean/` is an action roguelike about piling up power. Fight down
+through fifteen rooms in three acts, a boss at the end of each. Every room
+you clear leaves a cache: a new skill, a rune to bolt onto one you have, or a
+rank. Every level is a boon. Runes stack without limit, and elites drop
+shards that add one more at random, so a run is the build you end up with.
+Past each cache two gates say what lies behind them, bosses guard relics
+that bend the whole build, and you choose who goes down and how hard it is.
+
+| | |
+|---|---|
+| ![](../docs/glean.png) | ![](../docs/glean-cache.png) |
+| ![](../docs/glean-boss.png) | ![](../docs/glean-build.png) |
+| ![](../docs/glean-gates.png) | ![](../docs/glean-relic.png) |
+
+| Keys | |
+|---|---|
+| WASD or arrows | Move |
+| Left / right mouse, Q, E | Cast skills 1–4, aimed at the pointer |
+| Z X C V | The same four, aimed for you at the nearest foe |
+| Space or Shift | Dodge: a short dash that nothing can hurt |
+| F | Auto-cast everything |
+| Tab | The build sheet (pauses) |
+| Left / right, up / down on the title | Who goes down, and the tier |
+| B, on the title | Watch a bot play a run |
+
+You hold up to four of the twelve skills:
+
+| Skill | |
+|---|---|
+| **BOLT** | A quick shot |
+| **LANCE** | A beam through every foe in a line |
+| **CHAIN** | Lightning that hops between foes |
+| **MINE** | Waits where you drop it |
+| **NOVA** | A ring of force around you |
+| **ORBIT** | Blades that circle you for a while |
+| **METEOR** | A heavy strike after a short fall |
+| **RUSH** | A dash through foes |
+| **GLAIVE** | A blade that flies out and comes back, hitting both ways |
+| **TOTEM** | A post that shoots on its own for a while |
+| **VORTEX** | A pool that drags foes in and grinds them |
+| **SCATTER** | A cone of pellets, best up close |
+
+A rune belongs to one skill, and each of the eighteen means something on
+every skill it fits:
+
+| Rune | On the skill it is set in |
+|---|---|
+| **BRUTAL**, **HASTE**, **SWELL** | More damage (but slower), faster cooldown, bigger |
+| **FORK** | More of it: +2 bolts, beams or blades, +1 arc, mine, meteor or ring, a trail of blasts behind a rush |
+| **ECHO** | It casts itself again at half damage |
+| **LINK** | Its hits cast your *next* skill where they land, free |
+| **EMBER**, **FROST**, **VOLT** | Hits burn, slow, or make the foe take more damage from everything |
+| **BURST**, **LEECH** | Foes it kills explode, or heal you |
+| **PIERCE**, **SEEK**, **SPLIT** | For shots and blasts: pass through, home in, end in a spray of shards |
+| **REAP**, **SHARP** | +60% to foes near death, +12% chance to crit |
+| **SURGE** | Every fourth cast hits double |
+| **HOARD** | +3% damage for every rune on the skill, itself included |
+
+They compound. A forked, echoing BOLT linked to a NOVA with BURST sets off
+rings where its bolts land, and what the rings kill goes off too. Links
+go two deep and each has a short cooldown, so a ring of skills that all link
+to each other stops.
+
+Each boss gives up one of ten relics, which are one of a kind and change the
+rules rather than the numbers: CHORUS repeats a cast in five for free,
+KINDLING has burning foes pass the fire on as they die, CONDUIT arcs hits
+on shocked foes to another, GLASS trades half your health for half again the
+damage, PRISM puts a free Fork on every skill, and so on.
+
+Past each cache there are two gates, and each says what is behind it:
+
+| Gate | |
+|---|---|
+| **FIGHT** | The usual three waves and a cache |
+| **HORDE** | Many more foes, all small; the cache gives two picks |
+| **HUNT** | A few elites and nothing else; every one drops a shard |
+| **SPRING** | No fight: 30% of your health back and a boon, but no cache |
+
+Before a run you choose who goes down:
+
+| | |
+|---|---|
+| **WANDERER** | No edge and no flaw |
+| **OX** | 150 health and thorns, but 10% slower |
+| **FLINT** | 12% quicker on foot and on cooldowns, with 70 health |
+| **PACKRAT** | Starts with two skills; caches hold two cards, not three |
+
+Winning opens the next of five tiers (up / down on the title): each gives
+foes 20% more health and 12% more damage, and makes elites more common.
+
+The rooms are generated: a walled box with mirrored clumps of pillars, the
+middle, the entrance and the gate kept clear, and every gap at least two
+tiles wide. Enemies find you around the pillars down a flow field. Grubs
+and mites swarm, darts line up a lunge (the line shows first), spitters and
+weavers keep their distance and shoot, splitters come apart, brutes and
+bombers mark the ground before they go off. Hoppers leap to where you
+stood, hives sit still and hatch mites until they are dug out, lancers
+track you with a thin line that locks before it fires, and wraiths come
+straight through the pillars. After the third boss you can keep the build
+and go on down with no end.
+
+The rules (`sim.rs`) make no console calls, so they build natively and are
+tested:
+
+```sh
+cargo test -p glean --release --target x86_64-unknown-linux-gnu
+```
+
+The tests:
+* generate about 2400 rooms and check that each is mirrored, has no sealed pocket
+  and no gap one tile wide;
+* check that every rune changes every skill it fits, and each one's effect
+  (bolt counts, pierced rows, seeking, shards, statuses, echoes);
+* check that a link fires where the hit lands, costs no cooldown, and that
+  a ring of links ends;
+* give all four skills six of every rune and check that nothing overflows;
+* check the gates (two, different, never two springs running), each kind of
+  room, the relics, the classes and tiers, and that the newer skills and
+  foes do what they say: a glaive hits out and back, a lancer's beam misses
+  whoever dodges through it, a hive runs dry;
+* play forty whole runs with a bot (`bot.rs`: back away, sidestep, hold
+  every button, pick cards at random). It has to reach the first boss on
+  most seeds and must not win them all, and the same seed has to give the
+  same run. Shorter batches play each class, and the Wanderer three tiers
+  up. It is the same bot the title screen's demo shows.
+
+Everything on screen is drawn with the console's primitives: the room is
+painted once into an RGBA image and blitted, and the glows, rings and beams
+are additive fills on top. A busy frame costs about 0.4 ms of host time.
