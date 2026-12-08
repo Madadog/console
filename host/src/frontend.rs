@@ -161,7 +161,10 @@ impl Frontend {
 
     /// Console frames per second of whatever is on screen.
     pub fn fps(&self) -> u32 {
-        self.shell.cart.as_ref().map_or(60, |c| c.rt.console().fps.max(1))
+        match &self.shell.cart {
+            Some(c) if !self.shell.browsing() => c.rt.console().fps.max(1),
+            _ => 60,
+        }
     }
 
     pub fn title(&self) -> String {
@@ -176,7 +179,7 @@ impl Frontend {
 
     /// Whether the host pointer should be visible over the screen.
     pub fn cursor_visible(&self) -> bool {
-        !self.grab_active() && self.shell.cart.as_ref().is_none_or(|c| c.rt.console().input.cursor)
+        !self.grab_active() && (self.shell.browsing() || self.shell.cart.as_ref().is_none_or(|c| c.rt.console().input.cursor))
     }
 
     /// Whether the backend should hold the pointer in the window: the cart
@@ -308,7 +311,7 @@ impl Frontend {
                 if let Some((p, t)) = &mut self.watched {
                     *t = mtime(p);
                 }
-                self.say(if self.shell.cart.is_some() { "RELOADED" } else { "RESCANNED" });
+                self.say(if self.shell.browsing() { "RESCANNED" } else { "RELOADED" });
             }
             "save" => self.save_state(),
             "load" => self.load_state(),

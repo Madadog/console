@@ -1,5 +1,9 @@
 //! What the console is showing: the cart browser or a running cart.
 //! Shared by the window and headless frontends.
+//!
+//! Esc in a cart opens the browser as an overlay on top of it, with the cart
+//! frozen underneath. Esc again (or choosing the same cart) resumes it;
+//! choosing another cart replaces it.
 
 use crate::browser::{Action, Browser};
 use crate::cart::{Options, Runtime};
@@ -17,13 +21,15 @@ pub struct Shell {
     /// Present when lumen was started on a folder; carts then return to it.
     pub browser: Option<Browser>,
     pub cart: Option<Cart>,
+    /// The browser is open over a paused cart.
+    pub overlay: bool,
     pub quit: bool,
 }
 
 impl Shell {
     /// `target` is a cart file, a folder to browse, or `None` for the current folder.
     pub fn new(target: Option<&Path>, opts: Options) -> Shell {
-        let mut sh = Shell { opts, browser: None, cart: None, quit: false };
+        let mut sh = Shell { opts, browser: None, cart: None, overlay: false, quit: false };
         match target {
             Some(p) if !p.is_dir() => sh.cart = Some(Cart { rt: Runtime::load(p, &opts), path: p.to_path_buf() }),
             Some(dir) => sh.browser = Some(Browser::new(dir, &opts)),
@@ -35,7 +41,15 @@ impl Shell {
         sh
     }
 
+    /// Whether the browser is what's on screen (alone, or over a cart).
+    pub fn browsing(&self) -> bool {
+        self.cart.is_none() || self.overlay
+    }
+
     pub fn gfx(&self) -> &Gfx {
+        if let (true, Some(b)) = (self.overlay, &self.browser) {
+            return &b.gfx;
+        }
         match (&self.cart, &self.browser) {
             (Some(c), _) => &c.rt.console().gfx,
             (None, Some(b)) => &b.gfx,
@@ -44,10 +58,14 @@ impl Shell {
     }
 
     pub fn input_mut(&mut self) -> &mut Input {
-        match (&mut self.cart, &mut self.browser) {
-            (Some(c), _) => &mut c.rt.console_mut().input,
-            (None, Some(b)) => &mut b.input,
-            (None, None) => unreachable!("shell has neither a cart nor a browser"),
+        if self.overlay || self.cart.is_none() {
+            if let Some(b) = &mut self.browser {
+                return &mut b.input;
+            }
+        }
+        match &mut self.cart {
+            Some(c) => &mut c.rt.console_mut().input,
+            None => unreachable!("shell has neither a cart nor a browser"),
         }
     }
 
@@ -58,8 +76,8 @@ impl Shell {
     /// Window title for what is on screen.
     pub fn title(&self) -> String {
         match &self.cart {
-            Some(c) => format!("Lumen — {}", c.path.file_stem().unwrap_or_default().to_string_lossy()),
-            None => "Lumen — carts".into(),
+            Some(c) if !self.overlay => format!("Lumen — {}", c.path.file_stem().unwrap_or_default().to_string_lossy()),
+            _ => "Lumen — carts".into(),
         }
     }
 
@@ -78,14 +96,18 @@ impl Shell {
 
     /// Run one frame of whatever is on screen. Input must already be sampled.
     pub fn frame(&mut self) {
-        if let Some(c) = &mut self.cart {
+        if let (Some(c), false) = (&mut self.cart, self.overlay) {
             let esc = c.rt.console().input.keyp(key::ESCAPE as u32);
             // Esc first takes a grabbed pointer back; the cart sees the key
-            // and that it lost the grab. Only a second Esc leaves the cart.
+            // and that it lost the grab. Only a second Esc opens the browser.
             let input = &mut c.rt.console_mut().input;
             let back = esc && !std::mem::take(&mut input.grab);
-            if self.browser.is_some() && (back || c.rt.console().quit) {
+            if self.browser.is_some() && c.rt.console().quit {
                 self.close_cart();
+                return;
+            }
+            if self.browser.is_some() && back {
+                self.open_overlay();
                 return;
             }
             c.rt.frame();
@@ -95,16 +117,51 @@ impl Shell {
             return;
         }
         let Some(b) = &mut self.browser else { return };
+        b.running = self.cart.as_ref().map(|c| c.path.clone());
         match b.frame() {
             Action::None => {}
             Action::Quit => self.quit = true,
+            Action::Resume => self.resume(),
+            Action::Launch(path) if self.cart.as_ref().is_some_and(|c| c.path == path) => self.resume(),
             Action::Launch(path) => {
                 let mut rt = Runtime::load(&path, &self.opts);
                 // Keys held while launching must not count as fresh presses in the cart.
                 rt.console_mut().input = b.input.clone();
                 self.cart = Some(Cart { rt, path });
+                self.overlay = false;
+                b.backdrop = None;
             }
         }
+    }
+
+    /// Open the browser over the running cart, which stops until resumed.
+    pub fn open_overlay(&mut self) {
+        let (Some(c), Some(b)) = (&mut self.cart, &mut self.browser) else { return };
+        let input = &mut c.rt.console_mut().input;
+        input.grab = false;
+        b.input = input.clone();
+        b.input.cursor = true;
+        b.running = Some(c.path.clone());
+        b.backdrop = Some(crate::browser::Shot::of(&c.rt.console().gfx, None));
+        b.select_path(&c.path);
+        self.overlay = true;
+    }
+
+    /// Close the overlay and carry on with the cart.
+    pub fn resume(&mut self) {
+        let (Some(c), Some(b)) = (&mut self.cart, &mut self.browser) else { return };
+        // The cart sees the keys as they are now, so the Esc that closed the
+        // overlay isn't a fresh press in the cart.
+        let input = &mut c.rt.console_mut().input;
+        let cursor = input.cursor;
+        *input = b.input.clone();
+        input.cursor = cursor;
+        input.grab = false;
+        input.prev_keys = input.keys;
+        input.prev_buttons = input.buttons;
+        input.prev_mouse_buttons = input.mouse_buttons;
+        b.backdrop = None;
+        self.overlay = false;
     }
 
     fn close_cart(&mut self) {
@@ -112,12 +169,14 @@ impl Shell {
             b.input = c.rt.console().input.clone();
             b.input.grab = false;
             b.input.cursor = true;
+            b.backdrop = None;
         }
+        self.overlay = false;
     }
 
     /// Whether the running cart holds the pointer.
     pub fn grabbed(&self) -> bool {
-        self.cart.as_ref().is_some_and(|c| c.rt.console().input.grab)
+        !self.overlay && self.cart.as_ref().is_some_and(|c| c.rt.console().input.grab)
     }
 
     /// Take the pointer back from the cart (the window lost it).
@@ -129,6 +188,12 @@ impl Shell {
 
     /// F5: restart the cart, or rescan the browser's folder.
     pub fn reload(&mut self) {
+        if self.overlay {
+            if let Some(b) = &mut self.browser {
+                b.rescan();
+            }
+            return;
+        }
         if let Some(c) = &mut self.cart {
             let mut input = c.rt.console().input.clone();
             input.grab = false;
@@ -138,5 +203,90 @@ impl Shell {
         } else if let Some(b) = &mut self.browser {
             b.rescan();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::input::{BTN_A, BTN_DOWN};
+
+    /// One frame with `key` (a keyboard key) or `btn` (a button) held.
+    fn step(sh: &mut Shell, key: Option<u32>, btn: Option<u32>) {
+        let i = sh.input_mut();
+        i.begin_frame();
+        i.keys = [false; 256];
+        i.buttons = 0;
+        if let Some(k) = key {
+            i.keys[k as usize] = true;
+        }
+        if let Some(b) = btn {
+            i.buttons = 1 << b;
+        }
+        sh.frame();
+    }
+
+    fn tap(sh: &mut Shell, key: Option<u32>, btn: Option<u32>) {
+        step(sh, key, btn);
+        step(sh, None, None);
+    }
+
+    fn frame_no(sh: &Shell) -> u64 {
+        sh.cart.as_ref().unwrap().rt.console().frame as u64
+    }
+
+    #[test]
+    fn overlay_pauses_resumes_and_switches() {
+        let dir = std::env::temp_dir().join(format!("lumen-shell-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (a, b) = (dir.join("a_one.wat"), dir.join("b_two.wat"));
+        std::fs::write(&a, crate::cart::tests::STATEFUL).unwrap();
+        std::fs::write(&b, crate::cart::tests::STATEFUL.replace("1023", "511")).unwrap();
+        let opts = Options { seed: 1, fuel: 10_000_000, persist: false };
+        let mut sh = Shell::new(Some(&dir), opts);
+        sh.browser.as_mut().unwrap().wait_for_previews();
+
+        // Launch the first cart and let it run.
+        tap(&mut sh, None, Some(BTN_A));
+        assert_eq!(sh.cart_path(), Some(a.as_path()));
+        assert!(!sh.browsing());
+        for _ in 0..10 {
+            step(&mut sh, None, None);
+        }
+        let ran = frame_no(&sh);
+        assert!(ran >= 10);
+
+        // Esc opens the browser over it; the cart stops.
+        tap(&mut sh, Some(key::ESCAPE as u32), None);
+        assert!(sh.browsing() && sh.overlay);
+        assert!(sh.browser.as_ref().unwrap().backdrop.is_some());
+        for _ in 0..10 {
+            step(&mut sh, None, None);
+        }
+        assert_eq!(frame_no(&sh), ran, "the cart is frozen under the overlay");
+
+        // Esc again resumes the same run, without the Esc reaching the cart.
+        step(&mut sh, Some(key::ESCAPE as u32), None);
+        assert!(!sh.overlay);
+        assert!(!sh.cart.as_ref().unwrap().rt.console().input.keyp(key::ESCAPE as u32));
+        step(&mut sh, None, None);
+        assert_eq!(frame_no(&sh), ran + 1, "resumed where it stopped");
+        assert!(!sh.overlay);
+
+        // Choosing the paused cart resumes it too.
+        tap(&mut sh, Some(key::ESCAPE as u32), None);
+        tap(&mut sh, None, Some(BTN_A));
+        assert!(!sh.overlay);
+        assert_eq!(frame_no(&sh), ran + 2, "only the frame after resuming ran");
+
+        // Choosing another cart replaces it.
+        tap(&mut sh, Some(key::ESCAPE as u32), None);
+        tap(&mut sh, None, Some(BTN_DOWN));
+        tap(&mut sh, None, Some(BTN_A));
+        assert!(!sh.overlay);
+        assert_eq!(sh.cart_path(), Some(b.as_path()));
+        assert!(frame_no(&sh) <= 1, "a fresh start");
+        assert!(sh.browser.as_ref().unwrap().backdrop.is_none());
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

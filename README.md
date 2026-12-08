@@ -146,8 +146,14 @@ resolution and colour mode. Previews are made by running each cart for two
 seconds in the background, with saving turned off.
 
 Arrow keys choose a cart; Z or Enter plays it, and so does a double-click or a
-click on the preview. Esc in a cart returns to the list, and Esc in the list
-quits. F5 rescans the folder.
+click on the preview. F5 rescans the folder, and Esc in the list quits.
+
+Esc in a cart opens the list over it, with the cart paused and dimmed
+behind it, so a stray Esc costs nothing: Esc again (or choosing the cart,
+tagged PAUSED) carries on where it stopped. Choosing another cart closes the
+paused one. While the list is open over a cart, Ctrl+Q quits.
+
+![cart browser over a paused cart](docs/overlay.png)
 
 ![cart browser](docs/browser.png)
 
@@ -189,7 +195,7 @@ Exit status is non-zero if the cart traps.
 | | | | Screenshot | F12 |
 | | | | Pause / step | Ctrl+P / Ctrl+N |
 | | | | Fast forward | hold ` |
-| | | | Release a grabbed mouse, then back to browser | Esc |
+| | | | Release a grabbed mouse, then open the browser over the cart (Esc again resumes) | Esc |
 | | | | Quit | Ctrl+Q |
 
 Carts see F1–F4; F5–F12, Pause and ` belong to the host.
@@ -450,7 +456,7 @@ motion. Motion is in host pixels: raw, unaccelerated device motion while
 grabbed on the gl backend, so sensitivity doesn't change with the window
 size. The player can always take the pointer back with Esc: the cart sees
 the Esc press and `mouse_grabbed()` turn false, and should pause. A second
-Esc leaves the cart as usual. Pausing the console (Ctrl+P) and minimising
+Esc opens the browser over the paused cart as usual. Pausing the console (Ctrl+P) and minimising
 the window also let go of the pointer. minifb can't hold the pointer, so
 there the grab only hides it, and motion comes from its movement over the
 window.

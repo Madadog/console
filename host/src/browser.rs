@@ -1,4 +1,5 @@
-//! Built-in cart browser, shown when lumen starts without a cart file.
+//! Built-in cart browser, shown when lumen starts without a cart file, and
+//! as an overlay over a paused cart when Esc is pressed in it.
 //!
 //! Lists every `.wasm` and `.wat` file under a folder and shows a live preview
 //! of the highlighted cart. Previews come from running each cart for a couple
@@ -49,6 +50,26 @@ pub struct Shot {
     pub error: Option<String>,
 }
 
+impl Shot {
+    /// The current screen of `g`.
+    pub fn of(g: &Gfx, error: Option<String>) -> Shot {
+        let mut rgb = Vec::new();
+        g.to_rgb(&mut rgb);
+        let rgba = rgb.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255]).collect();
+        Shot { w: g.w, h: g.h, mode: g.mode, rgba, error }
+    }
+
+    /// Draw scaled to fit the box, keeping the aspect ratio.
+    fn draw_fit(&self, g: &mut Gfx, (bx, by, bw, bh): (i32, i32, i32, i32), fill: bool) {
+        let fit = (bw as f32 / self.w as f32).min(bh as f32 / self.h as f32);
+        let scale = if fill { (bw as f32 / self.w as f32).max(bh as f32 / self.h as f32) } else { fit };
+        let (dw, dh) = ((self.w as f32 * scale) as i32, (self.h as f32 * scale) as i32);
+        if let Ok(src) = Src::new(&self.rgba, 0, 32, self.w as u32, self.h as u32) {
+            g.blit(&src, 0, 0, self.w as u32, self.h as u32, bx + (bw - dw) / 2, by + (bh - dh) / 2, dw, dh, 0);
+        }
+    }
+}
+
 pub enum Preview {
     Pending,
     Ready(Shot),
@@ -73,6 +94,8 @@ enum Row {
 pub enum Action {
     None,
     Launch(PathBuf),
+    /// Close the overlay and go back to the running cart.
+    Resume,
     Quit,
 }
 
@@ -91,6 +114,10 @@ pub struct Browser {
     held: [u32; 2],
     prev_mouse: u32,
     last_click: Option<(u32, usize)>,
+    /// The cart paused under the overlay, if any.
+    pub running: Option<PathBuf>,
+    /// Its frozen screen, drawn behind the overlay.
+    pub backdrop: Option<Shot>,
 }
 
 /// Every cart under `root`, sorted by folder then name. Skips hidden folders
@@ -128,11 +155,7 @@ pub fn capture(path: &Path, opts: &Options) -> Shot {
         rt.console_mut().input.begin_frame();
         rt.frame();
     }
-    let g = &rt.console().gfx;
-    let mut rgb = Vec::new();
-    g.to_rgb(&mut rgb);
-    let rgba = rgb.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255]).collect();
-    Shot { w: g.w, h: g.h, mode: g.mode, rgba, error: rt.error.clone() }
+    Shot::of(&rt.console().gfx, rt.error.clone())
 }
 
 fn human_size(n: u64) -> String {
@@ -190,6 +213,8 @@ impl Browser {
             held: [0; 2],
             prev_mouse: 0,
             last_click: None,
+            running: None,
+            backdrop: None,
         };
         b.rescan();
         b
@@ -253,6 +278,14 @@ impl Browser {
         }
     }
 
+    /// Highlight the cart at `path`, if it is listed.
+    pub fn select_path(&mut self, path: &Path) {
+        if let Some(i) = self.entries.iter().position(|e| e.path == path) {
+            self.sel = i;
+            self.follow();
+        }
+    }
+
     /// Wait for every preview (used by headless runs so screenshots are repeatable).
     pub fn wait_for_previews(&mut self) {
         self.poll(true);
@@ -289,7 +322,7 @@ impl Browser {
         let i = self.input.clone();
         let n = self.entries.len();
         if i.keyp(key::ESCAPE as u32) {
-            return Action::Quit;
+            return if self.running.is_some() { Action::Resume } else { Action::Quit };
         }
         if n == 0 {
             return Action::None;
@@ -349,6 +382,11 @@ impl Browser {
         let g = &mut self.gfx;
         g.reset_state();
         g.cls(BG);
+        // Over a paused cart: its frozen screen shows through, dimmed.
+        if let Some(b) = &self.backdrop {
+            b.draw_fit(g, (0, 0, W, H), true);
+            g.rectfill(0, 0, W, H, BG & !0xFF | 0xD8);
+        }
 
         // Header.
         g.rectfill(0, 0, W, 13, BAR);
@@ -356,7 +394,15 @@ impl Browser {
         g.text("LUMEN", 5, 3, 0x000000ff);
         g.text("LUMEN", 4, 2, ACCENT);
         g.set_font(FONT_MICRO as i32, 1);
-        g.text("CART BROWSER", 50, 4, DIM);
+        match &self.running {
+            Some(p) => {
+                let name = p.file_stem().map(|s| s.to_string_lossy().to_uppercase()).unwrap_or_default();
+                g.text(&format!("{} PAUSED", truncate(&name, 24)), 50, 4, ACCENT);
+            }
+            None => {
+                g.text("CART BROWSER", 50, 4, DIM);
+            }
+        }
         let count = match self.entries.len() {
             1 => "1 CART".to_string(),
             n => format!("{n} CARTS"),
@@ -365,7 +411,12 @@ impl Browser {
 
         // Footer.
         g.rectfill(0, H - 10, W, 10, BAR);
-        g.text("UP/DOWN CHOOSE   Z/ENTER PLAY   ESC IN A CART: BACK   F5 RESCAN   ESC QUIT", 4, H - 7, DIM);
+        let help = if self.running.is_some() {
+            "UP/DOWN CHOOSE   Z/ENTER PLAY   ESC RESUME   F5 RESCAN   CTRL+Q QUIT"
+        } else {
+            "UP/DOWN CHOOSE   Z/ENTER PLAY   ESC IN A CART: BACK HERE   F5 RESCAN   ESC QUIT"
+        };
+        g.text(help, 4, H - 7, DIM);
 
         if self.entries.is_empty() {
             g.set_font(0, 1);
@@ -409,8 +460,13 @@ impl Browser {
             g.set_font(0, 1);
             g.text(&truncate(&e.name, 15), LIST_X + 4, y + 1, if on { TEXT } else { 0xc8cad8ff });
             g.set_font(FONT_MICRO as i32, 1);
-            let tag = if e.path.extension().is_some_and(|x| x == "wat") { "WAT" } else { "" };
-            g.text(tag, LIST_X + LIST_W - 14, y + 2, if on { TEXT } else { DIM });
+            let running = self.running.as_ref().is_some_and(|p| *p == e.path);
+            if running {
+                g.text("PAUSED", LIST_X + LIST_W - 26, y + 2, ACCENT);
+            } else {
+                let tag = if e.path.extension().is_some_and(|x| x == "wat") { "WAT" } else { "" };
+                g.text(tag, LIST_X + LIST_W - 14, y + 2, if on { TEXT } else { DIM });
+            }
         }
         // Scrollbar.
         let n = self.rows.len();
@@ -421,19 +477,16 @@ impl Browser {
             g.rectfill(LIST_X + LIST_W + 3, y, 2, h, EDGE);
         }
 
-        // Preview, fitted to the box keeping its aspect ratio.
+        // Preview, fitted to the box keeping its aspect ratio. The paused
+        // cart shows where it is, not its start-up preview.
+        let running = self.running.as_ref().is_some_and(|p| *p == self.entries[self.sel].path);
         let e = &self.entries[self.sel];
         let (bx, by, bw, bh) = THUMB;
         g.rectfill(bx, by, bw, bh, 0x000000ff);
-        match &e.preview {
-            Preview::Ready(s) => {
-                let scale = (bw as f32 / s.w as f32).min(bh as f32 / s.h as f32);
-                let (dw, dh) = ((s.w as f32 * scale) as i32, (s.h as f32 * scale) as i32);
-                if let Ok(src) = Src::new(&s.rgba, 0, 32, s.w as u32, s.h as u32) {
-                    g.blit(&src, 0, 0, s.w as u32, s.h as u32, bx + (bw - dw) / 2, by + (bh - dh) / 2, dw, dh, 0);
-                }
-            }
-            Preview::Pending => {
+        match (&e.preview, &self.backdrop) {
+            (_, Some(b)) if running => b.draw_fit(g, THUMB, false),
+            (Preview::Ready(s), _) => s.draw_fit(g, THUMB, false),
+            (Preview::Pending, _) => {
                 let dots = &"..."[..(t / 15 % 4) as usize];
                 g.text(&format!("STARTING{dots}"), bx + bw / 2 - 18, by + bh / 2 - 2, DIM);
             }
@@ -464,7 +517,7 @@ impl Browser {
                 g.text(&size, bx, y, DIM);
             }
         }
-        let play = "Z PLAY";
+        let play = if running { "Z RESUME" } else { "Z PLAY" };
         if (t / 30).is_multiple_of(2) {
             g.text(play, bx + bw - g.text_width(play), by + bh + 7, ACCENT);
         }

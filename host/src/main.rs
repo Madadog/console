@@ -35,7 +35,8 @@ USAGE:
     lumen [OPTIONS] [CART.wasm | CART.wat | FOLDER]
 
 With no cart, lumen opens a cart browser on the current folder (or on FOLDER),
-listing every .wasm and .wat file below it. Esc in a cart returns to the list.
+listing every .wasm and .wat file below it. Esc in a cart opens the list over it;
+Esc again resumes the cart.
 
 OPTIONS:
     --backend NAME      window backend: gl or minifb (default: the first built in)
@@ -75,7 +76,8 @@ KEYS (window):
     F8  next state slot (1-4)    F9  next shader     F10 perf overlay
     F11 fullscreen (gl)          F12 screenshot      hold ` fast forward
     Ctrl+P / Pause  pause        Ctrl+N  step one frame
-    Esc releases a grabbed mouse, then goes back to the browser
+    Esc releases a grabbed mouse, then opens the browser over the cart
+        (Esc again resumes it)
     Ctrl+Q quit
 ";
 
