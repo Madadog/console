@@ -1,0 +1,3076 @@
+//! The rules of GLEAN: rooms, the player, skills and the runes that reshape
+//! them, enemies and bosses. No console calls, so this builds natively and
+//! is tested. The cart feeds it an [`Input`] sixty times a second and reads
+//! the lists and [`Ev`]ents back to draw and make noise.
+
+use core::f32::consts::{PI, TAU};
+use core::ops::{Add, AddAssign, Mul, Sub};
+
+pub const DT: f32 = 1.0 / 60.0;
+pub const TILE: f32 = 16.0;
+pub const RW: usize = 32;
+pub const RH: usize = 20;
+pub const MAX_SLOTS: usize = 4;
+pub const MAX_RANK: u8 = 5;
+/// The run is won at the gate of this room; past it the descent is endless.
+pub const LAST_ROOM: u32 = 15;
+const PLAYER_R: f32 = 5.0;
+const NO_SLOT: u8 = 255;
+
+const MAX_SHOTS: usize = 360;
+const MAX_BLASTS: usize = 160;
+const MAX_ORBS: usize = 48;
+const MAX_MINES: usize = 40;
+const MAX_ESHOTS: usize = 300;
+const MAX_ENEMIES: usize = 80;
+const MAX_PENDING: usize = 96;
+const MAX_MOTES: usize = 200;
+const MAX_GLAIVES: usize = 24;
+const MAX_TOTEMS: usize = 6;
+const MAX_POOLS: usize = 10;
+
+// ------------------------------------------------------------------- vectors
+
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub struct V2 {
+    pub x: f32,
+    pub y: f32,
+}
+
+pub const fn v2(x: f32, y: f32) -> V2 {
+    V2 { x, y }
+}
+
+impl V2 {
+    pub const ZERO: V2 = v2(0.0, 0.0);
+    pub fn len(self) -> f32 {
+        (self.x * self.x + self.y * self.y).sqrt()
+    }
+    pub fn dist(self, o: V2) -> f32 {
+        (self - o).len()
+    }
+    /// Unit vector, or zero for a zero vector.
+    pub fn norm(self) -> V2 {
+        let l = self.len();
+        if l > 1e-5 {
+            self * (1.0 / l)
+        } else {
+            V2::ZERO
+        }
+    }
+    pub fn angle(self) -> f32 {
+        self.y.atan2(self.x)
+    }
+    pub fn from_angle(a: f32) -> V2 {
+        v2(a.cos(), a.sin())
+    }
+    pub fn rot(self, a: f32) -> V2 {
+        let (s, c) = a.sin_cos();
+        v2(self.x * c - self.y * s, self.x * s + self.y * c)
+    }
+    pub fn perp(self) -> V2 {
+        v2(-self.y, self.x)
+    }
+    pub fn dot(self, o: V2) -> f32 {
+        self.x * o.x + self.y * o.y
+    }
+}
+
+impl Add for V2 {
+    type Output = V2;
+    fn add(self, o: V2) -> V2 {
+        v2(self.x + o.x, self.y + o.y)
+    }
+}
+impl Sub for V2 {
+    type Output = V2;
+    fn sub(self, o: V2) -> V2 {
+        v2(self.x - o.x, self.y - o.y)
+    }
+}
+impl Mul<f32> for V2 {
+    type Output = V2;
+    fn mul(self, k: f32) -> V2 {
+        v2(self.x * k, self.y * k)
+    }
+}
+impl AddAssign for V2 {
+    fn add_assign(&mut self, o: V2) {
+        self.x += o.x;
+        self.y += o.y;
+    }
+}
+
+/// Distance from `p` to the segment `a`-`b`.
+pub fn seg_dist(p: V2, a: V2, b: V2) -> f32 {
+    let ab = b - a;
+    let l2 = ab.dot(ab);
+    let t = if l2 > 1e-6 { ((p - a).dot(ab) / l2).clamp(0.0, 1.0) } else { 0.0 };
+    p.dist(a + ab * t)
+}
+
+#[derive(Clone)]
+pub struct Rng(pub u32);
+
+impl Rng {
+    pub fn new(seed: u32) -> Rng {
+        let mut r = Rng(seed.wrapping_mul(0x9E37_79B9) | 1);
+        for _ in 0..4 {
+            r.next_u32();
+        }
+        r
+    }
+    pub fn next_u32(&mut self) -> u32 {
+        let mut x = self.0;
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        self.0 = x;
+        x
+    }
+    /// 0.0..1.0
+    pub fn f(&mut self) -> f32 {
+        (self.next_u32() >> 8) as f32 / (1u32 << 24) as f32
+    }
+    pub fn range(&mut self, lo: i32, hi: i32) -> i32 {
+        if hi <= lo {
+            lo
+        } else {
+            lo + (self.next_u32() % (hi - lo) as u32) as i32
+        }
+    }
+    pub fn chance(&mut self, p: f32) -> bool {
+        self.f() < p
+    }
+    pub fn span(&mut self, lo: f32, hi: f32) -> f32 {
+        lo + (hi - lo) * self.f()
+    }
+}
+
+// ------------------------------------------------------- skills, runes, boons
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Skill {
+    Bolt,
+    Lance,
+    Chain,
+    Mine,
+    Nova,
+    Orbit,
+    Meteor,
+    Rush,
+    Glaive,
+    Totem,
+    Vortex,
+    Scatter,
+}
+
+pub const NSKILLS: usize = 12;
+pub const SKILLS: [Skill; NSKILLS] = [
+    Skill::Bolt,
+    Skill::Lance,
+    Skill::Chain,
+    Skill::Mine,
+    Skill::Nova,
+    Skill::Orbit,
+    Skill::Meteor,
+    Skill::Rush,
+    Skill::Glaive,
+    Skill::Totem,
+    Skill::Vortex,
+    Skill::Scatter,
+];
+/// The first skill of a run comes from these: each can carry a run alone.
+const STARTERS: [Skill; 4] = [Skill::Bolt, Skill::Lance, Skill::Chain, Skill::Mine];
+
+impl Skill {
+    pub fn name(self) -> &'static str {
+        ["BOLT", "LANCE", "CHAIN", "MINE", "NOVA", "ORBIT", "METEOR", "RUSH", "GLAIVE", "TOTEM", "VORTEX", "SCATTER"][self as usize]
+    }
+    pub fn desc(self) -> &'static str {
+        [
+            "A quick shot.",
+            "A beam through every foe in a line.",
+            "Lightning that hops between foes.",
+            "Drops a mine that waits for a foe.",
+            "A ring of force around you.",
+            "Blades circle you for a while.",
+            "A heavy strike after a short fall.",
+            "Dash through foes, unharmed.",
+            "A blade that flies out and comes back.",
+            "A ward that shoots for you.",
+            "A pool that drags foes in and grinds.",
+            "A burst of pellets, close up.",
+        ][self as usize]
+    }
+    /// Seconds between casts.
+    pub fn cooldown(self) -> f32 {
+        [0.32, 1.0, 0.85, 1.5, 2.2, 6.0, 3.0, 2.0, 1.4, 5.0, 4.0, 0.8][self as usize]
+    }
+    pub fn damage(self) -> f32 {
+        [9.0, 20.0, 11.0, 26.0, 17.0, 7.0, 42.0, 16.0, 15.0, 6.0, 5.0, 6.0][self as usize]
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Rune {
+    Brutal,
+    Haste,
+    Swell,
+    Echo,
+    Fork,
+    Ember,
+    Frost,
+    Volt,
+    Leech,
+    Burst,
+    Link,
+    Pierce,
+    Seek,
+    Split,
+    Reap,
+    Sharp,
+    Surge,
+    Hoard,
+}
+
+pub const NRUNES: usize = 18;
+pub const RUNES: [Rune; NRUNES] = [
+    Rune::Brutal,
+    Rune::Haste,
+    Rune::Swell,
+    Rune::Echo,
+    Rune::Fork,
+    Rune::Ember,
+    Rune::Frost,
+    Rune::Volt,
+    Rune::Leech,
+    Rune::Burst,
+    Rune::Link,
+    Rune::Pierce,
+    Rune::Seek,
+    Rune::Split,
+    Rune::Reap,
+    Rune::Sharp,
+    Rune::Surge,
+    Rune::Hoard,
+];
+
+impl Rune {
+    pub fn name(self) -> &'static str {
+        [
+            "BRUTAL", "HASTE", "SWELL", "ECHO", "FORK", "EMBER", "FROST", "VOLT", "LEECH", "BURST", "LINK", "PIERCE",
+            "SEEK", "SPLIT", "REAP", "SHARP", "SURGE", "HOARD",
+        ][self as usize]
+    }
+    pub fn desc(self) -> &'static str {
+        [
+            "+40% damage, 10% slower.",
+            "20% faster cooldown.",
+            "+30% size and reach.",
+            "Casts again at half damage.",
+            "More of it, each 10% weaker.",
+            "Hits set foes burning.",
+            "Hits chill foes: they slow.",
+            "Hit foes take +20% damage.",
+            "Kills heal you by 1.",
+            "Foes it kills explode.",
+            "Hits cast your next skill.",
+            "Passes on through 2 more.",
+            "It hunts for foes.",
+            "Ends in a spray of shards.",
+            "+60% to foes near death.",
+            "+12% chance to crit.",
+            "Every 4th cast hits double.",
+            "+3% damage per rune on it.",
+        ][self as usize]
+    }
+    /// What the rune does to this skill in particular, where that isn't
+    /// obvious from [`Rune::desc`].
+    pub fn note(self, s: Skill) -> &'static str {
+        match (self, s) {
+            (Rune::Fork, Skill::Bolt) => "+2 bolts in a fan.",
+            (Rune::Fork, Skill::Lance) => "+2 beams in a fan.",
+            (Rune::Fork, Skill::Chain) => "+1 arc to another foe.",
+            (Rune::Fork, Skill::Mine) => "+1 mine each cast.",
+            (Rune::Fork, Skill::Nova) => "+1 wider ring, a beat later.",
+            (Rune::Fork, Skill::Orbit) => "+2 blades.",
+            (Rune::Fork, Skill::Meteor) => "+1 meteor nearby.",
+            (Rune::Fork, Skill::Rush) => "Leaves blasts in your wake.",
+            (Rune::Fork, Skill::Glaive) => "+2 glaives in a fan.",
+            (Rune::Fork, Skill::Totem) => "+2 shots each volley.",
+            (Rune::Fork, Skill::Vortex) => "+1 pool nearby.",
+            (Rune::Fork, Skill::Scatter) => "+3 pellets.",
+            (Rune::Split, Skill::Totem | Skill::Scatter) => "Its shots end in 3 shards.",
+            (Rune::Pierce, Skill::Chain) => "+2 hops.",
+            (Rune::Seek, Skill::Mine) => "Mines creep toward foes.",
+            (Rune::Seek, _) => "Its shots curve toward foes.",
+            (Rune::Split, Skill::Bolt) => "Bolts end in 3 shards.",
+            (Rune::Split, _) => "The blast throws 6 shards.",
+            _ => self.desc(),
+        }
+    }
+    /// Whether the rune means anything on this skill. Pierce, Seek and
+    /// Split need a shot or a blast to work on; the rest fit every skill.
+    pub fn fits(self, s: Skill) -> bool {
+        match self {
+            Rune::Pierce => matches!(s, Skill::Bolt | Skill::Chain | Skill::Totem | Skill::Scatter),
+            Rune::Seek => matches!(s, Skill::Bolt | Skill::Mine | Skill::Totem | Skill::Scatter),
+            Rune::Split => matches!(s, Skill::Bolt | Skill::Mine | Skill::Meteor | Skill::Totem | Skill::Scatter),
+            _ => true,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Boon {
+    Vigor,
+    Fleet,
+    Mend,
+    Keen,
+    Savage,
+    Might,
+    Quick,
+    Plate,
+    Thorns,
+    Magnet,
+    Scholar,
+    Tumble,
+    Phoenix,
+}
+
+pub const NBOONS: usize = 13;
+pub const BOONS: [Boon; NBOONS] = [
+    Boon::Vigor,
+    Boon::Fleet,
+    Boon::Mend,
+    Boon::Keen,
+    Boon::Savage,
+    Boon::Might,
+    Boon::Quick,
+    Boon::Plate,
+    Boon::Thorns,
+    Boon::Magnet,
+    Boon::Scholar,
+    Boon::Tumble,
+    Boon::Phoenix,
+];
+
+impl Boon {
+    pub fn name(self) -> &'static str {
+        [
+            "VIGOR", "FLEET", "MEND", "KEEN", "SAVAGE", "MIGHT", "QUICK", "PLATE", "THORNS", "MAGNET", "SCHOLAR",
+            "TUMBLE", "PHOENIX",
+        ][self as usize]
+    }
+    pub fn desc(self) -> &'static str {
+        [
+            "+25 max health, and heal 25.",
+            "+8% move speed.",
+            "Regain 0.4 health a second.",
+            "+8% chance to crit.",
+            "Crits hit 40% harder.",
+            "+10% damage, every skill.",
+            "6% faster cooldowns.",
+            "Take 10% less damage.",
+            "Being hit blasts those near.",
+            "Motes fly to you from afar.",
+            "+15% from every mote.",
+            "Dodge 20% more often.",
+            "Rise once from death.",
+        ][self as usize]
+    }
+}
+
+/// Rare, one of a kind, and each bends the whole build. Bosses guard them.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Relic {
+    Chorus,
+    Kindling,
+    Shatter,
+    Conduit,
+    Glass,
+    Aegis,
+    Magpie,
+    Momentum,
+    LastStand,
+    Prism,
+}
+
+pub const NRELICS: usize = 10;
+pub const RELICS: [Relic; NRELICS] = [
+    Relic::Chorus,
+    Relic::Kindling,
+    Relic::Shatter,
+    Relic::Conduit,
+    Relic::Glass,
+    Relic::Aegis,
+    Relic::Magpie,
+    Relic::Momentum,
+    Relic::LastStand,
+    Relic::Prism,
+];
+
+impl Relic {
+    pub fn name(self) -> &'static str {
+        ["CHORUS", "KINDLING", "SHATTER", "CONDUIT", "GLASS", "AEGIS", "MAGPIE", "MOMENTUM", "LAST STAND", "PRISM"]
+            [self as usize]
+    }
+    pub fn desc(self) -> &'static str {
+        [
+            "One cast in five repeats, free.",
+            "Burning foes pass it on as they die.",
+            "Chilled foes are crit 30% more.",
+            "Hits on shocked foes arc to another.",
+            "+50% damage. Half your health.",
+            "Shrug off a hit every 8 seconds.",
+            "Shards give two runes and drop more.",
+            "+15% speed, +25% damage on the move.",
+            "+60% damage under 40% health.",
+            "Every skill gains a Fork, at no cost.",
+        ][self as usize]
+    }
+}
+
+/// Who goes down. Chosen before a run.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Class {
+    #[default]
+    Wanderer,
+    Ox,
+    Flint,
+    Packrat,
+}
+
+pub const CLASSES: [Class; 4] = [Class::Wanderer, Class::Ox, Class::Flint, Class::Packrat];
+
+impl Class {
+    pub fn name(self) -> &'static str {
+        ["WANDERER", "OX", "FLINT", "PACKRAT"][self as usize]
+    }
+    pub fn desc(self) -> &'static str {
+        [
+            "No edge and no flaw.",
+            "150 health and thorns, but 10% slower.",
+            "12% quicker on foot and on cooldowns. 70 health.",
+            "Starts with two skills. Caches hold two cards, not three.",
+        ][self as usize]
+    }
+}
+
+/// What the next room holds. Past each cache two gates offer two of these.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum RoomKind {
+    Fight,
+    /// Many small foes, and a cache with two picks.
+    Horde,
+    /// A few elites, each sure to drop a shard.
+    Hunt,
+    /// No fight: a spring that heals and gives a boon. No cache.
+    Rest,
+    Boss,
+}
+
+impl RoomKind {
+    pub fn name(self) -> &'static str {
+        ["FIGHT", "HORDE", "HUNT", "SPRING", "BOSS"][self as usize]
+    }
+    pub fn desc(self) -> &'static str {
+        ["A CACHE", "TWO PICKS", "SHARDS", "HEAL, A BOON", ""][self as usize]
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Slot {
+    pub skill: Skill,
+    pub rank: u8,
+    pub runes: [u8; NRUNES],
+    /// Seconds until it can be cast again.
+    pub cd: f32,
+    /// Casts so far, for Surge.
+    pub casts: u32,
+    link_icd: f32,
+}
+
+impl Slot {
+    pub fn new(skill: Skill) -> Slot {
+        Slot { skill, rank: 1, runes: [0; NRUNES], cd: 0.0, casts: 0, link_icd: 0.0 }
+    }
+    pub fn rune(&self, r: Rune) -> u32 {
+        self.runes[r as usize] as u32
+    }
+    pub fn rune_total(&self) -> u32 {
+        self.runes.iter().map(|&n| n as u32).sum()
+    }
+}
+
+/// What a slot does once its rank, runes and the player's boons are counted.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Spec {
+    pub dmg: f32,
+    pub cd: f32,
+    pub area: f32,
+    pub fork: u32,
+    pub echo: u32,
+    pub pierce: u32,
+    pub seek: u32,
+    pub split: u32,
+    pub burn: u32,
+    pub chill: u32,
+    pub shock: u32,
+    pub leech: u32,
+    pub burst: u32,
+    pub link: u32,
+    pub reap: u32,
+    pub sharp: u32,
+    pub surge: u32,
+}
+
+pub fn spec(slot: &Slot, boons: &[u8; NBOONS], relics: &[bool; NRELICS], class: Class) -> Spec {
+    let n = |r: Rune| slot.rune(r);
+    let s = slot.skill;
+    let dmg = s.damage()
+        * (1.0 + 0.25 * (slot.rank as f32 - 1.0))
+        * 1.4f32.powi(n(Rune::Brutal) as i32)
+        * 0.9f32.powi(n(Rune::Fork) as i32)
+        * (1.0 + 0.1 * boons[Boon::Might as usize] as f32)
+        * (1.0 + 0.03 * (n(Rune::Hoard) * slot.rune_total()) as f32)
+        * if relics[Relic::Glass as usize] { 1.5 } else { 1.0 };
+    let cd = s.cooldown()
+        * 1.1f32.powi(n(Rune::Brutal) as i32)
+        * 0.8f32.powi(n(Rune::Haste) as i32)
+        * 0.94f32.powi(boons[Boon::Quick as usize] as i32)
+        * if class == Class::Flint { 0.88 } else { 1.0 };
+    Spec {
+        dmg,
+        cd: cd.max(0.1),
+        area: 1.0 + 0.3 * n(Rune::Swell) as f32,
+        fork: n(Rune::Fork) + relics[Relic::Prism as usize] as u32,
+        echo: n(Rune::Echo),
+        pierce: n(Rune::Pierce),
+        seek: n(Rune::Seek),
+        split: n(Rune::Split),
+        burn: n(Rune::Ember),
+        chill: n(Rune::Frost),
+        shock: n(Rune::Volt),
+        leech: n(Rune::Leech),
+        burst: n(Rune::Burst),
+        link: n(Rune::Link),
+        reap: n(Rune::Reap),
+        sharp: n(Rune::Sharp),
+        surge: n(Rune::Surge),
+    }
+}
+
+// ------------------------------------------------------------------- choices
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Opt {
+    Skill(Skill),
+    /// A rune for the skill in this slot.
+    Rune(usize, Rune),
+    /// One more rank for the skill in this slot.
+    Rank(usize),
+    Boon(Boon),
+    Relic(Relic),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ChoiceKind {
+    Start,
+    Cache,
+    Level,
+    /// A boss's relics.
+    Relic,
+    /// The boon of a spring room.
+    Spring,
+}
+
+#[derive(Clone, Debug)]
+pub struct Choice {
+    pub kind: ChoiceKind,
+    pub opts: Vec<Opt>,
+    /// How many more picks follow this one (a boss's cache gives two).
+    pub more: u32,
+}
+
+// ------------------------------------------------------------------- enemies
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    Grub,
+    Dart,
+    Spitter,
+    Splitter,
+    Mite,
+    Brute,
+    Bomber,
+    Weaver,
+    /// Leaps at where you stand; the landing is marked.
+    Hopper,
+    /// Sits and breeds mites until it is broken.
+    Hive,
+    /// Lines up a beam, then fires it.
+    Lancer,
+    /// Drifts through walls.
+    Wraith,
+    Boss,
+}
+
+struct KindDef {
+    hp: f32,
+    speed: f32,
+    r: f32,
+    touch: f32,
+    xp: f32,
+    cost: f32,
+}
+
+impl Kind {
+    fn def(self) -> KindDef {
+        let d = |hp, speed, r, touch, xp, cost| KindDef { hp, speed, r, touch, xp, cost };
+        match self {
+            Kind::Grub => d(20.0, 46.0, 6.0, 8.0, 1.0, 1.0),
+            Kind::Dart => d(13.0, 60.0, 5.0, 11.0, 1.0, 1.5),
+            Kind::Spitter => d(16.0, 36.0, 6.0, 6.0, 2.0, 2.0),
+            Kind::Splitter => d(32.0, 36.0, 7.0, 9.0, 2.0, 2.5),
+            Kind::Mite => d(6.0, 78.0, 3.5, 5.0, 0.5, 0.5),
+            Kind::Brute => d(85.0, 34.0, 7.5, 12.0, 4.0, 4.0),
+            Kind::Bomber => d(11.0, 76.0, 5.0, 0.0, 1.0, 1.5),
+            Kind::Weaver => d(24.0, 34.0, 6.0, 6.0, 3.0, 3.0),
+            Kind::Hopper => d(22.0, 30.0, 6.0, 9.0, 2.0, 2.0),
+            Kind::Hive => d(70.0, 0.0, 8.0, 0.0, 5.0, 4.0),
+            Kind::Lancer => d(18.0, 32.0, 6.0, 6.0, 3.0, 3.0),
+            Kind::Wraith => d(16.0, 44.0, 6.0, 10.0, 2.0, 2.0),
+            Kind::Boss => d(300.0, 30.0, 15.0, 14.0, 30.0, 99.0),
+        }
+    }
+}
+
+/// A boss's moves.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Pattern {
+    Charge,
+    Ring,
+    Spiral,
+    Fan,
+    Summon,
+    Slam,
+}
+
+const BOSS_MOVES: [&[Pattern]; 3] = [
+    &[Pattern::Charge, Pattern::Summon, Pattern::Ring],
+    &[Pattern::Fan, Pattern::Spiral, Pattern::Slam, Pattern::Ring],
+    &[Pattern::Charge, Pattern::Spiral, Pattern::Summon, Pattern::Slam, Pattern::Fan, Pattern::Ring],
+];
+pub const BOSS_NAMES: [&str; 3] = ["THE BROOD", "THE LENS", "THE MAW"];
+pub const ACT_NAMES: [&str; 3] = ["THE FALLOWS", "THE KILN", "THE HOLLOW"];
+
+#[derive(Clone, Copy, Debug)]
+pub struct Enemy {
+    pub id: u32,
+    pub kind: Kind,
+    pub pos: V2,
+    /// Knockback, decaying.
+    pub vel: V2,
+    pub hp: f32,
+    pub max_hp: f32,
+    pub r: f32,
+    pub elite: bool,
+    /// What it is doing: 0 is hunting; the rest depend on the kind (1 is
+    /// always a wind-up the player should read).
+    pub state: u8,
+    pub t: f32,
+    pub aim: V2,
+    pub facing: V2,
+    /// Seconds of rising out of the floor left; harmless and unharmed until 0.
+    pub spawn: f32,
+    pub flash: f32,
+    pub burn: f32,
+    pub burn_t: f32,
+    pub chill_t: f32,
+    pub shock: f32,
+    pub shock_t: f32,
+    /// Seconds until a lunge along `aim`; 0 when none is coming.
+    pub tell: f32,
+    /// How far that lunge or beam will go.
+    pub reach: f32,
+    /// A hopper's leap: from, to.
+    pub from: V2,
+    pub goal: V2,
+    burn_tick: f32,
+    last_slot: u8,
+    rush_mark: u32,
+    step: u32,
+    cool: f32,
+    /// How many moves a boss has finished.
+    moves: u32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Src {
+    pub slot: u8,
+    /// How many links deep the cast was.
+    pub depth: u8,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Shot {
+    pub pos: V2,
+    pub vel: V2,
+    pub r: f32,
+    pub dmg: f32,
+    pub life: f32,
+    pub pierce: i32,
+    pub seek: u32,
+    pub split: u32,
+    pub shard: bool,
+    pub src: Src,
+    hit: [u32; 6],
+    hits: u8,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct EShot {
+    pub pos: V2,
+    pub vel: V2,
+    pub r: f32,
+    pub dmg: f32,
+    pub life: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Blast {
+    pub pos: V2,
+    pub r: f32,
+    pub dmg: f32,
+    /// Seconds until it goes off.
+    pub delay: f32,
+    /// The delay it started with, for drawing the warning.
+    pub wait: f32,
+    pub hostile: bool,
+    pub skill: Option<Skill>,
+    pub src: Src,
+    split: u32,
+    /// The enemy winding it up; killing them calls it off.
+    owner: u32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Orb {
+    pub pos: V2,
+    pub angle: f32,
+    pub radius: f32,
+    pub life: f32,
+    pub dmg: f32,
+    pub src: Src,
+    /// Fixed centre for linked casts; the player otherwise.
+    pub anchor: Option<V2>,
+    rest: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Mine {
+    pub pos: V2,
+    pub arm: f32,
+    pub life: f32,
+    pub dmg: f32,
+    pub src: Src,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Glaive {
+    pub pos: V2,
+    pub vel: V2,
+    pub r: f32,
+    pub dmg: f32,
+    /// Seconds of flying out left; after that it comes home.
+    pub out: f32,
+    pub life: f32,
+    pub src: Src,
+    hit: [u32; 12],
+    hits: u8,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Totem {
+    pub pos: V2,
+    pub life: f32,
+    pub dmg: f32,
+    pub src: Src,
+    fire: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Pool {
+    pub pos: V2,
+    pub r: f32,
+    pub life: f32,
+    pub dmg: f32,
+    pub src: Src,
+    tick: f32,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum MoteKind {
+    Xp(f32),
+    Heal,
+    /// Dropped by elites: a free rune for one of your skills, at random.
+    Rune,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Mote {
+    pub pos: V2,
+    pub vel: V2,
+    pub kind: MoteKind,
+    pub age: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct RushState {
+    pub dir: V2,
+    pub t: f32,
+    dmg: f32,
+    src: Src,
+    mark: u32,
+    trail: f32,
+}
+
+#[derive(Clone, Debug)]
+pub struct Player {
+    pub pos: V2,
+    pub hp: f32,
+    pub max_hp: f32,
+    /// Last direction moved.
+    pub face: V2,
+    pub aim: V2,
+    pub moving: bool,
+    /// Seconds of invulnerability left.
+    pub inv: f32,
+    pub dodge_t: f32,
+    pub dodge_cd: f32,
+    dodge_dir: V2,
+    pub rush: Option<RushState>,
+    /// Seconds until the Aegis relic can turn another hit.
+    pub aegis_cd: f32,
+    pub level: u32,
+    pub xp: f32,
+    pub xp_need: f32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Phase {
+    Fight,
+    /// The room is empty and its cache waits in the middle.
+    Cleared,
+    /// The cache is taken and the gate is open.
+    Gate,
+    Dead,
+    Won,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Ev {
+    Cast(Skill, V2),
+    Hit { pos: V2, dmg: f32, crit: bool },
+    Kill { pos: V2, kind: Kind, elite: bool },
+    Blast { pos: V2, r: f32, hostile: bool, skill: Option<Skill> },
+    Beam { a: V2, b: V2, w: f32 },
+    Arc { a: V2, b: V2 },
+    EnemyBeam { a: V2, b: V2 },
+    TotemShot(V2),
+    /// The Aegis turned a hit.
+    Block,
+    GateOpen,
+    Shards(V2),
+    Hurt(f32),
+    Dodge,
+    Xp,
+    Heal,
+    /// A rune shard was picked up: this slot gained this rune.
+    Rune(usize, Rune),
+    LevelUp,
+    Spawn(V2),
+    EnemyShot(V2),
+    WindUp(V2),
+    RoomClear,
+    CacheOpen,
+    NewRoom,
+    Boss,
+    Revive,
+    Dead,
+    Won,
+}
+
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Input {
+    /// Movement, each axis -1..1.
+    pub mx: f32,
+    pub my: f32,
+    /// Where the pointer is in the room, if the player is aiming by hand.
+    /// Without it skills aim at the nearest foe.
+    pub aim: Option<V2>,
+    pub cast: [bool; MAX_SLOTS],
+    pub dodge: bool,
+}
+
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Stats {
+    pub kills: u32,
+    pub damage: f32,
+    pub time: f32,
+    pub hurt: f32,
+}
+
+#[derive(Clone, Copy)]
+struct Cast {
+    slot: u8,
+    origin: V2,
+    aim: V2,
+    target: V2,
+    mult: f32,
+    depth: u8,
+    delay: f32,
+    echo: bool,
+    /// Fire from wherever the player is by then.
+    follow: bool,
+}
+
+pub struct Sim {
+    pub rng: Rng,
+    pub tiles: [u8; RW * RH],
+    flow: [u16; RW * RH],
+    /// Changes whenever the room does.
+    pub room_serial: u32,
+    /// Room number, from 1.
+    pub depth: u32,
+    pub phase: Phase,
+    pub player: Player,
+    pub slots: Vec<Slot>,
+    pub specs: Vec<Spec>,
+    pub boons: [u8; NBOONS],
+    pub relics: [bool; NRELICS],
+    pub class: Class,
+    /// Difficulty: each tier adds 20% to foes' health and 12% to their damage.
+    pub tier: u32,
+    pub room_kind: RoomKind,
+    /// Open gates and what lies behind each.
+    pub gates: Vec<(V2, RoomKind)>,
+    pub glaives: Vec<Glaive>,
+    pub totems: Vec<Totem>,
+    pub pools: Vec<Pool>,
+    pub enemies: Vec<Enemy>,
+    pub shots: Vec<Shot>,
+    pub eshots: Vec<EShot>,
+    pub blasts: Vec<Blast>,
+    pub orbs: Vec<Orb>,
+    pub mines: Vec<Mine>,
+    pub motes: Vec<Mote>,
+    pending: Vec<Cast>,
+    pub events: Vec<Ev>,
+    pub choice: Option<Choice>,
+    pub stats: Stats,
+    /// Whether the fifteenth gate has been passed.
+    pub won: bool,
+    pub phoenix_used: u32,
+    waves_left: u32,
+    wave_t: f32,
+    levels_owed: u32,
+    cache_picks: u32,
+    next_id: u32,
+    tick: u32,
+    rush_serial: u32,
+}
+
+pub fn tile_centre(tx: usize, ty: usize) -> V2 {
+    v2((tx as f32 + 0.5) * TILE, (ty as f32 + 0.5) * TILE)
+}
+/// Where the player enters a room.
+pub fn spawn_point() -> V2 {
+    v2(RW as f32 * TILE / 2.0, (RH as f32 - 2.5) * TILE)
+}
+pub fn centre() -> V2 {
+    v2(RW as f32 * TILE / 2.0, RH as f32 * TILE / 2.0)
+}
+/// The gate to the next room, in the middle of the far wall.
+pub fn gate_point() -> V2 {
+    v2(RW as f32 * TILE / 2.0, 1.5 * TILE)
+}
+
+/// 0 is the first act; the three cycle in the endless descent.
+pub fn act_of(depth: u32) -> usize {
+    (((depth.max(1) - 1) / 5) % 3) as usize
+}
+pub fn is_boss_room(depth: u32) -> bool {
+    depth.is_multiple_of(5)
+}
+fn hp_scale(depth: u32) -> f32 {
+    let d = depth.saturating_sub(1) as f32;
+    1.0 + 0.2 * d + 0.04 * d * d + 0.005 * d * d * d
+}
+fn dmg_scale(depth: u32) -> f32 {
+    1.0 + 0.11 * depth.saturating_sub(1) as f32
+}
+
+/// Lay out a room: a walled box with mirrored clumps of pillars. The middle
+/// (for the cache), the entrance and the gate are kept clear, and clumps
+/// stay two tiles apart, so every gap is wide enough for anything to pass.
+pub fn gen_room(rng: &mut Rng, depth: u32) -> [u8; RW * RH] {
+    let mut t = [0u8; RW * RH];
+    for y in 0..RH {
+        for x in 0..RW {
+            if x == 0 || y == 0 || x == RW - 1 || y == RH - 1 {
+                t[y * RW + x] = 1;
+            }
+        }
+    }
+    const SHAPES: [&[(i32, i32)]; 7] = [
+        &[(0, 0)],
+        &[(0, 0), (1, 0)],
+        &[(0, 0), (0, 1)],
+        &[(0, 0), (1, 0), (0, 1), (1, 1)],
+        &[(0, 0), (1, 0), (2, 0)],
+        &[(0, 0), (0, 1), (0, 2)],
+        &[(0, 0), (1, 0), (0, 1)],
+    ];
+    let boss = is_boss_room(depth);
+    let keep_clear = |x: i32, y: i32| {
+        let mid = (12..=19).contains(&x) && (7..=12).contains(&y);
+        // A boss gets the whole middle of its room.
+        let lane = (13..=18).contains(&x) && (boss || !(5..=14).contains(&y));
+        mid || lane
+    };
+    let want = if boss { 3 } else { rng.range(4, 9) };
+    let mut placed = 0;
+    for _ in 0..200 {
+        if placed >= want {
+            break;
+        }
+        let shape = if boss { SHAPES[3] } else { SHAPES[rng.range(0, SHAPES.len() as i32) as usize] };
+        let (ox, oy) = (rng.range(3, 15), rng.range(3, RH as i32 - 4));
+        // Clear means: no wall within two tiles of any cell, bar the border
+        // being exactly two away, and nothing in the kept-clear zones.
+        let ok = shape.iter().all(|&(dx, dy)| {
+            let (x, y) = (ox + dx, oy + dy);
+            if !(3..=15).contains(&x) || !(3..RH as i32 - 3).contains(&y) || keep_clear(x, y) {
+                return false;
+            }
+            for ny in y - 2..=y + 2 {
+                for nx in x - 2..=x + 2 {
+                    if t[ny as usize * RW + nx as usize] != 0 {
+                        return false;
+                    }
+                }
+            }
+            true
+        });
+        if ok {
+            for &(dx, dy) in shape {
+                let (x, y) = ((ox + dx) as usize, (oy + dy) as usize);
+                t[y * RW + x] = 2;
+                t[y * RW + (RW - 1 - x)] = 2;
+            }
+            placed += 1;
+        }
+    }
+    // Pillars were marked 2 so the spacing test saw only the border and
+    // earlier clumps the same way on both halves; they are plain walls.
+    for c in t.iter_mut() {
+        if *c == 2 {
+            *c = 1;
+        }
+    }
+    t
+}
+
+impl Sim {
+    pub fn new(seed: u32) -> Sim {
+        Sim::with(seed, Class::Wanderer, 0)
+    }
+
+    pub fn with(seed: u32, class: Class, tier: u32) -> Sim {
+        let mut s = Sim {
+            rng: Rng::new(seed),
+            tiles: [0; RW * RH],
+            flow: [u16::MAX; RW * RH],
+            room_serial: 0,
+            depth: 1,
+            phase: Phase::Fight,
+            player: Player {
+                pos: spawn_point(),
+                hp: 100.0,
+                max_hp: 100.0,
+                face: v2(0.0, -1.0),
+                aim: v2(0.0, -1.0),
+                moving: false,
+                inv: 0.0,
+                dodge_t: 0.0,
+                dodge_cd: 0.0,
+                dodge_dir: V2::ZERO,
+                rush: None,
+                aegis_cd: 0.0,
+                level: 0,
+                xp: 0.0,
+                xp_need: 8.0,
+            },
+            slots: Vec::new(),
+            specs: Vec::new(),
+            boons: [0; NBOONS],
+            relics: [false; NRELICS],
+            class,
+            tier,
+            room_kind: RoomKind::Fight,
+            gates: Vec::new(),
+            glaives: Vec::new(),
+            totems: Vec::new(),
+            pools: Vec::new(),
+            enemies: Vec::new(),
+            shots: Vec::new(),
+            eshots: Vec::new(),
+            blasts: Vec::new(),
+            orbs: Vec::new(),
+            mines: Vec::new(),
+            motes: Vec::new(),
+            pending: Vec::new(),
+            events: Vec::new(),
+            choice: None,
+            stats: Stats::default(),
+            won: false,
+            phoenix_used: 0,
+            waves_left: 0,
+            wave_t: 0.0,
+            levels_owed: 0,
+            cache_picks: 0,
+            next_id: 1,
+            tick: 0,
+            rush_serial: 0,
+        };
+        // Three of the four starters, in a shuffled order.
+        let mut pool = STARTERS.to_vec();
+        let drop = s.rng.range(0, pool.len() as i32) as usize;
+        pool.remove(drop);
+        let k = s.rng.range(0, 3) as usize;
+        pool.rotate_left(k);
+        let more = (class == Class::Packrat) as u32;
+        s.choice = Some(Choice { kind: ChoiceKind::Start, opts: pool.into_iter().map(Opt::Skill).collect(), more });
+        match class {
+            Class::Ox => {
+                s.player.max_hp = 150.0;
+                s.boons[Boon::Thorns as usize] = 1;
+            }
+            Class::Flint => s.player.max_hp = 70.0,
+            _ => {}
+        }
+        s.player.hp = s.player.max_hp;
+        s.begin_room();
+        s
+    }
+
+    // ------------------------------------------------------------- the room
+
+    pub fn solid(&self, x: f32, y: f32) -> bool {
+        if x < 0.0 || y < 0.0 {
+            return true;
+        }
+        let (tx, ty) = ((x / TILE) as usize, (y / TILE) as usize);
+        tx >= RW || ty >= RH || self.tiles[ty * RW + tx] != 0
+    }
+    pub fn blocked(&self, p: V2, r: f32) -> bool {
+        let (x0, x1) = (((p.x - r) / TILE).floor() as i32, ((p.x + r) / TILE).floor() as i32);
+        let (y0, y1) = (((p.y - r) / TILE).floor() as i32, ((p.y + r) / TILE).floor() as i32);
+        for ty in y0..=y1 {
+            for tx in x0..=x1 {
+                if tx < 0 || ty < 0 || tx >= RW as i32 || ty >= RH as i32 || self.tiles[ty as usize * RW + tx as usize] != 0
+                {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+    /// Move by `d`, one axis at a time, stopping at walls.
+    pub fn slide(&self, p: V2, d: V2, r: f32) -> V2 {
+        let mut p = p;
+        // Short steps, so nothing fast tunnels through a pillar.
+        let n = ((d.len() / (TILE * 0.4)).ceil() as i32).max(1);
+        let s = d * (1.0 / n as f32);
+        for _ in 0..n {
+            let nx = v2(p.x + s.x, p.y);
+            if !self.blocked(nx, r) {
+                p = nx;
+            }
+            let ny = v2(p.x, p.y + s.y);
+            if !self.blocked(ny, r) {
+                p = ny;
+            }
+        }
+        p
+    }
+    /// Whether nothing solid lies between two points.
+    pub fn sees(&self, a: V2, b: V2) -> bool {
+        let d = b - a;
+        let n = (d.len() / 6.0).ceil().max(1.0) as i32;
+        (1..n).all(|i| {
+            let p = a + d * (i as f32 / n as f32);
+            !self.solid(p.x, p.y)
+        })
+    }
+    /// Whether a body of radius `r` could walk straight from `a` to `b`.
+    pub fn clear_path(&self, a: V2, b: V2, r: f32) -> bool {
+        let side = (b - a).norm().perp() * r;
+        self.sees(a, b) && self.sees(a + side, b + side) && self.sees(a - side, b - side)
+    }
+    /// How far a ray from `a` along unit `dir` gets before a wall, up to `max`.
+    pub fn ray(&self, a: V2, dir: V2, max: f32) -> f32 {
+        let mut t = 0.0;
+        while t < max {
+            let p = a + dir * (t + 3.0);
+            if self.solid(p.x, p.y) {
+                return t;
+            }
+            t += 3.0;
+        }
+        max
+    }
+
+    fn hp_mult(&self) -> f32 {
+        hp_scale(self.depth) * (1.0 + 0.2 * self.tier as f32)
+    }
+    fn dmg_mult(&self) -> f32 {
+        dmg_scale(self.depth) * (1.0 + 0.12 * self.tier as f32)
+    }
+
+    fn begin_room(&mut self) {
+        if is_boss_room(self.depth) {
+            self.room_kind = RoomKind::Boss;
+        } else if self.room_kind == RoomKind::Boss {
+            self.room_kind = RoomKind::Fight;
+        }
+        self.gates.clear();
+        self.glaives.clear();
+        self.totems.clear();
+        self.pools.clear();
+        self.tiles = gen_room(&mut self.rng, self.depth);
+        self.room_serial += 1;
+        self.player.pos = spawn_point();
+        self.player.rush = None;
+        self.player.dodge_t = 0.0;
+        self.enemies.clear();
+        self.shots.clear();
+        self.eshots.clear();
+        self.blasts.clear();
+        self.orbs.clear();
+        self.mines.clear();
+        // Nothing gleaned is left behind.
+        for m in std::mem::take(&mut self.motes) {
+            if m.kind != MoteKind::Heal {
+                self.take_mote(m.kind);
+            }
+        }
+        self.pending.clear();
+        self.phase = Phase::Fight;
+        self.events.push(Ev::NewRoom);
+        if self.room_kind == RoomKind::Rest {
+            self.waves_left = 0;
+            self.phase = Phase::Cleared;
+        } else if self.room_kind == RoomKind::Hunt {
+            self.waves_left = 1;
+            self.wave_t = 0.7;
+        } else if is_boss_room(self.depth) {
+            self.waves_left = 0;
+            let act = act_of(self.depth);
+            let hp = [330.0, 520.0, 700.0][act] * self.hp_mult();
+            let mut b = self.make_enemy(Kind::Boss, v2(centre().x, 5.0 * TILE), false);
+            b.hp = hp;
+            b.max_hp = hp;
+            b.spawn = 1.6;
+            b.t = 1.0;
+            self.enemies.push(b);
+            self.events.push(Ev::Boss);
+        } else {
+            self.waves_left = if (self.depth - 1) % 5 < 1 { 2 } else if self.depth > 10 { 4 } else { 3 };
+            self.wave_t = 0.7;
+        }
+        self.update_flow();
+    }
+
+    fn make_enemy(&mut self, kind: Kind, pos: V2, elite: bool) -> Enemy {
+        let d = kind.def();
+        let boost = if elite { 3.2 } else { 1.0 };
+        let hp = d.hp * self.hp_mult() * boost;
+        self.next_id += 1;
+        Enemy {
+            id: self.next_id,
+            kind,
+            pos,
+            vel: V2::ZERO,
+            hp,
+            max_hp: hp,
+            r: d.r * if elite { 1.2 } else { 1.0 },
+            elite,
+            state: 0,
+            t: self.rng.span(0.6, 1.8),
+            aim: v2(0.0, 1.0),
+            facing: v2(0.0, 1.0),
+            spawn: 0.8,
+            flash: 0.0,
+            burn: 0.0,
+            burn_t: 0.0,
+            chill_t: 0.0,
+            shock: 0.0,
+            shock_t: 0.0,
+            tell: 0.0,
+            reach: 0.0,
+            from: pos,
+            goal: pos,
+            burn_tick: 0.0,
+            last_slot: NO_SLOT,
+            rush_mark: 0,
+            step: 0,
+            cool: 0.0,
+            moves: 0,
+        }
+    }
+
+    /// A free spot at least `min` from the player.
+    fn spawn_spot(&mut self, min: f32) -> V2 {
+        for _ in 0..40 {
+            let (tx, ty) = (self.rng.range(1, RW as i32 - 1) as usize, self.rng.range(1, RH as i32 - 1) as usize);
+            let p = tile_centre(tx, ty);
+            if self.tiles[ty * RW + tx] == 0 && p.dist(self.player.pos) >= min {
+                return p;
+            }
+        }
+        centre()
+    }
+
+    fn spawn_wave(&mut self) {
+        let act = act_of(self.depth);
+        let lap = (self.depth - 1) / 15;
+        let pool: &[Kind] = match act + 3 * lap.min(1) as usize {
+            0 => &[Kind::Grub, Kind::Grub, Kind::Dart, Kind::Spitter, Kind::Splitter, Kind::Hopper],
+            1 => &[
+                Kind::Grub,
+                Kind::Dart,
+                Kind::Spitter,
+                Kind::Splitter,
+                Kind::Brute,
+                Kind::Bomber,
+                Kind::Bomber,
+                Kind::Hopper,
+                Kind::Hive,
+                Kind::Lancer,
+            ],
+            _ => &[
+                Kind::Grub,
+                Kind::Dart,
+                Kind::Splitter,
+                Kind::Brute,
+                Kind::Bomber,
+                Kind::Weaver,
+                Kind::Weaver,
+                Kind::Hopper,
+                Kind::Hive,
+                Kind::Lancer,
+                Kind::Lancer,
+                Kind::Wraith,
+                Kind::Wraith,
+            ],
+        };
+        if self.room_kind == RoomKind::Hunt {
+            // A handful of elites and nothing else.
+            for _ in 0..2 + self.depth / 4 {
+                let kind = loop {
+                    let k = pool[self.rng.range(0, pool.len() as i32) as usize];
+                    if !matches!(k, Kind::Hive | Kind::Bomber) {
+                        break k;
+                    }
+                };
+                let pos = self.spawn_spot(90.0);
+                let e = self.make_enemy(kind, pos, true);
+                self.enemies.push(e);
+                self.events.push(Ev::Spawn(pos));
+            }
+            return;
+        }
+        let horde = self.room_kind == RoomKind::Horde;
+        const SWARM: [Kind; 7] = [Kind::Grub, Kind::Grub, Kind::Mite, Kind::Mite, Kind::Dart, Kind::Bomber, Kind::Wraith];
+        let pool: &[Kind] = if !horde {
+            pool
+        } else if act == 0 {
+            &SWARM[..5]
+        } else {
+            &SWARM
+        };
+        let mut budget = (7.0 + self.depth as f32 * 3.0) * if horde { 1.6 } else { 1.0 };
+        // The very first room is gentle: grubs and a dart or two.
+        let pool = if self.depth == 1 { &pool[..3] } else { pool };
+        let tier = self.tier as f32;
+        let elite_p = if horde { 0.0 } else { (0.02 * (self.depth as f32 - 1.0) + 0.03 * tier).clamp(0.0, 0.16 + 0.03 * tier) };
+        let mut tries = 0;
+        while budget >= 1.0 && self.enemies.len() < MAX_ENEMIES - 4 && tries < 60 {
+            tries += 1;
+            let kind = pool[self.rng.range(0, pool.len() as i32) as usize];
+            let elite = self.rng.chance(elite_p);
+            let cost = kind.def().cost * if elite { 3.0 } else { 1.0 };
+            if cost > budget {
+                continue;
+            }
+            budget -= cost;
+            let pos = self.spawn_spot(90.0);
+            let e = self.make_enemy(kind, pos, elite);
+            self.enemies.push(e);
+            self.events.push(Ev::Spawn(pos));
+        }
+    }
+
+    fn update_flow(&mut self) {
+        self.flow = [u16::MAX; RW * RH];
+        let p = self.player.pos;
+        let (px, py) = (((p.x / TILE) as usize).min(RW - 1), ((p.y / TILE) as usize).min(RH - 1));
+        let mut queue = [0u16; RW * RH];
+        let (mut head, mut tail) = (0, 0);
+        self.flow[py * RW + px] = 0;
+        queue[tail] = (py * RW + px) as u16;
+        tail += 1;
+        while head < tail {
+            let i = queue[head] as usize;
+            head += 1;
+            let d = self.flow[i] + 1;
+            let (x, y) = (i % RW, i / RW);
+            for (nx, ny) in [(x + 1, y), (x.wrapping_sub(1), y), (x, y + 1), (x, y.wrapping_sub(1))] {
+                if nx < RW && ny < RH {
+                    let j = ny * RW + nx;
+                    if self.tiles[j] == 0 && self.flow[j] == u16::MAX {
+                        self.flow[j] = d;
+                        queue[tail] = j as u16;
+                        tail += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Steps from this spot to the player along the floor (`u16::MAX` if walled off).
+    pub fn flow_at(&self, p: V2) -> u16 {
+        let (tx, ty) = ((p.x / TILE) as usize, (p.y / TILE) as usize);
+        if tx < RW && ty < RH {
+            self.flow[ty * RW + tx]
+        } else {
+            u16::MAX
+        }
+    }
+
+    /// The way to walk from `p` to reach the player around the pillars.
+    fn flow_dir(&self, p: V2) -> V2 {
+        let (tx, ty) = (((p.x / TILE) as usize).min(RW - 1), ((p.y / TILE) as usize).min(RH - 1));
+        let mut best = (self.flow[ty * RW + tx], None);
+        for (nx, ny) in [(tx + 1, ty), (tx.wrapping_sub(1), ty), (tx, ty + 1), (tx, ty.wrapping_sub(1))] {
+            if nx < RW && ny < RH && self.flow[ny * RW + nx] < best.0 {
+                best = (self.flow[ny * RW + nx], Some((nx, ny)));
+            }
+        }
+        match best.1 {
+            Some((nx, ny)) => (tile_centre(nx, ny) - p).norm(),
+            None => (self.player.pos - p).norm(),
+        }
+    }
+
+    // ------------------------------------------------------------ the build
+
+    fn respec(&mut self) {
+        self.specs = self.slots.iter().map(|s| spec(s, &self.boons, &self.relics, self.class)).collect();
+    }
+    pub fn boon(&self, b: Boon) -> u32 {
+        self.boons[b as usize] as u32
+    }
+    pub fn has_skill(&self, s: Skill) -> bool {
+        self.slots.iter().any(|x| x.skill == s)
+    }
+
+    fn roll_boons(&mut self) -> Vec<Opt> {
+        let mut pool: Vec<Boon> =
+            BOONS.iter().copied().filter(|&b| b != Boon::Phoenix || self.boon(b) <= self.phoenix_used).collect();
+        let mut out = Vec::new();
+        while out.len() < 3 && !pool.is_empty() {
+            let i = self.rng.range(0, pool.len() as i32) as usize;
+            out.push(Opt::Boon(pool.swap_remove(i)));
+        }
+        out
+    }
+
+    fn roll_cache(&mut self) -> Vec<Opt> {
+        let mut pool: Vec<(Opt, f32)> = Vec::new();
+        if self.slots.len() < MAX_SLOTS {
+            let w = if self.slots.len() < 2 { 3.0 } else { 1.0 };
+            for s in SKILLS {
+                if !self.has_skill(s) {
+                    pool.push((Opt::Skill(s), w));
+                }
+            }
+        }
+        for (i, slot) in self.slots.iter().enumerate() {
+            for r in RUNES {
+                if r.fits(slot.skill) && (r != Rune::Link || self.slots.len() > 1) && slot.runes[r as usize] < 99 {
+                    pool.push((Opt::Rune(i, r), 1.0));
+                }
+            }
+            if slot.rank < MAX_RANK {
+                pool.push((Opt::Rank(i), 0.9));
+            }
+        }
+        let mut out = Vec::new();
+        // The first cache always offers a second skill.
+        let mut need_skill = self.slots.len() == 1;
+        let cards = if self.class == Class::Packrat { 2 } else { 3 };
+        while out.len() < cards && !pool.is_empty() {
+            let total: f32 = pool.iter().filter(|c| !need_skill || matches!(c.0, Opt::Skill(_))).map(|c| c.1).sum();
+            let mut roll = self.rng.f() * total;
+            let mut pick = pool.len() - 1;
+            for (i, c) in pool.iter().enumerate() {
+                if need_skill && !matches!(c.0, Opt::Skill(_)) {
+                    continue;
+                }
+                pick = i;
+                roll -= c.1;
+                if roll <= 0.0 {
+                    break;
+                }
+            }
+            need_skill = false;
+            out.push(pool.swap_remove(pick).0);
+        }
+        out
+    }
+
+    fn roll_relics(&mut self) -> Vec<Opt> {
+        let mut pool: Vec<Relic> = RELICS.iter().copied().filter(|&r| !self.relics[r as usize]).collect();
+        let mut out = Vec::new();
+        while out.len() < 3 && !pool.is_empty() {
+            let i = self.rng.range(0, pool.len() as i32) as usize;
+            out.push(Opt::Relic(pool.swap_remove(i)));
+        }
+        out
+    }
+
+    pub fn has_relic(&self, r: Relic) -> bool {
+        self.relics[r as usize]
+    }
+
+    /// Open the way on: one gate before a boss or at the very end, else two
+    /// with different rooms behind them.
+    fn open_gates(&mut self) {
+        self.phase = Phase::Gate;
+        self.gates.clear();
+        let mid = gate_point();
+        if self.depth == LAST_ROOM && !self.won {
+            self.gates.push((mid, RoomKind::Fight));
+        } else if is_boss_room(self.depth + 1) {
+            self.gates.push((mid, RoomKind::Boss));
+        } else {
+            let mut kinds = vec![RoomKind::Fight, RoomKind::Fight, RoomKind::Horde, RoomKind::Hunt];
+            // Never two springs running.
+            if self.room_kind != RoomKind::Rest {
+                kinds.push(RoomKind::Rest);
+            }
+            let a = kinds[self.rng.range(0, kinds.len() as i32) as usize];
+            kinds.retain(|&k| k != a);
+            let b = kinds[self.rng.range(0, kinds.len() as i32) as usize];
+            self.gates.push((v2(mid.x - 56.0, mid.y), a));
+            self.gates.push((v2(mid.x + 56.0, mid.y), b));
+        }
+        self.events.push(Ev::GateOpen);
+    }
+
+    /// Take option `i` of the open choice.
+    pub fn choose(&mut self, i: usize) {
+        let Some(ch) = self.choice.take() else { return };
+        let Some(&opt) = ch.opts.get(i) else {
+            self.choice = Some(ch);
+            return;
+        };
+        match opt {
+            Opt::Skill(s) => {
+                if self.slots.len() < MAX_SLOTS && !self.has_skill(s) {
+                    self.slots.push(Slot::new(s));
+                }
+            }
+            Opt::Rune(slot, r) => {
+                if let Some(s) = self.slots.get_mut(slot) {
+                    s.runes[r as usize] = s.runes[r as usize].saturating_add(1);
+                }
+            }
+            Opt::Rank(slot) => {
+                if let Some(s) = self.slots.get_mut(slot) {
+                    s.rank = (s.rank + 1).min(MAX_RANK);
+                }
+            }
+            Opt::Boon(b) => {
+                self.boons[b as usize] = self.boons[b as usize].saturating_add(1);
+                if b == Boon::Vigor {
+                    self.player.max_hp += 25.0;
+                    self.player.hp = (self.player.hp + 25.0).min(self.player.max_hp);
+                }
+            }
+            Opt::Relic(r) => {
+                self.relics[r as usize] = true;
+                if r == Relic::Glass {
+                    self.player.max_hp = (self.player.max_hp * 0.5).max(20.0);
+                    self.player.hp = self.player.hp.min(self.player.max_hp);
+                }
+            }
+        }
+        self.respec();
+        match ch.kind {
+            ChoiceKind::Cache | ChoiceKind::Relic => {
+                self.cache_picks = ch.more;
+                let opts = if ch.more > 0 { self.roll_cache() } else { Vec::new() };
+                if opts.is_empty() {
+                    self.open_gates();
+                } else {
+                    self.choice = Some(Choice { kind: ChoiceKind::Cache, opts, more: ch.more - 1 });
+                }
+            }
+            // A packrat's second skill, from the starters left.
+            ChoiceKind::Start if ch.more > 0 => {
+                let opts: Vec<Opt> = ch.opts.iter().copied().filter(|&o| o != opt).collect();
+                self.choice = Some(Choice { kind: ChoiceKind::Start, opts, more: 0 });
+            }
+            _ => {}
+        }
+    }
+
+    /// After the win, keep going down.
+    pub fn descend(&mut self) {
+        if self.phase == Phase::Won {
+            self.depth += 1;
+            self.room_kind = RoomKind::Fight;
+            self.begin_room();
+        }
+    }
+
+    // ----------------------------------------------------------------- step
+
+    pub fn step(&mut self, inp: &Input) {
+        if self.choice.is_some() || matches!(self.phase, Phase::Dead | Phase::Won) {
+            return;
+        }
+        self.tick += 1;
+        self.stats.time += DT;
+        self.update_player(inp);
+        self.update_pending();
+        self.update_shots();
+        self.update_orbs();
+        self.update_mines();
+        self.update_glaives();
+        self.update_totems();
+        self.update_pools();
+        self.update_blasts();
+        self.update_enemies();
+        self.update_eshots();
+        self.update_motes();
+        self.enemies.retain(|e| e.hp > 0.0);
+        if self.tick.is_multiple_of(8) {
+            self.update_flow();
+        }
+        self.update_phase();
+        if self.choice.is_none() && self.levels_owed > 0 && self.phase != Phase::Dead {
+            self.levels_owed -= 1;
+            let opts = self.roll_boons();
+            self.choice = Some(Choice { kind: ChoiceKind::Level, opts, more: 0 });
+        }
+    }
+
+    fn update_phase(&mut self) {
+        match self.phase {
+            Phase::Fight => {
+                self.wave_t -= DT;
+                if self.waves_left > 0 && (self.wave_t <= 0.0 || self.enemies.len() <= 3) {
+                    self.waves_left -= 1;
+                    self.wave_t = 10.0;
+                    self.spawn_wave();
+                } else if self.waves_left == 0 && self.enemies.is_empty() {
+                    self.phase = Phase::Cleared;
+                    self.eshots.clear();
+                    self.blasts.retain(|b| !b.hostile);
+                    let heal = self.player.max_hp * if is_boss_room(self.depth) { 0.35 } else { 0.08 };
+                    self.player.hp = (self.player.hp + heal).min(self.player.max_hp);
+                    self.events.push(Ev::RoomClear);
+                }
+            }
+            Phase::Cleared => {
+                if self.player.pos.dist(centre()) < 14.0 {
+                    self.events.push(Ev::CacheOpen);
+                    if self.room_kind == RoomKind::Rest {
+                        // The spring: health and a boon, and the gates.
+                        self.player.hp = (self.player.hp + self.player.max_hp * 0.3).min(self.player.max_hp);
+                        self.events.push(Ev::Heal);
+                        let opts = self.roll_boons();
+                        self.open_gates();
+                        self.choice = Some(Choice { kind: ChoiceKind::Spring, opts, more: 0 });
+                        return;
+                    }
+                    // A boss gives up a relic, then a cache like any other.
+                    let relics = if self.room_kind == RoomKind::Boss { self.roll_relics() } else { Vec::new() };
+                    if !relics.is_empty() {
+                        self.choice = Some(Choice { kind: ChoiceKind::Relic, opts: relics, more: 1 });
+                        return;
+                    }
+                    let picks = if matches!(self.room_kind, RoomKind::Boss | RoomKind::Horde) { 2 } else { 1 };
+                    let opts = self.roll_cache();
+                    if opts.is_empty() {
+                        self.open_gates();
+                    } else {
+                        self.choice = Some(Choice { kind: ChoiceKind::Cache, opts, more: picks - 1 });
+                    }
+                }
+            }
+            Phase::Gate => {
+                let pp = self.player.pos;
+                if let Some(kind) = self.gates.iter().find(|g| g.0.dist(pp) < 12.0).map(|g| g.1) {
+                    if self.depth == LAST_ROOM && !self.won {
+                        self.won = true;
+                        self.phase = Phase::Won;
+                        self.events.push(Ev::Won);
+                    } else {
+                        self.depth += 1;
+                        self.room_kind = kind;
+                        self.begin_room();
+                    }
+                }
+            }
+            Phase::Dead | Phase::Won => {}
+        }
+    }
+
+    fn nearest_enemy(&self, p: V2, max: f32, skip: &[u32]) -> Option<usize> {
+        let mut best = (max, None);
+        for (i, e) in self.enemies.iter().enumerate() {
+            if e.hp > 0.0 && e.spawn <= 0.0 && !skip.contains(&e.id) {
+                let d = e.pos.dist(p) - e.r;
+                if d < best.0 {
+                    best = (d, Some(i));
+                }
+            }
+        }
+        best.1
+    }
+
+    fn update_player(&mut self, inp: &Input) {
+        let p = &mut self.player;
+        p.inv = (p.inv - DT).max(0.0);
+        p.dodge_cd = (p.dodge_cd - DT).max(0.0);
+        p.aegis_cd = (p.aegis_cd - DT).max(0.0);
+        let mv = v2(inp.mx.clamp(-1.0, 1.0), inp.my.clamp(-1.0, 1.0));
+        let mv = if mv.len() > 1.0 { mv.norm() } else { mv };
+        p.moving = mv.len() > 0.1;
+        if p.moving {
+            p.face = mv.norm();
+        }
+        let regen = 0.4 * self.boons[Boon::Mend as usize] as f32;
+        p.hp = (p.hp + regen * DT).min(p.max_hp);
+
+        // Aim: the pointer if there is one, else the nearest foe in sight,
+        // else any foe, else the way we're walking.
+        let pos = p.pos;
+        let face = p.face;
+        let (aim, target) = match inp.aim {
+            Some(at) if at.dist(pos) > 1.0 => {
+                let d = at - pos;
+                ((d).norm(), pos + d.norm() * d.len().min(170.0))
+            }
+            _ => {
+                let mut best: (f32, Option<V2>) = (f32::MAX, None);
+                for e in &self.enemies {
+                    if e.hp > 0.0 && e.spawn <= 0.0 {
+                        let mut d = e.pos.dist(pos);
+                        if d > 230.0 || !self.sees(pos, e.pos) {
+                            d += 1000.0;
+                        }
+                        if d < best.0 {
+                            best = (d, Some(e.pos));
+                        }
+                    }
+                }
+                match best.1 {
+                    Some(at) => ((at - pos).norm(), pos + (at - pos).norm() * at.dist(pos).min(170.0)),
+                    None => (face, pos + face * 60.0),
+                }
+            }
+        };
+        let aim = if aim == V2::ZERO { face } else { aim };
+        self.player.aim = aim;
+
+        // Movement: a rush or a dodge overrides walking.
+        let class = match self.class {
+            Class::Ox => 0.9,
+            Class::Flint => 1.12,
+            _ => 1.0,
+        };
+        let momentum = if self.has_relic(Relic::Momentum) { 1.15 } else { 1.0 };
+        let speed = 92.0 * (1.0 + 0.08 * self.boons[Boon::Fleet as usize] as f32) * class * momentum;
+        if let Some(mut r) = self.player.rush {
+            r.t -= DT;
+            let np = self.slide(pos, r.dir * (520.0 * DT), PLAYER_R);
+            self.player.pos = np;
+            self.player.inv = self.player.inv.max(0.1);
+            for i in 0..self.enemies.len() {
+                let e = &self.enemies[i];
+                if e.rush_mark != r.mark && e.pos.dist(np) < e.r + 12.0 {
+                    self.enemies[i].rush_mark = r.mark;
+                    self.hurt_enemy(i, r.dmg, r.src, r.dir * 60.0);
+                }
+            }
+            let fork = self.specs.get(r.src.slot as usize).map_or(0, |s| s.fork);
+            r.trail -= DT;
+            if fork > 0 && r.trail <= 0.0 {
+                r.trail = 0.05 / fork as f32;
+                let area = self.specs[r.src.slot as usize].area;
+                self.add_blast(np, 20.0 * area, r.dmg * 0.5, 0.12, Some(Skill::Rush), r.src, 0);
+            }
+            self.player.rush = if r.t > 0.0 { Some(r) } else { None };
+        } else if self.player.dodge_t > 0.0 {
+            self.player.dodge_t -= DT;
+            let d = self.player.dodge_dir;
+            self.player.pos = self.slide(pos, d * (300.0 * DT), PLAYER_R);
+            self.player.inv = self.player.inv.max(0.08);
+        } else {
+            self.player.pos = self.slide(pos, mv * (speed * DT), PLAYER_R);
+            if inp.dodge && self.player.dodge_cd <= 0.0 {
+                self.player.dodge_t = 0.18;
+                self.player.inv = self.player.inv.max(0.2);
+                self.player.dodge_dir = if self.player.moving { face } else { aim };
+                self.player.dodge_cd = 0.9 * 0.8f32.powi(self.boons[Boon::Tumble as usize] as i32);
+                self.events.push(Ev::Dodge);
+            }
+        }
+
+        // Casting.
+        for i in 0..self.slots.len() {
+            let s = &mut self.slots[i];
+            s.cd = (s.cd - DT).max(0.0);
+            s.link_icd = (s.link_icd - DT).max(0.0);
+            if inp.cast[i] && s.cd <= 0.0 && self.player.rush.is_none() {
+                s.cd = self.specs[i].cd;
+                s.casts += 1;
+                let surge = self.specs[i].surge;
+                let mult = if surge > 0 && s.casts.is_multiple_of(4) { 1.0 + surge as f32 } else { 1.0 };
+                let origin = self.player.pos;
+                let c = Cast { slot: i as u8, origin, aim, target, mult, depth: 0, delay: 0.0, echo: false, follow: true };
+                self.cast(c);
+                if self.has_relic(Relic::Chorus) && self.rng.chance(0.2) && self.pending.len() < MAX_PENDING {
+                    // The whole cast again, echoes and all. A rush only repeats its blast.
+                    self.pending.push(Cast { delay: 0.18, depth: 1, ..c });
+                }
+            }
+        }
+    }
+
+    fn update_pending(&mut self) {
+        let mut i = 0;
+        while i < self.pending.len() {
+            self.pending[i].delay -= DT;
+            if self.pending[i].delay <= 0.0 {
+                let mut c = self.pending.swap_remove(i);
+                if c.follow {
+                    c.origin = self.player.pos;
+                    c.aim = self.player.aim;
+                }
+                self.cast(c);
+            } else {
+                i += 1;
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn add_blast(&mut self, pos: V2, r: f32, dmg: f32, delay: f32, skill: Option<Skill>, src: Src, split: u32) {
+        if self.blasts.len() < MAX_BLASTS {
+            self.blasts.push(Blast { pos, r, dmg, delay, wait: delay, hostile: false, skill, src, split, owner: 0 });
+        }
+    }
+    fn add_threat(&mut self, pos: V2, r: f32, dmg: f32, delay: f32, owner: u32) {
+        if self.blasts.len() < MAX_BLASTS {
+            let src = Src { slot: NO_SLOT, depth: 9 };
+            self.blasts.push(Blast { pos, r, dmg, delay, wait: delay, hostile: true, skill: None, src, split: 0, owner });
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn add_shot(&mut self, pos: V2, vel: V2, r: f32, dmg: f32, life: f32, src: Src, sp: &Spec, shard: bool) {
+        if self.shots.len() < MAX_SHOTS {
+            self.shots.push(Shot {
+                pos,
+                vel,
+                r,
+                dmg,
+                life,
+                pierce: if shard { 0 } else { 2 * sp.pierce as i32 },
+                seek: if shard { 0 } else { sp.seek },
+                split: if shard { 0 } else { sp.split },
+                shard,
+                src,
+                hit: [0; 6],
+                hits: 0,
+            });
+        }
+    }
+
+    fn shards(&mut self, pos: V2, n: u32, dmg: f32, src: Src, skip: u32) {
+        let Some(&sp) = self.specs.get(src.slot as usize) else { return };
+        let a0 = self.rng.span(0.0, TAU);
+        for k in 0..n {
+            let a = a0 + TAU * k as f32 / n as f32;
+            self.add_shot(pos, V2::from_angle(a) * 210.0, 2.0, dmg, 0.32, src, &sp, true);
+            // Not into the foe the parent just hit.
+            if let Some(s) = self.shots.last_mut().filter(|s| s.shard && s.hits == 0 && skip != 0) {
+                s.hit[0] = skip;
+                s.hits = 1;
+            }
+        }
+        self.events.push(Ev::Shards(pos));
+    }
+
+    fn cast(&mut self, c: Cast) {
+        let Some(&sp) = self.specs.get(c.slot as usize) else { return };
+        let skill = self.slots[c.slot as usize].skill;
+        let src = Src { slot: c.slot, depth: c.depth };
+        let dmg = sp.dmg * c.mult;
+        if !c.echo {
+            for k in 1..=sp.echo {
+                if self.pending.len() < MAX_PENDING {
+                    self.pending.push(Cast { delay: 0.26 * k as f32, mult: c.mult * 0.5, echo: true, ..c });
+                }
+            }
+        }
+        self.events.push(Ev::Cast(skill, c.origin));
+        let aim = if c.aim == V2::ZERO { v2(0.0, -1.0) } else { c.aim };
+        match skill {
+            Skill::Bolt => {
+                let n = 1 + 2 * sp.fork;
+                let gap = (0.2f32).min(2.6 / n as f32);
+                for k in 0..n {
+                    let a = (k as f32 - (n - 1) as f32 / 2.0) * gap;
+                    self.add_shot(c.origin + aim * 6.0, aim.rot(a) * 280.0, 3.0 * sp.area, dmg, 0.8, src, &sp, false);
+                }
+            }
+            Skill::Lance => {
+                let n = 1 + 2 * sp.fork;
+                let gap = (0.22f32).min(3.0 / n as f32);
+                let w = 4.0 * sp.area;
+                for k in 0..n {
+                    let dir = aim.rot((k as f32 - (n - 1) as f32 / 2.0) * gap);
+                    let len = self.ray(c.origin, dir, 240.0);
+                    let end = c.origin + dir * len;
+                    self.events.push(Ev::Beam { a: c.origin, b: end, w });
+                    for i in 0..self.enemies.len() {
+                        let e = &self.enemies[i];
+                        if seg_dist(e.pos, c.origin, end) < w + e.r {
+                            self.hurt_enemy(i, dmg, src, dir * 40.0);
+                        }
+                    }
+                }
+            }
+            Skill::Chain => {
+                let arcs = 1 + sp.fork;
+                let hops = 3 + 2 * sp.pierce;
+                let mut first: Vec<u32> = Vec::new();
+                for _ in 0..arcs {
+                    let mut seen: Vec<u32> = first.clone();
+                    let mut from = c.origin;
+                    let mut d = dmg;
+                    let mut look = (c.origin + aim * 45.0, 125.0 * sp.area);
+                    for h in 0..=hops {
+                        let Some(i) = self.nearest_enemy(look.0, look.1, &seen) else {
+                            if h == 0 && first.is_empty() {
+                                self.events.push(Ev::Arc { a: from, b: from + aim * 40.0 });
+                            }
+                            break;
+                        };
+                        let e = self.enemies[i];
+                        if h == 0 {
+                            first.push(e.id);
+                        }
+                        seen.push(e.id);
+                        self.events.push(Ev::Arc { a: from, b: e.pos });
+                        self.hurt_enemy(i, d, src, V2::ZERO);
+                        from = e.pos;
+                        look = (e.pos, 78.0 * sp.area);
+                        d *= 0.85;
+                    }
+                }
+            }
+            Skill::Mine => {
+                for k in 0..=sp.fork {
+                    let off = if k == 0 { V2::ZERO } else { V2::from_angle(self.rng.span(0.0, TAU)) * self.rng.span(16.0, 30.0) };
+                    let mut pos = c.origin + off;
+                    if self.blocked(pos, 3.0) {
+                        pos = c.origin;
+                    }
+                    if self.mines.len() >= MAX_MINES {
+                        // Full: the oldest goes off to make room next cast.
+                        self.mines[0].life = 0.0;
+                        continue;
+                    }
+                    let arm = if c.depth == 0 { 0.45 } else { 0.2 };
+                    self.mines.push(Mine { pos, arm, life: 25.0, dmg, src });
+                }
+            }
+            Skill::Nova => {
+                for k in 0..=sp.fork {
+                    let r = 46.0 * sp.area * (1.0 + 0.3 * k as f32);
+                    self.add_blast(c.origin, r, dmg, 0.16 * k as f32, Some(Skill::Nova), src, 0);
+                }
+            }
+            Skill::Orbit => {
+                let n = 3 + 2 * sp.fork;
+                let a0 = self.rng.span(0.0, TAU);
+                for k in 0..n {
+                    if self.orbs.len() >= MAX_ORBS {
+                        self.orbs.swap_remove(0);
+                    }
+                    self.orbs.push(Orb {
+                        pos: c.origin,
+                        angle: a0 + TAU * k as f32 / n as f32,
+                        radius: 30.0 * sp.area,
+                        life: if c.depth == 0 && !c.echo { 4.0 } else { 2.2 },
+                        dmg,
+                        src,
+                        anchor: if c.depth == 0 { None } else { Some(c.origin) },
+                        rest: 0.0,
+                    });
+                }
+            }
+            Skill::Meteor => {
+                for k in 0..=sp.fork {
+                    let off = if k == 0 { V2::ZERO } else { V2::from_angle(self.rng.span(0.0, TAU)) * self.rng.span(22.0, 46.0) };
+                    let split = if sp.split > 0 { 4 + 2 * sp.split } else { 0 };
+                    self.add_blast(c.target + off, 38.0 * sp.area, dmg, 0.7 + 0.12 * k as f32, Some(Skill::Meteor), src, split);
+                }
+            }
+            Skill::Rush => {
+                if c.depth == 0 && !c.echo {
+                    self.rush_serial += 1;
+                    let dir = if self.player.moving { self.player.face } else { aim };
+                    self.player.rush = Some(RushState { dir, t: 0.16, dmg, src, mark: self.rush_serial, trail: 0.0 });
+                    self.player.dodge_t = 0.0;
+                } else {
+                    self.add_blast(c.origin, 28.0 * sp.area, dmg, 0.0, Some(Skill::Rush), src, 0);
+                }
+            }
+            Skill::Glaive => {
+                let n = 1 + 2 * sp.fork;
+                let gap = (0.5f32).min(TAU / n as f32);
+                for k in 0..n {
+                    if self.glaives.len() >= MAX_GLAIVES {
+                        break;
+                    }
+                    let dir = aim.rot((k as f32 - (n - 1) as f32 / 2.0) * gap);
+                    self.glaives.push(Glaive {
+                        pos: c.origin + dir * 6.0,
+                        vel: dir * 260.0,
+                        r: 6.0 * sp.area,
+                        dmg,
+                        out: 0.42,
+                        life: 3.0,
+                        src,
+                        hit: [0; 12],
+                        hits: 0,
+                    });
+                }
+            }
+            Skill::Totem => {
+                let mut pos = c.origin + aim * 18.0;
+                if self.blocked(pos, 4.0) {
+                    pos = c.origin;
+                }
+                if self.totems.len() >= MAX_TOTEMS {
+                    self.totems.remove(0);
+                }
+                let life = if c.depth == 0 && !c.echo { 6.0 } else { 3.0 };
+                self.totems.push(Totem { pos, life, dmg, src, fire: 0.25 });
+            }
+            Skill::Vortex => {
+                let at = if c.depth == 0 { c.target } else { c.origin };
+                for k in 0..=sp.fork {
+                    let off = if k == 0 { V2::ZERO } else { V2::from_angle(self.rng.span(0.0, TAU)) * self.rng.span(30.0, 54.0) };
+                    if self.pools.len() >= MAX_POOLS {
+                        self.pools.remove(0);
+                    }
+                    let life = if c.echo { 1.5 } else { 3.0 };
+                    self.pools.push(Pool { pos: at + off, r: 40.0 * sp.area, life, dmg, src, tick: 0.1 });
+                }
+            }
+            Skill::Scatter => {
+                let n = 5 + 3 * sp.fork;
+                let cone = (0.7 + 0.15 * sp.fork as f32).min(1.5);
+                for k in 0..n {
+                    let a = (k as f32 / (n - 1) as f32 - 0.5) * cone + self.rng.span(-0.04, 0.04);
+                    let v = aim.rot(a) * self.rng.span(270.0, 330.0);
+                    self.add_shot(c.origin + aim * 5.0, v, 2.0 * sp.area, dmg, 0.3, src, &sp, false);
+                }
+            }
+        }
+    }
+
+    fn update_glaives(&mut self) {
+        let pp = self.player.pos;
+        let mut i = 0;
+        while i < self.glaives.len() {
+            let mut g = self.glaives[i];
+            g.life -= DT;
+            let mut done = g.life <= 0.0;
+            if g.out > 0.0 {
+                g.out -= DT;
+                let np = g.pos + g.vel * DT;
+                if self.solid(np.x, np.y) {
+                    g.out = 0.0;
+                } else {
+                    g.pos = np;
+                }
+                if g.out <= 0.0 {
+                    // The way back hits everything again.
+                    g.hits = 0;
+                }
+            } else {
+                // Home, through anything.
+                g.vel = (pp - g.pos).norm() * 320.0;
+                g.pos += g.vel * DT;
+                done |= g.pos.dist(pp) < 9.0;
+            }
+            for j in 0..self.enemies.len() {
+                let e = &self.enemies[j];
+                let seen = &g.hit[..g.hits as usize];
+                if e.hp > 0.0 && e.spawn <= 0.0 && g.hits < 12 && e.pos.dist(g.pos) < e.r + g.r && !seen.contains(&e.id) {
+                    g.hit[g.hits as usize] = e.id;
+                    g.hits += 1;
+                    self.hurt_enemy(j, g.dmg, g.src, g.vel.norm() * 20.0);
+                }
+            }
+            if done {
+                self.glaives.swap_remove(i);
+            } else {
+                self.glaives[i] = g;
+                i += 1;
+            }
+        }
+    }
+
+    fn update_totems(&mut self) {
+        let mut i = 0;
+        while i < self.totems.len() {
+            let mut t = self.totems[i];
+            t.life -= DT;
+            t.fire -= DT;
+            if t.fire <= 0.0 {
+                t.fire = 0.5;
+                let mut best: (f32, Option<V2>) = (150.0, None);
+                for e in &self.enemies {
+                    let d = e.pos.dist(t.pos);
+                    if e.hp > 0.0 && e.spawn <= 0.0 && d < best.0 && self.sees(t.pos, e.pos) {
+                        best = (d, Some(e.pos));
+                    }
+                }
+                if let (Some(at), Some(&sp)) = (best.1, self.specs.get(t.src.slot as usize)) {
+                    let dir = (at - t.pos).norm();
+                    let n = 1 + 2 * sp.fork;
+                    let gap = (0.22f32).min(2.6 / n as f32);
+                    for k in 0..n {
+                        let v = dir.rot((k as f32 - (n - 1) as f32 / 2.0) * gap) * 260.0;
+                        self.add_shot(t.pos + dir * 5.0, v, 2.5 * sp.area, t.dmg, 0.6, t.src, &sp, false);
+                    }
+                    self.events.push(Ev::TotemShot(t.pos));
+                }
+            }
+            if t.life <= 0.0 {
+                self.totems.remove(i);
+            } else {
+                self.totems[i] = t;
+                i += 1;
+            }
+        }
+    }
+
+    fn update_pools(&mut self) {
+        let mut i = 0;
+        while i < self.pools.len() {
+            let mut p = self.pools[i];
+            p.life -= DT;
+            p.tick -= DT;
+            let bite = p.tick <= 0.0;
+            if bite {
+                p.tick = 0.25;
+            }
+            for j in 0..self.enemies.len() {
+                let e = &mut self.enemies[j];
+                if e.hp <= 0.0 || e.spawn > 0.0 {
+                    continue;
+                }
+                let d = p.pos - e.pos;
+                let l = d.len();
+                if l < p.r * 1.25 + e.r && !matches!(e.kind, Kind::Boss | Kind::Hive) && !(e.kind == Kind::Hopper && e.state == 2) {
+                    let pull = if e.elite || e.kind == Kind::Brute { 2.5 } else { 6.0 };
+                    e.vel += d.norm() * (pull * (l / 12.0).min(1.0));
+                }
+                if bite && l < p.r + e.r {
+                    self.hurt_enemy(j, p.dmg, p.src, V2::ZERO);
+                }
+            }
+            if p.life <= 0.0 {
+                self.pools.remove(i);
+            } else {
+                self.pools[i] = p;
+                i += 1;
+            }
+        }
+    }
+
+    /// Damage enemy `i` from a skill, with crits, the slot's status runes,
+    /// links, and everything a kill sets off.
+    fn hurt_enemy(&mut self, i: usize, dmg: f32, src: Src, knock: V2) {
+        let sp = self.specs.get(src.slot as usize).copied();
+        let mut crit_p = 0.05 + 0.08 * self.boons[Boon::Keen as usize] as f32;
+        let mut bonus = 1.0;
+        let shocked;
+        {
+            let e = &self.enemies[i];
+            if let Some(sp) = sp {
+                crit_p += 0.12 * sp.sharp as f32;
+                if sp.reap > 0 && e.hp < e.max_hp * 0.35 {
+                    bonus *= 1.0 + 0.6 * sp.reap as f32;
+                }
+            }
+            if e.chill_t > 0.0 && self.has_relic(Relic::Shatter) {
+                crit_p += 0.3;
+            }
+            if self.player.moving && self.has_relic(Relic::Momentum) {
+                bonus *= 1.25;
+            }
+            if self.player.hp < self.player.max_hp * 0.4 && self.has_relic(Relic::LastStand) {
+                bonus *= 1.6;
+            }
+            shocked = e.shock > 0.0 && src.depth < 8 && self.has_relic(Relic::Conduit);
+        }
+        let crit_x = 2.0 + 0.4 * self.boons[Boon::Savage as usize] as f32;
+        {
+            let e = &self.enemies[i];
+            if e.hp <= 0.0 || e.spawn > 0.0 {
+                return;
+            }
+        }
+        let crit = self.rng.chance(crit_p);
+        let e = &mut self.enemies[i];
+        let mut dmg = dmg * bonus * (1.0 + e.shock);
+        if crit {
+            dmg *= crit_x;
+        }
+        if let Some(sp) = sp {
+            e.last_slot = src.slot;
+            if sp.burn > 0 {
+                // Half the hit again over two seconds, per rune.
+                e.burn = e.burn.max(dmg * 0.25 * sp.burn as f32);
+                e.burn_t = 2.0;
+            }
+            if sp.chill > 0 {
+                e.chill_t = e.chill_t.max(1.2 + 0.6 * sp.chill as f32);
+            }
+            if sp.shock > 0 {
+                e.shock = e.shock.max(0.2 * sp.shock as f32);
+                e.shock_t = 3.0;
+            }
+        }
+        e.hp -= dmg;
+        e.flash = 0.12;
+        let heavy = match e.kind {
+            Kind::Hive => 0.0,
+            Kind::Boss => 0.1,
+            _ if e.elite || e.kind == Kind::Brute => 0.4,
+            _ => 1.0,
+        };
+        e.vel += knock * heavy;
+        let (pos, dead, id) = (e.pos, e.hp <= 0.0, e.id);
+        self.stats.damage += dmg;
+        self.events.push(Ev::Hit { pos, dmg, crit });
+        if shocked {
+            if let Some(j) = self.nearest_enemy(pos, 80.0, &[id]) {
+                self.events.push(Ev::Arc { a: pos, b: self.enemies[j].pos });
+                self.hurt_enemy(j, dmg * 0.5, Src { slot: src.slot, depth: 8 }, V2::ZERO);
+            }
+        }
+        if let Some(sp) = sp {
+            let n = self.slots.len();
+            if sp.link > 0 && n > 1 && src.depth < 2 && self.slots[src.slot as usize].link_icd <= 0.0 {
+                self.slots[src.slot as usize].link_icd = 0.6 / sp.link as f32;
+                if self.pending.len() < MAX_PENDING {
+                    let aim = (pos - self.player.pos).norm();
+                    self.pending.push(Cast {
+                        slot: ((src.slot as usize + 1) % n) as u8,
+                        origin: pos,
+                        aim,
+                        target: pos,
+                        mult: 0.5,
+                        depth: src.depth + 1,
+                        delay: 0.06,
+                        echo: false,
+                        follow: false,
+                    });
+                }
+            }
+        }
+        if dead {
+            self.on_kill(i);
+        }
+    }
+
+    fn on_kill(&mut self, i: usize) {
+        let e = self.enemies[i];
+        self.stats.kills += 1;
+        self.events.push(Ev::Kill { pos: e.pos, kind: e.kind, elite: e.elite });
+        let xp = e.kind.def().xp * if e.elite { 4.0 } else { 1.0 };
+        let n = if e.kind == Kind::Boss { 12 } else if e.elite { 3 } else { 1 };
+        for _ in 0..n {
+            self.drop_mote(e.pos, MoteKind::Xp(xp / n as f32));
+        }
+        let heal_p = if e.kind == Kind::Boss { 1.0 } else if e.elite { 0.3 } else { 0.035 };
+        if self.rng.chance(heal_p) {
+            self.drop_mote(e.pos, MoteKind::Heal);
+        }
+        let shard_p = if self.room_kind == RoomKind::Hunt {
+            1.0
+        } else if self.has_relic(Relic::Magpie) {
+            0.7
+        } else {
+            0.4
+        };
+        if e.elite && self.rng.chance(shard_p) {
+            self.drop_mote(e.pos, MoteKind::Rune);
+        }
+        if e.burn_t > 0.0 && self.has_relic(Relic::Kindling) {
+            for o in self.enemies.iter_mut() {
+                if o.hp > 0.0 && o.id != e.id && o.pos.dist(e.pos) < 55.0 {
+                    o.burn = o.burn.max(e.burn);
+                    o.burn_t = 2.0;
+                }
+            }
+        }
+        if e.kind == Kind::Splitter {
+            for k in 0..2 {
+                if self.enemies.len() < MAX_ENEMIES {
+                    let off = v2(if k == 0 { -5.0 } else { 5.0 }, 0.0);
+                    let mut m = self.make_enemy(Kind::Mite, e.pos + off, false);
+                    m.spawn = 0.25;
+                    self.enemies.push(m);
+                }
+            }
+        }
+        if e.kind == Kind::Boss {
+            // Its brood dies with it.
+            for o in self.enemies.iter_mut() {
+                if o.hp > 0.0 {
+                    o.hp = 0.0;
+                    self.events.push(Ev::Kill { pos: o.pos, kind: o.kind, elite: o.elite });
+                }
+            }
+            self.eshots.clear();
+            self.blasts.retain(|b| !b.hostile);
+        }
+        if let Some(&sp) = self.specs.get(e.last_slot as usize) {
+            if sp.leech > 0 {
+                self.player.hp = (self.player.hp + sp.leech as f32).min(self.player.max_hp);
+            }
+            if sp.burst > 0 {
+                let src = Src { slot: e.last_slot, depth: 9 };
+                self.add_blast(e.pos, 26.0 * sp.area, sp.dmg * 0.5 * sp.burst as f32, 0.1, None, src, 0);
+            }
+        }
+    }
+
+    fn drop_mote(&mut self, pos: V2, kind: MoteKind) {
+        if self.motes.len() < MAX_MOTES {
+            let vel = V2::from_angle(self.rng.span(0.0, TAU)) * self.rng.span(20.0, 70.0);
+            self.motes.push(Mote { pos, vel, kind, age: 0.0 });
+        } else {
+            self.take_mote(kind);
+        }
+    }
+
+    fn take_mote(&mut self, kind: MoteKind) {
+        match kind {
+            MoteKind::Xp(v) => {
+                self.gain_xp(v);
+                self.events.push(Ev::Xp);
+            }
+            MoteKind::Heal => {
+                self.player.hp = (self.player.hp + 12.0).min(self.player.max_hp);
+                self.events.push(Ev::Heal);
+            }
+            MoteKind::Rune => {
+                if self.slots.is_empty() {
+                    return;
+                }
+                for _ in 0..if self.has_relic(Relic::Magpie) { 2 } else { 1 } {
+                    let slot = self.rng.range(0, self.slots.len() as i32) as usize;
+                    let skill = self.slots[slot].skill;
+                    let fits: Vec<Rune> =
+                        RUNES.iter().copied().filter(|r| r.fits(skill) && (*r != Rune::Link || self.slots.len() > 1)).collect();
+                    let r = fits[self.rng.range(0, fits.len() as i32) as usize];
+                    let n = &mut self.slots[slot].runes[r as usize];
+                    *n = n.saturating_add(1);
+                    self.events.push(Ev::Rune(slot, r));
+                }
+                self.respec();
+            }
+        }
+    }
+
+    fn gain_xp(&mut self, v: f32) {
+        let p = &mut self.player;
+        p.xp += v * (1.0 + 0.15 * self.boons[Boon::Scholar as usize] as f32);
+        while p.xp >= p.xp_need {
+            p.xp -= p.xp_need;
+            p.level += 1;
+            p.xp_need = 8.0 + 7.0 * p.level as f32;
+            self.levels_owed += 1;
+            self.events.push(Ev::LevelUp);
+        }
+    }
+
+    fn update_shots(&mut self) {
+        let mut i = 0;
+        while i < self.shots.len() {
+            let mut s = self.shots[i];
+            s.life -= DT;
+            if s.seek > 0 {
+                if let Some(j) = self.nearest_enemy(s.pos, 130.0, &s.hit[..s.hits.min(6) as usize]) {
+                    let want = (self.enemies[j].pos - s.pos).angle();
+                    let have = s.vel.angle();
+                    let mut d = want - have;
+                    while d > PI {
+                        d -= TAU;
+                    }
+                    while d < -PI {
+                        d += TAU;
+                    }
+                    let turn = 5.0 * s.seek as f32 * DT;
+                    s.vel = s.vel.rot(d.clamp(-turn, turn));
+                }
+            }
+            let prev = s.pos;
+            s.pos += s.vel * DT;
+            let mut done = s.life <= 0.0;
+            if self.solid(s.pos.x, s.pos.y) {
+                s.pos = prev;
+                done = true;
+            }
+            if !done {
+                for j in 0..self.enemies.len() {
+                    let e = &self.enemies[j];
+                    if e.hp > 0.0 && e.spawn <= 0.0 && e.pos.dist(s.pos) < e.r + s.r && !s.hit[..s.hits.min(6) as usize].contains(&e.id)
+                    {
+                        s.hit[s.hits as usize % 6] = e.id;
+                        s.hits = (s.hits + 1).min(6);
+                        self.hurt_enemy(j, s.dmg, s.src, s.vel.norm() * 30.0);
+                        s.pierce -= 1;
+                        if s.pierce < 0 {
+                            done = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            if done {
+                if s.split > 0 {
+                    let last = if s.hits > 0 { s.hit[(s.hits as usize - 1) % 6] } else { 0 };
+                    self.shards(s.pos, 3 * s.split, s.dmg * 0.4, s.src, last);
+                }
+                self.shots.swap_remove(i);
+            } else {
+                self.shots[i] = s;
+                i += 1;
+            }
+        }
+    }
+
+    fn update_orbs(&mut self) {
+        let mut i = 0;
+        while i < self.orbs.len() {
+            let mut o = self.orbs[i];
+            o.life -= DT;
+            o.rest -= DT;
+            o.angle += 4.2 * DT;
+            let c = o.anchor.unwrap_or(self.player.pos);
+            // Blades swing out as they appear and fold in as they fade.
+            let grow = (o.life.min(0.3) / 0.3).min(1.0);
+            o.pos = c + V2::from_angle(o.angle) * (o.radius * grow);
+            if o.rest <= 0.0 {
+                for j in 0..self.enemies.len() {
+                    let e = &self.enemies[j];
+                    if e.hp > 0.0 && e.spawn <= 0.0 && e.pos.dist(o.pos) < e.r + 5.0 {
+                        o.rest = 0.25;
+                        self.hurt_enemy(j, o.dmg, o.src, (e.pos - c).norm() * 25.0);
+                        break;
+                    }
+                }
+            }
+            if o.life <= 0.0 {
+                self.orbs.swap_remove(i);
+            } else {
+                self.orbs[i] = o;
+                i += 1;
+            }
+        }
+    }
+
+    fn update_mines(&mut self) {
+        let mut i = 0;
+        while i < self.mines.len() {
+            let mut m = self.mines[i];
+            m.arm -= DT;
+            m.life -= DT;
+            let sp = self.specs.get(m.src.slot as usize).copied();
+            let (area, seek, split) = sp.map_or((1.0, 0, 0), |s| (s.area, s.seek, s.split));
+            let near = self.nearest_enemy(m.pos, 90.0, &[]);
+            let mut boom = m.life <= 0.0;
+            if let (Some(j), true) = (near, m.arm <= 0.0) {
+                let e = &self.enemies[j];
+                if e.pos.dist(m.pos) < e.r + 13.0 {
+                    boom = true;
+                } else if seek > 0 {
+                    let step = (e.pos - m.pos).norm() * (34.0 * seek as f32 * DT);
+                    m.pos = self.slide(m.pos, step, 3.0);
+                }
+            }
+            if boom {
+                let shards = if split > 0 { 4 + 2 * split } else { 0 };
+                self.add_blast(m.pos, 34.0 * area, m.dmg, 0.0, Some(Skill::Mine), m.src, shards);
+                self.mines.remove(i);
+            } else {
+                self.mines[i] = m;
+                i += 1;
+            }
+        }
+    }
+
+    fn update_blasts(&mut self) {
+        let mut i = 0;
+        while i < self.blasts.len() {
+            self.blasts[i].delay -= DT;
+            let b = self.blasts[i];
+            if b.delay > 0.0 {
+                // A wind-up dies with whoever was winding it.
+                if b.owner != 0 && !self.enemies.iter().any(|e| e.id == b.owner && e.hp > 0.0) {
+                    self.blasts.swap_remove(i);
+                } else {
+                    i += 1;
+                }
+                continue;
+            }
+            self.blasts.swap_remove(i);
+            self.events.push(Ev::Blast { pos: b.pos, r: b.r, hostile: b.hostile, skill: b.skill });
+            if b.hostile {
+                if self.player.pos.dist(b.pos) < b.r + PLAYER_R - 2.0 {
+                    self.hurt_player(b.dmg);
+                }
+            } else {
+                for j in 0..self.enemies.len() {
+                    let e = &self.enemies[j];
+                    if e.pos.dist(b.pos) < e.r + b.r {
+                        let knock = (e.pos - b.pos).norm() * 70.0;
+                        self.hurt_enemy(j, b.dmg, b.src, knock);
+                    }
+                }
+                if b.split > 0 {
+                    self.shards(b.pos, b.split, b.dmg * 0.4, b.src, 0);
+                }
+            }
+        }
+    }
+
+    fn hurt_player(&mut self, dmg: f32) {
+        if self.player.inv > 0.0 || self.phase != Phase::Fight {
+            return;
+        }
+        if self.has_relic(Relic::Aegis) && self.player.aegis_cd <= 0.0 {
+            self.player.aegis_cd = 8.0;
+            self.player.inv = 0.6;
+            self.events.push(Ev::Block);
+            return;
+        }
+        let dmg = dmg * 0.9f32.powi(self.boons[Boon::Plate as usize] as i32);
+        self.player.hp -= dmg;
+        self.player.inv = 0.6;
+        self.stats.hurt += dmg;
+        self.events.push(Ev::Hurt(dmg));
+        let thorns = self.boons[Boon::Thorns as usize];
+        let src = Src { slot: NO_SLOT, depth: 9 };
+        if thorns > 0 {
+            self.add_blast(self.player.pos, 42.0, 22.0 * thorns as f32, 0.0, None, src, 0);
+        }
+        if self.player.hp <= 0.0 {
+            if self.boon(Boon::Phoenix) > self.phoenix_used {
+                self.phoenix_used += 1;
+                self.player.hp = self.player.max_hp * 0.5;
+                self.player.inv = 2.0;
+                self.add_blast(self.player.pos, 90.0, 80.0, 0.0, None, src, 0);
+                self.events.push(Ev::Revive);
+            } else {
+                self.player.hp = 0.0;
+                self.phase = Phase::Dead;
+                self.events.push(Ev::Dead);
+            }
+        }
+    }
+
+    fn fire(&mut self, pos: V2, vel: V2, dmg: f32) {
+        if self.eshots.len() < MAX_ESHOTS {
+            self.eshots.push(EShot { pos, vel, r: 3.0, dmg: dmg * self.dmg_mult(), life: 6.0 });
+        }
+    }
+
+    fn update_enemies(&mut self) {
+        let pp = self.player.pos;
+        let scale = self.dmg_mult();
+        for i in 0..self.enemies.len() {
+            let mut e = self.enemies[i];
+            if e.hp <= 0.0 {
+                continue;
+            }
+            e.flash = (e.flash - DT).max(0.0);
+            if e.spawn > 0.0 {
+                e.spawn -= DT;
+                self.enemies[i] = e;
+                continue;
+            }
+            // Statuses.
+            e.chill_t = (e.chill_t - DT).max(0.0);
+            e.shock_t -= DT;
+            if e.shock_t <= 0.0 {
+                e.shock = 0.0;
+            }
+            if e.burn_t > 0.0 {
+                e.burn_t -= DT;
+                e.burn_tick += DT;
+                if e.burn_tick >= 0.25 {
+                    e.burn_tick = 0.0;
+                    let d = e.burn * 0.25;
+                    e.hp -= d;
+                    self.stats.damage += d;
+                    self.events.push(Ev::Hit { pos: e.pos, dmg: d, crit: false });
+                    if e.hp <= 0.0 {
+                        self.enemies[i] = e;
+                        self.on_kill(i);
+                        continue;
+                    }
+                }
+            }
+            let slow = if e.chill_t > 0.0 { if e.kind == Kind::Boss { 0.8 } else { 0.55 } } else { 1.0 };
+            let def = e.kind.def();
+            let speed = def.speed * slow * if e.elite { 1.1 } else { 1.0 } * (1.0 + 0.015 * self.depth.min(20) as f32);
+            let to = pp - e.pos;
+            let dist = to.len();
+            let dir = to.norm();
+            let sees = dist < 260.0 && self.sees(e.pos, pp);
+            let direct = sees && self.clear_path(e.pos, pp, e.r.min(7.5));
+            let hunt = if direct { dir } else { self.flow_dir(e.pos) };
+            e.t -= DT * slow;
+            e.tell = 0.0;
+            let mut mv = V2::ZERO;
+            match e.kind {
+                Kind::Grub | Kind::Mite | Kind::Splitter => mv = hunt * speed,
+                Kind::Dart => match e.state {
+                    0 => {
+                        mv = hunt * speed;
+                        if sees && dist < 100.0 && e.t <= 0.0 {
+                            e.state = 1;
+                            e.t = 0.45;
+                            e.aim = dir;
+                            self.events.push(Ev::WindUp(e.pos));
+                        }
+                    }
+                    1 => {
+                        e.tell = e.t.max(0.01);
+                        e.reach = 95.0;
+                        if e.t <= 0.0 {
+                            e.state = 2;
+                            e.t = 0.3;
+                        }
+                    }
+                    2 => {
+                        mv = e.aim * (300.0 * slow);
+                        if e.t <= 0.0 {
+                            e.state = 0;
+                            e.t = 0.9;
+                        }
+                    }
+                    _ => e.state = 0,
+                },
+                Kind::Spitter | Kind::Weaver => {
+                    let side = if e.id.is_multiple_of(2) { 1.0 } else { -1.0 };
+                    mv = if !sees || dist > 130.0 {
+                        hunt * speed
+                    } else if dist < 70.0 {
+                        dir * -speed
+                    } else {
+                        dir.perp() * (side * speed * 0.7)
+                    };
+                    if sees && e.t <= 0.0 && dist < 220.0 {
+                        if e.kind == Kind::Spitter {
+                            e.t = 1.9;
+                            self.fire(e.pos + dir * e.r, dir * 92.0, 8.0);
+                        } else {
+                            e.t = 2.6;
+                            for k in -2..=2 {
+                                self.fire(e.pos + dir * e.r, dir.rot(k as f32 * 0.22) * 74.0, 7.0);
+                            }
+                        }
+                        self.events.push(Ev::EnemyShot(e.pos));
+                    }
+                }
+                Kind::Brute => match e.state {
+                    0 => {
+                        mv = hunt * speed;
+                        if dist < 34.0 && e.t <= 0.0 {
+                            e.state = 1;
+                            e.t = 0.75;
+                            self.add_threat(e.pos, 42.0, 18.0 * scale, 0.75, e.id);
+                            self.events.push(Ev::WindUp(e.pos));
+                        }
+                    }
+                    _ => {
+                        if e.t <= -0.4 {
+                            e.state = 0;
+                            e.t = 0.8;
+                        }
+                    }
+                },
+                Kind::Bomber => match e.state {
+                    0 => {
+                        mv = hunt * speed;
+                        if dist < 26.0 {
+                            e.state = 1;
+                            e.t = 0.5;
+                            self.add_threat(e.pos, 36.0, 20.0 * scale, 0.5, e.id);
+                            self.events.push(Ev::WindUp(e.pos));
+                        }
+                    }
+                    _ => {
+                        if e.t <= -0.02 {
+                            // Went off: gone, with nothing to glean from it.
+                            e.hp = 0.0;
+                            self.events.push(Ev::Kill { pos: e.pos, kind: e.kind, elite: e.elite });
+                        }
+                    }
+                },
+                Kind::Boss => mv = self.boss_ai(&mut e, dir, hunt * speed, dist, slow),
+                Kind::Hopper => match e.state {
+                    0 => {
+                        mv = hunt * speed;
+                        if sees && dist < 150.0 && e.t <= 0.0 {
+                            e.state = 1;
+                            e.t = 0.35;
+                            e.aim = dir;
+                            self.events.push(Ev::WindUp(e.pos));
+                        }
+                    }
+                    1 => {
+                        if e.t <= 0.0 {
+                            e.state = 2;
+                            e.t = 0.6;
+                            e.from = e.pos;
+                            e.goal = if self.blocked(pp, e.r) { e.pos } else { pp };
+                            self.add_threat(e.goal, 24.0, 13.0 * scale, 0.6 / slow, e.id);
+                        }
+                    }
+                    _ => {
+                        // In the air: over everything, touching nothing.
+                        let f = (1.0 - e.t / 0.6).clamp(0.0, 1.0);
+                        e.pos = e.from + (e.goal - e.from) * f;
+                        e.facing = (e.goal - e.from).norm();
+                        if e.t <= 0.0 {
+                            e.pos = e.goal;
+                            e.state = 0;
+                            e.t = 1.5;
+                        }
+                        e.vel = V2::ZERO;
+                        self.enemies[i] = e;
+                        continue;
+                    }
+                },
+                Kind::Hive => {
+                    if e.t <= 0.0 && e.step < 5 {
+                        e.t = 3.5;
+                        e.step += 1;
+                        for k in 0..2 {
+                            if self.enemies.len() < MAX_ENEMIES {
+                                let off = V2::from_angle(self.rng.span(0.0, TAU)) * 12.0;
+                                let at = if self.blocked(e.pos + off, 4.0) { e.pos } else { e.pos + off };
+                                let mut m = self.make_enemy(Kind::Mite, at, false);
+                                m.spawn = 0.3 + 0.1 * k as f32;
+                                self.enemies.push(m);
+                            }
+                        }
+                        self.events.push(Ev::WindUp(e.pos));
+                    }
+                }
+                Kind::Lancer => match e.state {
+                    0 => {
+                        let side = if e.id.is_multiple_of(2) { 1.0 } else { -1.0 };
+                        mv = if !sees || dist > 160.0 {
+                            hunt * speed
+                        } else if dist < 90.0 {
+                            dir * -speed
+                        } else {
+                            dir.perp() * (side * speed * 0.6)
+                        };
+                        if sees && e.t <= 0.0 && dist < 230.0 {
+                            e.state = 1;
+                            e.t = 1.0;
+                            e.aim = dir;
+                            self.events.push(Ev::WindUp(e.pos));
+                        }
+                    }
+                    _ => {
+                        // Follows you, then holds still for the last moment.
+                        if e.t > 0.35 {
+                            e.aim = dir;
+                        }
+                        e.tell = e.t.max(0.01);
+                        e.reach = self.ray(e.pos, e.aim, 320.0);
+                        if e.t <= 0.0 {
+                            let end = e.pos + e.aim * e.reach;
+                            self.events.push(Ev::EnemyBeam { a: e.pos, b: end });
+                            if seg_dist(pp, e.pos, end) < 3.0 + PLAYER_R {
+                                self.hurt_player(15.0 * scale * if e.elite { 1.3 } else { 1.0 });
+                            }
+                            e.state = 0;
+                            e.t = 2.2;
+                            e.tell = 0.0;
+                        }
+                    }
+                },
+                Kind::Wraith => {
+                    // Straight at you, through the pillars.
+                    let step = (dir * speed + e.vel) * DT;
+                    e.pos += step;
+                    e.pos.x = e.pos.x.clamp(TILE + e.r, (RW - 1) as f32 * TILE - e.r);
+                    e.pos.y = e.pos.y.clamp(TILE + e.r, (RH - 1) as f32 * TILE - e.r);
+                    e.vel = e.vel * 0.86;
+                    e.facing = dir;
+                    if e.pos.dist(pp) < e.r + PLAYER_R - 1.0 {
+                        self.hurt_player(def.touch * scale * if e.elite { 1.3 } else { 1.0 });
+                    }
+                    self.enemies[i] = e;
+                    continue;
+                }
+            }
+            if mv != V2::ZERO {
+                e.facing = mv.norm();
+            } else if e.state == 1 {
+                e.facing = e.aim;
+            }
+            // Keep off each other.
+            let mut push = V2::ZERO;
+            for (j, o) in self.enemies.iter().enumerate() {
+                if j != i && o.hp > 0.0 {
+                    let d = e.pos - o.pos;
+                    let l = d.len();
+                    let min = e.r + o.r;
+                    if l < min && l > 0.01 {
+                        push += d * ((min - l) / l);
+                    }
+                }
+            }
+            let heavy = if matches!(e.kind, Kind::Boss | Kind::Hive) { 0.0 } else { 1.0 };
+            let step = (mv + e.vel) * DT + push * (0.3 * heavy);
+            e.pos = self.slide(e.pos, step, e.r.min(7.5));
+            e.vel = e.vel * 0.86;
+            // Touch.
+            if def.touch > 0.0 && e.pos.dist(pp) < e.r + PLAYER_R - 1.0 {
+                let lunge = if e.state == 2 { 1.3 } else { 1.0 };
+                self.hurt_player(def.touch * scale * lunge * if e.elite { 1.3 } else { 1.0 });
+            }
+            self.enemies[i] = e;
+        }
+    }
+
+    /// One frame of a boss: walk at the player between moves, and run the
+    /// current move. Returns its movement.
+    fn boss_ai(&mut self, e: &mut Enemy, dir: V2, walk: V2, dist: f32, slow: f32) -> V2 {
+        let act = act_of(self.depth);
+        let moves = BOSS_MOVES[act];
+        let rage = e.hp < e.max_hp * 0.5;
+        let scale = self.dmg_mult();
+        e.cool -= DT;
+        if e.state == 0 {
+            // Between moves.
+            if e.t <= 0.0 {
+                e.state = 1;
+                e.step = 0;
+                e.cool = 0.0;
+                e.t = 0.0;
+                self.events.push(Ev::WindUp(e.pos));
+            }
+            return if dist > 50.0 { walk } else { V2::ZERO };
+        }
+        let pat = moves[e.moves as usize % moves.len()];
+        let mut mv = V2::ZERO;
+        let mut done = false;
+        match pat {
+            Pattern::Charge => {
+                // Even steps wind up (and fix the aim), odd ones lunge.
+                if e.step.is_multiple_of(2) {
+                    if e.cool <= 0.0 {
+                        e.aim = dir;
+                        e.t = 0.55;
+                        e.cool = 10.0;
+                    } else if e.t <= 0.0 {
+                        e.step += 1;
+                        e.t = 0.45;
+                    } else {
+                        e.tell = e.t;
+                        e.reach = 140.0;
+                    }
+                } else {
+                    mv = e.aim * (290.0 * slow);
+                    if e.t <= 0.0 {
+                        e.step += 1;
+                        e.cool = 0.0;
+                        done = e.step >= if rage { 8 } else { 6 };
+                    }
+                }
+            }
+            Pattern::Ring => {
+                if e.cool <= 0.0 {
+                    let n = 14 + 2 * act as i32;
+                    let off = e.step as f32 * 0.22;
+                    for k in 0..n {
+                        self.fire(e.pos, V2::from_angle(off + TAU * k as f32 / n as f32) * 78.0, 10.0);
+                    }
+                    self.events.push(Ev::EnemyShot(e.pos));
+                    e.step += 1;
+                    e.cool = 0.55;
+                    done = e.step >= if rage { 4 } else { 3 };
+                }
+            }
+            Pattern::Spiral => {
+                if e.cool <= 0.0 {
+                    let a = e.step as f32 * 0.31;
+                    let arms = if rage { 3 } else { 2 };
+                    for k in 0..arms {
+                        self.fire(e.pos, V2::from_angle(a + TAU * k as f32 / arms as f32) * 84.0, 9.0);
+                    }
+                    if e.step.is_multiple_of(6) {
+                        self.events.push(Ev::EnemyShot(e.pos));
+                    }
+                    e.step += 1;
+                    e.cool = 0.09;
+                    done = e.step >= 34;
+                }
+                mv = walk * 0.4;
+            }
+            Pattern::Fan => {
+                if e.cool <= 0.0 {
+                    for k in -3..=3 {
+                        self.fire(e.pos, dir.rot(k as f32 * 0.17) * 118.0, 9.0);
+                    }
+                    self.events.push(Ev::EnemyShot(e.pos));
+                    e.step += 1;
+                    e.cool = 0.5;
+                    done = e.step >= if rage { 5 } else { 3 };
+                }
+            }
+            Pattern::Summon => {
+                if e.step == 0 {
+                    let n = 3 + act as u32 + rage as u32;
+                    for k in 0..n {
+                        if self.enemies.len() >= MAX_ENEMIES {
+                            break;
+                        }
+                        let a = TAU * k as f32 / n as f32;
+                        let mut pos = e.pos + V2::from_angle(a) * 36.0;
+                        if self.blocked(pos, 6.0) {
+                            pos = e.pos;
+                        }
+                        let kind = if act == 0 || k % 2 == 0 { Kind::Mite } else { Kind::Grub };
+                        let m = self.make_enemy(kind, pos, false);
+                        self.enemies.push(m);
+                        self.events.push(Ev::Spawn(pos));
+                    }
+                    e.step = 1;
+                    e.cool = 0.8;
+                } else {
+                    done = e.cool <= 0.0;
+                }
+            }
+            Pattern::Slam => {
+                if e.step == 0 {
+                    self.add_threat(e.pos, 62.0, 20.0 * scale, 0.9, e.id);
+                    let n = if rage { 6 } else { 4 };
+                    for k in 0..n {
+                        let p = e.pos + V2::from_angle(0.6 + TAU * k as f32 / n as f32) * 98.0;
+                        self.add_threat(p, 40.0, 16.0 * scale, 1.35, e.id);
+                    }
+                    e.step = 1;
+                    e.cool = 1.5;
+                } else {
+                    done = e.cool <= 0.0;
+                }
+            }
+        }
+        if done {
+            e.state = 0;
+            e.moves += 1;
+            e.t = if rage { 0.6 } else { 1.1 };
+        }
+        mv
+    }
+
+    fn update_eshots(&mut self) {
+        let pp = self.player.pos;
+        let mut i = 0;
+        while i < self.eshots.len() {
+            let s = &mut self.eshots[i];
+            s.pos += s.vel * DT;
+            s.life -= DT;
+            let (pos, r, dmg) = (s.pos, s.r, s.dmg);
+            let mut done = s.life <= 0.0 || self.solid(pos.x, pos.y);
+            if !done && pos.dist(pp) < r + PLAYER_R - 1.5 && self.player.inv <= 0.0 {
+                self.hurt_player(dmg);
+                done = true;
+            }
+            if done {
+                self.eshots.swap_remove(i);
+            } else {
+                i += 1;
+            }
+        }
+    }
+
+    fn update_motes(&mut self) {
+        let pp = self.player.pos;
+        let reach = 34.0 * (1.0 + 0.6 * self.boons[Boon::Magnet as usize] as f32);
+        let all = self.phase != Phase::Fight;
+        let mut i = 0;
+        while i < self.motes.len() {
+            let mut m = self.motes[i];
+            m.age += DT;
+            let d = pp - m.pos;
+            let l = d.len();
+            if m.age > 0.35 && (all || l < reach) {
+                m.vel = d.norm() * (m.vel.len() + 500.0 * DT).min(320.0);
+                m.pos += m.vel * DT;
+            } else {
+                m.pos = self.slide(m.pos, m.vel * DT, 2.0);
+                m.vel = m.vel * 0.9;
+            }
+            if l < 8.0 && m.age > 0.2 {
+                self.take_mote(m.kind);
+                self.motes.swap_remove(i);
+            } else {
+                self.motes[i] = m;
+                i += 1;
+            }
+        }
+    }
+}

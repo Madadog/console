@@ -1,0 +1,2078 @@
+//! The cart around the rules: input, camera, drawing, effects, the choice
+//! cards, the build sheet and the menus.
+
+use crate::bot;
+use crate::sfx::{self, Sfx};
+use crate::sim::*;
+use core::f32::consts::{FRAC_PI_2, TAU};
+use lumen_sdk::*;
+
+pub const W: i32 = 384;
+pub const H: i32 = 216;
+const FW: usize = RW * 16;
+const FH: usize = RH * 16;
+
+const WHITE: u32 = 0xFFFF_FFFF;
+const INK: u32 = 0x0B0D_12FF;
+const CREAM: u32 = 0xF4EC_D6FF;
+const DIM: u32 = 0x8C93_A4FF;
+const RED: u32 = 0xFF4A_5AFF;
+const GOLD: u32 = 0xFFD7_5AFF;
+const XP_COL: u32 = 0x6FE3_FFFF;
+const HEAL_COL: u32 = 0x7DFF_8AFF;
+
+fn fade(c: u32, a: f32) -> u32 {
+    with_alpha(c, (a.clamp(0.0, 1.0) * (c & 255) as f32) as u8)
+}
+
+fn mix(a: u32, b: u32, t: f32) -> u32 {
+    let t = t.clamp(0.0, 1.0);
+    let ch = |s: u32| {
+        let (x, y) = ((a >> s) & 255, (b >> s) & 255);
+        ((x as f32 + (y as f32 - x as f32) * t) as u32) << s
+    };
+    ch(24) | ch(16) | ch(8) | ch(0)
+}
+
+fn skill_col(s: Skill) -> u32 {
+    [
+        0x5FE3_FFFF, 0xFFD7_5AFF, 0x9AA8_FFFF, 0xFF9A_3AFF, 0x7DFF_D0FF, 0xC58A_FFFF, 0xFF6A_3AFF, 0xBFE6_FFFF,
+        0xD8FF_6AFF, 0xE8A8_7AFF, 0x6A8A_FFFF, 0xFFF2_B0FF,
+    ][s as usize]
+}
+
+fn rune_col(r: Rune) -> u32 {
+    [
+        0xFF5A_5AFF, 0xFFE6_5AFF, 0x8AE8_6AFF, 0x8AD0_FFFF, 0xF0F0_F0FF, 0xFF8A_2AFF, 0x9AE0_FFFF, 0xC08A_FFFF,
+        0xFF6A_9AFF, 0xFFB8_3AFF, 0xFFD7_5AFF, 0xC8D0_DCFF, 0x4AD6_B8FF, 0xFF9A_D6FF,
+        0xD040_5AFF, 0x6AF0_E0FF, 0xFFF0_6AFF, 0xD6A8_4AFF,
+    ][r as usize]
+}
+
+fn kind_col(k: Kind) -> u32 {
+    match k {
+        Kind::Grub => 0x8FBE_4AFF,
+        Kind::Dart => 0xE850_8AFF,
+        Kind::Spitter => 0x3FB7_A6FF,
+        Kind::Splitter => 0x9A6F_D0FF,
+        Kind::Mite => 0xC8D8_8AFF,
+        Kind::Brute => 0xC06A_3CFF,
+        Kind::Bomber => 0xE8C2_3AFF,
+        Kind::Weaver => 0x5FA8_E8FF,
+        Kind::Boss => 0xE84A_5AFF,
+        Kind::Hopper => 0xB0E0_3AFF,
+        Kind::Hive => 0xD89A_E8FF,
+        Kind::Lancer => 0xFF5A_3AFF,
+        Kind::Wraith => 0xB8C8_E8FF,
+    }
+}
+
+const RELIC_COL: u32 = 0xFF7A_E0FF;
+
+fn room_col(k: RoomKind) -> u32 {
+    match k {
+        RoomKind::Fight => CREAM,
+        RoomKind::Horde => 0xFF9A_3AFF,
+        RoomKind::Hunt => GOLD,
+        RoomKind::Rest => HEAL_COL,
+        RoomKind::Boss => RED,
+    }
+}
+
+struct Pal {
+    floor: [u32; 2],
+    wall: u32,
+    side: u32,
+    accent: u32,
+}
+
+const PALS: [Pal; 3] = [
+    Pal { floor: [0x1B2622, 0x1F2C27], wall: 0x5E7A62, side: 0x1A241E, accent: 0x9AE86A },
+    Pal { floor: [0x2A1D1A, 0x30211D], wall: 0x8E5840, side: 0x2A1814, accent: 0xFF9A3A },
+    Pal { floor: [0x1C1A2E, 0x211F36], wall: 0x625C98, side: 0x1A1830, accent: 0xC58AFF },
+];
+
+fn hash(x: u32, y: u32, s: u32) -> u32 {
+    let mut h = x.wrapping_mul(374_761_393) ^ y.wrapping_mul(668_265_263) ^ s.wrapping_mul(2_246_822_519);
+    h = (h ^ (h >> 13)).wrapping_mul(1_274_126_177);
+    h ^ (h >> 16)
+}
+
+fn px(v: V2) -> (i32, i32) {
+    (v.x.round() as i32, v.y.round() as i32)
+}
+
+const ROMAN: [&str; 6] = ["", "I", "II", "III", "IV", "V"];
+
+#[derive(Clone, Copy)]
+struct Part {
+    pos: V2,
+    vel: V2,
+    life: f32,
+    max: f32,
+    col: u32,
+    size: i32,
+}
+
+struct Num {
+    pos: V2,
+    val: f32,
+    life: f32,
+    crit: bool,
+}
+
+struct Ring {
+    pos: V2,
+    r: f32,
+    life: f32,
+    max: f32,
+    col: u32,
+}
+
+struct Streak {
+    a: V2,
+    b: V2,
+    w: f32,
+    life: f32,
+    max: f32,
+    col: u32,
+    jag: bool,
+}
+
+#[derive(PartialEq, Clone, Copy)]
+enum Screen {
+    Title,
+    Play,
+    Over,
+}
+
+#[derive(Default, Clone, Copy)]
+struct Record {
+    deepest: u32,
+    wins: u32,
+    runs: u32,
+    /// The highest tier that may be chosen: one past the highest won.
+    tier_max: u32,
+}
+
+const TOP_TIER: u32 = 5;
+
+pub struct Game {
+    sim: Sim,
+    screen: Screen,
+    sfx: Sfx,
+    rng: Rng,
+    t: f32,
+    cam: V2,
+    shake: f32,
+    floor: Vec<u8>,
+    floor_serial: u32,
+    parts: Vec<Part>,
+    nums: Vec<Num>,
+    rings: Vec<Ring>,
+    streaks: Vec<Streak>,
+    mouse_last: (i32, i32),
+    mouse_idle: f32,
+    sel: usize,
+    choice_t: f32,
+    sheet: bool,
+    auto: bool,
+    /// The bot is playing: the title screen's demo.
+    demo: bool,
+    banner: (String, f32),
+    /// Rune shards just picked up: slot, rune, seconds left.
+    toasts: Vec<(usize, Rune, f32)>,
+    hurt_t: f32,
+    flash_t: f32,
+    fade_in: f32,
+    over_t: f32,
+    hit_cd: u32,
+    xp_combo: f32,
+    record: Record,
+    new_best: bool,
+    class: usize,
+    tier: u32,
+    /// This run's win opened a new tier.
+    unlocked: bool,
+}
+
+impl Game {
+    pub fn new() -> Game {
+        cursor(false);
+        let mut g = Game {
+            sim: Sim::new(random()),
+            screen: Screen::Title,
+            sfx: Sfx::default(),
+            rng: Rng::new(random()),
+            t: 0.0,
+            cam: V2::ZERO,
+            shake: 0.0,
+            floor: vec![0; FW * FH * 4],
+            floor_serial: 0,
+            parts: Vec::new(),
+            nums: Vec::new(),
+            rings: Vec::new(),
+            streaks: Vec::new(),
+            mouse_last: (-1, -1),
+            mouse_idle: 99.0,
+            sel: 1,
+            choice_t: 0.0,
+            sheet: false,
+            auto: false,
+            demo: false,
+            banner: (String::new(), 0.0),
+            toasts: Vec::new(),
+            hurt_t: 0.0,
+            flash_t: 0.0,
+            fade_in: 0.0,
+            over_t: 0.0,
+            hit_cd: 0,
+            xp_combo: 0.0,
+            record: Record::default(),
+            new_best: false,
+            class: 0,
+            tier: 0,
+            unlocked: false,
+        };
+        // 'G' is the first version's save: the same, without the last three.
+        let mut buf = [0u8; 12];
+        let got = load(&mut buf);
+        if (got == Some(8) && buf[0] == b'G') || (got == Some(12) && buf[0] == b'H') {
+            g.record = Record {
+                deepest: buf[1] as u32 | (buf[2] as u32) << 8,
+                wins: buf[3] as u32 | (buf[4] as u32) << 8,
+                runs: buf[5] as u32 | (buf[6] as u32) << 8,
+                tier_max: (buf[8] as u32).min(TOP_TIER),
+            };
+            g.class = (buf[9] as usize).min(CLASSES.len() - 1);
+            g.tier = (buf[10] as u32).min(g.record.tier_max);
+        }
+        g.paint_floor();
+        g.cam = g.cam_target();
+        g
+    }
+
+    fn save_record(&self) {
+        let r = &self.record;
+        let lo = |v: u32| (v.min(65535) & 255) as u8;
+        let hi = |v: u32| (v.min(65535) >> 8) as u8;
+        let (d, w, n) = (r.deepest, r.wins, r.runs);
+        save(&[b'H', lo(d), hi(d), lo(w), hi(w), lo(n), hi(n), 0, r.tier_max as u8, self.class as u8, self.tier as u8, 0]);
+    }
+
+    fn start_run(&mut self) {
+        self.sim = Sim::with(random(), CLASSES[self.class], self.tier);
+        self.unlocked = false;
+        self.screen = Screen::Play;
+        self.parts.clear();
+        self.nums.clear();
+        self.rings.clear();
+        self.streaks.clear();
+        self.sheet = false;
+        self.demo = false;
+        self.over_t = 0.0;
+        self.new_best = false;
+        self.sel = 1;
+        self.choice_t = 0.0;
+        self.record.runs += 1;
+        self.save_record();
+        self.sfx.play(2, sfx::PICK);
+    }
+
+    // ---------------------------------------------------------------- floor
+
+    /// Paint the whole room once into an RGBA image; a frame then draws it
+    /// with a single blit.
+    fn paint_floor(&mut self) {
+        let s = &self.sim;
+        self.floor_serial = s.room_serial;
+        let pal = &PALS[act_of(s.depth)];
+        let seed = s.room_serial.wrapping_mul(7919);
+        let wall_at = |tx: i32, ty: i32| {
+            tx < 0 || ty < 0 || tx >= RW as i32 || ty >= RH as i32 || s.tiles[ty as usize * RW + tx as usize] != 0
+        };
+        let rgb = |c: u32, k: f32| {
+            let f = |sh: u32| (((c >> sh) & 255) as f32 * k).clamp(0.0, 255.0) as u8;
+            [f(16), f(8), f(0)]
+        };
+        for ty in 0..RH as i32 {
+            for tx in 0..RW as i32 {
+                let wall = wall_at(tx, ty);
+                let th = hash(tx as u32, ty as u32, seed);
+                let open_below = wall && !wall_at(tx, ty + 1);
+                let (wl, wr, wu) = (wall_at(tx - 1, ty), wall_at(tx + 1, ty), wall_at(tx, ty - 1));
+                for py in 0..16 {
+                    for pxx in 0..16 {
+                        let (x, y) = (tx * 16 + pxx, ty * 16 + py);
+                        let n = (hash(x as u32, y as u32, seed) & 255) as f32 / 255.0;
+                        let c = if wall {
+                            if open_below && py >= 10 {
+                                // The face of the wall, seen from the south.
+                                let k = 1.15 - (py - 10) as f32 * 0.09 + (n - 0.5) * 0.12;
+                                let brick = (pxx + (th & 7) as i32) % 8 == 0 || py == 13;
+                                rgb(pal.side, if brick { k * 0.7 } else { k } * 1.5)
+                            } else {
+                                let mut k = 0.92 + (n - 0.5) * 0.14;
+                                if (py == 0 && !wu) || (pxx == 0 && !wl) {
+                                    k *= 1.3;
+                                }
+                                if pxx == 15 && !wr {
+                                    k *= 0.75;
+                                }
+                                if open_below && py == 9 {
+                                    k *= 0.7;
+                                }
+                                rgb(pal.wall, k)
+                            }
+                        } else {
+                            let base = pal.floor[(th & 1) as usize];
+                            let mut k = 1.0 + (n - 0.5) * 0.16 + ((th >> 4) & 7) as f32 * 0.012;
+                            // Seams between slabs, and a few chips.
+                            if pxx == 0 || py == 0 {
+                                k *= 0.78;
+                            }
+                            if (th >> 8) & 15 == 0 && (pxx - 8).abs() + (py - 7).abs() < 3 {
+                                k *= 0.8;
+                            }
+                            // The wall to the north throws a shadow.
+                            if wu && py < 5 {
+                                k *= 0.62 + py as f32 * 0.07;
+                            }
+                            if wl && pxx < 3 {
+                                k *= 0.8 + pxx as f32 * 0.06;
+                            }
+                            rgb(base, k)
+                        };
+                        let i = (y as usize * FW + x as usize) * 4;
+                        self.floor[i] = c[0];
+                        self.floor[i + 1] = c[1];
+                        self.floor[i + 2] = c[2];
+                        self.floor[i + 3] = 255;
+                    }
+                }
+            }
+        }
+    }
+
+    fn cam_target(&self) -> V2 {
+        let p = self.sim.player.pos + self.sim.player.aim * 10.0;
+        v2((p.x - W as f32 / 2.0).clamp(0.0, (FW as i32 - W) as f32), (p.y - H as f32 / 2.0 + 8.0).clamp(0.0, (FH as i32 - H + 30) as f32))
+    }
+
+    // --------------------------------------------------------------- update
+
+    fn mouse_active(&self) -> bool {
+        self.mouse_idle < 4.0
+    }
+
+    fn confirm_pressed() -> bool {
+        keyp(b'Z' as u32) || keyp(keys::ENTER) || keyp(keys::SPACE) || mouse_pressed() & MOUSE_LEFT != 0
+    }
+
+    pub fn update(&mut self) {
+        self.t += DT;
+        self.sfx.tick();
+        let m = mouse();
+        if m != self.mouse_last || mouse_buttons() != 0 {
+            self.mouse_idle = 0.0;
+        } else {
+            self.mouse_idle += DT;
+        }
+        if !mouse_inside() {
+            self.mouse_idle = 99.0;
+        }
+        self.mouse_last = m;
+        self.banner.1 -= DT;
+        self.hurt_t -= DT;
+        self.flash_t -= DT;
+        self.fade_in = (self.fade_in - DT).max(0.0);
+        self.hit_cd = self.hit_cd.saturating_sub(1);
+        self.xp_combo = (self.xp_combo - DT * 4.0).max(0.0);
+
+        match self.screen {
+            Screen::Title => {
+                let n = CLASSES.len();
+                let (mut dc, mut dt) = (0, 0i32);
+                if btnp(LEFT) || keyp(b'A' as u32) {
+                    dc = n - 1;
+                }
+                if btnp(RIGHT) || keyp(b'D' as u32) {
+                    dc = 1;
+                }
+                if btnp(UP) || keyp(b'W' as u32) {
+                    dt = 1;
+                }
+                if btnp(DOWN) || keyp(b'S' as u32) {
+                    dt = -1;
+                }
+                let tier = (self.tier as i32 + dt).clamp(0, self.record.tier_max as i32) as u32;
+                if dc != 0 || tier != self.tier {
+                    self.class = (self.class + dc) % n;
+                    self.tier = tier;
+                    self.sfx.play(2, sfx::MOVE);
+                }
+                if self.t > 0.4 && Self::confirm_pressed() {
+                    self.start_run();
+                } else if keyp(b'B' as u32) {
+                    self.start_run();
+                    self.demo = true;
+                    self.record.runs -= 1;
+                }
+                // Motes drift up behind the title.
+                if self.parts.len() < 70 {
+                    let pos = v2(self.rng.span(0.0, W as f32), H as f32 + 4.0);
+                    let col = [XP_COL, GOLD, 0xC58A_FFFF, HEAL_COL][self.rng.range(0, 4) as usize];
+                    let life = self.rng.span(3.0, 7.0);
+                    self.parts.push(Part { pos, vel: v2(self.rng.span(-6.0, 6.0), self.rng.span(-40.0, -14.0)), life, max: life, col, size: self.rng.range(1, 3) });
+                }
+                for p in self.parts.iter_mut() {
+                    p.pos += p.vel * DT;
+                    p.life -= DT;
+                }
+                self.parts.retain(|p| p.life > 0.0);
+            }
+            Screen::Play => self.update_play(),
+            Screen::Over => {
+                self.update_fx();
+                self.over_t += DT;
+                if self.demo && (self.over_t > 6.0 || Self::confirm_pressed()) {
+                    self.demo = false;
+                    self.screen = Screen::Title;
+                    self.parts.clear();
+                    self.t = 0.0;
+                } else if !self.demo && self.over_t > 0.6 {
+                    if self.sim.phase == Phase::Won && (keyp(b'X' as u32) || mouse_pressed() & MOUSE_RIGHT != 0) {
+                        self.sim.descend();
+                        self.screen = Screen::Play;
+                        self.over_t = 0.0;
+                    } else if Self::confirm_pressed() {
+                        self.start_run();
+                    }
+                }
+            }
+        }
+    }
+
+    fn update_play(&mut self) {
+        if self.demo && Self::confirm_pressed() {
+            // Enough watching.
+            self.demo = false;
+            self.screen = Screen::Title;
+            self.parts.clear();
+            self.sfx.hush();
+            self.t = 0.0;
+            return;
+        }
+        if keyp(keys::TAB) {
+            self.sheet = !self.sheet;
+            self.sfx.play(2, sfx::MOVE);
+        }
+        if keyp(b'F' as u32) {
+            self.auto = !self.auto;
+            self.sfx.play(2, sfx::MOVE);
+        }
+        if self.sheet {
+            return;
+        }
+        if self.sim.choice.is_some() {
+            self.update_choice();
+        } else if self.demo {
+            self.choice_t = 0.0;
+            let inp = bot::input(&self.sim);
+            self.sim.step(&inp);
+        } else {
+            self.choice_t = 0.0;
+            let mut inp = Input::default();
+            let k = |c: u8| key(c as u32);
+            inp.mx = (btn(RIGHT) || k(b'D')) as i32 as f32 - (btn(LEFT) || k(b'A')) as i32 as f32;
+            inp.my = (btn(DOWN) || k(b'S')) as i32 as f32 - (btn(UP) || k(b'W')) as i32 as f32;
+            let mb = mouse_buttons();
+            let a = self.auto;
+            inp.cast = [
+                a || mb & MOUSE_LEFT != 0 || k(b'Z') || k(b'J'),
+                a || mb & MOUSE_RIGHT != 0 || k(b'X') || k(b'K'),
+                a || k(b'Q') || k(b'C') || k(b'L'),
+                a || k(b'E') || k(b'V'),
+            ];
+            inp.dodge = key(keys::SPACE) || key(keys::SHIFT);
+            if self.mouse_active() {
+                let (mx, my) = mouse();
+                inp.aim = Some(v2(mx as f32 + self.cam.x, my as f32 + self.cam.y));
+            }
+            self.sim.step(&inp);
+        }
+        self.handle_events();
+        if self.sim.room_serial != self.floor_serial {
+            self.paint_floor();
+            self.cam = self.cam_target();
+            self.fade_in = 0.4;
+            self.parts.clear();
+            self.rings.clear();
+            self.streaks.clear();
+            self.nums.clear();
+        }
+        self.update_fx();
+        let target = self.cam_target();
+        self.cam += (target - self.cam) * 0.14;
+
+        // Ambient sparks: the open gate, the waiting cache.
+        match self.sim.phase {
+            Phase::Gate => {
+                for i in 0..self.sim.gates.len() {
+                    let (g, kind) = self.sim.gates[i];
+                    let pos = v2(g.x + self.rng.span(-9.0, 9.0), g.y + self.rng.span(-4.0, 6.0));
+                    let up = self.rng.span(-40.0, -15.0);
+                    self.spark(pos, v2(0.0, up), 0.6, room_col(kind), 1);
+                }
+            }
+            Phase::Cleared if self.sim.choice.is_none() => {
+                let a = self.rng.span(0.0, TAU);
+                let pos = centre() + V2::from_angle(a) * 9.0;
+                let col = if self.sim.room_kind == RoomKind::Rest { HEAL_COL } else { GOLD };
+                self.spark(pos, V2::from_angle(a) * 14.0 + v2(0.0, -18.0), 0.7, col, 1);
+            }
+            Phase::Dead | Phase::Won => {
+                self.over_t += DT;
+                if self.over_t > if self.sim.phase == Phase::Dead { 1.4 } else { 0.5 } {
+                    self.screen = Screen::Over;
+                    self.over_t = 0.0;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn update_choice(&mut self) {
+        let n = self.sim.choice.as_ref().map_or(0, |c| c.opts.len());
+        if n == 0 {
+            return;
+        }
+        if self.choice_t == 0.0 {
+            self.sel = (n / 2).min(n - 1);
+        }
+        self.choice_t += DT;
+        self.sel = self.sel.min(n - 1);
+        let mut pick = None;
+        if self.demo {
+            // The bot dithers along the cards, then takes one.
+            self.sel = ((self.choice_t * 5.0) as usize + self.sim.stats.kills as usize) % n;
+            if self.choice_t > 1.1 {
+                self.sim.choose(self.sel);
+                self.choice_t = 0.0;
+                self.sfx.play(2, sfx::PICK);
+            }
+            return;
+        }
+        if btnp(LEFT) || keyp(b'A' as u32) {
+            self.sel = (self.sel + n - 1) % n;
+            self.sfx.play(2, sfx::MOVE);
+        }
+        if btnp(RIGHT) || keyp(b'D' as u32) {
+            self.sel = (self.sel + 1) % n;
+            self.sfx.play(2, sfx::MOVE);
+        }
+        let (mx, my) = mouse();
+        let mut hover = None;
+        for i in 0..n {
+            let (x, y, w, h) = card_rect(i, n);
+            if mx >= x && mx < x + w && my >= y && my < y + h {
+                hover = Some(i);
+            }
+        }
+        if self.mouse_active() {
+            if let Some(i) = hover {
+                self.sel = i;
+            }
+        }
+        // A beat before anything can be taken, so a held fire button or a
+        // stray tap in the heat of a fight doesn't choose for you.
+        if self.choice_t > 0.35 {
+            for i in 0..n {
+                if keyp(b'1' as u32 + i as u32) {
+                    pick = Some(i);
+                }
+            }
+            if keyp(b'Z' as u32) || keyp(keys::ENTER) || keyp(keys::SPACE) {
+                pick = Some(self.sel);
+            }
+            if mouse_pressed() & MOUSE_LEFT != 0 && hover.is_some() {
+                pick = hover;
+            }
+        }
+        if let Some(i) = pick {
+            self.sim.choose(i);
+            self.choice_t = 0.0;
+            self.sfx.play(2, sfx::PICK);
+            let pos = self.sim.player.pos;
+            self.rings.push(Ring { pos, r: 40.0, life: 0.4, max: 0.4, col: GOLD });
+            self.record_depth();
+        }
+    }
+
+    fn record_depth(&mut self) {
+        if !self.demo && self.sim.depth > self.record.deepest {
+            self.record.deepest = self.sim.depth;
+            self.new_best = true;
+            self.save_record();
+        }
+    }
+
+    fn spark(&mut self, pos: V2, vel: V2, life: f32, col: u32, size: i32) {
+        if self.parts.len() < 500 {
+            self.parts.push(Part { pos, vel, life, max: life, col, size });
+        }
+    }
+
+    fn burst(&mut self, pos: V2, n: u32, speed: f32, col: u32, life: f32) {
+        for _ in 0..n {
+            let v = V2::from_angle(self.rng.span(0.0, TAU)) * self.rng.span(speed * 0.3, speed);
+            let l = self.rng.span(life * 0.5, life);
+            let size = self.rng.range(1, 3);
+            self.spark(pos, v, l, col, size);
+        }
+    }
+
+    fn pan_of(&self, pos: V2) -> f32 {
+        ((pos.x - self.cam.x) / W as f32 * 2.0 - 1.0).clamp(-1.0, 1.0) * 0.7
+    }
+
+    fn handle_events(&mut self) {
+        let evs = std::mem::take(&mut self.sim.events);
+        for ev in evs {
+            match ev {
+                Ev::Cast(skill, pos) => {
+                    let bend = self.rng.span(-0.6, 0.6);
+                    let pan = self.pan_of(pos);
+                    self.sfx.play_bent(0, sfx::CASTS[skill as usize], bend, pan);
+                }
+                Ev::Hit { pos, dmg, crit } => {
+                    let room = self.nums.len() < 48;
+                    match self.nums.iter_mut().find(|n| n.life > 0.45 && n.pos.dist(pos) < 12.0) {
+                        Some(n) => {
+                            n.val += dmg;
+                            n.crit |= crit;
+                        }
+                        None if room => {
+                            let off = v2(self.rng.span(-4.0, 4.0), -8.0);
+                            self.nums.push(Num { pos: pos + off, val: dmg, life: 0.7, crit });
+                        }
+                        None => {}
+                    }
+                    let col = if crit { GOLD } else { WHITE };
+                    self.burst(pos, if crit { 5 } else { 2 }, 70.0, col, 0.25);
+                    if crit {
+                        self.sfx.play_bent(1, sfx::CRIT, 0.0, self.pan_of(pos));
+                    } else if self.hit_cd == 0 {
+                        self.hit_cd = 3;
+                        let bend = self.rng.span(-2.0, 2.0);
+                        self.sfx.play_bent(1, sfx::HIT, bend, self.pan_of(pos));
+                    }
+                }
+                Ev::Kill { pos, kind, elite } => {
+                    let col = kind_col(kind);
+                    let big = elite || kind == Kind::Boss;
+                    self.burst(pos, if big { 40 } else { 12 }, if big { 160.0 } else { 90.0 }, col, 0.6);
+                    self.rings.push(Ring { pos, r: if big { 44.0 } else { 16.0 }, life: 0.3, max: 0.3, col });
+                    self.shake = self.shake.max(if kind == Kind::Boss { 9.0 } else if big { 4.0 } else { 1.2 });
+                    let pan = self.pan_of(pos);
+                    if kind == Kind::Boss {
+                        self.sfx.play(1, sfx::BOSS_DIE);
+                        self.flash_t = 0.5;
+                        self.burst(pos, 80, 220.0, WHITE, 1.0);
+                    } else {
+                        self.sfx.play_bent(1, if big { sfx::KILL_BIG } else { sfx::KILL }, 0.0, pan);
+                    }
+                }
+                Ev::Blast { pos, r, hostile, skill } => {
+                    let col = if hostile { RED } else { skill.map_or(GOLD, skill_col) };
+                    self.rings.push(Ring { pos, r, life: 0.32, max: 0.32, col });
+                    self.burst(pos, (r / 3.0) as u32, r * 3.0, col, 0.35);
+                    self.shake = self.shake.max((r / 16.0).min(5.0));
+                    let pan = self.pan_of(pos);
+                    if hostile {
+                        self.sfx.play_bent(3, sfx::THREAT, 0.0, pan);
+                    } else {
+                        self.sfx.play_bent(1, sfx::BOOM, (40.0 - r) / 8.0, pan);
+                    }
+                }
+                Ev::Beam { a, b, w } => {
+                    self.streaks.push(Streak { a, b, w: w + 1.0, life: 0.2, max: 0.2, col: skill_col(Skill::Lance), jag: false });
+                    self.shake = self.shake.max(1.5);
+                }
+                Ev::Arc { a, b } => {
+                    self.streaks.push(Streak { a, b, w: 1.0, life: 0.14, max: 0.14, col: skill_col(Skill::Chain), jag: true });
+                }
+                Ev::Shards(pos) => self.burst(pos, 4, 60.0, WHITE, 0.2),
+                Ev::Hurt(d) => {
+                    self.hurt_t = 0.35;
+                    self.shake = self.shake.max(3.0 + d * 0.2);
+                    self.sfx.play(3, sfx::HURT);
+                    let pos = self.sim.player.pos;
+                    self.burst(pos, 10, 120.0, RED, 0.4);
+                }
+                Ev::Dodge => {
+                    self.sfx.play(0, sfx::DODGE);
+                    let pos = self.sim.player.pos;
+                    self.burst(pos, 6, 50.0, CREAM, 0.3);
+                }
+                Ev::Xp => {
+                    self.xp_combo = (self.xp_combo + 1.0).min(12.0);
+                    self.sfx.play_bent(2, sfx::XP, self.xp_combo, 0.0);
+                }
+                Ev::Heal => {
+                    self.sfx.play(2, sfx::HEAL);
+                    let pos = self.sim.player.pos;
+                    self.burst(pos, 10, 60.0, HEAL_COL, 0.5);
+                }
+                Ev::Rune(slot, r) => {
+                    self.sfx.play(2, sfx::CACHE);
+                    self.toasts.push((slot, r, 2.4));
+                    let pos = self.sim.player.pos;
+                    self.rings.push(Ring { pos, r: 30.0, life: 0.4, max: 0.4, col: rune_col(r) });
+                }
+                Ev::LevelUp => {
+                    self.sfx.play(2, sfx::LEVEL);
+                    let pos = self.sim.player.pos;
+                    self.rings.push(Ring { pos, r: 60.0, life: 0.5, max: 0.5, col: XP_COL });
+                }
+                Ev::Spawn(_) => {}
+                Ev::EnemyShot(pos) => {
+                    let pan = self.pan_of(pos);
+                    self.sfx.play_bent(3, sfx::ESHOT, 0.0, pan);
+                }
+                Ev::WindUp(pos) => {
+                    let pan = self.pan_of(pos);
+                    self.sfx.play_bent(3, sfx::WARN, 0.0, pan);
+                }
+                Ev::RoomClear => {
+                    self.sfx.play(2, sfx::CLEAR);
+                    self.banner = ("ROOM CLEAR".into(), 1.6);
+                }
+                Ev::CacheOpen => {
+                    self.sfx.play(2, sfx::CACHE);
+                    self.burst(centre(), 30, 120.0, GOLD, 0.7);
+                }
+                Ev::NewRoom => {
+                    let d = self.sim.depth;
+                    if d > 1 {
+                        self.sfx.play(2, sfx::GATE);
+                    }
+                    let name = ACT_NAMES[act_of(d)];
+                    let text = match self.sim.room_kind {
+                        RoomKind::Boss => String::new(),
+                        RoomKind::Fight => format!("{name} - ROOM {d}"),
+                        RoomKind::Horde => format!("ROOM {d} - A HORDE"),
+                        RoomKind::Hunt => format!("ROOM {d} - A HUNT"),
+                        RoomKind::Rest => format!("ROOM {d} - A SPRING"),
+                    };
+                    self.banner = (text, 2.2);
+                    self.record_depth();
+                }
+                Ev::Boss => {
+                    self.sfx.play(3, sfx::BOSS);
+                    self.banner = (BOSS_NAMES[act_of(self.sim.depth)].into(), 2.6);
+                    self.shake = 5.0;
+                }
+                Ev::Revive => {
+                    self.sfx.play(3, sfx::REVIVE);
+                    self.flash_t = 0.5;
+                    self.banner = ("THE PHOENIX RISES".into(), 2.0);
+                }
+                Ev::Dead => {
+                    self.sfx.hush();
+                    self.sfx.play(3, sfx::DEATH);
+                    let pos = self.sim.player.pos;
+                    self.burst(pos, 50, 140.0, CREAM, 1.0);
+                    self.shake = 8.0;
+                }
+                Ev::Won => {
+                    self.sfx.hush();
+                    self.sfx.play(2, sfx::WIN);
+                    if !self.demo {
+                        self.record.wins += 1;
+                        if self.sim.tier >= self.record.tier_max && self.record.tier_max < TOP_TIER {
+                            self.record.tier_max += 1;
+                            self.unlocked = true;
+                        }
+                        self.save_record();
+                    }
+                }
+                Ev::EnemyBeam { a, b } => {
+                    self.streaks.push(Streak { a, b, w: 3.0, life: 0.25, max: 0.25, col: RED, jag: false });
+                    self.shake = self.shake.max(2.0);
+                    let pan = self.pan_of(a);
+                    self.sfx.play_bent(3, sfx::EBEAM, 0.0, pan);
+                }
+                Ev::TotemShot(pos) => self.burst(pos + v2(0.0, -8.0), 2, 40.0, skill_col(Skill::Totem), 0.2),
+                Ev::Block => {
+                    self.sfx.play(3, sfx::BLOCK);
+                    let pos = self.sim.player.pos;
+                    self.rings.push(Ring { pos, r: 22.0, life: 0.35, max: 0.35, col: 0x9AE0_FFFF });
+                    self.burst(pos, 12, 90.0, 0x9AE0_FFFF, 0.4);
+                }
+                Ev::GateOpen => {
+                    for i in 0..self.sim.gates.len() {
+                        let (g, kind) = self.sim.gates[i];
+                        self.burst(g, 14, 80.0, room_col(kind), 0.6);
+                    }
+                }
+            }
+        }
+    }
+
+    fn update_fx(&mut self) {
+        self.shake *= 0.86;
+        for p in self.parts.iter_mut() {
+            p.pos += p.vel * DT;
+            p.vel = p.vel * 0.93;
+            p.life -= DT;
+        }
+        self.parts.retain(|p| p.life > 0.0);
+        for n in self.nums.iter_mut() {
+            n.pos.y -= 22.0 * DT;
+            n.life -= DT;
+        }
+        self.nums.retain(|n| n.life > 0.0);
+        for r in self.rings.iter_mut() {
+            r.life -= DT;
+        }
+        self.rings.retain(|r| r.life > 0.0);
+        for s in self.streaks.iter_mut() {
+            s.life -= DT;
+        }
+        for t in self.toasts.iter_mut() {
+            t.2 -= DT;
+        }
+        self.toasts.retain(|t| t.2 > 0.0);
+        self.streaks.retain(|s| s.life > 0.0);
+        // Trails behind your shots.
+        if ((self.t * 60.0) as u32).is_multiple_of(2) {
+            for i in 0..self.sim.shots.len().min(120) {
+                let s = self.sim.shots[i];
+                if !s.shard {
+                    let col = self.sim.slots.get(s.src.slot as usize).map_or(WHITE, |x| skill_col(x.skill));
+                    self.spark(s.pos, V2::ZERO, 0.16, col, 1);
+                }
+            }
+        }
+        if let Some(r) = self.sim.player.rush {
+            let pos = self.sim.player.pos;
+            let side = self.rng.span(-30.0, 30.0);
+            self.spark(pos - r.dir * 4.0, r.dir.perp() * side, 0.3, skill_col(Skill::Rush), 2);
+        }
+    }
+
+    // ----------------------------------------------------------------- draw
+
+    pub fn draw(&mut self) {
+        match self.screen {
+            Screen::Title => self.draw_title(),
+            Screen::Play | Screen::Over => {
+                self.draw_world();
+                self.draw_hud();
+                if self.sim.choice.is_some() && !self.sheet {
+                    self.draw_choice();
+                }
+                if self.sheet {
+                    self.draw_sheet();
+                }
+                if self.screen == Screen::Over {
+                    self.draw_over();
+                }
+            }
+        }
+        // Our own pointer: a crosshair in a fight, an arrow over a menu.
+        if self.mouse_active() {
+            let (mx, my) = mouse();
+            let menu = self.screen != Screen::Play || self.sim.choice.is_some() || self.sheet;
+            if menu {
+                trifill(mx, my, mx + 7, my + 4, mx + 3, my + 8, WHITE);
+                tri(mx, my, mx + 7, my + 4, mx + 3, my + 8, INK);
+            } else {
+                let c = fade(WHITE, 0.9);
+                line(mx - 5, my, mx - 2, my, c);
+                line(mx + 2, my, mx + 5, my, c);
+                line(mx, my - 5, mx, my - 2, c);
+                line(mx, my + 2, mx, my + 5, c);
+                pset(mx, my, RED);
+            }
+        }
+    }
+
+    fn glow(x: i32, y: i32, r: i32, col: u32, a: f32) {
+        blend(Blend::Add);
+        circfill(x, y, r, fade(col, a));
+        blend(Blend::Alpha);
+    }
+
+    fn draw_world(&mut self) {
+        let sx = if self.shake > 0.3 { self.rng.span(-self.shake, self.shake) } else { 0.0 };
+        let sy = if self.shake > 0.3 { self.rng.span(-self.shake, self.shake) } else { 0.0 };
+        let (cx, cy) = ((self.cam.x + sx).round() as i32, (self.cam.y + sy).round() as i32);
+        cls(INK);
+        camera(cx, cy);
+        blend(Blend::Replace);
+        Image::new(&self.floor, 32, FW as i32, FH as i32).draw(0, 0, 0);
+        blend(Blend::Alpha);
+
+        let s = &self.sim;
+        let pal = &PALS[act_of(s.depth)];
+        let accent = hex(pal.accent);
+        let t = self.t;
+
+        // The gates in the far wall: shut, or open and saying where they lead.
+        if s.phase == Phase::Gate {
+            font(FONT_MICRO, 1);
+            for &(g, kind) in &s.gates {
+                let (gx, gy) = px(g);
+                let c = room_col(kind);
+                let pulse = 0.5 + 0.5 * math::sin(t * 5.0 + g.x);
+                rrectfill(gx - 11, 1, 22, 15, 3, mix(INK, c, 0.35));
+                rrect(gx - 11, 1, 22, 15, 3, c);
+                ellipsefill(gx, gy + 2, 12, 6, fade(c, 0.25 + 0.2 * pulse));
+                ellipse(gx, gy + 2, 12, 6, c);
+                Self::glow(gx, gy - 6, 16, c, 0.2 + 0.1 * pulse);
+                Self::centred(kind.name(), gx, gy + 13, c);
+                Self::centred(kind.desc(), gx, gy + 20, fade(c, 0.6));
+            }
+        } else {
+            let (gx, _) = px(gate_point());
+            rrectfill(gx - 11, 1, 22, 15, 3, 0x0000_00C0);
+            rrect(gx - 11, 1, 22, 15, 3, fade(accent, 0.5));
+        }
+
+        // The spring, or the cache.
+        if s.phase == Phase::Cleared && s.room_kind == RoomKind::Rest {
+            let (x, y) = px(centre());
+            let pulse = 0.5 + 0.5 * math::sin(t * 3.0);
+            ellipsefill(x, y + 1, 15, 8, 0x0A14_18FF);
+            ellipsefill(x, y + 1, 13, 6, mix(0x1A5A_6AFF, HEAL_COL, 0.2 + 0.2 * pulse));
+            ellipse(x, y + 1, 15, 8, HEAL_COL);
+            ellipse(x, y + 1, (4.0 + 8.0 * (t * 0.6 % 1.0)) as i32, (2.0 + 4.0 * (t * 0.6 % 1.0)) as i32, fade(WHITE, 0.5 - 0.5 * (t * 0.6 % 1.0)));
+            Self::glow(x, y - 2, 20, HEAL_COL, 0.14 + 0.08 * pulse);
+        } else if s.phase == Phase::Cleared {
+            let (x, y) = px(centre());
+            let bob = (math::sin(t * 3.0) * 2.0) as i32;
+            ellipsefill(x, y + 7, 7, 2, 0x0000_0070);
+            Self::glow(x, y - 2 + bob, 14, GOLD, 0.22);
+            let d = [[x, y - 9 + bob], [x + 7, y - 2 + bob], [x, y + 5 + bob], [x - 7, y - 2 + bob]];
+            polyfill(&d, GOLD);
+            polyfill(&[[x, y - 9 + bob], [x + 7, y - 2 + bob], [x, y - 2 + bob]], 0xFFF2_B0FF);
+            poly(&d, 0x7A52_10FF);
+        }
+
+        // Warnings on the floor.
+        for b in &s.blasts {
+            if b.delay <= 0.0 || b.wait <= 0.0 {
+                continue;
+            }
+            let (x, y) = px(b.pos);
+            let f = 1.0 - b.delay / b.wait;
+            let r = b.r as i32;
+            if b.hostile {
+                circfill(x, y, r, fade(RED, 0.10 + 0.12 * f));
+                circfill(x, y, (b.r * f) as i32, fade(RED, 0.22));
+                circ(x, y, r, fade(RED, 0.9));
+            } else if b.skill == Some(Skill::Meteor) {
+                let c = skill_col(Skill::Meteor);
+                circ(x, y, r, fade(c, 0.35 + 0.3 * f));
+                ellipsefill(x, y, (b.r * 0.5 * f) as i32, (b.r * 0.25 * f) as i32, 0x0000_0060);
+            }
+        }
+        // Foes rising out of the floor.
+        for e in &s.enemies {
+            if e.spawn > 0.0 {
+                let (x, y) = px(e.pos);
+                let f = (1.0 - e.spawn / 0.8).clamp(0.0, 1.0);
+                let c = kind_col(e.kind);
+                ellipsefill(x, y + 2, (e.r * 1.4) as i32, (e.r * 0.7) as i32, 0x0000_0080);
+                ellipse(x, y + 2, (e.r * (2.2 - f)) as i32, (e.r * (1.1 - f * 0.5)) as i32, fade(c, 0.4 + 0.6 * f));
+            }
+        }
+
+        // Mines.
+        for m in &s.mines {
+            let (x, y) = px(m.pos);
+            let c = skill_col(Skill::Mine);
+            ellipsefill(x, y + 2, 4, 2, 0x0000_0060);
+            circfill(x, y, 3, 0x2A2A_34FF);
+            circ(x, y, 3, c);
+            let armed = m.arm <= 0.0;
+            if armed && (t * 4.0) as i32 % 2 == 0 {
+                pset(x, y, RED);
+                Self::glow(x, y, 5, RED, 0.3);
+            } else {
+                pset(x, y, if armed { 0x6A20_20FF } else { DIM });
+            }
+        }
+
+        // Vortices: a turning pool on the floor.
+        for p in &s.pools {
+            let (x, y) = px(p.pos);
+            let c = skill_col(Skill::Vortex);
+            let a = (p.life / 0.4).min(1.0);
+            blend(Blend::Add);
+            circfill(x, y, p.r as i32, fade(c, 0.10 * a));
+            circ(x, y, p.r as i32, fade(c, 0.5 * a));
+            for i in 0..10 {
+                let k = (t * 0.9 + i as f32 / 10.0) % 1.0;
+                let at = p.pos + V2::from_angle(t * 5.0 + i as f32 * 0.63 + k * 3.0) * (p.r * (1.0 - k));
+                let (ax, ay) = px(at);
+                rectfill(ax, ay, 2, 2, fade(mix(c, WHITE, k), a * (0.4 + 0.6 * k)));
+            }
+            blend(Blend::Alpha);
+            circfill(x, y, 2, INK);
+        }
+
+        // Motes.
+        for m in &s.motes {
+            let (x, y) = px(m.pos);
+            match m.kind {
+                MoteKind::Xp(_) => {
+                    Self::glow(x, y, 3, XP_COL, 0.3);
+                    rectfill(x - 1, y - 1, 2, 2, XP_COL);
+                }
+                MoteKind::Rune => {
+                    let b = (math::sin(t * 6.0 + x as f32) * 1.5) as i32;
+                    Self::glow(x, y + b, 7, GOLD, 0.35);
+                    let d = [[x, y - 5 + b], [x + 4, y + b], [x, y + 5 + b], [x - 4, y + b]];
+                    polyfill(&d, GOLD);
+                    poly(&d, WHITE);
+                }
+                MoteKind::Heal => {
+                    Self::glow(x, y, 5, HEAL_COL, 0.3);
+                    rectfill(x - 1, y - 3, 2, 6, HEAL_COL);
+                    rectfill(x - 3, y - 1, 6, 2, HEAL_COL);
+                }
+            }
+        }
+
+        for e in &s.enemies {
+            if e.spawn <= 0.0 && e.hp > 0.0 {
+                Self::draw_enemy(e, t, s.player.pos, act_of(s.depth));
+            }
+        }
+        self.draw_player();
+
+        let s = &self.sim;
+        // Totems.
+        for tm in &s.totems {
+            if tm.life < 1.0 && (t * 14.0) as i32 % 2 == 0 {
+                continue;
+            }
+            let (x, y) = px(tm.pos);
+            let c = skill_col(Skill::Totem);
+            ellipsefill(x, y + 3, 5, 2, 0x0000_0070);
+            rectfill(x - 2, y - 7, 4, 10, mix(c, INK, 0.55));
+            rect(x - 2, y - 7, 4, 10, mix(c, INK, 0.2));
+            let bob = (math::sin(t * 5.0 + tm.pos.x) * 1.5) as i32;
+            Self::glow(x, y - 11 + bob, 5, c, 0.45);
+            let d = [[x, y - 15 + bob], [x + 3, y - 11 + bob], [x, y - 7 + bob], [x - 3, y - 11 + bob]];
+            polyfill(&d, c);
+            pset(x, y - 11 + bob, WHITE);
+        }
+        // Glaives: a turning four-pointed blade.
+        for g in &s.glaives {
+            let (x, y) = px(g.pos);
+            let c = skill_col(Skill::Glaive);
+            Self::glow(x, y, g.r as i32 + 3, c, 0.3);
+            for k in 0..2 {
+                let d = V2::from_angle(t * 22.0 + k as f32 * FRAC_PI_2);
+                let (ax, ay) = px(g.pos + d * (g.r + 1.0));
+                let (bx, by) = px(g.pos - d * (g.r + 1.0));
+                let (qx, qy) = px(g.pos + d.perp() * 2.0);
+                let (rx, ry) = px(g.pos - d.perp() * 2.0);
+                trifill(ax, ay, qx, qy, rx, ry, c);
+                trifill(bx, by, qx, qy, rx, ry, c);
+            }
+            pset(x, y, WHITE);
+        }
+        // Blades.
+        for o in &s.orbs {
+            let (x, y) = px(o.pos);
+            let c = skill_col(Skill::Orbit);
+            let d = V2::from_angle(o.angle + 1.9);
+            let (ax, ay) = px(o.pos + d * 5.0);
+            let (bx, by) = px(o.pos - d * 5.0);
+            let (qx, qy) = px(o.pos + d.perp() * 2.5);
+            Self::glow(x, y, 6, c, 0.3);
+            trifill(ax, ay, bx, by, qx, qy, c);
+            line(ax, ay, bx, by, WHITE);
+        }
+        // Your shots.
+        blend(Blend::Add);
+        for sh in &s.shots {
+            let (x, y) = px(sh.pos);
+            let c = if sh.shard { 0xFFF0_C0FF } else { s.slots.get(sh.src.slot as usize).map_or(WHITE, |x| skill_col(x.skill)) };
+            let tail = sh.pos - sh.vel.norm() * if sh.shard { 4.0 } else { 7.0 };
+            let (tx, ty) = px(tail);
+            circfill(x, y, sh.r as i32 + 2, fade(c, 0.3));
+            line(tx, ty, x, y, c);
+        }
+        blend(Blend::Alpha);
+        for sh in &s.shots {
+            if !sh.shard {
+                let (x, y) = px(sh.pos);
+                circfill(x, y, (sh.r * 0.6) as i32, WHITE);
+            }
+        }
+        // Theirs: always the same hot pink, so they read at a glance.
+        for sh in &s.eshots {
+            let (x, y) = px(sh.pos);
+            Self::glow(x, y, 6, 0xFF30_70FF, 0.35);
+            circfill(x, y, 3, 0xFF4A_8AFF);
+            circfill(x, y, 1, WHITE);
+        }
+        // A meteor on its way down.
+        for b in &s.blasts {
+            if b.delay > 0.0 && !b.hostile && b.skill == Some(Skill::Meteor) {
+                let f = b.delay / b.wait.max(0.01);
+                let at = b.pos + v2(40.0, -170.0) * f;
+                let (x, y) = px(at);
+                let (tx, ty) = px(at + v2(8.0, -34.0));
+                let c = skill_col(Skill::Meteor);
+                line(tx, ty, x, y, fade(c, 0.7));
+                line(tx + 1, ty, x + 1, y, fade(GOLD, 0.5));
+                Self::glow(x, y, 7, c, 0.5);
+                circfill(x, y, 3, 0xFFE0_B0FF);
+            }
+        }
+
+        // Effects.
+        blend(Blend::Add);
+        for r in &self.rings {
+            let f = 1.0 - r.life / r.max;
+            let (x, y) = px(r.pos);
+            let rad = (r.r * (0.35 + 0.65 * f)) as i32;
+            circfill(x, y, rad, fade(r.col, 0.28 * (1.0 - f)));
+            circ(x, y, rad, fade(r.col, 1.0 - f));
+            circ(x, y, (rad - 1).max(0), fade(r.col, 0.6 * (1.0 - f)));
+        }
+        for st in &self.streaks {
+            let f = st.life / st.max;
+            if st.jag {
+                // Lightning: a crooked path, redrawn crooked each frame.
+                let n = ((st.a.dist(st.b) / 10.0) as i32).clamp(2, 12);
+                let side = (st.b - st.a).norm().perp();
+                let mut prev = st.a;
+                for i in 1..=n {
+                    let mut p = st.a + (st.b - st.a) * (i as f32 / n as f32);
+                    if i < n {
+                        p += side * self.rng.span(-5.0, 5.0);
+                    }
+                    let ((x0, y0), (x1, y1)) = (px(prev), px(p));
+                    line(x0, y0, x1, y1, fade(st.col, f));
+                    line(x0, y0 + 1, x1, y1 + 1, fade(WHITE, f * 0.6));
+                    prev = p;
+                }
+            } else {
+                let side = (st.b - st.a).norm().perp() * (st.w * (0.4 + 0.6 * f));
+                let q = [px(st.a + side), px(st.b + side), px(st.b - side), px(st.a - side)];
+                polyfill(&q.map(|(x, y)| [x, y]), fade(st.col, f * 0.8));
+                let ((x0, y0), (x1, y1)) = (px(st.a), px(st.b));
+                line(x0, y0, x1, y1, fade(WHITE, f));
+            }
+        }
+        for p in &self.parts {
+            let f = p.life / p.max;
+            let (x, y) = px(p.pos);
+            if p.size <= 1 {
+                pset(x, y, fade(p.col, f));
+            } else {
+                rectfill(x - 1, y - 1, p.size, p.size, fade(p.col, f));
+            }
+        }
+        blend(Blend::Alpha);
+
+        font(FONT_MICRO, 1);
+        for n in &self.nums {
+            let (x, y) = px(n.pos);
+            let c = if n.crit { GOLD } else { WHITE };
+            let a = (n.life / 0.3).min(1.0);
+            let v = n.val.round().max(1.0) as i32;
+            if n.crit {
+                font(FONT_8X8, 1);
+                text!(x - 7, y - 2, fade(INK, a), "{}", v);
+                text!(x - 8, y - 3, fade(c, a), "{}", v);
+                font(FONT_MICRO, 1);
+            } else {
+                text!(x - 3, y + 1, fade(INK, a), "{}", v);
+                text!(x - 4, y, fade(c, a), "{}", v);
+            }
+        }
+        camera(0, 0);
+    }
+
+    fn draw_player(&self) {
+        let p = &self.sim.player;
+        if self.sim.phase == Phase::Dead {
+            return;
+        }
+        let (x, y) = px(p.pos);
+        let bob = if p.moving { (math::sin(self.t * 16.0) * 1.2) as i32 } else { 0 };
+        let accent = 0x4AD6_C8FF;
+        ellipsefill(x, y + 5, 5, 2, 0x0000_0070);
+        let blink = p.inv > 0.0 && p.rush.is_none() && p.dodge_t <= 0.0 && (self.t * 20.0) as i32 % 2 == 0;
+        let a = if blink { 0.35 } else { 1.0 };
+        // Cloak trailing behind the way we walk.
+        let back = p.face * -1.0;
+        let (c1x, c1y) = px(p.pos + back * 1.0 + back.perp() * 4.5);
+        let (c2x, c2y) = px(p.pos + back * 1.0 - back.perp() * 4.5);
+        let (c3x, c3y) = px(p.pos + back * (if p.moving { 9.0 } else { 6.0 }) + v2(0.0, 2.0));
+        trifill(c1x, c1y + bob, c2x, c2y + bob, c3x, c3y, fade(accent, a));
+        circfill(x, y - 1 + bob, 4, fade(0x2A30_3CFF, a));
+        circfill(x, y - 2 + bob, 3, fade(CREAM, a));
+        // Eyes look where we aim.
+        let (ex, ey) = px(p.pos + p.aim * 2.0);
+        pset(ex - 1, ey - 2 + bob, INK);
+        pset(ex + 1, ey - 2 + bob, INK);
+        if self.sim.has_relic(Relic::Aegis) && p.aegis_cd <= 0.0 {
+            circ(x, y - 1 + bob, 7, fade(0x9AE0_FFFF, 0.45 + 0.2 * math::sin(self.t * 4.0)));
+        }
+        let (ax, ay) = px(p.pos + p.aim * 11.0);
+        let c = self.sim.slots.first().map_or(WHITE, |s| skill_col(s.skill));
+        Self::glow(ax, ay, 2, c, 0.6);
+        pset(ax, ay, c);
+    }
+
+    fn draw_enemy(e: &Enemy, t: f32, player: V2, act: usize) {
+        let (x, ground) = px(e.pos);
+        let r = e.r as i32;
+        // A hopper mid-leap rides an arc above its shadow.
+        let lift = if e.kind == Kind::Hopper && e.state == 2 {
+            let f = e.from.dist(e.pos) / e.from.dist(e.goal).max(1.0);
+            math::sin(f.clamp(0.0, 1.0) * core::f32::consts::PI) * 20.0
+        } else {
+            0.0
+        };
+        let y = ground - lift as i32;
+        let mut c = kind_col(e.kind);
+        if e.kind == Kind::Wraith {
+            c = fade(c, 0.55 + 0.15 * math::sin(t * 6.0 + e.id as f32));
+        }
+        if e.chill_t > 0.0 {
+            c = mix(c, 0x9AE0_FFFF, 0.55);
+        }
+        if e.flash > 0.0 {
+            c = WHITE;
+        }
+        let dark = mix(c, INK, 0.45);
+        let f = e.facing;
+        let wob = math::sin(t * 9.0 + e.id as f32);
+        ellipsefill(x, ground + r, r, (r / 3).max(1), 0x0000_0070);
+        if e.elite {
+            Self::glow(x, y, r + 5, GOLD, 0.25);
+            circ(x, y, r + 2, GOLD);
+        }
+        // A lunge about to happen: the line it will take.
+        if e.tell > 0.0 {
+            let len = e.reach;
+            let ((x0, y0), (x1, y1)) = (px(e.pos), px(e.pos + e.aim * len));
+            // A lancer's line is thin until it locks, then it burns.
+            let lancer = e.kind == Kind::Lancer;
+            let locked = lancer && e.tell < 0.35;
+            line(x0, y0, x1, y1, fade(RED, if lancer && !locked { 0.4 } else { 0.85 }));
+            let side = e.aim.perp() * if lancer { if locked { 2.0 } else { 0.0 } } else { e.r };
+            let (ax, ay) = px(e.pos + side);
+            let (bx, by) = px(e.pos + side + e.aim * len);
+            let (cx, cy) = px(e.pos - side);
+            let (dx, dy) = px(e.pos - side + e.aim * len);
+            line(ax, ay, bx, by, fade(RED, 0.3));
+            line(cx, cy, dx, dy, fade(RED, 0.3));
+        }
+        let eye = |ox: f32, oy: f32| {
+            let (ex, ey) = px(e.pos + f * ox + f.perp() * oy);
+            pset(ex, ey, INK);
+        };
+        match e.kind {
+            Kind::Grub => {
+                let (bx, by) = px(e.pos - f * 3.0);
+                circfill(bx, by, r - 1 + (wob > 0.0) as i32, dark);
+                circfill(x, y, r - 1, c);
+                eye(3.0, 2.0);
+                eye(3.0, -2.0);
+            }
+            Kind::Mite => {
+                circfill(x, y, r, c);
+                let k = if wob > 0.0 { 1 } else { -1 };
+                line(x - r - 1, y + k, x + r + 1, y - k, dark);
+                pset(px(e.pos + f * 2.0).0, px(e.pos + f * 2.0).1, INK);
+            }
+            Kind::Dart => {
+                let stretch = if e.state == 2 { 1.6 } else if e.state == 1 { 0.7 } else { 1.0 };
+                let d = if e.state == 0 { f } else { e.aim };
+                let (ax, ay) = px(e.pos + d * (e.r * 1.5 * stretch));
+                let (bx, by) = px(e.pos - d * e.r + d.perp() * e.r);
+                let (cx, cy) = px(e.pos - d * e.r - d.perp() * e.r);
+                trifill(ax, ay, bx, by, cx, cy, c);
+                tri(ax, ay, bx, by, cx, cy, dark);
+                if e.state == 1 {
+                    Self::glow(x, y, r + 3, RED, 0.4);
+                }
+            }
+            Kind::Spitter => {
+                circfill(x, y, r, c);
+                circ(x, y, r, dark);
+                let (mx, my) = px(e.pos + f * 3.0);
+                circfill(mx, my, 2, INK);
+                if e.t < 0.35 {
+                    Self::glow(mx, my, 4, 0xFF30_70FF, 0.5);
+                }
+            }
+            Kind::Splitter => {
+                let o = 2.0 + wob;
+                let (ax, ay) = px(e.pos + v2(-o, 0.0));
+                let (bx, by) = px(e.pos + v2(o, 0.0));
+                circfill(ax, ay, r - 2, dark);
+                circfill(bx, by, r - 2, c);
+                circ(ax, ay, r - 2, c);
+                pset(ax, ay, INK);
+                pset(bx, by, INK);
+            }
+            Kind::Brute => {
+                let j = if e.state == 1 { (wob * 1.5) as i32 } else { 0 };
+                rrectfill(x - r + j, y - r, r * 2, r * 2, 3, c);
+                rrect(x - r + j, y - r, r * 2, r * 2, 3, dark);
+                trifill(x - r + j, y - r, x - r + 3 + j, y - r, x - r - 1 + j, y - r - 4, CREAM);
+                trifill(x + r + j, y - r, x + r - 3 + j, y - r, x + r + 1 + j, y - r - 4, CREAM);
+                rectfill(x - 3 + j, y - 1, 2, 2, INK);
+                rectfill(x + 2 + j, y - 1, 2, 2, INK);
+            }
+            Kind::Bomber => {
+                let hot = e.state == 1 && (t * 18.0) as i32 % 2 == 0;
+                circfill(x, y, r, if hot { WHITE } else { c });
+                circ(x, y, r, dark);
+                line(x, y - r, x + 2, y - r - 3, DIM);
+                Self::glow(x + 2, y - r - 3, 3, 0xFF8A_2AFF, 0.5 + 0.3 * wob);
+                pset(x + 2, y - r - 3, GOLD);
+            }
+            Kind::Weaver => {
+                let a = t * 2.0 + e.id as f32;
+                let q: [[i32; 2]; 4] = core::array::from_fn(|i| {
+                    let p = e.pos + V2::from_angle(a + i as f32 * FRAC_PI_2) * (e.r + 2.0);
+                    [px(p).0, px(p).1]
+                });
+                polyfill(&q, c);
+                poly(&q, dark);
+                circfill(x, y, 2, INK);
+                pset(px(e.pos + f * 1.0).0, px(e.pos + f * 1.0).1, WHITE);
+            }
+            Kind::Boss => {
+                let c = if e.flash > 0.0 { WHITE } else { [0x9AD8_4AFF, 0x5AD8_F0FF, 0xE84A_5AFF][act] };
+                let dark = mix(c, INK, 0.55);
+                let rage = e.hp < e.max_hp * 0.5;
+                Self::glow(x, y, r + 10, c, if rage { 0.3 } else { 0.16 });
+                // A ring of spikes turning round a body, an eye on you.
+                let n = 8 + 2 * act;
+                for i in 0..n {
+                    let a = t * (if rage { 2.4 } else { 1.2 }) + TAU * i as f32 / n as f32;
+                    let d = V2::from_angle(a);
+                    let (ax, ay) = px(e.pos + d * (e.r + 6.0));
+                    let (bx, by) = px(e.pos + d * (e.r - 2.0) + d.perp() * 3.0);
+                    let (cx2, cy2) = px(e.pos + d * (e.r - 2.0) - d.perp() * 3.0);
+                    trifill(ax, ay, bx, by, cx2, cy2, c);
+                }
+                circfill(x, y, r, dark);
+                circ(x, y, r, c);
+                circ(x, y, r - 3, mix(c, INK, 0.3));
+                let look = (player - e.pos).norm();
+                let (ex, ey) = px(e.pos + look * 4.0);
+                circfill(ex, ey, 5, CREAM);
+                circfill(px(e.pos + look * 6.0).0, px(e.pos + look * 6.0).1, 2, if rage { RED } else { INK });
+            }
+            Kind::Hopper => {
+                // Squat before the leap, stretched in the air.
+                let (w, h) = match e.state {
+                    1 => (r + 2, r - 2),
+                    2 => (r - 1, r + 1),
+                    _ => (r, r - 1 + (wob > 0.6) as i32),
+                };
+                ellipsefill(x, y, w, h, c);
+                ellipse(x, y, w, h, dark);
+                line(x - w, y + h - 1, x - w - 2, y + h + 2, dark);
+                line(x + w, y + h - 1, x + w + 2, y + h + 2, dark);
+                eye(2.0, 2.0);
+                eye(2.0, -2.0);
+            }
+            Kind::Hive => {
+                let swell = if e.t < 0.5 { 1 } else { 0 };
+                circfill(x, y, r + swell, dark);
+                circfill(x, y - 1, r - 1 + swell, c);
+                circ(x, y, r + swell, mix(c, INK, 0.6));
+                for (ox, oy) in [(-3, -2), (3, -3), (0, 3), (-4, 3), (4, 2)] {
+                    circfill(x + ox, y + oy, 1, INK);
+                }
+                if swell > 0 {
+                    Self::glow(x, y, r + 4, c, 0.35);
+                }
+            }
+            Kind::Lancer => {
+                let d = if e.state == 1 { e.aim } else { f };
+                let (ax, ay) = px(e.pos + d * (e.r + 5.0));
+                let (bx, by) = px(e.pos - d * e.r);
+                let (qx, qy) = px(e.pos + d.perp() * (e.r - 1.0));
+                let (rx, ry) = px(e.pos - d.perp() * (e.r - 1.0));
+                polyfill(&[[ax, ay], [qx, qy], [bx, by], [rx, ry]], c);
+                poly(&[[ax, ay], [qx, qy], [bx, by], [rx, ry]], dark);
+                line(x, y, ax, ay, CREAM);
+                if e.state == 1 {
+                    Self::glow(ax, ay, 4, RED, 0.3 + 0.5 * (1.0 - e.tell).clamp(0.0, 1.0));
+                }
+            }
+            Kind::Wraith => {
+                let (tx, ty) = px(e.pos - f * (e.r + 5.0) + f.perp() * (wob * 2.0));
+                let (qx, qy) = px(e.pos + f.perp() * e.r);
+                let (rx, ry) = px(e.pos - f.perp() * e.r);
+                trifill(tx, ty, qx, qy, rx, ry, fade(c, 0.6));
+                circfill(x, y, r, c);
+                eye(2.0, 2.0);
+                eye(2.0, -2.0);
+            }
+        }
+        // Statuses.
+        if e.burn_t > 0.0 {
+            let k = ((t * 14.0) as i32 + e.id as i32) % 3;
+            Self::glow(x, y - r, 3, 0xFF8A_2AFF, 0.6);
+            pset(x - 2 + k * 2, y - r - 1 - k, 0xFFD0_5AFF);
+        }
+        if e.shock > 0.0 && (t * 12.0) as i32 % 2 == 0 {
+            line(x - r, y - r - 2, x - r + 2, y - r, 0xC08A_FFFF);
+            line(x + r, y + r - 4, x + r - 2, y + r - 2, 0xC08A_FFFF);
+        }
+        // Health, once hurt.
+        if e.kind != Kind::Boss && e.hp < e.max_hp {
+            let w = (r * 2).max(8);
+            rectfill(x - w / 2, y - r - 5, w, 2, 0x0000_00A0);
+            rectfill(x - w / 2, y - r - 5, ((w as f32) * (e.hp / e.max_hp)).ceil() as i32, 2, if e.elite { GOLD } else { RED });
+        }
+    }
+
+    // ------------------------------------------------------------------ HUD
+
+    fn bar(x: i32, y: i32, w: i32, h: i32, f: f32, col: u32) {
+        rectfill(x - 1, y - 1, w + 2, h + 2, 0x0000_00B0);
+        rectfill(x, y, w, h, 0x2228_30FF);
+        rectfill(x, y, (w as f32 * f.clamp(0.0, 1.0)) as i32, h, col);
+    }
+
+    fn shadow_text(s: &str, x: i32, y: i32, c: u32) {
+        text(s, x + 1, y + 1, 0x0000_00C0);
+        text(s, x, y, c);
+    }
+
+    fn centred(s: &str, cx: i32, y: i32, c: u32) {
+        let w = text_width(s);
+        Self::shadow_text(s, cx - w / 2, y, c);
+    }
+
+    fn slot_keys(&self) -> [&'static str; 4] {
+        if self.mouse_active() {
+            ["LMB", "RMB", "Q", "E"]
+        } else {
+            ["Z", "X", "C", "V"]
+        }
+    }
+
+    fn draw_hud(&mut self) {
+        let s = &self.sim;
+        let p = &s.player;
+        // Screen tints.
+        if self.hurt_t > 0.0 {
+            let a = self.hurt_t / 0.35 * 0.35;
+            rectfill(0, 0, W, 10, fade(RED, a));
+            rectfill(0, H - 10, W, 10, fade(RED, a));
+            rectfill(0, 10, 10, H - 20, fade(RED, a));
+            rectfill(W - 10, 10, 10, H - 20, fade(RED, a));
+        }
+        if self.flash_t > 0.0 {
+            rectfill(0, 0, W, H, fade(WHITE, self.flash_t));
+        }
+        if self.fade_in > 0.0 {
+            rectfill(0, 0, W, H, fade(INK, self.fade_in / 0.4));
+        }
+
+        // Health, level.
+        let low = p.hp < p.max_hp * 0.3 && (self.t * 6.0) as i32 % 2 == 0;
+        Self::bar(6, 6, 96, 7, p.hp / p.max_hp, if low { WHITE } else { RED });
+        font(FONT_MICRO, 1);
+        text!(9, 7, WHITE, "{}/{}", p.hp.ceil() as i32, p.max_hp as i32);
+        Self::bar(6, 16, 96, 2, p.xp / p.xp_need, XP_COL);
+        Self::shadow_text(&format!("LV {}", p.level + 1), 106, 14, XP_COL);
+        if p.dodge_cd > 0.0 {
+            Self::bar(6, 22, 24, 1, 1.0 - p.dodge_cd / 0.9, CREAM);
+        }
+        if s.boon(Boon::Phoenix) > s.phoenix_used {
+            Self::shadow_text("PHOENIX", 106, 7, GOLD);
+        }
+        // Relics: a lozenge each.
+        let mut rx = 10;
+        for r in RELICS {
+            if s.has_relic(r) {
+                let dim = r == Relic::Aegis && p.aegis_cd > 0.0;
+                icon_relic(r, rx, 30, 4, if dim { mix(RELIC_COL, INK, 0.6) } else { RELIC_COL });
+                rx += 11;
+            }
+        }
+
+        // Where we are.
+        font(FONT_8X8, 1);
+        let room = if s.depth <= LAST_ROOM { format!("{}/{}", s.depth, LAST_ROOM) } else { format!("{}", s.depth) };
+        let w = text_width(&room);
+        Self::shadow_text(&room, W - 6 - w, 5, CREAM);
+        font(FONT_MICRO, 1);
+        let name = if s.depth > LAST_ROOM { "THE DEEP" } else { ACT_NAMES[act_of(s.depth)] };
+        Self::shadow_text(name, W - 6 - text_width(name), 15, hex(PALS[act_of(s.depth)].accent));
+        if s.tier > 0 {
+            let tier = format!("TIER {}", s.tier);
+            Self::shadow_text(&tier, W - 6 - text_width(&tier), 22, RED);
+        }
+
+        // The boss.
+        if let Some(b) = s.enemies.iter().find(|e| e.kind == Kind::Boss) {
+            let c = [0x9AD8_4AFF, 0x5AD8_F0FF, 0xE84A_5AFF][act_of(s.depth)];
+            Self::bar(W / 2 - 40, 12, 140, 4, b.hp / b.max_hp, c);
+            Self::centred(BOSS_NAMES[act_of(s.depth)], W / 2 + 30, 4, c);
+        }
+
+        // Skill slots.
+        let keys = self.slot_keys();
+        let n = s.slots.len() as i32;
+        let x0 = W / 2 - (n * 30 - 6) / 2;
+        for (i, slot) in s.slots.iter().enumerate() {
+            let (x, y) = (x0 + i as i32 * 30, H - 31);
+            let c = skill_col(slot.skill);
+            let sp = &s.specs[i];
+            let f = (slot.cd / sp.cd).clamp(0.0, 1.0);
+            rrectfill(x, y, 24, 24, 3, 0x0C0E_14E0);
+            icon_skill(slot.skill, x + 12, y + 12, 1.0, if f > 0.0 { mix(c, INK, 0.5) } else { c });
+            if f > 0.0 {
+                rectfill(x + 1, y + 1, 22, (22.0 * f) as i32, 0x0000_0090);
+            }
+            rrect(x, y, 24, 24, 3, if f > 0.0 { mix(c, INK, 0.5) } else { c });
+            font(FONT_MICRO, 1);
+            Self::centred(keys[i], x + 12, y - 7, DIM);
+            if slot.rank > 1 {
+                Self::shadow_text(ROMAN[slot.rank as usize], x + 2, y + 2, GOLD);
+            }
+            // One pip for every rune on it.
+            let mut k = 0;
+            for r in RUNES {
+                for _ in 0..slot.rune(r) {
+                    if k < 22 {
+                        rectfill(x + 1 + (k % 11) * 2, y + 26 + (k / 11) * 2, 2, 2, rune_col(r));
+                    }
+                    k += 1;
+                }
+            }
+        }
+        // Rune shards: the name rises off the slot that took it.
+        font(FONT_MICRO, 1);
+        for (k, &(slot, r, life)) in self.toasts.iter().enumerate() {
+            let x = x0 + slot as i32 * 30 + 12;
+            let stacked = self.toasts[..k].iter().filter(|t| t.0 == slot).count() as i32;
+            let y = H - 46 - ((2.4 - life) * 6.0) as i32 - stacked * 7;
+            Self::centred(&format!("+{}", r.name()), x, y, fade(rune_col(r), life.min(1.0)));
+        }
+        if self.demo {
+            font(FONT_MICRO, 1);
+            Self::centred("A BOT IS PLAYING - Z TO STOP", W / 2, H - 50, fade(GOLD, 0.6 + 0.4 * math::sin(self.t * 4.0)));
+        }
+        if self.auto {
+            font(FONT_MICRO, 1);
+            Self::shadow_text("AUTO", x0 + n * 30 + 2, H - 22, GOLD);
+        }
+
+        // Banners and pointers.
+        font(FONT_8X8, 1);
+        if self.banner.1 > 0.0 && !self.banner.0.is_empty() && s.choice.is_none() {
+            let a = self.banner.1.min(0.5) * 2.0;
+            let big = BOSS_NAMES.contains(&self.banner.0.as_str());
+            if big {
+                font(FONT_8X8, 2);
+            }
+            let w = text_width(&self.banner.0);
+            text(&self.banner.0, W / 2 - w / 2 + 1, 41, fade(INK, a));
+            text(&self.banner.0, W / 2 - w / 2, 40, fade(if big { RED } else { CREAM }, a));
+            font(FONT_8X8, 1);
+        }
+        let goal = match s.phase {
+            Phase::Cleared if s.room_kind == RoomKind::Rest => Some((centre(), "DRINK FROM THE SPRING")),
+            Phase::Cleared => Some((centre(), "TAKE THE CACHE")),
+            Phase::Gate => {
+                let near = s.gates.iter().map(|g| g.0).min_by(|a, b| a.dist(p.pos).total_cmp(&b.dist(p.pos)));
+                Some((near.unwrap_or(gate_point()), if s.gates.len() > 1 { "TWO GATES: CHOOSE WHAT COMES NEXT" } else { "THE GATE IS OPEN" }))
+            }
+            _ => None,
+        };
+        if let (Some((at, msg)), true) = (goal, s.choice.is_none() && self.banner.1 <= 0.0) {
+            font(FONT_MICRO, 1);
+            let a = 0.6 + 0.4 * math::sin(self.t * 5.0);
+            Self::centred(msg, W / 2, 30, fade(GOLD, a));
+            let sp = at - self.cam;
+            if sp.x < 6.0 || sp.y < 6.0 || sp.x > (W - 6) as f32 || sp.y > (H - 40) as f32 {
+                let d = (at - p.pos).norm();
+                let c = p.pos - self.cam + d * 26.0;
+                let (ax, ay) = px(c + d * 6.0);
+                let (bx, by) = px(c + d.perp() * 4.0);
+                let (cx, cy) = px(c - d.perp() * 4.0);
+                trifill(ax, ay, bx, by, cx, cy, fade(GOLD, a));
+            }
+        }
+        if s.depth == 1 && s.phase == Phase::Fight && s.stats.time < 9.0 && s.choice.is_none() {
+            font(FONT_MICRO, 1);
+            let a = ((9.0 - s.stats.time) / 1.5).min(1.0);
+            Self::centred("WASD/ARROWS MOVE - SPACE DODGE - TAB BUILD - F AUTO-CAST", W / 2, H - 50, fade(CREAM, a));
+        }
+    }
+
+    // -------------------------------------------------------------- choices
+
+    fn draw_choice(&mut self) {
+        let Some(ch) = &self.sim.choice else { return };
+        let s = &self.sim;
+        rectfill(0, 0, W, H, 0x0508_0CC8);
+        font(FONT_8X8, 1);
+        let title = match ch.kind {
+            ChoiceKind::Start if s.slots.is_empty() => "CHOOSE YOUR FIRST SKILL".to_string(),
+            ChoiceKind::Start => "AND A SECOND".to_string(),
+            ChoiceKind::Relic => "THE BOSS'S HOARD - TAKE A RELIC".to_string(),
+            ChoiceKind::Spring => "THE SPRING - CHOOSE A BOON".to_string(),
+            ChoiceKind::Cache if ch.more > 0 => "THE CACHE - TAKE ONE, THEN ANOTHER".to_string(),
+            ChoiceKind::Cache => "THE CACHE - TAKE ONE".to_string(),
+            ChoiceKind::Level => "LEVEL UP - CHOOSE A BOON".to_string(),
+        };
+        Self::centred(&title, W / 2, 26, GOLD);
+        let n = ch.opts.len();
+        for (i, &opt) in ch.opts.iter().enumerate() {
+            let (x, y, w, h) = card_rect(i, n);
+            let on = i == self.sel;
+            let y = if on { y - 3 } else { y };
+            let (kind, name, col, note, have): (String, &str, u32, &str, String) = match opt {
+                Opt::Skill(k) => ("NEW SKILL".into(), k.name(), skill_col(k), k.desc(), format!("SLOT {}", s.slots.len() + 1)),
+                Opt::Rune(slot, r) => {
+                    let sk = s.slots[slot].skill;
+                    let have = s.slots[slot].rune(r);
+                    let stack = if have > 0 { format!("x{} > x{}", have, have + 1) } else { String::new() };
+                    (format!("RUNE FOR {}", sk.name()), r.name(), rune_col(r), r.note(sk), stack)
+                }
+                Opt::Rank(slot) => {
+                    let sl = &s.slots[slot];
+                    let stack = format!("{} > {}", ROMAN[sl.rank as usize], ROMAN[sl.rank as usize + 1]);
+                    ("RANK UP".into(), sl.skill.name(), skill_col(sl.skill), "+25% of its base damage.", stack)
+                }
+                Opt::Boon(b) => {
+                    let have = s.boon(b);
+                    ("BOON".into(), b.name(), XP_COL, b.desc(), if have > 0 { format!("HAVE {}", have) } else { String::new() })
+                }
+                Opt::Relic(r) => ("RELIC".into(), r.name(), RELIC_COL, r.desc(), "ONE OF A KIND".into()),
+            };
+            rrectfill(x, y, w, h, 4, if on { 0x1A20_2CFF } else { 0x10141CFF });
+            rrect(x, y, w, h, 4, if on { col } else { mix(col, INK, 0.6) });
+            if on {
+                rrect(x - 1, y - 1, w + 2, h + 2, 5, fade(col, 0.5));
+            }
+            font(FONT_MICRO, 1);
+            Self::centred(&kind, x + w / 2, y + 6, if on { CREAM } else { DIM });
+            let (cx, cy) = (x + w / 2, y + 34);
+            if on {
+                Self::glow(cx, cy, 16, col, 0.18);
+            }
+            match opt {
+                Opt::Skill(k) => icon_skill(k, cx, cy, 2.0, col),
+                Opt::Rank(slot) => {
+                    icon_skill(s.slots[slot].skill, cx, cy, 2.0, col);
+                    trifill(cx + 12, cy - 12, cx + 17, cy - 6, cx + 7, cy - 6, GOLD);
+                }
+                Opt::Rune(slot, r) => {
+                    icon_rune(r, cx, cy, 11);
+                    icon_skill(s.slots[slot].skill, x + w - 14, y + 20, 1.0, skill_col(s.slots[slot].skill));
+                }
+                Opt::Boon(b) => {
+                    circfill(cx, cy, 11, mix(col, INK, 0.7));
+                    circ(cx, cy, 11, col);
+                    font(FONT_8X8, 1);
+                    text(&b.name()[..1], cx - 3, cy - 3, col);
+                }
+                Opt::Relic(r) => icon_relic(r, cx, cy, 12, col),
+            }
+            font(FONT_8X8, 1);
+            Self::centred(name, x + w / 2, y + 56, col);
+            font(FONT_MICRO, 1);
+            Self::centred(&have, x + w / 2, y + 67, GOLD);
+            let mut ly = y + 78;
+            for l in wrap(note, w - 12) {
+                Self::centred(&l, x + w / 2, ly, CREAM);
+                ly += 7;
+            }
+            Self::centred(&format!("{}", i + 1), x + w / 2, y + h - 9, if on { col } else { DIM });
+        }
+        font(FONT_MICRO, 1);
+        let a = if self.choice_t > 0.35 { 1.0 } else { 0.3 };
+        Self::centred("LEFT/RIGHT AND Z, OR 1 2 3, OR CLICK        TAB: YOUR BUILD", W / 2, H - 12, fade(DIM, a));
+    }
+
+    fn draw_sheet(&mut self) {
+        let s = &self.sim;
+        rectfill(0, 0, W, H, 0x0508_0CD8);
+        rrectfill(14, 12, W - 28, H - 24, 5, 0x10141CFF);
+        rrect(14, 12, W - 28, H - 24, 5, DIM);
+        font(FONT_8X8, 1);
+        Self::shadow_text("YOUR BUILD", 24, 20, GOLD);
+        font(FONT_MICRO, 1);
+        let who = if s.tier > 0 { format!("{} T{}", s.class.name(), s.tier) } else { s.class.name().to_string() };
+        let info = format!("{}  ROOM {}  LEVEL {}  KILLS {}  TAB: BACK", who, s.depth, s.player.level + 1, s.stats.kills);
+        Self::shadow_text(&info, W - 24 - text_width(&info), 22, DIM);
+        let keys = self.slot_keys();
+        for (i, slot) in s.slots.iter().enumerate() {
+            let y = 36 + i as i32 * 41;
+            let c = skill_col(slot.skill);
+            let sp = &s.specs[i];
+            rrectfill(22, y, 24, 24, 3, 0x0C0E_14FF);
+            rrect(22, y, 24, 24, 3, c);
+            icon_skill(slot.skill, 34, y + 12, 1.0, c);
+            font(FONT_MICRO, 1);
+            Self::centred(keys[i], 34, y + 27, DIM);
+            font(FONT_8X8, 1);
+            let x = Self::text_at(slot.skill.name(), 52, y, c);
+            Self::text_at(ROMAN[slot.rank as usize], x + 6, y, GOLD);
+            font(FONT_MICRO, 1);
+            let line = format!("{:.0} DMG   {:.2}S", sp.dmg, sp.cd);
+            Self::shadow_text(&line, 52, y + 11, CREAM);
+            // Its runes, wrapping onto a second row.
+            let (mut rx, mut ry) = (52, y + 19);
+            let mut any = false;
+            for r in RUNES {
+                let k = slot.rune(r);
+                if k == 0 {
+                    continue;
+                }
+                any = true;
+                let label = if k > 1 { format!("{} x{}", r.name(), k) } else { r.name().to_string() };
+                let w = text_width(&label);
+                if rx + w > 238 {
+                    rx = 52;
+                    ry += 8;
+                }
+                rectfill(rx, ry + 1, 3, 3, rune_col(r));
+                Self::shadow_text(&label, rx + 5, ry, rune_col(r));
+                rx += w + 12;
+            }
+            if !any {
+                Self::shadow_text("NO RUNES YET", 52, y + 19, 0x5A60_70FF);
+            }
+        }
+        if s.slots.len() < MAX_SLOTS {
+            font(FONT_MICRO, 1);
+            let y = 36 + s.slots.len() as i32 * 41;
+            Self::shadow_text(&format!("{} EMPTY: CACHES HOLD MORE SKILLS", MAX_SLOTS - s.slots.len()), 24, y + 8, 0x5A60_70FF);
+        }
+        // Boons down the right.
+        font(FONT_MICRO, 1);
+        line(246, 36, 246, H - 22, 0x2A30_3CFF);
+        let mut y = 36;
+        if s.relics.iter().any(|&r| r) {
+            Self::shadow_text("RELICS", 254, y, RELIC_COL);
+            y += 10;
+            for r in RELICS {
+                if s.has_relic(r) {
+                    Self::shadow_text(r.name(), 254, y, CREAM);
+                    y += 8;
+                }
+            }
+            y += 4;
+        }
+        Self::shadow_text("BOONS", 254, y, XP_COL);
+        y += 10;
+        let first = y;
+        for b in BOONS {
+            let k = s.boon(b);
+            if k > 0 {
+                let label = if k > 1 { format!("{} x{}", b.name(), k) } else { b.name().to_string() };
+                Self::shadow_text(&label, 254, y, CREAM);
+                y += 8;
+            }
+        }
+        if y == first {
+            Self::shadow_text("ONE EACH LEVEL", 254, y, 0x5A60_70FF);
+        }
+    }
+
+    fn text_at(s: &str, x: i32, y: i32, c: u32) -> i32 {
+        Self::shadow_text(s, x, y, c);
+        x + text_width(s)
+    }
+
+    fn draw_over(&mut self) {
+        let s = &self.sim;
+        let won = s.phase == Phase::Won;
+        let a = (self.over_t / 0.5).min(1.0);
+        rectfill(0, 0, W, H, fade(0x0508_0CE0, a));
+        font(FONT_8X8, 2);
+        let (title, col) = if won { ("THE HOLLOW IS QUIET", GOLD) } else { ("YOU FELL", RED) };
+        Self::centred(title, W / 2, 26, col);
+        font(FONT_8X8, 1);
+        let sub = if won { "FIFTEEN ROOMS, GLEANED CLEAN".to_string() } else { format!("IN ROOM {} OF {}", s.depth, ACT_NAMES[act_of(s.depth)]) };
+        Self::centred(&sub, W / 2, 48, CREAM);
+        font(FONT_MICRO, 1);
+        let who = if s.tier > 0 { format!("AS THE {}, TIER {}", s.class.name(), s.tier) } else { format!("AS THE {}", s.class.name()) };
+        Self::centred(&who, W / 2, 59, hex(PALS[2].accent));
+        let t = s.stats.time as u32;
+        let runes: u32 = s.slots.iter().map(|x| x.rune_total()).sum();
+        let boons: u32 = s.boons.iter().map(|&b| b as u32).sum();
+        let stats = format!(
+            "TIME {}:{:02}    KILLS {}    LEVEL {}    RUNES {}    BOONS {}    RELICS {}",
+            t / 60,
+            t % 60,
+            s.stats.kills,
+            s.player.level + 1,
+            runes,
+            boons,
+            s.relics.iter().filter(|&&r| r).count()
+        );
+        Self::centred(&stats, W / 2, 68, DIM);
+        // The build that got this far.
+        let n = s.slots.len() as i32;
+        for (i, slot) in s.slots.iter().enumerate() {
+            let x = W / 2 - n * 42 + i as i32 * 84 + 6;
+            let c = skill_col(slot.skill);
+            rrectfill(x, 84, 72, 62, 3, 0x10141CFF);
+            rrect(x, 84, 72, 62, 3, mix(c, INK, 0.4));
+            icon_skill(slot.skill, x + 13, 97, 1.0, c);
+            font(FONT_MICRO, 1);
+            Self::shadow_text(slot.skill.name(), x + 26, 91, c);
+            Self::shadow_text(ROMAN[slot.rank as usize], x + 26, 99, GOLD);
+            let mut k = 0;
+            for r in RUNES {
+                let cnt = slot.rune(r);
+                if cnt > 0 && k < 10 {
+                    let label = if cnt > 1 { format!("{} x{}", r.name(), cnt) } else { r.name().to_string() };
+                    let short = if cnt > 1 { format!("{} x{}", &r.name()[..r.name().len().min(5)], cnt) } else { label };
+                    Self::shadow_text(&short, x + 3 + (k % 2) * 35, 110 + (k / 2) * 7, rune_col(r));
+                    k += 1;
+                }
+            }
+        }
+        font(FONT_MICRO, 1);
+        let rec = format!("DEEPEST ROOM {}    WINS {}", self.record.deepest, self.record.wins);
+        Self::centred(&rec, W / 2, 156, if self.new_best { GOLD } else { DIM });
+        if self.unlocked {
+            Self::centred(&format!("TIER {} IS OPEN: CHOOSE IT ON THE TITLE", self.record.tier_max), W / 2, 164, RED);
+        } else if self.new_best {
+            Self::centred("A NEW DEPTH", W / 2, 164, GOLD);
+        }
+        if self.demo {
+            return;
+        }
+        if self.over_t > 0.6 && (self.t * 2.0) as i32 % 2 == 0 {
+            font(FONT_8X8, 1);
+            Self::centred("Z: A NEW RUN", W / 2, 180, CREAM);
+        }
+        if won {
+            font(FONT_MICRO, 1);
+            Self::centred("X: KEEP THIS BUILD AND GO DEEPER, WITH NO END", W / 2, 196, hex(PALS[2].accent));
+        }
+    }
+
+    fn draw_title(&mut self) {
+        gradient(0, 0, W, H, 0x0B0D_12FF, 0x1A1830FF, true);
+        blend(Blend::Add);
+        for p in &self.parts {
+            let f = (p.life / p.max).min(1.0);
+            let (x, y) = px(p.pos);
+            rectfill(x, y, p.size, p.size, fade(p.col, f * 0.8));
+        }
+        blend(Blend::Alpha);
+        font(FONT_8X8, 6);
+        let w = text_width("GLEAN");
+        let x = W / 2 - w / 2;
+        let wave = (math::sin(self.t * 1.5) * 2.0) as i32;
+        text("GLEAN", x + 3, 13 + wave, 0x2A18_50FF);
+        text("GLEAN", x + 1, 11 + wave, 0x4AD6_C8FF);
+        text("GLEAN", x, 10 + wave, CREAM);
+        font(FONT_8X8, 1);
+        Self::centred("GATHER. STACK. DESCEND.", W / 2, 66, GOLD);
+        // The skills, in a row.
+        for (i, k) in SKILLS.iter().enumerate() {
+            let cx = W / 2 - 154 + i as i32 * 28;
+            let up = (math::sin(self.t * 2.0 + i as f32 * 0.8) * 2.0) as i32;
+            Self::glow(cx, 90 + up, 11, skill_col(*k), 0.12);
+            icon_skill(*k, cx, 90 + up, 1.0, skill_col(*k));
+        }
+        // Who goes down, and how hard it is.
+        let class = CLASSES[self.class];
+        let accent = hex(PALS[2].accent);
+        font(FONT_8X8, 1);
+        let cw = text_width(class.name());
+        Self::centred(class.name(), W / 2, 108, CREAM);
+        let nudge = (math::sin(self.t * 6.0) * 1.5) as i32;
+        trifill(W / 2 - cw / 2 - 12 - nudge, 111, W / 2 - cw / 2 - 7 - nudge, 107, W / 2 - cw / 2 - 7 - nudge, 115, GOLD);
+        trifill(W / 2 + cw / 2 + 11 + nudge, 111, W / 2 + cw / 2 + 6 + nudge, 107, W / 2 + cw / 2 + 6 + nudge, 115, GOLD);
+        font(FONT_MICRO, 1);
+        Self::centred(class.desc(), W / 2, 120, accent);
+        if self.record.tier_max > 0 {
+            let tier = if self.tier == 0 {
+                "TIER 0 - UP/DOWN: HARDER RUNS".to_string()
+            } else {
+                format!("TIER {} OF {} - FOES +{}% HEALTH, +{}% DAMAGE, MORE ELITES", self.tier, self.record.tier_max, self.tier * 20, self.tier * 12)
+            };
+            Self::centred(&tier, W / 2, 129, if self.tier > 0 { RED } else { DIM });
+        }
+        Self::centred("CLEAR A ROOM FOR A SKILL OR A RUNE. RUNES STACK WITHOUT LIMIT. BOSSES GUARD RELICS.", W / 2, 142, CREAM);
+        Self::centred("WASD OR ARROWS: MOVE      SPACE: DODGE      TAB: BUILD      F: AUTO-CAST", W / 2, 153, DIM);
+        Self::centred("SKILLS: LEFT / RIGHT MOUSE, Q, E  -  OR Z X C V AND IT AIMS FOR YOU", W / 2, 161, DIM);
+        if self.record.runs > 0 {
+            let rec = format!("DEEPEST ROOM {}    WINS {}    RUNS {}", self.record.deepest, self.record.wins, self.record.runs);
+            Self::centred(&rec, W / 2, 173, accent);
+        }
+        if (self.t * 2.0) as i32 % 2 == 0 {
+            font(FONT_8X8, 1);
+            Self::centred("LEFT/RIGHT: WHO   Z OR CLICK: GO", W / 2, 186, CREAM);
+        }
+        font(FONT_MICRO, 1);
+        Self::centred("B: WATCH A BOT PLAY", W / 2, 204, 0x5A60_70FF);
+    }
+}
+
+fn card_rect(i: usize, n: usize) -> (i32, i32, i32, i32) {
+    let (w, h, gap) = (112, 120, 8);
+    let total = n as i32 * w + (n as i32 - 1) * gap;
+    (W / 2 - total / 2 + i as i32 * (w + gap), 46, w, h)
+}
+
+/// Break text into lines no wider than `max` pixels in the current font.
+fn wrap(s: &str, max: i32) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut line = String::new();
+    for word in s.split(' ') {
+        let trial = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
+        if text_width(&trial) > max && !line.is_empty() {
+            out.push(core::mem::take(&mut line));
+            line = word.to_string();
+        } else {
+            line = trial;
+        }
+    }
+    if !line.is_empty() {
+        out.push(line);
+    }
+    out
+}
+
+/// A skill's sign, centred on `cx, cy`; `k` 1 fits a 16-pixel box.
+fn icon_skill(s: Skill, cx: i32, cy: i32, k: f32, c: u32) {
+    let p = |x: f32, y: f32| (cx + (x * k).round() as i32, cy + (y * k).round() as i32);
+    let ln = |a: (f32, f32), b: (f32, f32)| {
+        let ((x0, y0), (x1, y1)) = (p(a.0, a.1), p(b.0, b.1));
+        line(x0, y0, x1, y1, c);
+        if k > 1.5 {
+            line(x0 + 1, y0, x1 + 1, y1, c);
+        }
+    };
+    let r = |v: f32| (v * k).round() as i32;
+    match s {
+        Skill::Bolt => {
+            ln((-5.0, 5.0), (2.0, -2.0));
+            circfill(p(3.0, -3.0).0, p(3.0, -3.0).1, r(2.0), c);
+        }
+        Skill::Lance => {
+            ln((-6.0, 6.0), (6.0, -6.0));
+            ln((-6.0, 5.0), (5.0, -6.0));
+            ln((-5.0, 1.0), (-1.0, 5.0));
+        }
+        Skill::Chain => {
+            ln((-6.0, 3.0), (-2.0, -4.0));
+            ln((-2.0, -4.0), (1.0, 3.0));
+            ln((1.0, 3.0), (5.0, -4.0));
+            circfill(p(5.0, -4.0).0, p(5.0, -4.0).1, r(1.0), c);
+        }
+        Skill::Mine => {
+            circ(cx, cy, r(4.0), c);
+            circfill(cx, cy, r(1.5), c);
+            for (dx, dy) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+                ln((dx * 4.0, dy * 4.0), (dx * 6.5, dy * 6.5));
+            }
+        }
+        Skill::Nova => {
+            circ(cx, cy, r(6.0), c);
+            circ(cx, cy, r(3.0), c);
+            pset(cx, cy, c);
+        }
+        Skill::Orbit => {
+            circfill(cx, cy, r(1.5), c);
+            for i in 0..3 {
+                let d = V2::from_angle(-FRAC_PI_2 + i as f32 * (TAU / 3.0)) * 5.0;
+                circfill(p(d.x, d.y).0, p(d.x, d.y).1, r(1.6), c);
+            }
+        }
+        Skill::Meteor => {
+            circfill(p(2.0, 2.0).0, p(2.0, 2.0).1, r(3.0), c);
+            ln((-6.0, -4.0), (-1.0, 1.0));
+            ln((-4.0, -6.0), (1.0, -1.0));
+            ln((-6.0, -6.0), (0.0, 0.0));
+        }
+        Skill::Rush => {
+            for o in [-4.0, 1.0] {
+                ln((o, -5.0), (o + 4.0, 0.0));
+                ln((o + 4.0, 0.0), (o, 5.0));
+            }
+        }
+        Skill::Glaive => {
+            // A crescent: a disc with a bite out of it.
+            circfill(cx, cy, r(6.0), c);
+            circfill(p(2.5, -2.5).0, p(2.5, -2.5).1, r(5.0), 0x0C0E_14FF);
+            ln((-6.0, 6.0), (-3.0, 3.0));
+        }
+        Skill::Totem => {
+            ln((-1.0, 6.0), (-1.0, -1.0));
+            ln((1.0, 6.0), (1.0, -1.0));
+            ln((-4.0, 6.0), (4.0, 6.0));
+            let (x, y) = p(0.0, -3.0);
+            polyfill(&[[x, y - r(3.5)], [x + r(3.5), y], [x, y + r(3.5)], [x - r(3.5), y]], c);
+        }
+        Skill::Vortex => {
+            // A spiral, drawn as dots winding in.
+            for i in 0..14 {
+                let a = i as f32 * 0.75;
+                let d = V2::from_angle(a) * (6.5 - i as f32 * 0.42);
+                let (x, y) = p(d.x, d.y);
+                rectfill(x, y, r(1.0).max(1), r(1.0).max(1), c);
+            }
+        }
+        Skill::Scatter => {
+            for (a, l) in [(-0.6f32, 6.0f32), (-0.3, 7.0), (0.0, 6.0), (0.3, 7.0), (0.6, 6.0)] {
+                let d = V2::from_angle(a - FRAC_PI_2 * 0.5);
+                ln((d.x * 2.0 - 4.0, d.y * 2.0 + 4.0), (d.x * l - 4.0, d.y * l + 4.0));
+                let (x, y) = p(d.x * (l + 2.5) - 4.0, d.y * (l + 2.5) + 4.0);
+                rectfill(x, y, r(1.0).max(1), r(1.0).max(1), c);
+            }
+        }
+    }
+}
+
+/// A relic: a six-sided seal with its initial.
+fn icon_relic(r: Relic, cx: i32, cy: i32, size: i32, c: u32) {
+    let h: [[i32; 2]; 6] = core::array::from_fn(|i| {
+        let d = V2::from_angle(i as f32 * (TAU / 6.0) + FRAC_PI_2) * size as f32;
+        [cx + d.x.round() as i32, cy + d.y.round() as i32]
+    });
+    polyfill(&h, mix(c, INK, 0.72));
+    poly(&h, c);
+    if size >= 8 {
+        let k: [[i32; 2]; 6] = core::array::from_fn(|i| [cx + (h[i][0] - cx) * 2 / 3, cy + (h[i][1] - cy) * 2 / 3]);
+        poly(&k, mix(c, INK, 0.4));
+        font(FONT_8X8, 1);
+        text(&r.name()[..1], cx - 3, cy - 3, c);
+    } else {
+        pset(cx, cy, c);
+    }
+}
+
+/// A rune: a lozenge in its colour, with its initial.
+fn icon_rune(r: Rune, cx: i32, cy: i32, size: i32) {
+    let c = rune_col(r);
+    let d = [[cx, cy - size], [cx + size, cy], [cx, cy + size], [cx - size, cy]];
+    polyfill(&d, mix(c, INK, 0.72));
+    poly(&d, c);
+    font(FONT_8X8, 1);
+    text(&r.name()[..1], cx - 3, cy - 3, c);
+}

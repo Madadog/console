@@ -76,6 +76,7 @@ target/release/lumen carts/out/sixfold.wasm
 target/release/lumen carts/out/plasma.wasm
 target/release/lumen carts/out/loopbox.wasm
 target/release/lumen carts/out/relay.wasm
+target/release/lumen carts/out/glean.wasm
 target/release/lumen carts/wat/bounce.wat
 ```
 
@@ -362,6 +363,138 @@ distance (no fisheye), and sliding never enters a wall.
 ```sh
 cd carts && cargo test -p relay --target x86_64-unknown-linux-gnu
 ```
+
+## GLEAN: the example roguelike
+
+`carts/glean` is an action roguelike about piling up power. Fight down
+through fifteen rooms in three acts, a boss at the end of each. Every room
+you clear leaves a cache: a new skill, a rune to bolt onto one you have, or a
+rank. Every level is a boon. Runes stack without limit, and elites drop
+shards that add one more at random, so a run is the build you end up with.
+Past each cache two gates say what lies behind them, bosses guard relics
+that bend the whole build, and you choose who goes down and how hard it is.
+
+| | |
+|---|---|
+| ![](docs/glean.png) | ![](docs/glean-cache.png) |
+| ![](docs/glean-boss.png) | ![](docs/glean-build.png) |
+| ![](docs/glean-gates.png) | ![](docs/glean-relic.png) |
+
+| Keys | |
+|---|---|
+| WASD or arrows | Move |
+| Left / right mouse, Q, E | Cast skills 1–4, aimed at the pointer |
+| Z X C V | The same four, aimed for you at the nearest foe |
+| Space or Shift | Dodge: a short dash that nothing can hurt |
+| F | Auto-cast everything |
+| Tab | The build sheet (pauses) |
+| Left / right, up / down on the title | Who goes down, and the tier |
+| B, on the title | Watch a bot play a run |
+
+You hold up to four of the twelve skills:
+
+| Skill | |
+|---|---|
+| **BOLT** | A quick shot |
+| **LANCE** | A beam through every foe in a line |
+| **CHAIN** | Lightning that hops between foes |
+| **MINE** | Waits where you drop it |
+| **NOVA** | A ring of force around you |
+| **ORBIT** | Blades that circle you for a while |
+| **METEOR** | A heavy strike after a short fall |
+| **RUSH** | A dash through foes |
+| **GLAIVE** | A blade that flies out and comes back, hitting both ways |
+| **TOTEM** | A post that shoots on its own for a while |
+| **VORTEX** | A pool that drags foes in and grinds them |
+| **SCATTER** | A cone of pellets, best up close |
+
+A rune belongs to one skill, and each of the eighteen means something on
+every skill it fits:
+
+| Rune | On the skill it is set in |
+|---|---|
+| **BRUTAL**, **HASTE**, **SWELL** | More damage (but slower), faster cooldown, bigger |
+| **FORK** | More of it: +2 bolts, beams or blades, +1 arc, mine, meteor or ring, a trail of blasts behind a rush |
+| **ECHO** | It casts itself again at half damage |
+| **LINK** | Its hits cast your *next* skill where they land, free |
+| **EMBER**, **FROST**, **VOLT** | Hits burn, slow, or make the foe take more damage from everything |
+| **BURST**, **LEECH** | Foes it kills explode, or heal you |
+| **PIERCE**, **SEEK**, **SPLIT** | For shots and blasts: pass through, home in, end in a spray of shards |
+| **REAP**, **SHARP** | +60% to foes near death, +12% chance to crit |
+| **SURGE** | Every fourth cast hits double |
+| **HOARD** | +3% damage for every rune on the skill, itself included |
+
+They compound. A forked, echoing BOLT linked to a NOVA with BURST sets off
+rings where its bolts land, and what the rings kill goes off too. Links
+go two deep and each has a short cooldown, so a ring of skills that all link
+to each other stops.
+
+Each boss gives up one of ten relics, which are one of a kind and change the
+rules rather than the numbers: CHORUS repeats a cast in five for free,
+KINDLING has burning foes pass the fire on as they die, CONDUIT arcs hits
+on shocked foes to another, GLASS trades half your health for half again the
+damage, PRISM puts a free Fork on every skill, and so on.
+
+Past each cache there are two gates, and each says what is behind it:
+
+| Gate | |
+|---|---|
+| **FIGHT** | The usual three waves and a cache |
+| **HORDE** | Many more foes, all small; the cache gives two picks |
+| **HUNT** | A few elites and nothing else; every one drops a shard |
+| **SPRING** | No fight: 30% of your health back and a boon, but no cache |
+
+Before a run you choose who goes down:
+
+| | |
+|---|---|
+| **WANDERER** | No edge and no flaw |
+| **OX** | 150 health and thorns, but 10% slower |
+| **FLINT** | 12% quicker on foot and on cooldowns, with 70 health |
+| **PACKRAT** | Starts with two skills; caches hold two cards, not three |
+
+Winning opens the next of five tiers (up / down on the title): each gives
+foes 20% more health and 12% more damage, and makes elites more common.
+
+The rooms are generated: a walled box with mirrored clumps of pillars, the
+middle, the entrance and the gate kept clear, and every gap at least two
+tiles wide. Enemies find you around the pillars down a flow field. Grubs
+and mites swarm, darts line up a lunge (the line shows first), spitters and
+weavers keep their distance and shoot, splitters come apart, brutes and
+bombers mark the ground before they go off. Hoppers leap to where you
+stood, hives sit still and hatch mites until they are dug out, lancers
+track you with a thin line that locks before it fires, and wraiths come
+straight through the pillars. After the third boss you can keep the build
+and go on down with no end.
+
+The rules (`sim.rs`) make no console calls, so they build natively and are
+tested:
+
+```sh
+cd carts && cargo test -p glean --release --target x86_64-unknown-linux-gnu
+```
+
+The tests:
+* generate about 2400 rooms and check that each is mirrored, has no sealed pocket
+  and no gap one tile wide;
+* check that every rune changes every skill it fits, and each one's effect
+  (bolt counts, pierced rows, seeking, shards, statuses, echoes);
+* check that a link fires where the hit lands, costs no cooldown, and that
+  a ring of links ends;
+* give all four skills six of every rune and check that nothing overflows;
+* check the gates (two, different, never two springs running), each kind of
+  room, the relics, the classes and tiers, and that the newer skills and
+  foes do what they say: a glaive hits out and back, a lancer's beam misses
+  whoever dodges through it, a hive runs dry;
+* play forty whole runs with a bot (`bot.rs`: back away, sidestep, hold
+  every button, pick cards at random). It has to reach the first boss on
+  most seeds and must not win them all, and the same seed has to give the
+  same run. Shorter batches play each class, and the Wanderer three tiers
+  up. It is the same bot the title screen's demo shows.
+
+Everything on screen is drawn with the console's primitives: the room is
+painted once into an RGBA image and blitted, and the glows, rings and beams
+are additive fills on top. A busy frame costs about 0.4 ms of host time.
 
 ## Writing a cart in Rust
 
