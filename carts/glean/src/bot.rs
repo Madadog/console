@@ -11,14 +11,27 @@ pub fn input(s: &Sim) -> Input {
     let mut go = V2::ZERO;
     match s.phase {
         Phase::Cleared => go = walk_to(s, centre()),
-        Phase::Gate => go = walk_to(s, gate_point()),
+        Phase::Gate => {
+            // Hurt, it takes the spring if there is one; else whichever is nearer.
+            let hurt = s.player.hp < s.player.max_hp * 0.5;
+            let gate = s
+                .gates
+                .iter()
+                .min_by(|a, b| {
+                    let cost = |g: &(V2, RoomKind)| if hurt && g.1 == RoomKind::Rest { -1e4 } else { g.0.dist(p) };
+                    cost(a).total_cmp(&cost(b))
+                })
+                .map_or(gate_point(), |g| g.0);
+            go = walk_to(s, gate);
+        }
         _ => {
             for e in &s.enemies {
                 let d = p - e.pos;
                 let l = d.len().max(1.0);
                 let near = match e.kind {
                     Kind::Boss => 110.0,
-                    Kind::Spitter | Kind::Weaver => 30.0,
+                    Kind::Spitter | Kind::Weaver | Kind::Lancer => 30.0,
+                    Kind::Hive => 24.0,
                     _ => 70.0,
                 };
                 if l < near {
@@ -27,6 +40,14 @@ pub fn input(s: &Sim) -> Input {
                     // would lead the pack round and round its own mines.
                     let side = if ((s.stats.time / 2.5) as u32).is_multiple_of(3) { -0.6 } else { 0.6 };
                     go += d.norm().perp() * side;
+                }
+            }
+            for e in &s.enemies {
+                // Out of a lancer's line, and through the flash if it can't get out.
+                if e.kind == Kind::Lancer && e.tell > 0.0 && seg_dist(p, e.pos, e.pos + e.aim * e.reach) < 16.0 {
+                    let side = e.aim.perp();
+                    go += side * (if side.dot(p - e.pos) >= 0.0 { 4.0 } else { -4.0 });
+                    inp.dodge |= e.tell < 0.1;
                 }
             }
             for sh in &s.eshots {
@@ -39,7 +60,7 @@ pub fn input(s: &Sim) -> Input {
             for b in &s.blasts {
                 if b.hostile && p.dist(b.pos) < b.r + 14.0 {
                     go += (p - b.pos).norm() * 6.0;
-                    inp.dodge = b.delay < 0.3;
+                    inp.dodge |= b.delay < 0.3;
                 }
             }
             // With nothing pressing, go and find the fight; otherwise stay

@@ -64,7 +64,7 @@ const SINE: Src = Src::Wave(&waves::SINE);
 const NOISE: Src = Src::Noise;
 
 // Casting, in the order of `sim::SKILLS`.
-pub const CASTS: [Patch; 8] = [
+pub const CASTS: [Patch; 12] = [
     Patch { filter: (snd::LOWPASS, 5200.0, 0.3), ..sweep(P25, 1300.0, 520.0, 5, 0.22) },
     Patch { filter: (snd::BANDPASS, 2600.0, 0.5), rank: 2, ..sweep(SAW, 1900.0, 300.0, 14, 0.34) },
     Patch { filter: (snd::HIGHPASS, 1800.0, 0.4), rank: 2, ..sweep(NOISE, 9000.0, 3000.0, 8, 0.3) },
@@ -73,6 +73,10 @@ pub const CASTS: [Patch; 8] = [
     Patch { rank: 2, ..arp(P12, &[76, 83, 88], 3, 0.24) },
     Patch { rank: 2, ..sweep(SINE, 1400.0, 300.0, 26, 0.3) },
     Patch { filter: (snd::BANDPASS, 1800.0, 0.3), rank: 2, ..sweep(NOISE, 2000.0, 7000.0, 9, 0.4) },
+    Patch { filter: (snd::BANDPASS, 3200.0, 0.5), rank: 2, ..sweep(SAW, 700.0, 1500.0, 12, 0.28) },
+    Patch { rank: 2, ..arp(TRI, &[55, 62, 67], 3, 0.4) },
+    Patch { env: (0.02, 0.3, 0.0, 0.1), filter: (snd::LOWPASS, 1400.0, 0.5), rank: 2, ..sweep(SAW, 420.0, 90.0, 22, 0.36) },
+    Patch { filter: (snd::HIGHPASS, 1200.0, 0.3), rank: 2, ..sweep(NOISE, 6000.0, 1800.0, 7, 0.34) },
 ];
 
 pub const HIT: Patch = Patch { env: (0.001, 0.03, 0.0, 0.02), ..sweep(SQ, 420.0, 260.0, 3, 0.16) };
@@ -104,6 +108,8 @@ pub const HURT: Patch = Patch { filter: (snd::LOWPASS, 1800.0, 0.3), rank: 4, ..
 pub const DODGE: Patch = Patch { filter: (snd::BANDPASS, 2400.0, 0.2), rank: 2, ..sweep(NOISE, 1200.0, 5000.0, 7, 0.22) };
 pub const BOSS: Patch = Patch { filter: (snd::LOWPASS, 900.0, 0.6), rank: 5, ..arp(SAW, &[38, 41, 38, 33], 9, 0.55) };
 pub const DEATH: Patch = Patch { env: (0.001, 0.8, 0.2, 0.4), rank: 6, ..sweep(SQ, 420.0, 40.0, 70, 0.4) };
+pub const EBEAM: Patch = Patch { filter: (snd::BANDPASS, 2000.0, 0.6), rank: 3, ..sweep(SAW, 2400.0, 500.0, 12, 0.4) };
+pub const BLOCK: Patch = Patch { rank: 4, ..arp(P25, &[84, 91], 2, 0.3) };
 pub const REVIVE: Patch = Patch { rank: 6, ..arp(SQ, &[55, 62, 67, 74, 79], 4, 0.4) };
 
 #[derive(Clone, Copy, Default)]

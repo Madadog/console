@@ -10,7 +10,7 @@ fn started(seed: u32) -> Sim {
 fn with(skills: &[Skill]) -> Sim {
     let mut s = started(7);
     s.slots = skills.iter().map(|&k| Slot::new(k)).collect();
-    s.specs = s.slots.iter().map(|x| spec(x, &s.boons)).collect();
+    s.specs = s.slots.iter().map(|x| spec(x, &s.boons, &s.relics, s.class)).collect();
     s.tiles = [0; RW * RH];
     for y in 0..RH {
         for x in 0..RW {
@@ -25,7 +25,7 @@ fn with(skills: &[Skill]) -> Sim {
 
 fn add_rune(s: &mut Sim, slot: usize, r: Rune, n: u8) {
     s.slots[slot].runes[r as usize] += n;
-    s.specs = s.slots.iter().map(|x| spec(x, &s.boons)).collect();
+    s.specs = s.slots.iter().map(|x| spec(x, &s.boons, &s.relics, s.class)).collect();
 }
 
 /// Put a sturdy, awake dummy at an offset from the player; returns its id.
@@ -125,26 +125,26 @@ fn rooms_are_open_and_keep_their_lanes_clear() {
 fn every_rune_changes_every_skill_it_fits() {
     let boons = [0; NBOONS];
     for skill in SKILLS {
-        let base = spec(&Slot::new(skill), &boons);
+        let base = spec(&Slot::new(skill), &boons, &[false; NRELICS], Class::Wanderer);
         let mut fitting = 0;
         for r in RUNES {
             let mut slot = Slot::new(skill);
             slot.runes[r as usize] = 1;
-            let with = spec(&slot, &boons);
+            let with = spec(&slot, &boons, &[false; NRELICS], Class::Wanderer);
             assert_ne!(base, with, "{r:?} does nothing to the numbers of {skill:?}");
             assert!(!r.name().is_empty() && !r.desc().is_empty() && !r.note(skill).is_empty());
             fitting += r.fits(skill) as u32;
         }
-        assert!(fitting >= 11, "{skill:?} takes only {fitting} runes");
+        assert!(fitting >= 15, "{skill:?} takes only {fitting} runes");
     }
     // Stacking keeps paying.
     let mut slot = Slot::new(Skill::Bolt);
     slot.runes[Rune::Brutal as usize] = 3;
     slot.rank = 3;
-    let s = spec(&slot, &boons);
+    let s = spec(&slot, &boons, &[false; NRELICS], Class::Wanderer);
     assert!((s.dmg - 9.0 * 1.5 * 1.4f32.powi(3)).abs() < 0.01);
     slot.runes[Rune::Haste as usize] = 40;
-    assert!(spec(&slot, &boons).cd >= 0.1, "cooldowns have a floor");
+    assert!(spec(&slot, &boons, &[false; NRELICS], Class::Wanderer).cd >= 0.1, "cooldowns have a floor");
 }
 
 #[test]
@@ -364,7 +364,7 @@ fn choices_build_the_run() {
     }
     s.choose(0);
     assert_eq!(s.phase, Phase::Gate);
-    s.player.pos = gate_point();
+    s.player.pos = s.gates[0].0;
     s.step(&Input::default());
     assert_eq!((s.depth, s.phase), (2, Phase::Fight));
     assert_eq!(s.player.pos, spawn_point());
@@ -412,9 +412,14 @@ struct Run {
 }
 
 fn bot_run(seed: u32, max_frames: u32) -> Run {
-    let mut s = Sim::new(seed);
+    bot_run_as(seed, max_frames, Class::Wanderer, 0)
+}
+
+fn bot_run_as(seed: u32, max_frames: u32, class: Class, tier: u32) -> Run {
+    let mut s = Sim::with(seed, class, tier);
     let mut pick = Rng::new(seed ^ 0xABCD);
     let mut peak = [0usize; 6];
+    let mut stuck = (0u32, 0u32);
     for _ in 0..max_frames {
         if let Some(ch) = &s.choice {
             let n = ch.opts.len() as i32;
@@ -433,6 +438,10 @@ fn bot_run(seed: u32, max_frames: u32) -> Run {
         {
             peak[k] = peak[k].max(n);
         }
+        assert!(s.glaives.len() <= 24 && s.totems.len() <= 6 && s.pools.len() <= 10);
+        // No room should hold the bot for five minutes.
+        stuck = if stuck.0 == s.depth { (stuck.0, stuck.1 + 1) } else { (s.depth, 0) };
+        assert!(stuck.1 < 60 * 300, "seed {seed} stuck in room {} ({:?}, {} foes)", s.depth, s.room_kind, s.enemies.len());
         let p = s.player.pos;
         assert!(p.x.is_finite() && p.y.is_finite() && !s.blocked(p, 4.9), "player out of the room");
         assert!(s.enemies.iter().all(|e| e.pos.x.is_finite() && e.hp.is_finite()));
@@ -519,5 +528,378 @@ fn elites_drop_a_rune_and_nothing_is_left_behind() {
     let (slot, r) = got.expect("the elite's shard reached the player");
     assert!(s.slots[slot].rune(r) >= 1);
     assert!(r.fits(s.slots[slot].skill));
-    assert_eq!(s.specs[slot], spec(&s.slots[slot], &s.boons), "the spec follows the new rune");
+    assert_eq!(s.specs[slot], spec(&s.slots[slot], &s.boons, &s.relics, s.class), "the spec follows the new rune");
+}
+
+// ------------------------------------------------------------ the expansion
+
+/// Kill everything until the room is cleared, taking level-ups as they come.
+fn clear_room(s: &mut Sim) {
+    let mut guard = 0;
+    while s.phase == Phase::Fight {
+        for e in s.enemies.iter_mut() {
+            e.hp = 0.0;
+        }
+        s.step(&Input::default());
+        if s.choice.is_some() {
+            s.choose(0);
+        }
+        guard += 1;
+        assert!(guard < 5000, "room never cleared");
+    }
+    s.events.clear();
+}
+
+/// Open the cache or spring and take the first card of everything it offers.
+fn take_cache(s: &mut Sim) -> Vec<ChoiceKind> {
+    s.player.pos = centre();
+    s.step(&Input::default());
+    let mut kinds = Vec::new();
+    while let Some(ch) = &s.choice {
+        kinds.push(ch.kind);
+        s.choose(0);
+    }
+    kinds
+}
+
+fn enter(s: &mut Sim, gate: usize) {
+    s.player.pos = s.gates[gate].0;
+    s.step(&Input::default());
+}
+
+#[test]
+fn gates_offer_two_different_rooms() {
+    let mut seen = [0u32; 5];
+    for seed in 1..=30 {
+        let mut s = started(seed);
+        clear_room(&mut s);
+        take_cache(&mut s);
+        assert_eq!(s.phase, Phase::Gate);
+        assert_eq!(s.gates.len(), 2);
+        assert_ne!(s.gates[0].1, s.gates[1].1, "two gates, two rooms");
+        assert!(s.gates.iter().all(|g| !s.blocked(g.0, 5.0) && g.1 != RoomKind::Boss));
+        for g in &s.gates {
+            seen[g.1 as usize] += 1;
+        }
+        let want = s.gates[1].1;
+        enter(&mut s, 1);
+        assert_eq!((s.depth, s.room_kind), (2, want));
+    }
+    assert!(seen[..4].iter().all(|&n| n > 0), "every kind of room turns up: {seen:?}");
+}
+
+/// A run stood in room 2 of the given kind.
+fn room_of(kind: RoomKind) -> Sim {
+    for seed in 1..200 {
+        let mut s = started(seed);
+        clear_room(&mut s);
+        take_cache(&mut s);
+        if let Some(i) = s.gates.iter().position(|g| g.1 == kind) {
+            enter(&mut s, i);
+            return s;
+        }
+    }
+    panic!("no {kind:?} gate in 200 seeds");
+}
+
+#[test]
+fn a_spring_heals_and_gives_a_boon_without_a_fight() {
+    let mut s = room_of(RoomKind::Rest);
+    s.player.hp = 10.0;
+    for _ in 0..120 {
+        s.step(&Input::default());
+    }
+    assert!(s.enemies.is_empty() && s.phase == Phase::Cleared);
+    let boons: u32 = s.boons.iter().map(|&b| b as u32).sum();
+    assert_eq!(take_cache(&mut s), [ChoiceKind::Spring]);
+    assert!(s.player.hp >= 10.0 + s.player.max_hp * 0.3 - 0.01);
+    assert_eq!(s.boons.iter().map(|&b| b as u32).sum::<u32>(), boons + 1);
+    assert_eq!(s.phase, Phase::Gate);
+    assert!(s.gates.iter().all(|g| g.1 != RoomKind::Rest), "never two springs running");
+}
+
+#[test]
+fn a_hunt_is_all_elites_and_a_horde_pays_twice() {
+    let mut s = room_of(RoomKind::Hunt);
+    for _ in 0..5 {
+        s.step(&Input::default());
+    }
+    assert!(s.enemies.len() >= 2 && s.enemies.iter().all(|e| e.elite));
+    // Burn them down, so that they die as foes do.
+    for e in s.enemies.iter_mut() {
+        e.spawn = 0.0;
+        e.burn = 1e6;
+        e.burn_t = 1.0;
+    }
+    for _ in 0..20 {
+        s.step(&Input::default());
+    }
+    assert_eq!(s.motes.iter().filter(|m| m.kind == MoteKind::Rune).count(), 2, "every one drops a shard");
+    assert_eq!(s.phase, Phase::Cleared, "one wave and it's done");
+
+    let mut s = room_of(RoomKind::Horde);
+    for _ in 0..5 {
+        s.step(&Input::default());
+    }
+    assert!(s.enemies.len() >= 8 && s.enemies.iter().all(|e| !e.elite), "{} foes", s.enemies.len());
+    clear_room(&mut s);
+    assert_eq!(take_cache(&mut s), [ChoiceKind::Cache, ChoiceKind::Cache]);
+}
+
+#[test]
+fn bosses_guard_relics_and_relics_bend_the_build() {
+    let mut s = started(11);
+    s.depth = 4;
+    s.room_kind = RoomKind::Fight;
+    clear_room(&mut s);
+    take_cache(&mut s);
+    assert_eq!(s.gates.len(), 1);
+    assert_eq!(s.gates[0].1, RoomKind::Boss);
+    enter(&mut s, 0);
+    assert!(is_boss_room(s.depth));
+    for _ in 0..5 {
+        s.step(&Input::default());
+    }
+    clear_room(&mut s);
+    s.player.pos = centre();
+    s.step(&Input::default());
+    let ch = s.choice.clone().expect("the boss's cache opens");
+    assert_eq!(ch.kind, ChoiceKind::Relic);
+    assert_eq!(ch.opts.len(), 3);
+    assert!(ch.opts.iter().all(|o| matches!(o, Opt::Relic(_))));
+    s.choose(0);
+    assert_eq!(s.relics.iter().filter(|&&r| r).count(), 1);
+    assert_eq!(s.choice.as_ref().map(|c| c.kind), Some(ChoiceKind::Cache), "and a cache after it");
+
+    // Glass: half the health, half again the damage.
+    let mut s = with(&[Skill::Bolt]);
+    let (hp, dmg) = (s.player.max_hp, s.specs[0].dmg);
+    s.choice = Some(Choice { kind: ChoiceKind::Level, opts: vec![Opt::Relic(Relic::Glass)], more: 0 });
+    s.choose(0);
+    assert_eq!((s.player.max_hp, s.specs[0].dmg), (hp * 0.5, dmg * 1.5));
+    assert!(s.player.hp <= s.player.max_hp);
+
+    // Prism: a fork on everything.
+    let mut s = with(&[Skill::Bolt]);
+    s.relics[Relic::Prism as usize] = true;
+    add_rune(&mut s, 0, Rune::Haste, 0);
+    let evs = hold(&mut s, 0, 2);
+    assert!(evs.iter().any(|e| matches!(e, Ev::Cast(..))));
+    assert_eq!(s.shots.len(), 3);
+
+    // Aegis: the first hit in eight seconds does nothing.
+    let mut s = with(&[Skill::Bolt]);
+    s.relics[Relic::Aegis as usize] = true;
+    let mut blocked = 0;
+    let mut hurt = 0;
+    for _ in 0..(60 * 9) {
+        if s.enemies.is_empty() {
+            let mut e = template(&mut s);
+            e.kind = Kind::Grub;
+            e.state = 0;
+            e.t = 0.0;
+            e.pos = s.player.pos;
+            s.enemies.push(e);
+        }
+        s.enemies[0].pos = s.player.pos;
+        s.step(&Input::default());
+        blocked += s.events.iter().filter(|e| matches!(e, Ev::Block)).count();
+        hurt += s.events.iter().filter(|e| matches!(e, Ev::Hurt(_))).count();
+        s.events.clear();
+        s.player.hp = s.player.max_hp;
+    }
+    assert_eq!(blocked, 2, "once at the start, once eight seconds on");
+    assert!(hurt > 5);
+}
+
+#[test]
+fn classes_and_tiers_change_the_start() {
+    let ox = Sim::with(1, Class::Ox, 0);
+    assert_eq!((ox.player.max_hp, ox.boon(Boon::Thorns)), (150.0, 1));
+    let flint = Sim::with(1, Class::Flint, 0);
+    assert_eq!(flint.player.max_hp, 70.0);
+    let plain = spec(&Slot::new(Skill::Bolt), &[0; NBOONS], &[false; NRELICS], Class::Wanderer);
+    let quick = spec(&Slot::new(Skill::Bolt), &[0; NBOONS], &[false; NRELICS], Class::Flint);
+    assert!(quick.cd < plain.cd);
+
+    let mut rat = Sim::with(1, Class::Packrat, 0);
+    let first = rat.choice.clone().unwrap();
+    rat.choose(0);
+    let second = rat.choice.clone().expect("a second skill");
+    assert_eq!(second.opts.len(), first.opts.len() - 1);
+    assert!(!second.opts.contains(&first.opts[0]));
+    rat.choose(0);
+    assert!(rat.choice.is_none());
+    assert_eq!(rat.slots.len(), 2);
+    clear_room(&mut rat);
+    rat.player.pos = centre();
+    rat.step(&Input::default());
+    assert_eq!(rat.choice.as_ref().unwrap().opts.len(), 2, "a packrat's caches are thinner");
+
+    // A tier up, the same foe is tougher.
+    let hp = |tier: u32| {
+        let mut s = Sim::with(4, Class::Wanderer, tier);
+        s.choose(0);
+        for _ in 0..5 {
+            s.step(&Input::default());
+        }
+        s.enemies.iter().filter(|e| e.kind == Kind::Grub && !e.elite).map(|e| e.max_hp).fold(0.0, f32::max)
+    };
+    assert!(hp(0) > 0.0 && hp(2) > hp(0) * 1.3);
+}
+
+#[test]
+fn the_new_skills_do_what_they_say() {
+    // A glaive hits on the way out and again on the way back.
+    let mut s = with(&[Skill::Glaive]);
+    let id = dummy(&mut s, 0.0, -40.0);
+    let mut inp = Input::default();
+    inp.cast[0] = true;
+    s.step(&inp);
+    assert_eq!(s.glaives.len(), 1);
+    let mut hits = 0;
+    for _ in 0..70 {
+        s.step(&Input::default());
+        hits += s.events.iter().filter(|e| matches!(e, Ev::Hit { .. })).count();
+        s.events.clear();
+    }
+    assert_eq!(hits, 2);
+    assert!(s.glaives.is_empty(), "and it comes home");
+    assert!(hp_lost(&s, id) > 0.0);
+
+    // A totem shoots on its own, and Fork fans its shots.
+    let mut s = with(&[Skill::Totem]);
+    add_rune(&mut s, 0, Rune::Fork, 1);
+    dummy(&mut s, 60.0, 0.0);
+    s.step(&inp);
+    assert_eq!(s.totems.len(), 1);
+    let mut most = 0;
+    for _ in 0..40 {
+        s.step(&Input::default());
+        most = most.max(s.shots.len());
+    }
+    assert_eq!(most, 3);
+
+    // A vortex drags foes in.
+    let mut s = with(&[Skill::Vortex]);
+    let mut e = template(&mut s);
+    e.kind = Kind::Grub;
+    e.id = 9100;
+    e.pos = v2(s.player.pos.x + 80.0, s.player.pos.y - 34.0);
+    s.enemies.push(e);
+    let mut inp = Input::default();
+    inp.cast[0] = true;
+    inp.aim = Some(v2(s.player.pos.x + 80.0, s.player.pos.y));
+    s.step(&inp);
+    assert_eq!(s.pools.len(), 1);
+    let before = s.enemies[0].pos.dist(s.pools[0].pos);
+    for _ in 0..60 {
+        s.step(&Input::default());
+    }
+    assert!(s.enemies[0].pos.dist(s.pools[0].pos) < before - 10.0);
+    assert!(hp_lost(&s, 9100) > 0.0);
+
+    // Scatter: five pellets, eight with a fork.
+    for (fork, want) in [(0, 5), (1, 8)] {
+        let mut s = with(&[Skill::Scatter]);
+        add_rune(&mut s, 0, Rune::Fork, fork);
+        let mut inp = Input::default();
+        inp.cast[0] = true;
+        s.step(&inp);
+        assert_eq!(s.shots.len(), want);
+    }
+
+    // Surge: every fourth cast is doubled.
+    let mut s = with(&[Skill::Nova]);
+    add_rune(&mut s, 0, Rune::Surge, 1);
+    dummy(&mut s, 0.0, -20.0);
+    let mut evs = Vec::new();
+    let mut inp = Input::default();
+    inp.cast[0] = true;
+    for _ in 0..60 * 14 {
+        // Nothing else to kill: no levels to muddy the numbers.
+        s.enemies.retain(|e| e.id >= 9000);
+        s.step(&inp);
+        evs.append(&mut s.events);
+    }
+    let mut hits: Vec<f32> =
+        evs.iter().filter_map(|e| if let Ev::Hit { dmg, crit: false, .. } = e { Some(*dmg) } else { None }).collect();
+    hits.dedup();
+    let (lo, hi) = hits.iter().fold((f32::MAX, 0.0f32), |a, &d| (a.0.min(d), a.1.max(d)));
+    assert!((hi / lo - 2.0).abs() < 0.01, "{lo} {hi}");
+}
+
+#[test]
+fn the_new_foes_behave() {
+    // A lancer's beam hurts whoever stands in it, and only then.
+    let lancer = |dodge: bool| {
+        let mut s = with(&[Skill::Bolt]);
+        let mut e = template(&mut s);
+        e.kind = Kind::Lancer;
+        e.state = 0;
+        e.t = 0.0;
+        e.hp = 1e6;
+        e.pos = v2(s.player.pos.x + 120.0, s.player.pos.y);
+        s.enemies.push(e);
+        let mut beams = 0;
+        let mut hurt = 0;
+        for _ in 0..200 {
+            let tell = s.enemies[0].tell;
+            let inp = Input { dodge: dodge && tell > 0.0 && tell < 0.1, ..Default::default() };
+            s.step(&inp);
+            beams += s.events.iter().filter(|e| matches!(e, Ev::EnemyBeam { .. })).count();
+            hurt += s.events.iter().filter(|e| matches!(e, Ev::Hurt(_))).count();
+            s.events.clear();
+            if beams > 0 {
+                break;
+            }
+        }
+        (beams, hurt)
+    };
+    assert_eq!(lancer(false), (1, 1));
+    assert_eq!(lancer(true), (1, 0));
+
+    // A hopper lands where you were; a hive hatches a brood and then runs dry.
+    let mut s = with(&[Skill::Bolt]);
+    let mut e = template(&mut s);
+    e.kind = Kind::Hopper;
+    e.state = 0;
+    e.t = 0.0;
+    e.pos = v2(s.player.pos.x + 100.0, s.player.pos.y);
+    s.enemies.push(e);
+    let at = s.player.pos;
+    let mut flew = false;
+    for _ in 0..70 {
+        s.step(&Input::default());
+        flew |= s.enemies[0].state == 2;
+    }
+    assert!(flew && s.enemies[0].pos.dist(at) < 2.0);
+
+    let mut s = with(&[Skill::Bolt]);
+    let mut e = template(&mut s);
+    e.kind = Kind::Hive;
+    e.state = 0;
+    e.t = 0.0;
+    e.pos = v2(s.player.pos.x + 150.0, s.player.pos.y - 100.0);
+    s.enemies.push(e);
+    let at = s.enemies[0].pos;
+    let mut hatched = 0;
+    for _ in 0..(60 * 30) {
+        s.step(&Input::default());
+        hatched += s.enemies.iter().filter(|e| e.kind == Kind::Mite && e.pos.dist(at) < 16.0).count();
+        s.player.hp = s.player.max_hp;
+        s.enemies.retain(|e| e.kind == Kind::Hive);
+    }
+    assert_eq!(hatched, 10);
+    assert_eq!(s.enemies[0].pos, at, "a hive stays put");
+}
+
+#[test]
+fn every_class_and_tier_can_be_played_by_the_bot() {
+    for (class, tier) in [(Class::Ox, 0), (Class::Flint, 0), (Class::Packrat, 0), (Class::Wanderer, 3)] {
+        let mut depths: Vec<u32> = (1..=12).map(|seed| bot_run_as(seed, 60 * 60 * 25, class, tier).depth).collect();
+        depths.sort();
+        println!("{class:?} tier {tier}: {depths:?}");
+        assert!(depths[6] >= if tier == 0 { 4 } else { 2 }, "{class:?} tier {tier}: {depths:?}");
+    }
 }
