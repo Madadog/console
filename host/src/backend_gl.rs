@@ -58,6 +58,9 @@ struct Stage {
     inp: HostInput,
     fullscreen: bool,
     cursor: bool,
+    /// The pointer is held in the window; motion comes from raw device events.
+    grabbed: bool,
+    last_pos: Option<(f32, f32)>,
 }
 
 impl Stage {
@@ -110,6 +113,8 @@ impl Stage {
             inp: HostInput::default(),
             fullscreen: false,
             cursor: true,
+            grabbed: false,
+            last_pos: None,
         }
     }
 
@@ -166,6 +171,7 @@ impl EventHandler for Stage {
         self.inp.window = window::screen_size();
         self.fe.tick(&self.inp, Instant::now());
         self.inp.wheel = 0;
+        self.inp.motion = (0.0, 0.0);
         if self.fe.quit {
             window::order_quit();
         }
@@ -173,7 +179,12 @@ impl EventHandler for Stage {
             self.fullscreen = self.fe.fullscreen;
             window::set_fullscreen(self.fullscreen);
         }
-        let cursor = self.fe.cursor_visible() || !self.fe.shell.input_mut().mouse_inside;
+        let grab = self.fe.grab_active();
+        if grab != self.grabbed {
+            self.grabbed = grab;
+            window::set_cursor_grab(grab);
+        }
+        let cursor = !grab && (self.fe.cursor_visible() || !self.fe.shell.input_mut().mouse_inside);
         if cursor != self.cursor {
             self.cursor = cursor;
             window::show_mouse(cursor);
@@ -208,7 +219,21 @@ impl EventHandler for Stage {
     }
 
     fn mouse_motion_event(&mut self, x: f32, y: f32) {
+        if let (Some((lx, ly)), false) = (self.last_pos, self.grabbed) {
+            self.inp.motion.0 += x - lx;
+            self.inp.motion.1 += y - ly;
+        }
+        self.last_pos = Some((x, y));
         self.inp.mouse = Some((x, y));
+    }
+
+    fn raw_mouse_motion(&mut self, dx: f32, dy: f32) {
+        // Raw motion arrives even when the window is in the background, so
+        // only count it while the pointer is ours.
+        if self.grabbed {
+            self.inp.motion.0 += dx;
+            self.inp.motion.1 += dy;
+        }
     }
 
     fn mouse_wheel_event(&mut self, _x: f32, y: f32) {
@@ -239,6 +264,7 @@ impl EventHandler for Stage {
         // Keys released while the window is away never send key-up.
         self.inp.keys = [false; 256];
         self.inp.mouse_buttons = 0;
+        self.fe.release_grab();
     }
 }
 

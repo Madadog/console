@@ -28,6 +28,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "relay"
+version = "0.1.0"
+dependencies = [
+ "lumen-sdk",
+]
+
+[[package]]
 name = "showcase"
 version = "0.1.0"
 dependencies = [

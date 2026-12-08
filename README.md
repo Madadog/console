@@ -41,7 +41,8 @@ both at any time:
   low/high/band/notch filter, with stereo pan. The oscillators are
   band-limited (BLEP), so high notes don't alias.
 * **Input:** a 10-button virtual pad, raw keyboard, and mouse (position,
-  buttons, presses and releases, wheel, a hideable pointer).
+  buttons, presses and releases, wheel, a hideable pointer, and a pointer grab
+  with raw motion for mouse-look).
 * **Emulator comforts:** pause and frame step, fast forward, four save-state
   slots per cart, and screen shaders (sharp pixels, scanlines, LCD grid, CRT).
 * **Backends chosen at compile time:** an OpenGL window (miniquad) that scales
@@ -74,6 +75,7 @@ target/release/lumen carts/out/dodge.wasm
 target/release/lumen carts/out/sixfold.wasm
 target/release/lumen carts/out/plasma.wasm
 target/release/lumen carts/out/loopbox.wasm
+target/release/lumen carts/out/relay.wasm
 target/release/lumen carts/wat/bounce.wat
 ```
 
@@ -159,7 +161,10 @@ lumen carts/out/showcase.wasm --headless --frames 120 --hold RIGHT \
 `--at N:BUTTONS` (or `--at N-M:BUTTONS`, repeatable) presses buttons on
 specific frames, so a headless run can step through menus or replay a recorded
 input sequence. `--mouse N[-M]:X,Y[:LRM]` places the pointer (and holds mouse
-buttons) on given frames. `--wav FILE` records the sound.
+buttons) on given frames, `--mouse-move N[-M]:DX,DY` moves it by DX,DY on
+each of those frames (what a cart with a grabbed pointer reads), and
+`--key N[-M]:KEYS` holds keyboard keys (`--key 10-90:W,SHIFT`). `--wav FILE`
+records the sound.
 
 ```sh
 lumen carts/out/sixfold.wasm --headless --frames 200 --at 10:A --at 60:RIGHT \
@@ -184,7 +189,7 @@ Exit status is non-zero if the cart traps.
 | | | | Screenshot | F12 |
 | | | | Pause / step | Ctrl+P / Ctrl+N |
 | | | | Fast forward | hold ` |
-| | | | Back to browser | Esc |
+| | | | Release a grabbed mouse, then back to browser | Esc |
 | | | | Quit | Ctrl+Q |
 
 Carts see F1–F4; F5–F12, Pause and ` belong to the host.
@@ -256,6 +261,53 @@ sweep or arpeggio on the chip (`sfx.rs`).
 
 Run the ignored `bot_replay` test with `BOT=level,char` to export the bot's
 run as `--at` arguments, then replay it through the real cart.
+
+## RELAY: the example shooter
+
+`carts/relay` is a first-person shooter: clear three decks of a silent space
+station, from the docking ring down to the core, and take the lift at the
+end of each. It's a raycaster, built only from the console's own calls.
+
+![relay](docs/relay.png)
+
+| Keys | |
+|---|---|
+| Mouse | Look (the pointer is grabbed; Esc lets go and pauses) |
+| WASD, Shift | Move and strafe, run |
+| Left click, Ctrl or Space | Fire |
+| 1 2 3, wheel, Q | Pick a weapon: pulse pistol, scattergun, arc rifle |
+| Tab | Map |
+| Arrows, Page Up/Down | Turn and look without a mouse |
+
+The pause screen (Esc) sets mouse speed and inverted look; they're saved.
+
+Enemies: **drones** float, keep their distance and shoot slow plasma bolts;
+**crawlers** rush you; the **Warden** guards the core and fires spreads of
+three. Enemies wake when they see you or hear a shot, then hunt you down a
+flow field (a breadth-first search over the map from your position). Their
+sounds are panned and faded by where they are.
+
+How it draws, each frame:
+* One ray per screen column (DDA on the grid). Each wall column is a single
+  `blit_ex` of a 1-pixel-wide slice of a 64x64 texture, scaled to height.
+* Floor and ceiling are textured per pixel into a frame buffer (16.16 fixed
+  point across each row), sent with `fb_write` before the walls go on top.
+  Rows that walls cover entirely are skipped.
+* Enemies, pickups and shots are billboards drawn column by column, each
+  column checked against the walls' depth.
+* Distance fog uses 16 pre-darkened copies of every texture and sprite, baked
+  at start-up, so nothing blends per pixel. Lights and the lift pad fade less.
+* Every texture and sprite is painted by code at start-up (`art.rs`): no
+  image files.
+
+A frame costs about 1.7 ms of host time. The map, ray casting, collision and
+flow field (`world.rs`) build natively and are tested: every deck parses,
+every open cell and the lift can be reached, rays report perpendicular
+distance (no fisheye), and sliding never enters a wall.
+
+```sh
+cd carts && cargo test -p relay --target x86_64-unknown-linux-gnu
+```
 
 ## Writing a cart in Rust
 
@@ -392,6 +444,17 @@ the user), and `mouse_inside()` (pointer over the screen) read the mouse.
 `cursor(show)` shows or hides the host pointer over the screen, for carts that
 draw their own.
 
+For mouse-look, `mouse_grab(1)` holds the pointer in the window and hides it;
+`mouse_dx()` and `mouse_dy()` (`mouse_delta()` in Rust) give this frame's
+motion. Motion is in host pixels: raw, unaccelerated device motion while
+grabbed on the gl backend, so sensitivity doesn't change with the window
+size. The player can always take the pointer back with Esc: the cart sees
+the Esc press and `mouse_grabbed()` turn false, and should pause. A second
+Esc leaves the cart as usual. Pausing the console (Ctrl+P) and minimising
+the window also let go of the pointer. minifb can't hold the pointer, so
+there the grab only hides it, and motion comes from its movement over the
+window.
+
 ### Sound
 Four channels, 0–3, mixed in stereo at 48 kHz. Each channel plays either a
 wavetable or noise.
@@ -485,10 +548,13 @@ host/     the console
   src/shell.rs     switches between the browser and a running cart
   src/bench.rs     `--bench`
 sdk/      lumen-sdk crate (Rust bindings) + lumen.h (C bindings)
-carts/    example carts: showcase, plasma, dodge, sixfold, loopbox (Rust), wat/, c/
+carts/    example carts: showcase, plasma, dodge, sixfold, loopbox, relay (Rust), wat/, c/
   sixfold/src/sim.rs     platformer rules and physics (native-testable)
   sixfold/src/levels.rs  stage maps (ASCII)
   sixfold/src/game.rs    sprites, rendering, menus (wasm only)
+  relay/src/world.rs     decks, ray casting, collision, flow field (native-testable)
+  relay/src/art.rs       procedural textures and sprites, fog baking
+  relay/src/game.rs      player, enemies, weapons, renderer, HUD (wasm only)
 ```
 
 Run the tests with `cargo test`. They cover:
@@ -497,8 +563,8 @@ Run the tests with `cargo test`. They cover:
 * runtime failure modes (fuel exhaustion, out-of-bounds pointers, bad modes);
 * save-state round trips;
 * the sound chip: aliasing, filters, envelopes, and frame pacing;
-* the frontend: pause, step, fast forward, save slots, and mouse mapping
-  through the letterbox.
+* the frontend: pause, step, fast forward, save slots, mouse mapping
+  through the letterbox, and the pointer grab (motion, Esc, pause).
 
 ## Not included (yet)
 

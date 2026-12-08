@@ -56,6 +56,12 @@ OPTIONS:
     --mouse N[-M]:X,Y[:LRM]
                         headless: put the pointer at X,Y on frames N..=M,
                         holding the given buttons; repeatable
+    --key N[-M]:KEYS    headless: hold keyboard keys on frames N..=M, e.g.
+                        --key 5-60:W,SHIFT (letters, digits, SPACE, ENTER,
+                        ESC, TAB, SHIFT, CTRL, ALT, UP, DOWN, LEFT, RIGHT)
+    --mouse-move N[-M]:DX,DY
+                        headless: move the pointer by DX,DY on each of frames
+                        N..=M (what a grabbing cart reads); repeatable
     --wav FILE          headless: record the sound to a 48 kHz stereo WAV
     --bench [FILTER]    time every drawing primitive in both colour modes; with
                         a CART or FOLDER, also time whole carts per frame
@@ -69,7 +75,8 @@ KEYS (window):
     F8  next state slot (1-4)    F9  next shader     F10 perf overlay
     F11 fullscreen (gl)          F12 screenshot      hold ` fast forward
     Ctrl+P / Pause  pause        Ctrl+N  step one frame
-    Esc back to the browser      Ctrl+Q quit
+    Esc releases a grabbed mouse, then goes back to the browser
+    Ctrl+Q quit
 ";
 
 /// Window backends compiled into this build, in order of preference.
@@ -105,6 +112,10 @@ pub struct Args {
     /// Scripted presses for headless runs: (first frame, last frame, buttons).
     pub at: Vec<(u32, u32, u32)>,
     pub mouse: Vec<MouseAt>,
+    /// Scripted keys for headless runs: (first frame, last frame, key codes).
+    pub keys: Vec<(u32, u32, Vec<u8>)>,
+    /// Scripted pointer motion for headless runs: (first frame, last frame, dx, dy).
+    pub motion: Vec<(u32, u32, f32, f32)>,
     pub wav: Option<PathBuf>,
     pub backend: Option<String>,
     pub shader: Option<post::Shader>,
@@ -138,6 +149,8 @@ fn parse_args() -> Result<Args, String> {
             "--hold" => a.hold = input::parse_buttons(&it.next().ok_or("--hold needs buttons")?)?,
             "--at" => a.at.push(parse_at(&it.next().ok_or("--at needs FRAME:BUTTONS")?)?),
             "--mouse" => a.mouse.push(parse_mouse(&it.next().ok_or("--mouse needs FRAME:X,Y")?)?),
+            "--key" => a.keys.push(parse_keys(&it.next().ok_or("--key needs FRAME:KEYS")?)?),
+            "--mouse-move" => a.motion.push(parse_motion(&it.next().ok_or("--mouse-move needs FRAME:DX,DY")?)?),
             "--wav" => a.wav = Some(it.next().ok_or("--wav needs a path")?.into()),
             "--mute" => a.mute = true,
             "--bench" => {
@@ -195,6 +208,42 @@ fn parse_at(s: &str) -> Result<(u32, u32, u32), String> {
     Ok((lo, hi, input::parse_buttons(buttons)?))
 }
 
+/// Parse `N[-M]:KEY,KEY`.
+fn parse_keys(s: &str) -> Result<(u32, u32, Vec<u8>), String> {
+    use input::key;
+    let (frames, names) = s.split_once(':').ok_or_else(|| format!("--key: expected FRAME:KEYS, got '{s}'"))?;
+    let (lo, hi) = parse_frames("--key", frames)?;
+    let mut keys = Vec::new();
+    for n in names.split(',').map(str::trim).filter(|n| !n.is_empty()) {
+        let up = n.to_ascii_uppercase();
+        keys.push(match up.as_str() {
+            "SPACE" => key::SPACE,
+            "ENTER" => key::ENTER,
+            "ESC" | "ESCAPE" => key::ESCAPE,
+            "TAB" => key::TAB,
+            "SHIFT" => key::SHIFT,
+            "CTRL" => key::CTRL,
+            "ALT" => key::ALT,
+            "UP" => key::UP,
+            "DOWN" => key::DOWN,
+            "LEFT" => key::LEFT,
+            "RIGHT" => key::RIGHT,
+            c if c.len() == 1 && c.as_bytes()[0].is_ascii_alphanumeric() => c.as_bytes()[0],
+            _ => return Err(format!("--key: unknown key '{n}'")),
+        });
+    }
+    Ok((lo, hi, keys))
+}
+
+/// Parse `N[-M]:DX,DY`.
+fn parse_motion(s: &str) -> Result<(u32, u32, f32, f32), String> {
+    let (frames, d) = s.split_once(':').ok_or_else(|| format!("--mouse-move: expected FRAME:DX,DY, got '{s}'"))?;
+    let (lo, hi) = parse_frames("--mouse-move", frames)?;
+    let (dx, dy) = d.split_once(',').ok_or_else(|| format!("--mouse-move: expected DX,DY, got '{d}'"))?;
+    let v = |c: &str| c.trim().parse::<f32>().map_err(|_| format!("--mouse-move: invalid number '{c}'"));
+    Ok((lo, hi, v(dx)?, v(dy)?))
+}
+
 /// Parse `N[-M]:X,Y[:BUTTONS]`.
 fn parse_mouse(s: &str) -> Result<MouseAt, String> {
     let mut parts = s.splitn(3, ':');
@@ -223,10 +272,20 @@ fn run_headless(a: &Args) -> Result<(), String> {
         inp.buttons = a.at.iter().filter(|(lo, hi, _)| (*lo..=*hi).contains(&f)).fold(a.hold, |m, at| m | at.2);
         inp.mouse_buttons = 0;
         inp.mouse_inside = false;
+        inp.keys = [false; 256];
+        for (_, _, keys) in a.keys.iter().filter(|k| (k.0..=k.1).contains(&f)) {
+            for &k in keys {
+                inp.keys[k as usize] = true;
+            }
+        }
         for m in a.mouse.iter().filter(|m| (m.first..=m.last).contains(&f)) {
             inp.mouse = (m.x, m.y);
             inp.mouse_inside = true;
             inp.mouse_buttons |= m.buttons;
+        }
+        for &(_, _, dx, dy) in a.motion.iter().filter(|m| (m.0..=m.1).contains(&f)) {
+            inp.motion.0 += dx;
+            inp.motion.1 += dy;
         }
         sh.frame();
         let s = sh.take_audio();

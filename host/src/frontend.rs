@@ -27,11 +27,14 @@ pub struct HostInput {
     pub wheel: i32,
     /// Drawable size of the window, in the same pixels as `mouse`.
     pub window: (f32, f32),
+    /// Pointer motion since the last tick, in window pixels (raw device
+    /// motion while the pointer is grabbed). The backend clears it after each tick.
+    pub motion: (f32, f32),
 }
 
 impl Default for HostInput {
     fn default() -> Self {
-        HostInput { keys: [false; 256], mouse: None, mouse_buttons: 0, wheel: 0, window: (1.0, 1.0) }
+        HostInput { keys: [false; 256], mouse: None, mouse_buttons: 0, wheel: 0, window: (1.0, 1.0), motion: (0.0, 0.0) }
     }
 }
 
@@ -75,6 +78,8 @@ pub struct Frontend {
     watch_check: Instant,
     meter: (Instant, u32, f32),
     cart_ms: f32,
+    /// The grab was active last tick (to announce how to release it).
+    grab_hinted: bool,
     #[cfg(feature = "audio")]
     audio: Option<crate::audio_out::AudioOut>,
 }
@@ -140,6 +145,7 @@ impl Frontend {
             watch_check: Instant::now(),
             meter: (Instant::now(), 0, 0.0),
             cart_ms: 0.0,
+            grab_hinted: false,
             #[cfg(feature = "audio")]
             audio,
         };
@@ -170,7 +176,18 @@ impl Frontend {
 
     /// Whether the host pointer should be visible over the screen.
     pub fn cursor_visible(&self) -> bool {
-        self.shell.cart.as_ref().is_none_or(|c| c.rt.console().input.cursor)
+        !self.grab_active() && self.shell.cart.as_ref().is_none_or(|c| c.rt.console().input.cursor)
+    }
+
+    /// Whether the backend should hold the pointer in the window: the cart
+    /// asked for it and is running.
+    pub fn grab_active(&self) -> bool {
+        self.shell.grabbed() && !self.paused
+    }
+
+    /// The window lost the pointer (focus or minimise): the cart loses its grab.
+    pub fn release_grab(&mut self) {
+        self.shell.release_grab();
     }
 
     /// How long the backend may sleep before the next frame is due.
@@ -231,6 +248,11 @@ impl Frontend {
         if el >= 0.5 {
             self.meter = (Instant::now(), 0, self.meter.1 as f32 / el);
         }
+        let grab = self.grab_active();
+        if grab && !self.grab_hinted {
+            self.say("ESC RELEASES THE MOUSE");
+        }
+        self.grab_hinted = grab;
         self.compose(inp);
     }
 
@@ -392,6 +414,7 @@ impl Frontend {
         i.map_buttons();
         i.mouse_buttons = inp.mouse_buttons;
         i.wheel = if first { inp.wheel } else { 0 };
+        i.motion = if first { inp.motion } else { (0.0, 0.0) };
         self.map_mouse(inp);
     }
 
@@ -578,6 +601,63 @@ mod tests {
         let i = &f.shell.cart.as_ref().unwrap().rt.console().input;
         assert!(!i.mouse_inside);
         assert_eq!(i.mouse_pressed(), 0);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}
+
+#[cfg(test)]
+mod grab_tests {
+    use super::*;
+
+    /// Grabs the pointer at start and clears the screen to the colour index
+    /// of this frame's horizontal motion.
+    const GRABBER: &str = r#"(module
+        (import "lumen" "mouse_grab" (func $grab (param i32)))
+        (import "lumen" "mouse_dx" (func $dx (result f32)))
+        (import "lumen" "cls" (func $cls (param i32)))
+        (memory (export "memory") 1)
+        (func (export "init") (call $grab (i32.const 1)))
+        (func (export "update"))
+        (func (export "draw") (call $cls (i32.trunc_f32_s (call $dx)))))"#;
+
+    #[test]
+    fn grab_reports_motion_and_esc_takes_the_pointer_back() {
+        let dir = std::env::temp_dir().join(format!("lumen-fe-g-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cart = dir.join("grab.wat");
+        std::fs::write(&cart, GRABBER).unwrap();
+        let a = Args { cart: Some(cart), seed: Some(3), mute: true, fuel: 10_000_000, ..Default::default() };
+        let caps = Caps { name: "test", shaders: &Shader::ALL, default_shader: Shader::Sharp, fullscreen: true };
+        let mut f = Frontend::new(&a, caps);
+        let mut t = Instant::now();
+        let mut inp = HostInput { window: (640.0, 360.0), motion: (7.0, -2.0), ..Default::default() };
+        let mut tick = |f: &mut Frontend, inp: &HostInput| {
+            t += Duration::from_nanos(16_666_667);
+            f.tick(inp, t);
+        };
+        tick(&mut f, &inp);
+        assert!(f.grab_active());
+        assert!(!f.cursor_visible(), "a grabbed pointer is hidden");
+        assert_eq!(f.shell.gfx().pget(0, 0), 7, "the cart reads this tick's motion");
+
+        // Pausing lets go of the pointer; resuming takes it again.
+        f.action("pause");
+        assert!(!f.grab_active());
+        f.action("pause");
+        assert!(f.grab_active());
+
+        // Esc releases the grab but stays in the cart.
+        inp.motion = (0.0, 0.0);
+        inp.keys[key::ESCAPE as usize] = true;
+        tick(&mut f, &inp);
+        assert!(!f.grab_active());
+        assert!(f.shell.cart.is_some());
+        assert!(f.cursor_visible());
+
+        // Losing the window drops it too.
+        f.shell.cart.as_mut().unwrap().rt.console_mut().input.grab = true;
+        f.release_grab();
+        assert!(!f.grab_active());
         std::fs::remove_dir_all(&dir).ok();
     }
 }

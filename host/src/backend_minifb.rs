@@ -52,6 +52,7 @@ pub fn run(a: &Args) -> Result<(), String> {
     let mut cursor = true;
     let mut out = Vec::new();
     let mut inp = HostInput::default();
+    let mut last_pos: Option<(f32, f32)> = None;
 
     while window.is_open() && !fe.quit {
         let (ww, wh) = window.get_size();
@@ -62,7 +63,15 @@ pub fn run(a: &Args) -> Result<(), String> {
                 inp.keys[code as usize] = true;
             }
         }
-        inp.mouse = window.get_mouse_pos(MouseMode::Pass).filter(|&(x, y)| x >= 0.0 && y >= 0.0 && x < ww as f32 && y < wh as f32);
+        let pos = window.get_mouse_pos(MouseMode::Pass);
+        // minifb can't hold the pointer, so motion is always the change in
+        // position; a "grabbed" pointer can still leave the window.
+        inp.motion = match (pos, last_pos) {
+            (Some((x, y)), Some((lx, ly))) => (x - lx, y - ly),
+            _ => (0.0, 0.0),
+        };
+        last_pos = pos;
+        inp.mouse = pos.filter(|&(x, y)| x >= 0.0 && y >= 0.0 && x < ww as f32 && y < wh as f32);
         inp.wheel = window.get_scroll_wheel().map(|(_, y)| y.signum() as i32).unwrap_or(0);
         inp.mouse_buttons = [MouseButton::Left, MouseButton::Right, MouseButton::Middle]
             .iter()
@@ -73,6 +82,9 @@ pub fn run(a: &Args) -> Result<(), String> {
         if fe.title() != title {
             title = fe.title();
             window.set_title(&title);
+        }
+        if !window.is_active() {
+            fe.release_grab();
         }
         if fe.cursor_visible() != cursor {
             cursor = fe.cursor_visible();

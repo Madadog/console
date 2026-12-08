@@ -110,6 +110,10 @@ pub mod sys {
         pub fn mouse_released() -> i32;
         pub fn mouse_inside() -> i32;
         pub fn cursor(show: i32);
+        pub fn mouse_grab(on: i32);
+        pub fn mouse_grabbed() -> i32;
+        pub fn mouse_dx() -> f32;
+        pub fn mouse_dy() -> f32;
 
         pub fn snd_wave(ch: i32, ptr: *const i8, len: i32) -> i32;
         pub fn snd_noise(ch: i32, short: i32);
@@ -414,6 +418,19 @@ pub fn mouse_released() -> u32 { unsafe { sys::mouse_released() as u32 } }
 pub fn mouse_inside() -> bool { unsafe { sys::mouse_inside() != 0 } }
 /// Show or hide the host pointer while it is over the screen.
 pub fn cursor(show: bool) { unsafe { sys::cursor(show as i32) } }
+/// Ask to hold the pointer in the window (for mouse-look). While grabbed the
+/// host pointer is hidden and [`mouse_delta`] keeps reporting motion even at
+/// the window's edge. The player can take the pointer back with Esc (the
+/// cart sees the Esc press and [`mouse_grabbed`] turning false); a second
+/// Esc returns to the cart browser as usual. Grabbing again after that is
+/// up to the cart, typically on a click.
+pub fn mouse_grab(on: bool) { unsafe { sys::mouse_grab(on as i32) } }
+/// Whether the pointer is grabbed (see [`mouse_grab`]).
+pub fn mouse_grabbed() -> bool { unsafe { sys::mouse_grabbed() != 0 } }
+/// Pointer motion this frame, in host pixels (raw, unaccelerated device
+/// motion while grabbed on the GL backend), so mouse-look sensitivity doesn't
+/// change with the window size. Positive is right / down.
+pub fn mouse_delta() -> (f32, f32) { unsafe { (sys::mouse_dx(), sys::mouse_dy()) } }
 
 // -------------------------------------------------------------------- helpers
 

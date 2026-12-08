@@ -62,6 +62,12 @@ pub struct Input {
     pub wheel: i32,
     /// Set by the cart: show the host's pointer over the screen.
     pub cursor: bool,
+    /// Set by the cart: hold the pointer in the window and report only motion.
+    /// The host clears it when the player takes the pointer back (Esc).
+    pub grab: bool,
+    /// Pointer motion this frame. Windowed: in host pixels (raw device
+    /// motion while grabbed), so it doesn't depend on the window's size.
+    pub motion: (f32, f32),
 }
 
 impl Default for Input {
@@ -77,6 +83,8 @@ impl Default for Input {
             mouse_inside: false,
             wheel: 0,
             cursor: true,
+            grab: false,
+            motion: (0.0, 0.0),
         }
     }
 }
@@ -88,6 +96,7 @@ impl Input {
         self.prev_keys = self.keys;
         self.prev_mouse_buttons = self.mouse_buttons;
         self.wheel = 0;
+        self.motion = (0.0, 0.0);
     }
 
     pub fn btn(&self, i: u32) -> bool {

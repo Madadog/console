@@ -79,7 +79,11 @@ impl Shell {
     /// Run one frame of whatever is on screen. Input must already be sampled.
     pub fn frame(&mut self) {
         if let Some(c) = &mut self.cart {
-            let back = c.rt.console().input.keyp(key::ESCAPE as u32);
+            let esc = c.rt.console().input.keyp(key::ESCAPE as u32);
+            // Esc first takes a grabbed pointer back; the cart sees the key
+            // and that it lost the grab. Only a second Esc leaves the cart.
+            let input = &mut c.rt.console_mut().input;
+            let back = esc && !std::mem::take(&mut input.grab);
             if self.browser.is_some() && (back || c.rt.console().quit) {
                 self.close_cart();
                 return;
@@ -106,13 +110,29 @@ impl Shell {
     fn close_cart(&mut self) {
         if let (Some(c), Some(b)) = (self.cart.take(), &mut self.browser) {
             b.input = c.rt.console().input.clone();
+            b.input.grab = false;
+            b.input.cursor = true;
+        }
+    }
+
+    /// Whether the running cart holds the pointer.
+    pub fn grabbed(&self) -> bool {
+        self.cart.as_ref().is_some_and(|c| c.rt.console().input.grab)
+    }
+
+    /// Take the pointer back from the cart (the window lost it).
+    pub fn release_grab(&mut self) {
+        if let Some(c) = &mut self.cart {
+            c.rt.console_mut().input.grab = false;
         }
     }
 
     /// F5: restart the cart, or rescan the browser's folder.
     pub fn reload(&mut self) {
         if let Some(c) = &mut self.cart {
-            let input = c.rt.console().input.clone();
+            let mut input = c.rt.console().input.clone();
+            input.grab = false;
+            input.cursor = true;
             c.rt = Runtime::load(&c.path, &self.opts);
             c.rt.console_mut().input = input;
         } else if let Some(b) = &mut self.browser {

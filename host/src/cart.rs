@@ -707,6 +707,10 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
     con!(l, "mouse_released", |c| c.input.mouse_released() as i32);
     con!(l, "mouse_inside", |c| c.input.mouse_inside as i32);
     con!(l, "cursor", |c, show: i32| c.input.cursor = show != 0);
+    con!(l, "mouse_grab", |c, on: i32| c.input.grab = on != 0);
+    con!(l, "mouse_grabbed", |c| c.input.grab as i32);
+    con!(l, "mouse_dx", |c| c.input.motion.0);
+    con!(l, "mouse_dy", |c| c.input.motion.1);
     Ok(())
 }
 
