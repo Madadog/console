@@ -262,6 +262,10 @@ impl Game {
 
     fn start_run(&mut self) {
         self.sim = Sim::with(random(), CLASSES[self.class], self.tier);
+        // Every run's first room has the same serial, so the check in `update`
+        // would keep showing the last run's first room over this one's walls.
+        self.paint_floor();
+        self.cam = self.cam_target();
         self.unlocked = false;
         self.screen = Screen::Play;
         self.parts.clear();
