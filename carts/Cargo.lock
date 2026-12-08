@@ -10,6 +10,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "glean"
+version = "0.1.0"
+dependencies = [
+ "lumen-sdk",
+]
+
+[[package]]
 name = "loopbox"
 version = "0.1.0"
 dependencies = [

@@ -76,6 +76,7 @@ target/release/lumen carts/out/sixfold.wasm
 target/release/lumen carts/out/plasma.wasm
 target/release/lumen carts/out/loopbox.wasm
 target/release/lumen carts/out/relay.wasm
+target/release/lumen carts/out/glean.wasm
 target/release/lumen carts/wat/bounce.wat
 ```
 
@@ -314,6 +315,92 @@ distance (no fisheye), and sliding never enters a wall.
 ```sh
 cd carts && cargo test -p relay --target x86_64-unknown-linux-gnu
 ```
+
+## GLEAN: the example roguelike
+
+`carts/glean` is an action roguelike about piling up power. Fight down
+through fifteen rooms in three acts, a boss at the end of each. Every room
+you clear leaves a cache: a new skill, a rune to bolt onto one you have, or a
+rank. Every level is a boon. Runes stack without limit, and elites drop
+shards that add one more at random, so a run is the build you end up with.
+
+| | |
+|---|---|
+| ![](docs/glean.png) | ![](docs/glean-cache.png) |
+| ![](docs/glean-boss.png) | ![](docs/glean-build.png) |
+
+| Keys | |
+|---|---|
+| WASD or arrows | Move |
+| Left / right mouse, Q, E | Cast skills 1–4, aimed at the pointer |
+| Z X C V | The same four, aimed for you at the nearest foe |
+| Space or Shift | Dodge: a short dash that nothing can hurt |
+| F | Auto-cast everything |
+| Tab | The build sheet (pauses) |
+| B, on the title | Watch a bot play a run |
+
+You hold up to four of the eight skills:
+
+| Skill | |
+|---|---|
+| **BOLT** | A quick shot |
+| **LANCE** | A beam through every foe in a line |
+| **CHAIN** | Lightning that hops between foes |
+| **MINE** | Waits where you drop it |
+| **NOVA** | A ring of force around you |
+| **ORBIT** | Blades that circle you for a while |
+| **METEOR** | A heavy strike after a short fall |
+| **RUSH** | A dash through foes |
+
+A rune belongs to one skill, and each of the fourteen means something on
+every skill it fits:
+
+| Rune | On the skill it is set in |
+|---|---|
+| **BRUTAL**, **HASTE**, **SWELL** | More damage (but slower), faster cooldown, bigger |
+| **FORK** | More of it: +2 bolts, beams or blades, +1 arc, mine, meteor or ring, a trail of blasts behind a rush |
+| **ECHO** | It casts itself again at half damage |
+| **LINK** | Its hits cast your *next* skill where they land, free |
+| **EMBER**, **FROST**, **VOLT** | Hits burn, slow, or make the foe take more damage from everything |
+| **BURST**, **LEECH** | Foes it kills explode, or heal you |
+| **PIERCE**, **SEEK**, **SPLIT** | For shots and blasts: pass through, home in, end in a spray of shards |
+
+They compound. A forked, echoing BOLT linked to a NOVA with BURST sets off
+rings where its bolts land, and what the rings kill goes off too. Links
+go two deep and each has a short cooldown, so a ring of skills that all link
+to each other stops.
+
+The rooms are generated: a walled box with mirrored clumps of pillars, the
+middle, the entrance and the gate kept clear, and every gap at least two
+tiles wide. Enemies find you around the pillars down a flow field. Grubs
+and mites swarm, darts line up a lunge (the line shows first), spitters and
+weavers keep their distance and shoot, splitters come apart, brutes and
+bombers mark the ground before they go off. After the third boss you can
+keep the build and go on down with no end.
+
+The rules (`sim.rs`) make no console calls, so they build natively and are
+tested:
+
+```sh
+cd carts && cargo test -p glean --release --target x86_64-unknown-linux-gnu
+```
+
+The tests:
+* generate about 2400 rooms and check that each is mirrored, has no sealed pocket
+  and no gap one tile wide;
+* check that every rune changes every skill it fits, and each one's effect
+  (bolt counts, pierced rows, seeking, shards, statuses, echoes);
+* check that a link fires where the hit lands, costs no cooldown, and that
+  a ring of links ends;
+* give all four skills six of every rune and check that nothing overflows;
+* play forty whole runs with a bot (`bot.rs`: back away, sidestep, hold
+  every button, pick cards at random). It has to reach the first boss on
+  most seeds and must not win them all, and the same seed has to give the
+  same run. It is the same bot the title screen's demo shows.
+
+Everything on screen is drawn with the console's primitives: the room is
+painted once into an RGBA image and blitted, and the glows, rings and beams
+are additive fills on top. A busy frame costs about 0.4 ms of host time.
 
 ## Writing a cart in Rust
 
