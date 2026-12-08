@@ -5,6 +5,20 @@ pub const TILE: f32 = 8.0;
 pub const PW: f32 = 6.0;
 pub const PH: f32 = 7.0;
 pub const RESPAWN_FRAMES: u32 = 45;
+/// Enemy hitbox size.
+pub const EW: f32 = 7.0;
+pub const EH: f32 = 7.0;
+/// Moving platform thickness.
+pub const PLAT_H: f32 = 5.0;
+/// Frames a crumbling block shakes before it falls, and stays gone.
+pub const CRUMBLE_FRAMES: i32 = 26;
+pub const REGROW_FRAMES: i32 = 180;
+pub const ORB_REGROW: u16 = 150;
+pub const BOOTS_FRAMES: u16 = 600;
+/// How far walkers and spikies stray from where they start.
+pub const PATROL: f32 = 4.0 * TILE;
+pub const STAR_FRAMES: u16 = 420;
+const BELT_SPEED: f32 = 0.8;
 
 // ------------------------------------------------------------------ level
 
@@ -17,12 +31,51 @@ pub enum Tile {
     Spike,
     SpikeDown,
     Spring,
+    /// Solid until stood on; then shakes, falls, and grows back.
+    Crumble,
+    /// Conveyor belts carry whatever stands on them.
+    BeltL,
+    BeltR,
+    /// Slippery ground.
+    Ice,
+    /// Invisible: turns moving platforms and walkers around.
+    Stop,
 }
 
 impl Tile {
     pub fn solid(self) -> bool {
-        matches!(self, Tile::Solid | Tile::Brick)
+        matches!(self, Tile::Solid | Tile::Brick | Tile::Crumble | Tile::BeltL | Tile::BeltR | Tile::Ice)
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    /// Patrols a ledge; stomp it.
+    Walker,
+    /// Patrols too, but its back hurts: jump over it.
+    Spiky,
+    /// Swoops back and forth in the air, through walls.
+    Flyer,
+    /// Sits still, facing left, and fires at a runner in front of it.
+    Turret,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Power {
+    /// Takes one hit.
+    Shield,
+    /// One extra mid-air jump (and a fresh dash). Grows back.
+    Orb,
+    /// Run faster for a while.
+    Boots,
+    /// Untouchable for a while; enemies touched are knocked out.
+    Star,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Axis {
+    X,
+    Y,
 }
 
 pub struct Level {
@@ -34,6 +87,12 @@ pub struct Level {
     pub gems: Vec<(i32, i32)>,
     pub checkpoints: Vec<(i32, i32)>,
     pub goal: (i32, i32),
+    pub enemies: Vec<(Kind, i32, i32)>,
+    pub items: Vec<(Power, i32, i32)>,
+    /// Left tile, row, width in tiles, direction of travel.
+    pub platforms: Vec<(i32, i32, i32, Axis)>,
+    /// Every crumbling block, for drawing.
+    pub crumbles: Vec<(i32, i32)>,
 }
 
 impl Level {
@@ -41,6 +100,10 @@ impl Level {
     ///
     /// `#` ground  `B` brick  `=` one-way platform  `^` spikes  `v` ceiling spikes
     /// `o` spring  `*` gem  `S` spawn  `C` checkpoint  `G` goal (2 tiles tall, bottom here)
+    /// `%` crumbling block  `<` `>` conveyor belts  `~` ice  `:` platform stop
+    /// `w` walker  `k` spiky  `f` flyer  `t` turret
+    /// `+` shield  `@` orb  `&` boots  `!` star
+    /// `MMM` platform moving sideways, `HHH` platform moving up and down
     pub fn parse(name: &'static str, rows: &[&str]) -> Level {
         let h = rows.len() as i32;
         let w = rows.iter().map(|r| r.len()).max().unwrap_or(0) as i32;
@@ -53,11 +116,48 @@ impl Level {
             gems: Vec::new(),
             checkpoints: Vec::new(),
             goal: (w - 2, 1),
+            enemies: Vec::new(),
+            items: Vec::new(),
+            platforms: Vec::new(),
+            crumbles: Vec::new(),
         };
         for (y, row) in rows.iter().enumerate() {
+            let bytes = row.as_bytes();
             for (x, ch) in row.bytes().enumerate() {
                 let (x, y) = (x as i32, y as i32);
+                let enemy = match ch {
+                    b'w' => Some(Kind::Walker),
+                    b'k' => Some(Kind::Spiky),
+                    b'f' => Some(Kind::Flyer),
+                    b't' => Some(Kind::Turret),
+                    _ => None,
+                };
+                if let Some(k) = enemy {
+                    lvl.enemies.push((k, x, y));
+                }
+                let item = match ch {
+                    b'+' => Some(Power::Shield),
+                    b'@' => Some(Power::Orb),
+                    b'&' => Some(Power::Boots),
+                    b'!' => Some(Power::Star),
+                    _ => None,
+                };
+                if let Some(it) = item {
+                    lvl.items.push((it, x, y));
+                }
+                if (ch == b'M' || ch == b'H') && (x == 0 || bytes[x as usize - 1] != ch) {
+                    let len = bytes[x as usize..].iter().take_while(|&&c| c == ch).count() as i32;
+                    lvl.platforms.push((x, y, len, if ch == b'M' { Axis::X } else { Axis::Y }));
+                }
+                if ch == b'%' {
+                    lvl.crumbles.push((x, y));
+                }
                 let t = match ch {
+                    b'%' => Tile::Crumble,
+                    b'<' => Tile::BeltL,
+                    b'>' => Tile::BeltR,
+                    b'~' => Tile::Ice,
+                    b':' => Tile::Stop,
                     b'#' => Tile::Solid,
                     b'B' => Tile::Brick,
                     b'=' => Tile::OneWay,
@@ -99,6 +199,27 @@ impl Level {
             return Tile::Empty;
         }
         self.tiles[(ty * self.w + tx) as usize]
+    }
+
+    pub fn set(&mut self, tx: i32, ty: i32, t: Tile) {
+        if (0..self.w).contains(&tx) && (0..self.h).contains(&ty) {
+            self.tiles[(ty * self.w + tx) as usize] = t;
+        }
+    }
+
+    /// The tile at a pixel.
+    pub fn at(&self, x: f32, y: f32) -> Tile {
+        self.tile((x / TILE).floor() as i32, (y / TILE).floor() as i32)
+    }
+
+    /// Does the box touch a solid tile?
+    pub fn hits(&self, x: f32, y: f32, w: f32, h: f32, also: Tile) -> bool {
+        let (c0, c1) = ((x / TILE).floor() as i32, ((x + w - 0.001) / TILE).floor() as i32);
+        let (r0, r1) = ((y / TILE).floor() as i32, ((y + h - 0.001) / TILE).floor() as i32);
+        (r0..=r1).any(|ty| (c0..=c1).any(|tx| {
+            let t = self.tile(tx, ty);
+            t.solid() || t == also
+        }))
     }
 
     pub fn px_w(&self) -> f32 {
@@ -296,6 +417,18 @@ pub enum Event {
     Checkpoint(usize),
     Died(f32, f32),
     Goal,
+    /// An enemy jumped on, at its centre.
+    Stomp(f32, f32),
+    /// An enemy knocked out by a dash or a star.
+    Kill(f32, f32),
+    /// The shield took a hit.
+    Hurt,
+    Power(Power),
+    /// A block starts to crumble / falls away.
+    Crack(i32, i32),
+    Crumble(i32, i32),
+    /// A turret fired.
+    Shoot(f32, f32),
 }
 
 // ----------------------------------------------------------------- player
@@ -333,6 +466,14 @@ pub struct Player {
     /// Frames left to draw a missed grapple and where it ended.
     pub miss: (u8, f32, f32),
     pub walk: f32,
+    pub shield: bool,
+    pub boots_t: u16,
+    pub star_t: u16,
+    /// Frames of mercy after the shield breaks.
+    pub hurt_t: u8,
+    /// Index of the moving platform being stood on.
+    pub riding: Option<usize>,
+    pub on_ice: bool,
 }
 
 impl Player {
@@ -361,7 +502,60 @@ impl Player {
             rope: None,
             miss: (0, 0.0, 0.0),
             walk: 0.0,
+            shield: false,
+            boots_t: 0,
+            star_t: 0,
+            hurt_t: 0,
+            riding: None,
+            on_ice: false,
         }
+    }
+
+    /// Bounce off an enemy: a high bounce while jump is held. Like a
+    /// spring, it gives back air jumps and the dash.
+    pub fn bounce(&mut self, def: &CharDef, held: bool) {
+        self.vy = -(if held { def.jump * 1.05 } else { 3.2 }) * self.grav;
+        self.boosted = true;
+        self.on_ground = false;
+        self.riding = None;
+        self.can_dash = true;
+        self.dash_t = 0;
+        self.air_jumps = self.air_jumps.max(if def.ability == Ability::DoubleJump { 1 } else { 0 });
+    }
+
+    /// An orb: one more jump in the air, and the dash back.
+    pub fn refill(&mut self) {
+        self.air_jumps = self.air_jumps.max(1);
+        self.can_dash = true;
+    }
+
+    /// Whether the runner is invulnerable right now.
+    pub fn safe(&self) -> bool {
+        self.star_t > 0 || self.hurt_t > 0
+    }
+
+    /// Whether touching an enemy knocks it out.
+    pub fn deadly(&self) -> bool {
+        self.star_t > 0 || self.dash_t > 0
+    }
+
+    /// Land on a moving platform whose surface is at `y`.
+    fn land_on(&mut self, y: f32, i: usize) {
+        self.y = if self.grav > 0.0 { y - PH } else { y };
+        self.vy = 0.0;
+        self.on_ground = true;
+        self.riding = Some(i);
+    }
+
+    /// The tile under the runner's feet (in the gravity direction), below its centre.
+    fn floor_tile(&self, lvl: &Level) -> Tile {
+        let feet = if self.grav > 0.0 { self.y + PH + 0.5 } else { self.y - 0.5 };
+        let mid = lvl.at(self.x + PW / 2.0, feet);
+        if mid.solid() {
+            return mid;
+        }
+        let l = lvl.at(self.x, feet);
+        if l.solid() { l } else { lvl.at(self.x + PW - 0.001, feet) }
     }
 
     pub fn center(&self) -> (f32, f32) {
@@ -496,6 +690,9 @@ impl Player {
         self.jump_buf = if inp.a_pressed { 6 } else { self.jump_buf.saturating_sub(1) };
         self.drop_t = self.drop_t.saturating_sub(1);
         self.miss.0 = self.miss.0.saturating_sub(1);
+        self.boots_t = self.boots_t.saturating_sub(1);
+        self.star_t = self.star_t.saturating_sub(1);
+        self.hurt_t = self.hurt_t.saturating_sub(1);
         if dir != 0.0 && self.wall_lock == 0 {
             self.facing = dir;
         }
@@ -591,11 +788,23 @@ impl Player {
         }
 
         // Horizontal movement.
-        let run = if self.gliding { def.run * 1.3 } else { def.run };
+        let mut run = if self.gliding { def.run * 1.3 } else { def.run };
+        let mut accel = def.accel;
+        if self.boots_t > 0 {
+            run *= 1.4;
+            accel *= 1.4;
+        }
+        let ice = self.on_ground && self.on_ice;
         if self.wall_lock > 0 {
             self.wall_lock -= 1;
         } else if dir != 0.0 {
-            let a = if self.on_ground { def.accel } else { def.accel * def.air_control };
+            let a = if ice {
+                accel * 0.2
+            } else if self.on_ground {
+                accel
+            } else {
+                accel * def.air_control
+            };
             if self.vx * dir > run {
                 // Moving faster than run speed (after a dash/swing): bleed off slowly.
                 self.vx = approach(self.vx, dir * run, def.friction * 0.25);
@@ -603,7 +812,13 @@ impl Player {
                 self.vx = approach(self.vx, dir * run, a);
             }
         } else {
-            let f = if self.on_ground { def.friction } else { def.friction * 0.3 };
+            let f = if ice {
+                0.015
+            } else if self.on_ground {
+                def.friction
+            } else {
+                def.friction * 0.3
+            };
             self.vx = approach(self.vx, 0.0, f);
         }
 
@@ -687,11 +902,27 @@ impl Player {
 
     fn finish(&mut self, def: &CharDef, lvl: &Level, was_ground: bool, ev: &mut Vec<Event>) {
         self.on_ground = self.surface(lvl) && self.vy * self.grav >= 0.0;
-        if self.on_ground && !was_ground {
+        if self.on_ground {
+            // Landing exactly on a tile edge: the move didn't collide, but we're down.
+            self.vy = 0.0;
+        }
+        if self.on_ground && !was_ground && self.riding.is_none() {
             ev.push(Event::Land);
         }
+        self.riding = None;
+        self.on_ice = false;
         if self.on_ground {
             self.walk += self.vx.abs();
+            match self.floor_tile(lvl) {
+                Tile::Ice => self.on_ice = true,
+                Tile::BeltL => {
+                    self.move_x(lvl, -BELT_SPEED);
+                }
+                Tile::BeltR => {
+                    self.move_x(lvl, BELT_SPEED);
+                }
+                _ => {}
+            }
         }
         // Springs: a sensor on the lower half of the tile, launches upward.
         if self.grav > 0.0 && self.vy >= 0.0 {
@@ -727,6 +958,178 @@ fn overlap(ax: f32, ay: f32, aw: f32, ah: f32, bx: f32, by: f32, bw: f32, bh: f3
     ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah
 }
 
+// ---------------------------------------------------------------- enemies
+
+#[derive(Clone, Debug)]
+pub struct Enemy {
+    pub kind: Kind,
+    pub x: f32,
+    pub y: f32,
+    pub vx: f32,
+    pub vy: f32,
+    home: (f32, f32),
+    pub t: u32,
+    pub alive: bool,
+    /// Frames since it was knocked out (for the squash animation).
+    pub dead_t: u8,
+    pub face: f32,
+}
+
+impl Enemy {
+    fn new(kind: Kind, tx: i32, ty: i32, i: usize) -> Enemy {
+        let (x, y) = (tx as f32 * TILE + 0.5, (ty + 1) as f32 * TILE - EH);
+        let vx = match kind {
+            Kind::Walker => -0.45,
+            Kind::Spiky => -0.3,
+            _ => 0.0,
+        };
+        // Stagger timers so neighbours don't move in step.
+        let t = i as u32 * 37;
+        Enemy { kind, x, y, vx, vy: 0.0, home: (x, y), t, alive: true, dead_t: 0, face: -1.0 }
+    }
+
+    pub fn center(&self) -> (f32, f32) {
+        (self.x + EW / 2.0, self.y + EH / 2.0)
+    }
+
+    /// Can it be jumped on?
+    pub fn stompable(&self) -> bool {
+        self.kind != Kind::Spiky
+    }
+
+    fn update(&mut self, lvl: &Level, target: (f32, f32), shots: &mut Vec<Bullet>, ev: &mut Vec<Event>) {
+        self.t += 1;
+        if !self.alive {
+            self.dead_t = self.dead_t.saturating_add(1);
+            return;
+        }
+        match self.kind {
+            Kind::Walker | Kind::Spiky => {
+                self.vy = (self.vy + 0.25).min(4.0);
+                let ny = self.y + self.vy;
+                if lvl.hits(self.x, ny, EW, EH, Tile::Empty) {
+                    // Settle onto the floor (or under a ceiling).
+                    self.y = if self.vy > 0.0 { ((ny + EH) / TILE).floor() * TILE - EH } else { self.y };
+                    self.vy = 0.0;
+                } else {
+                    self.y = ny;
+                }
+                let grounded = self.vy == 0.0;
+                let nx = self.x + self.vx;
+                let front = if self.vx > 0.0 { nx + EW + 0.5 } else { nx - 0.5 };
+                let far = (nx - self.home.0).abs() > PATROL && (nx - self.home.0).signum() == self.vx.signum();
+                let wall = far || lvl.hits(nx, self.y, EW, EH, Tile::Stop);
+                let ledge = grounded && !lvl.at(front, self.y + EH + 1.0).solid() && lvl.at(front, self.y + EH + 1.0) != Tile::OneWay;
+                let spikes = matches!(lvl.at(front, self.y + EH - 1.0), Tile::Spike);
+                if wall || ledge || spikes {
+                    self.vx = -self.vx;
+                } else {
+                    self.x = nx;
+                }
+                self.face = self.vx.signum();
+                if self.y > lvl.px_h() + 16.0 {
+                    self.alive = false;
+                }
+            }
+            Kind::Flyer => {
+                let t = self.t as f32;
+                let nx = self.home.0 + crate::sim::sin(t * 0.017) * 30.0;
+                self.face = if nx > self.x { 1.0 } else { -1.0 };
+                self.x = nx;
+                self.y = self.home.1 + crate::sim::sin(t * 0.07) * 5.0;
+            }
+            Kind::Turret => {
+                let (cx, cy) = self.center();
+                // Fixed facing (toward where runners come from): only fires ahead.
+                let (dx, dy) = (target.0 - cx, target.1 - cy);
+                let ahead = dx * self.face > 0.0;
+                if self.t.is_multiple_of(100) && ahead && dx.abs() < 180.0 && dy.abs() < 48.0 {
+                    let x = cx + self.face * 4.0;
+                    shots.push(Bullet { x, y: cy - 1.0, vx: self.face * 1.25, life: 260 });
+                    ev.push(Event::Shoot(x, cy - 1.0));
+                }
+            }
+        }
+    }
+}
+
+/// A turret's shot: flies straight until it hits something.
+#[derive(Clone, Copy, Debug)]
+pub struct Bullet {
+    pub x: f32,
+    pub y: f32,
+    pub vx: f32,
+    life: u16,
+}
+
+pub const BULLET_R: f32 = 2.0;
+
+/// A power-up in the level.
+#[derive(Clone, Copy, Debug)]
+pub struct Item {
+    pub kind: Power,
+    pub x: f32,
+    pub y: f32,
+    pub taken: bool,
+    /// Frames until a taken orb grows back.
+    pub regrow: u16,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Platform {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub vx: f32,
+    pub vy: f32,
+}
+
+impl Platform {
+    fn new(&(tx, ty, len, axis): &(i32, i32, i32, Axis)) -> Platform {
+        let (vx, vy) = match axis {
+            Axis::X => (0.6, 0.0),
+            Axis::Y => (0.0, -0.6),
+        };
+        Platform { x: tx as f32 * TILE, y: ty as f32 * TILE + 1.0, w: len as f32 * TILE, vx, vy }
+    }
+
+    /// Move, turning at walls and stops; returns how far it went.
+    fn step(&mut self, lvl: &Level) -> (f32, f32) {
+        let (nx, ny) = (self.x + self.vx, self.y + self.vy);
+        if lvl.hits(nx, ny, self.w, PLAT_H, Tile::Stop) || ny < 0.0 || ny > lvl.px_h() - PLAT_H {
+            self.vx = -self.vx;
+            self.vy = -self.vy;
+            return (0.0, 0.0);
+        }
+        let d = (nx - self.x, ny - self.y);
+        (self.x, self.y) = (nx, ny);
+        d
+    }
+}
+
+/// A crumbling block that has been stepped on.
+#[derive(Clone, Copy, Debug)]
+pub struct Crumbling {
+    pub tx: i32,
+    pub ty: i32,
+    /// Counts down to the fall, then (negative) to growing back.
+    pub t: i32,
+}
+
+/// Plain sine, so the simulation needs no libm (the cart is `no_std`-ish).
+pub fn sin(x: f32) -> f32 {
+    use core::f32::consts::{PI, TAU};
+    let mut x = x % TAU;
+    if x > PI {
+        x -= TAU;
+    } else if x < -PI {
+        x += TAU;
+    }
+    // Bhaskara-style parabola, refined.
+    let y = 4.0 / PI * x - 4.0 / (PI * PI) * x * x.abs();
+    0.225 * (y * y.abs() - y) + y
+}
+
 // ------------------------------------------------------------------ world
 
 pub struct World {
@@ -740,17 +1143,58 @@ pub struct World {
     pub deaths: u32,
     pub frames: u32,
     pub events: Vec<Event>,
+    pub enemies: Vec<Enemy>,
+    pub bullets: Vec<Bullet>,
+    pub items: Vec<Item>,
+    pub platforms: Vec<Platform>,
+    pub crumbling: Vec<Crumbling>,
+    pub kills: u32,
 }
 
 impl World {
     pub fn new(lvl: Level, ch: usize) -> World {
         let p = Player::new(lvl.spawn.0, lvl.spawn.1);
         let gems = vec![false; lvl.gems.len()];
-        World { lvl, ch, p, gems, checkpoint: None, dead_t: 0, won: false, deaths: 0, frames: 0, events: Vec::new() }
+        let mut w = World {
+            lvl,
+            ch,
+            p,
+            gems,
+            checkpoint: None,
+            dead_t: 0,
+            won: false,
+            deaths: 0,
+            frames: 0,
+            events: Vec::new(),
+            enemies: Vec::new(),
+            bullets: Vec::new(),
+            items: Vec::new(),
+            platforms: Vec::new(),
+            crumbling: Vec::new(),
+            kills: 0,
+        };
+        w.reset_things();
+        w
     }
 
     pub fn def(&self) -> &'static CharDef {
         &CHARS[self.ch]
+    }
+
+    /// Put enemies, power-ups, platforms and blocks back where they started.
+    fn reset_things(&mut self) {
+        let l = &self.lvl;
+        self.enemies = l.enemies.iter().enumerate().map(|(i, &(k, x, y))| Enemy::new(k, x, y, i)).collect();
+        self.items = l
+            .items
+            .iter()
+            .map(|&(kind, x, y)| Item { kind, x: x as f32 * TILE, y: y as f32 * TILE, taken: false, regrow: 0 })
+            .collect();
+        self.platforms = l.platforms.iter().map(Platform::new).collect();
+        self.bullets.clear();
+        for c in self.crumbling.drain(..) {
+            self.lvl.set(c.tx, c.ty, Tile::Crumble);
+        }
     }
 
     fn die(&mut self) {
@@ -761,12 +1205,31 @@ impl World {
         self.p.rope = None;
     }
 
+    /// A hit: the shield takes it if there is one.
+    fn hurt(&mut self, from_x: f32) {
+        if self.p.safe() {
+            return;
+        }
+        if self.p.shield {
+            self.p.shield = false;
+            self.p.hurt_t = 90;
+            self.p.rope = None;
+            let away = if self.p.center().0 < from_x { -1.0 } else { 1.0 };
+            self.p.vx = away * 2.0;
+            self.p.vy = -2.6 * self.p.grav;
+            self.events.push(Event::Hurt);
+        } else {
+            self.die();
+        }
+    }
+
     fn respawn(&mut self) {
         let (tx, ty) = match self.checkpoint {
             Some(i) => self.lvl.checkpoints[i],
             None => self.lvl.spawn,
         };
         self.p = Player::new(tx, ty);
+        self.reset_things();
     }
 
     pub fn step(&mut self, inp: &Input) {
@@ -783,34 +1246,98 @@ impl World {
             return;
         }
         let def = &CHARS[self.ch];
+
+        // Platforms move first and carry their rider.
+        let riding = self.p.riding;
+        let mut moved = vec![(0.0, 0.0); self.platforms.len()];
+        for (i, pl) in self.platforms.iter_mut().enumerate() {
+            moved[i] = pl.step(&self.lvl);
+        }
+        if let Some(i) = riding {
+            let (dx, dy) = moved[i];
+            self.p.move_x(&self.lvl, dx);
+            self.p.move_y(&self.lvl, dy);
+        }
+        let (prev_top, prev_bottom) = (self.p.y, self.p.y + PH);
         self.p.update(def, &self.lvl, inp, &mut self.events);
+        self.land_on_platforms(riding, prev_top, prev_bottom);
+
+        self.crumble();
+        self.update_enemies(inp);
+        if self.dead_t > 0 {
+            return;
+        }
 
         let p = &self.p;
         let (px, py) = (p.x, p.y);
         // Hazards.
         let (c0, c1) = ((px / TILE).floor() as i32, ((px + PW - 0.001) / TILE).floor() as i32);
         let (r0, r1) = ((py / TILE).floor() as i32, ((py + PH - 0.001) / TILE).floor() as i32);
-        let mut hurt = false;
+        let mut hurt = None;
         for ty in r0..=r1 {
             for tx in c0..=c1 {
                 let (bx, by) = (tx as f32 * TILE, ty as f32 * TILE);
-                hurt |= match self.lvl.tile(tx, ty) {
+                let hit = match self.lvl.tile(tx, ty) {
                     Tile::Spike => overlap(px, py, PW, PH, bx + 1.0, by + 3.0, 6.0, 5.0),
                     Tile::SpikeDown => overlap(px, py, PW, PH, bx + 1.0, by, 6.0, 5.0),
                     _ => false,
                 };
+                if hit {
+                    hurt = Some(bx + 4.0);
+                }
             }
         }
-        if hurt || py > self.lvl.px_h() + 16.0 || py < -64.0 {
+        if py > self.lvl.px_h() + 16.0 || py < -64.0 {
             self.die();
             return;
         }
+        if let Some(x) = hurt {
+            if !self.p.safe() && !self.p.shield {
+                self.die();
+                return;
+            }
+            // Spikes bounce a shielded (or starry) runner back out.
+            if !self.p.safe() {
+                self.hurt(x);
+            }
+            self.p.vy = -3.0 * self.p.grav;
+            self.p.boosted = true;
+        }
+        let p = &self.p;
+        let (px, py) = (p.x, p.y);
         // Pickups and triggers.
         for (i, &(gx, gy)) in self.lvl.gems.iter().enumerate() {
             if !self.gems[i] && overlap(px, py, PW, PH, gx as f32 * TILE + 1.0, gy as f32 * TILE + 1.0, 6.0, 6.0) {
                 self.gems[i] = true;
                 self.events.push(Event::Gem(i));
             }
+        }
+        for it in &mut self.items {
+            if it.taken {
+                if it.regrow > 0 {
+                    it.regrow -= 1;
+                    if it.regrow == 0 {
+                        it.taken = false;
+                    }
+                }
+                continue;
+            }
+            if !overlap(px, py, PW, PH, it.x + 1.0, it.y + 1.0, 6.0, 6.0) {
+                continue;
+            }
+            match it.kind {
+                // An orb only goes when it would help: in the air.
+                Power::Orb if self.p.on_ground => continue,
+                Power::Orb => {
+                    self.p.refill();
+                    it.regrow = ORB_REGROW;
+                }
+                Power::Shield => self.p.shield = true,
+                Power::Boots => self.p.boots_t = BOOTS_FRAMES,
+                Power::Star => self.p.star_t = STAR_FRAMES,
+            }
+            it.taken = true;
+            self.events.push(Event::Power(it.kind));
         }
         for (i, &(cx, cy)) in self.lvl.checkpoints.iter().enumerate() {
             if self.checkpoint.is_none_or(|c| c < i)
@@ -824,6 +1351,136 @@ impl World {
         if overlap(px, py, PW, PH, gx as f32 * TILE, (gy - 1) as f32 * TILE, 8.0, 16.0) {
             self.won = true;
             self.events.push(Event::Goal);
+        }
+    }
+
+    /// Catch a runner falling onto a platform's surface this frame.
+    fn land_on_platforms(&mut self, was: Option<usize>, prev_top: f32, prev_bottom: f32) {
+        let p = &mut self.p;
+        if p.dash_t > 0 && p.vy * p.grav < 0.0 {
+            return;
+        }
+        for (i, pl) in self.platforms.iter().enumerate() {
+            if !(p.x + PW > pl.x && p.x < pl.x + pl.w) {
+                continue;
+            }
+            let land = if p.grav > 0.0 {
+                p.vy >= 0.0 && prev_bottom <= pl.y + 0.6 + pl.vy.max(0.0) && p.y + PH >= pl.y
+            } else {
+                let bottom = pl.y + PLAT_H;
+                p.vy <= 0.0 && prev_top >= bottom - 0.6 + pl.vy.min(0.0) && p.y <= bottom
+            };
+            if land {
+                let surface = if p.grav > 0.0 { pl.y } else { pl.y + PLAT_H };
+                p.land_on(surface, i);
+                if was.is_none() {
+                    self.events.push(Event::Land);
+                }
+                p.walk += p.vx.abs();
+                return;
+            }
+        }
+    }
+
+    /// Blocks under the runner start to shake; shaking ones fall; fallen ones grow back.
+    fn crumble(&mut self) {
+        let p = &self.p;
+        if p.on_ground && p.riding.is_none() {
+            let feet = if p.grav > 0.0 { p.y + PH + 0.5 } else { p.y - 0.5 };
+            let ty = (feet / TILE).floor() as i32;
+            let (c0, c1) = ((p.x / TILE).floor() as i32, ((p.x + PW - 0.001) / TILE).floor() as i32);
+            for tx in c0..=c1 {
+                if self.lvl.tile(tx, ty) == Tile::Crumble && !self.crumbling.iter().any(|c| c.tx == tx && c.ty == ty) {
+                    self.crumbling.push(Crumbling { tx, ty, t: CRUMBLE_FRAMES });
+                    self.events.push(Event::Crack(tx, ty));
+                }
+            }
+        }
+        let (px, py) = (self.p.x, self.p.y);
+        let mut i = 0;
+        while i < self.crumbling.len() {
+            let c = &mut self.crumbling[i];
+            if c.t > 0 {
+                c.t -= 1;
+                if c.t == 0 {
+                    self.lvl.set(c.tx, c.ty, Tile::Empty);
+                    c.t = -REGROW_FRAMES;
+                    self.events.push(Event::Crumble(c.tx, c.ty));
+                }
+            } else {
+                c.t += 1;
+            }
+            if c.t == 0 {
+                let (bx, by) = (c.tx as f32 * TILE, c.ty as f32 * TILE);
+                // Don't grow back inside the runner.
+                if overlap(px, py, PW, PH, bx, by, TILE, TILE) {
+                    c.t = -1;
+                } else {
+                    self.lvl.set(c.tx, c.ty, Tile::Crumble);
+                    self.crumbling.swap_remove(i);
+                    continue;
+                }
+            }
+            i += 1;
+        }
+    }
+
+    fn update_enemies(&mut self, inp: &Input) {
+        let target = self.p.center();
+        for e in &mut self.enemies {
+            e.update(&self.lvl, target, &mut self.bullets, &mut self.events);
+        }
+        for b in &mut self.bullets {
+            b.x += b.vx;
+            b.life = b.life.saturating_sub(1);
+            if self.lvl.at(b.x, b.y).solid() {
+                b.life = 0;
+            }
+        }
+        let def = &CHARS[self.ch];
+        let p = &self.p;
+        let (px, py) = (p.x, p.y);
+        // Shots.
+        let mut hit_by = None;
+        for b in &mut self.bullets {
+            if b.life > 0 && overlap(px, py, PW, PH, b.x - BULLET_R, b.y - BULLET_R, BULLET_R * 2.0, BULLET_R * 2.0) {
+                b.life = 0;
+                if !p.deadly() {
+                    hit_by = Some(b.x);
+                }
+            }
+        }
+        self.bullets.retain(|b| b.life > 0);
+        // Bodies.
+        for i in 0..self.enemies.len() {
+            let e = &self.enemies[i];
+            if !e.alive || !overlap(px + 0.5, py + 0.5, PW - 1.0, PH - 1.0, e.x, e.y, EW, EH) {
+                continue;
+            }
+            let (ex, ey) = e.center();
+            let p = &self.p;
+            // Feet first (head first upside down), coming down onto it.
+            let stomp = e.stompable()
+                && if p.grav > 0.0 {
+                    p.vy > 0.0 && p.y + PH - p.vy <= e.y + 3.5
+                } else {
+                    p.vy < 0.0 && p.y - p.vy >= e.y + EH - 3.5
+                };
+            if p.deadly() {
+                self.enemies[i].alive = false;
+                self.kills += 1;
+                self.events.push(Event::Kill(ex, ey));
+            } else if stomp {
+                self.enemies[i].alive = false;
+                self.kills += 1;
+                self.p.bounce(def, inp.a);
+                self.events.push(Event::Stomp(ex, ey));
+            } else {
+                hit_by = Some(ex);
+            }
+        }
+        if let Some(x) = hit_by {
+            self.hurt(x);
         }
     }
 }

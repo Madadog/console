@@ -1,7 +1,7 @@
 //! Presentation and game flow: sprites, tiles, backgrounds, effects, menus.
 //! Everything that touches the console lives here; rules live in `sim`.
 
-use crate::sim::{Event, Input, Level, Player, Script, Tile, World, CHARS, PH, PW};
+use crate::sim::{Event, Input, Kind, Level, Player, Power, Script, Tile, World, CHARS, CRUMBLE_FRAMES, EH, EW, PH, PLAT_H, PW, STAR_FRAMES, BOOTS_FRAMES, TILE};
 use crate::{demo, levels};
 use lumen_sdk::*;
 
@@ -23,7 +23,19 @@ const GEM: u8 = 8;
 /// Two frames per character, in `CHARS` order.
 const CHAR0: u8 = 9;
 const GLIDE: u8 = 21;
-const CELLS: usize = 22;
+const CRUMBLE: u8 = 22;
+/// Four frames of conveyor belt.
+const BELT: u8 = 23;
+const ICE: u8 = 27;
+/// Two frames each.
+const WALKER: u8 = 28;
+const SPIKY: u8 = 30;
+const BAT: u8 = 32;
+const TURRET: u8 = 34;
+/// Power-ups, in `Power` order.
+const POWER0: u8 = 35;
+const PLATFORM: u8 = 39;
+const CELLS: usize = 40;
 const EMPTY: u8 = 255;
 
 const DIRT_D: u32 = col::cube(2, 1, 0);
@@ -39,7 +51,7 @@ const SAME: [u8; 16] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
 const CHAR_COL: [u32; 6] = [col::LIME, col::SKY, col::ORANGE, col::RED, col::PINK, col::cube(2, 3, 5)];
 
 #[rustfmt::skip]
-static ART: [[u8; 64]; CELLS] = [
+static ART: [[u8; 64]; GLIDE as usize + 1] = [
     // GRASS
     art("88988898
          99999999
@@ -234,10 +246,149 @@ static ART: [[u8; 64]; CELLS] = [
          ........"),
 ];
 
+/// Art for the cells after `GLIDE` (belts are generated).
+#[rustfmt::skip]
+static ART2: [(u8, [u8; 64]); 14] = [
+    (CRUMBLE, art("65555556
+                   5535d535
+                   55355555
+                   3333.333
+                   5d553552
+                   55535553
+                   35553555
+                   33.33333")),
+    (ICE, art("77777777
+               7ccccc7c
+               cc7ccccc
+               ccccc7cc
+               cbcccccc
+               cccbcccb
+               bcccbccc
+               bbbbbbbb")),
+    // A beetle (faces left).
+    (WALKER, art("........
+                  ..4444..
+                  .474444.
+                  44444444
+                  4d44d444
+                  11111111
+                  .1.11.1.
+                  1..1..1.")),
+    (WALKER + 1, art("........
+                      ..4444..
+                      .474444.
+                      44444444
+                      4d44d444
+                      11111111
+                      1.1..1.1
+                      .1....1.")),
+    // A hedgehog with a back full of spines (faces left).
+    (SPIKY, art("..7.7.7.
+                 .7.777.7
+                 77222227
+                 22222222
+                 2d172222
+                 22222222
+                 .2....2.
+                 22...22.")),
+    (SPIKY + 1, art(".7.7.7..
+                     7.777.7.
+                     77222227
+                     22222222
+                     2d172222
+                     22222222
+                     ..2..2..
+                     .22.22..")),
+    // A bat, wings up then down.
+    (BAT, art("2......2
+               22....22
+               222..222
+               22222222
+               .227722.
+               ..2172..
+               ...22...
+               ........")),
+    (BAT + 1, art("........
+                   ........
+                   ...22...
+                   .222222.
+                   22277222
+                   22.17.22
+                   2..22..2
+                   ........")),
+    // A cannon pointing left.
+    (TURRET, art("........
+                  ..eeee..
+                  .edddde.
+                  44ddd7de
+                  44dddd1e
+                  .edddde.
+                  eeeeeeee
+                  11111111")),
+    // Shield, orb, boots, star.
+    (POWER0, art("..cccc..
+                  .c77.cc.
+                  c77...bc
+                  c7.....c
+                  c......c
+                  cb....bc
+                  .cbbbbc.
+                  ..cccc..")),
+    (POWER0 + 1, art("...ff...
+                      ..f77f..
+                      .f77fff.
+                      ff7fffff
+                      ffffff2f
+                      .fff2f2.
+                      ..f22f..
+                      ...ff...")),
+    (POWER0 + 2, art("........
+                      ..55..7.
+                      ..55.77.
+                      ..5577..
+                      ..555...
+                      .5555555
+                      55555555
+                      33333333")),
+    (POWER0 + 3, art("...66...
+                      ...66...
+                      66666666
+                      .667766.
+                      ..6666..
+                      .66..66.
+                      .6....6.
+                      ........")),
+    (PLATFORM, art("dddddddd
+                    d7dddd7d
+                    eeeeeeee
+                    1e1e1e1e
+                    11111111
+                    ........
+                    ........
+                    ........")),
+];
+
+/// Conveyor belt frame `k` (0..4): stripes that shift one pixel per frame.
+fn belt(k: usize) -> [u8; 64] {
+    let mut c = [0u8; 64];
+    for x in 0..8 {
+        let stripe = if (x + 8 - k) % 4 < 2 { col::YELLOW } else { col::SLATE } as u8;
+        let roller = if x % 2 == 1 { col::GREY } else { col::NAVY } as u8;
+        let rows = [col::GREY as u8, stripe, stripe, col::SLATE as u8, roller, roller, col::SLATE as u8, col::NAVY as u8];
+        for (y, v) in rows.iter().enumerate() {
+            c[y * 8 + x] = *v;
+        }
+    }
+    c
+}
+
 fn build_sheet() -> Vec<u8> {
     let rows = CELLS.div_ceil(8);
     let mut sheet = vec![0u8; 64 * rows * 8];
-    for (n, cell) in ART.iter().enumerate() {
+    let mut cells: Vec<(usize, [u8; 64])> = ART.iter().copied().enumerate().collect();
+    cells.extend(ART2.iter().map(|&(n, a)| (n as usize, a)));
+    cells.extend((0..4).map(|k| (BELT as usize + k, belt(k))));
+    for (n, cell) in cells.iter().map(|(n, c)| (*n, c)) {
         let remap = if n <= BRICK as usize { &TERRAIN } else { &SAME };
         let (cx, cy) = (n % 8 * 8, n / 8 * 8);
         for y in 0..8 {
@@ -259,7 +410,7 @@ struct Theme {
     fill: u32,
 }
 
-static THEMES: [Theme; 3] = [
+static THEMES: [Theme; levels::COUNT] = [
     Theme { remap: &[], top: col::GREEN, fill: DIRT_M },
     Theme {
         remap: &[(col::GREEN, col::TEAL), (col::LIME, col::SKY), (DIRT_D, col::NAVY), (DIRT_M, col::SLATE), (DIRT_L, col::GREY)],
@@ -277,10 +428,46 @@ static THEMES: [Theme; 3] = [
         top: col::WHITE,
         fill: col::cube(3, 3, 4),
     },
+    // FOUNDRY: rusted iron with steel plates on top.
+    Theme {
+        remap: &[
+            (col::LIME, col::WHITE),
+            (col::GREEN, col::GREY),
+            (DIRT_D, col::cube(1, 0, 0)),
+            (DIRT_M, col::cube(2, 1, 0)),
+            (DIRT_L, col::cube(3, 1, 0)),
+        ],
+        top: col::GREY,
+        fill: col::cube(2, 1, 0),
+    },
+    // GLACIER: snow over blue ice-rock.
+    Theme {
+        remap: &[
+            (col::LIME, col::WHITE),
+            (col::GREEN, col::cube(4, 5, 5)),
+            (DIRT_D, col::cube(0, 1, 2)),
+            (DIRT_M, col::cube(1, 2, 3)),
+            (DIRT_L, col::cube(2, 3, 4)),
+        ],
+        top: col::WHITE,
+        fill: col::cube(1, 2, 3),
+    },
+    // CITADEL: dark violet stone with moss.
+    Theme {
+        remap: &[
+            (col::LIME, col::PINK),
+            (col::GREEN, col::PURPLE),
+            (DIRT_D, col::cube(1, 0, 1)),
+            (DIRT_M, col::cube(1, 1, 2)),
+            (DIRT_L, col::cube(2, 1, 3)),
+        ],
+        top: col::PURPLE,
+        fill: col::cube(1, 1, 2),
+    },
 ];
 
 fn theme_pal(level: usize) {
-    for &(a, b) in THEMES[level.min(2)].remap {
+    for &(a, b) in THEMES[level.min(levels::COUNT - 1)].remap {
         pal(a, b);
     }
 }
@@ -299,7 +486,10 @@ fn render_tiles(lvl: &Level) -> Vec<u8> {
                 Tile::Spike => SPIKE,
                 Tile::SpikeDown => SPIKE_DOWN,
                 Tile::Spring => SPRING,
-                Tile::Empty => EMPTY,
+                Tile::BeltL | Tile::BeltR => BELT,
+                Tile::Ice => ICE,
+                // Crumbling blocks are drawn one by one; stops are invisible.
+                Tile::Crumble | Tile::Stop | Tile::Empty => EMPTY,
             };
         }
     }
@@ -319,7 +509,10 @@ fn minimap(lvl: &Level, level: usize) -> Vec<u8> {
                 Tile::OneWay => col::ORANGE,
                 Tile::Spike | Tile::SpikeDown => col::RED,
                 Tile::Spring => col::YELLOW,
-                Tile::Empty => 0,
+                Tile::Crumble => col::ORANGE,
+                Tile::BeltL | Tile::BeltR => col::GREY,
+                Tile::Ice => col::SKY,
+                Tile::Stop | Tile::Empty => 0,
             };
             out[(ty * lvl.w + tx) as usize] = c as u8;
         }
@@ -415,6 +608,131 @@ fn background(level: usize, cam: (f32, f32), t: u32) {
                 trifill(x, y, x + s, y - s * 2, x + s * 2, y, c);
                 if (t / 8 + i as u32).is_multiple_of(13) {
                     pset(x + s, y - s * 2 - 1, col::WHITE);
+                }
+            }
+        }
+        3 => {
+            // Furnace glow behind rows of works, smoke and sparks.
+            gradient(0, 0, W, 90 + vy, col::cube(1, 0, 0), col::cube(3, 1, 0), true);
+            gradient(0, 90 + vy, W, H, col::cube(3, 1, 0), col::cube(5, 2, 0), true);
+            for layer in 0..2 {
+                let par = 0.15 + layer as f32 * 0.2;
+                let c = if layer == 0 { col::cube(2, 0, 0) } else { col::cube(1, 0, 0) };
+                let span = 520.0;
+                for i in 0..9 {
+                    let h = hash(i + 40 + layer * 20);
+                    let x = wrap(h as f32 % span - cam.0 * par, span) as i32 - 60;
+                    let w = 30 + h % 40;
+                    let top = 70 + layer * 25 + (h >> 4) % 40 + vy;
+                    rectfill(x, top, w, H, c);
+                    let cx = x + w / 3;
+                    rectfill(cx, top - 26, 5, 26, c);
+                    // Smoke drifting up from the stack.
+                    for k in 0..4 {
+                        let rise = ((t as i32 / 2 + k * 18 + h % 30) % 72) as f32;
+                        let r = 2 + (rise / 14.0) as i32;
+                        let sx = cx + 2 + (math::sin(rise * 0.08 + i as f32) * 4.0) as i32;
+                        if layer == 0 {
+                            circfill(sx, top - 28 - rise as i32, r, col::cube(2, 1, 1));
+                        }
+                    }
+                    if layer == 1 {
+                        for wy in 0..3 {
+                            let lit = (h >> (wy + 2)) & 1 == 1;
+                            if lit {
+                                rectfill(x + 6, top + 8 + wy * 12, w - 12, 3, col::cube(5, 3, 0));
+                            }
+                        }
+                    }
+                }
+            }
+            // Pipes along the roof.
+            let py = 24 + vy;
+            rectfill(0, py, W, 4, col::cube(2, 1, 1));
+            line(0, py, W, py, col::cube(3, 2, 2));
+            let off = wrap(cam.0 * 0.6, 40.0) as i32;
+            for x in (-off..W).step_by(40) {
+                rectfill(x, py - 1, 3, 6, col::cube(3, 2, 2));
+            }
+            for i in 0..24 {
+                let h = hash(i + 700);
+                let life = (t as i32 + h % 97) % 97;
+                let x = wrap(h as f32 % 360.0 - cam.0 * 0.5, 360.0) as i32 - 20;
+                let y = 170 - life * 2 + vy;
+                pset(x + (math::sin((life + i) as f32 * 0.2) * 2.0) as i32, y, if life % 6 < 3 { col::YELLOW } else { col::ORANGE });
+            }
+        }
+        4 => {
+            // Night sky with an aurora over icy peaks, and snow.
+            gradient(0, 0, W, H, col::cube(0, 0, 1), col::cube(0, 2, 3), true);
+            for i in 0..30 {
+                let h = hash(i + 1200);
+                pset(wrap(h as f32 % 360.0 - cam.0 * 0.03, 360.0) as i32 - 20, (h >> 8) % 60 + vy, col::WHITE);
+            }
+            let cols = [col::TEAL, col::LIME, col::cube(1, 5, 4), col::SKY];
+            for x in (0..W).step_by(2) {
+                let fx = x as f32 + cam.0 * 0.08;
+                let y = 22 + vy + (math::sin(fx * 0.025 + tf * 0.012) * 10.0 + math::sin(fx * 0.061 - tf * 0.02) * 5.0) as i32;
+                let len = 14 + (math::sin(fx * 0.04 + tf * 0.03) * 8.0) as i32;
+                let c = cols[((fx * 0.02 + tf * 0.004) as usize) % 4];
+                pattern(dither(6));
+                line(x, y, x, y + len, c);
+                pattern(0);
+                pset(x, y, c);
+            }
+            for (layer, (par, base, c, cap)) in
+                [(0.15, 120, col::cube(1, 2, 3), col::cube(4, 5, 5)), (0.35, 150, col::cube(1, 1, 2), col::cube(3, 4, 5))].iter().enumerate()
+            {
+                let span = 420.0;
+                for i in 0..8 {
+                    let h = hash(i + 1500 + layer as i32 * 30);
+                    let x = wrap(h as f32 % span - cam.0 * par, span) as i32 - 60;
+                    let half = 30 + h % 30;
+                    let top = base - 30 - (h >> 5) % 40 + vy;
+                    trifill(x - half, base + vy + 40, x + half, base + vy + 40, x, top, *c);
+                    trifill(x - half / 4, top + half / 2 - 2, x + half / 4, top + half / 2 - 2, x, top, *cap);
+                }
+            }
+            for i in 0..40 {
+                let h = hash(i + 1800);
+                let fall = ((t as i32 / 2 + h % 180) % 180) as f32;
+                let x = wrap(h as f32 % 340.0 - cam.0 * 0.4 + math::sin(fall * 0.05 + i as f32) * 6.0, 340.0) as i32 - 10;
+                pset(x, fall as i32 - 5, if i % 3 == 0 { col::WHITE } else { col::cube(4, 5, 5) });
+            }
+        }
+        5 => {
+            // A castle under a big moon.
+            gradient(0, 0, W, H, col::BLACK, col::cube(1, 0, 2), true);
+            for i in 0..40 {
+                let h = hash(i + 2100);
+                if !(t / 7 + i as u32).is_multiple_of(23) {
+                    pset(wrap(h as f32 % 380.0 - cam.0 * 0.04, 380.0) as i32 - 30, (h >> 8) % 90 + vy, col::cube(4, 4, 5));
+                }
+            }
+            let (mx, my) = (230 - (cam.0 * 0.04) as i32, 46 + vy);
+            circfill(mx, my, 26, col::cube(4, 4, 3));
+            circfill(mx, my, 24, col::cube(5, 5, 4));
+            circfill(mx - 8, my - 5, 5, col::cube(4, 4, 3));
+            circfill(mx + 7, my + 8, 3, col::cube(4, 4, 3));
+            for (layer, (par, base, c)) in [(0.2, 130, col::cube(1, 0, 1)), (0.4, 150, col::BLACK)].iter().enumerate() {
+                let span = 480.0;
+                for i in 0..7 {
+                    let h = hash(i + 2300 + layer as i32 * 40);
+                    let x = wrap(h as f32 % span - cam.0 * par, span) as i32 - 60;
+                    let w = 16 + h % 18;
+                    let top = base - 40 - (h >> 6) % 50 + vy;
+                    rectfill(x, top, w, H, *c);
+                    trifill(x - 3, top, x + w + 3, top, x + w / 2, top - 14 - h % 10, *c);
+                    // Battlements on the wall between towers.
+                    let wall = base - 10 + vy;
+                    rectfill(x + w, wall, 50, H, *c);
+                    for k in 0..6 {
+                        rectfill(x + w + k * 9, wall - 4, 5, 4, *c);
+                    }
+                    if layer == 0 && (h >> 3) % 3 != 0 {
+                        let lit = if (t / 40 + i as u32).is_multiple_of(9) { col::ORANGE } else { col::YELLOW };
+                        rectfill(x + w / 2 - 1, top + 12, 2, 4, lit);
+                    }
                 }
             }
         }
@@ -561,13 +879,51 @@ impl Fx {
                     self.flash = 6;
                     self.burst(cx, cy, 30, 2.5, col::PINK, 0.0);
                 }
+                Event::Stomp(x, y) => {
+                    self.shake = self.shake.max(1.5);
+                    self.burst(x, y, 10, 1.6, col::WHITE, 0.08);
+                    self.burst(x, y + 2.0, 6, 1.0, col::YELLOW, 0.08);
+                }
+                Event::Kill(x, y) => {
+                    self.shake = self.shake.max(2.0);
+                    self.burst(x, y, 14, 2.2, col::YELLOW, 0.05);
+                    self.burst(x, y, 8, 1.4, CHAR_COL[w.ch], 0.05);
+                }
+                Event::Hurt => {
+                    self.shake = 4.0;
+                    self.flash = 2;
+                    self.burst(cx, cy, 18, 2.4, col::SKY, 0.06);
+                }
+                Event::Power(k) => {
+                    self.flash = 2;
+                    self.burst(cx, cy, 16, 1.8, POWER_COL[k as usize], 0.0);
+                }
+                Event::Crack(tx, ty) => {
+                    let (x, y) = (tx as f32 * TILE + 4.0, ty as f32 * TILE);
+                    for _ in 0..3 {
+                        self.parts.push(Part { x: x + rf(-4.0, 4.0), y, vx: rf(-0.3, 0.3), vy: rf(-0.6, 0.0), life: 10, c: col::ORANGE, g: 0.1 });
+                    }
+                }
+                Event::Crumble(tx, ty) => {
+                    let (x, y) = (tx as f32 * TILE, ty as f32 * TILE);
+                    for i in 0..10 {
+                        let c = if i % 2 == 0 { col::ORANGE } else { col::WINE };
+                        self.parts.push(Part { x: x + rf(0.0, 8.0), y: y + rf(0.0, 8.0), vx: rf(-0.5, 0.5), vy: rf(-0.5, 0.5), life: 26, c, g: 0.15 });
+                    }
+                }
+                Event::Shoot(x, y) => {
+                    for _ in 0..4 {
+                        self.parts.push(Part { x, y, vx: rf(-0.6, 0.0), vy: rf(-0.4, 0.4), life: 10, c: col::GREY, g: 0.0 });
+                    }
+                }
             }
         }
     }
 
     fn tick(&mut self, w: &World) {
         let p = &w.p;
-        if p.dash_t > 0 && w.dead_t == 0 {
+        let trail = p.boots_t > 0 && p.vx.abs() > 1.6 && w.frames.is_multiple_of(3);
+        if (p.dash_t > 0 || trail) && w.dead_t == 0 {
             let (cell, flags) = sprite_for(p, w.ch);
             self.ghosts.push(Ghost { x: p.x, y: p.y, flags, cell, life: 12 });
         }
@@ -633,8 +989,15 @@ fn sprite_y(y: f32, flags: u32) -> i32 {
     if flags & FLIP_Y != 0 { y as i32 } else { y as i32 - 1 }
 }
 
-fn draw_player(w: &World) {
+/// Colour of each power-up's sparkle, in `Power` order.
+const POWER_COL: [u32; 4] = [col::SKY, col::PINK, col::ORANGE, col::YELLOW];
+
+fn draw_player(w: &World, t: u32) {
     let p = &w.p;
+    // Blink while the shield's mercy lasts.
+    if p.hurt_t > 0 && (t / 3).is_multiple_of(2) {
+        return;
+    }
     let (cx, cy) = p.center();
     if let Some(r) = p.rope {
         line(cx as i32, cy as i32, r.ax as i32, r.ay as i32, col::cube(4, 4, 3));
@@ -644,7 +1007,101 @@ fn draw_player(w: &World) {
         line(cx as i32, cy as i32, p.miss.1 as i32, p.miss.2 as i32, if p.miss.0 > 4 { col::GREY } else { col::SLATE });
     }
     let (cell, flags) = sprite_for(p, w.ch);
+    if p.star_t > 0 {
+        // Rainbow while starry (calming down as it runs out).
+        let fast = p.star_t > 90 || (t / 4).is_multiple_of(2);
+        if fast {
+            let rainbow = [col::RED, col::ORANGE, col::YELLOW, col::LIME, col::SKY, col::PINK];
+            for i in 1..16 {
+                pal(i, rainbow[((t / 3) as usize + i as usize) % 6]);
+            }
+            pal(col::WHITE, col::WHITE);
+            pal(col::NAVY, col::NAVY);
+        }
+    }
     spr(cell as i32, p.x as i32 - 1, sprite_y(p.y, flags), flags);
+    pal_reset();
+    if p.shield {
+        let (cx, cy) = (cx as i32, cy as i32);
+        let c = if (t / 6).is_multiple_of(2) { col::SKY } else { col::WHITE };
+        pattern(dither(6));
+        circ(cx, cy, 7, c);
+        pattern(0);
+        pset(cx - 4, cy - 5, col::WHITE);
+    }
+}
+
+/// Moving platforms, crumbling blocks, power-ups, enemies and shots.
+fn draw_things(w: &World, t: u32) {
+    for pl in &w.platforms {
+        let (x, y) = (pl.x as i32, pl.y as i32);
+        let n = (pl.w / TILE) as i32;
+        for i in 0..n {
+            spr(PLATFORM as i32, x + i * 8, y, 0);
+        }
+        let _ = PLAT_H;
+    }
+    for &(tx, ty) in &w.lvl.crumbles {
+        let state = w.crumbling.iter().find(|c| c.tx == tx && c.ty == ty).map(|c| c.t);
+        let (x, y) = (tx * 8, ty * 8);
+        if w.lvl.tile(tx, ty) == Tile::Crumble {
+            // Shake harder as it's about to go.
+            let dx = match state {
+                Some(k) if k > 0 && k < CRUMBLE_FRAMES - 6 => ((t as i32 + tx) % 3) - 1,
+                _ => 0,
+            };
+            spr(CRUMBLE as i32, x + dx, y, 0);
+        } else if state.is_some_and(|k| k > -40) && (t / 3).is_multiple_of(2) {
+            pattern(dither(10));
+            rect(x, y, 8, 8, col::ORANGE);
+            pattern(0);
+        }
+    }
+    for (i, it) in w.items.iter().enumerate() {
+        if it.taken {
+            // A spent orb shows where it'll grow back.
+            if it.kind == Power::Orb {
+                pattern(dither(12));
+                circ(it.x as i32 + 4, it.y as i32 + 4, 3, col::PINK);
+                pattern(0);
+            }
+            continue;
+        }
+        let bob = (math::sin(t as f32 * 0.12 + i as f32) * 1.5) as i32;
+        let (x, y) = (it.x as i32, it.y as i32 + bob);
+        if (t / 4 + i as u32 * 5).is_multiple_of(9) {
+            pset(x + (hash(t as i32 + i as i32) & 7), y - 2, col::WHITE);
+        }
+        spr(POWER0 as i32 + it.kind as i32, x, y, 0);
+    }
+    for e in &w.enemies {
+        let (x, y) = (e.x as i32, e.y as i32 - 1);
+        let flip = if e.face > 0.0 { FLIP_X } else { 0 };
+        let cell = match e.kind {
+            Kind::Walker => WALKER + ((e.t / 8) % 2) as u8,
+            Kind::Spiky => SPIKY + ((e.t / 10) % 2) as u8,
+            Kind::Flyer => BAT + ((e.t / 6) % 2) as u8,
+            Kind::Turret => TURRET,
+        };
+        if e.alive {
+            // A turret about to fire flashes.
+            if e.kind == Kind::Turret && e.t % 100 > 84 && (t / 2).is_multiple_of(2) {
+                pal(col::RED, col::WHITE);
+            }
+            spr(cell as i32, x, y, flip);
+            pal_reset();
+        } else if e.dead_t < 40 {
+            // Knocked out: flip over and fall off the screen.
+            let d = e.dead_t as f32;
+            spr(cell as i32, x, y - 4 + (d * d * 0.08 - d * 0.8) as i32, flip | FLIP_Y);
+        }
+        let _ = (EW, EH);
+    }
+    for b in &w.bullets {
+        circfill(b.x as i32, b.y as i32, 2, col::ORANGE);
+        pset(b.x as i32, b.y as i32, col::YELLOW);
+        pset(b.x as i32 - b.vx.signum() as i32 * 3, b.y as i32, col::WINE);
+    }
 }
 
 // -------------------------------------------------------------------- UI
@@ -729,9 +1186,111 @@ fn panel(x: i32, y: i32, w: i32, h: i32, border: u32) {
     rrect(x, y, w, h, 3, border);
 }
 
+// -------------------------------------------------------------- overworld
+
+/// Where each stage sits on the world map.
+const NODES: [(i32, i32); levels::COUNT] = [(38, 104), (92, 70), (146, 38), (190, 92), (246, 50), (286, 104)];
+
+/// A point `f` (0..1) of the way along the path from stage `i` to `i + 1`.
+fn path_point(i: usize, f: f32) -> (i32, i32) {
+    let ((x0, y0), (x1, y1)) = (NODES[i], NODES[i + 1]);
+    let (x0, y0, x1, y1) = (x0 as f32, y0 as f32, x1 as f32, y1 as f32);
+    // Bow the path sideways a little.
+    let (mx, my) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+    let (nx, ny) = (-(y1 - y0) * 0.25, (x1 - x0) * 0.25);
+    let side = if i.is_multiple_of(2) { 1.0 } else { -1.0 };
+    let (cx, cy) = (mx + nx * side, my + ny * side);
+    let u = 1.0 - f;
+    ((u * u * x0 + 2.0 * u * f * cx + f * f * x1) as i32, (u * u * y0 + 2.0 * u * f * cy + f * f * y1) as i32)
+}
+
+/// Stage `i`'s island and landmark around its marker at (x, y).
+fn island(i: usize, x: i32, y: i32, t: u32, open: bool) {
+    let th = &THEMES[i];
+    let (land, edge) = if open { (th.fill, th.top) } else { (col::cube(1, 1, 2), col::SLATE) };
+    // Surf, then the island blob.
+    let blobs = [(0, 2, 20), (-12, 4, 13), (12, 3, 14), (-4, -6, 12), (6, 8, 11)];
+    let foam = if (t / 20 + i as u32).is_multiple_of(2) { col::cube(3, 4, 5) } else { col::cube(2, 4, 5) };
+    for &(dx, dy, r) in &blobs {
+        circfill(x + dx, y + dy, r + 2, foam);
+    }
+    for &(dx, dy, r) in &blobs {
+        circfill(x + dx, y + dy, r, edge);
+    }
+    for &(dx, dy, r) in &blobs {
+        circfill(x + dx, y + dy + 2, r - 2, land);
+    }
+    if !open {
+        return;
+    }
+    let (lx, ly) = (x + 10, y - 8);
+    match i {
+        // Trees.
+        0 => {
+            for (k, &(dx, dy)) in [(-22, -4), (-15, -9), (-8, -2)].iter().enumerate() {
+                let (tx, ty) = (lx + dx, ly + dy);
+                rectfill(tx, ty, 2, 5, col::cube(2, 1, 0));
+                circfill(tx + 1, ty - 2, 4, if k == 1 { col::cube(0, 3, 1) } else { col::GREEN });
+            }
+        }
+        // A cave mouth in a hill.
+        1 => {
+            circfill(lx, ly + 2, 10, col::cube(2, 2, 3));
+            circfill(lx, ly + 6, 4, col::BLACK);
+            rectfill(lx - 4, ly + 6, 9, 4, col::BLACK);
+            pset(lx - 6, ly - 2, col::TEAL);
+            pset(lx + 5, ly - 4, col::SKY);
+        }
+        // A tower above the clouds.
+        2 => {
+            rectfill(lx - 2, ly - 14, 5, 16, col::cube(4, 4, 5));
+            trifill(lx - 4, ly - 14, lx + 6, ly - 14, lx + 1, ly - 22, col::PINK);
+            let drift = ((t / 6) % 12) as i32;
+            for k in 0..3 {
+                circfill(lx - 12 + k * 7 + drift / 3, ly - 2 + (k % 2) * 2, 4, col::WHITE);
+            }
+        }
+        // Works with a smoking stack.
+        3 => {
+            rectfill(lx - 10, ly - 4, 16, 8, col::cube(2, 1, 1));
+            rectfill(lx + 2, ly - 16, 4, 12, col::cube(2, 1, 1));
+            rectfill(lx - 8, ly - 2, 3, 2, col::YELLOW);
+            rectfill(lx - 3, ly - 2, 3, 2, col::YELLOW);
+            for k in 0..3 {
+                let rise = (t as i32 / 3 + k * 8) % 24;
+                circfill(lx + 4 + rise / 5, ly - 18 - rise, 1 + rise / 8, col::GREY);
+            }
+        }
+        // Snowy peaks.
+        4 => {
+            trifill(lx - 16, ly + 4, lx, ly + 4, lx - 8, ly - 14, col::cube(2, 3, 4));
+            trifill(lx - 6, ly + 4, lx + 10, ly + 4, lx + 2, ly - 10, col::cube(1, 2, 3));
+            trifill(lx - 11, ly - 6, lx - 5, ly - 6, lx - 8, ly - 14, col::WHITE);
+            trifill(lx - 1, ly - 4, lx + 5, ly - 4, lx + 2, ly - 10, col::WHITE);
+        }
+        // The citadel.
+        _ => {
+            let c = col::cube(1, 1, 2);
+            rectfill(lx - 12, ly - 6, 22, 10, c);
+            for &tx in &[lx - 14, lx + 8] {
+                rectfill(tx, ly - 14, 6, 18, c);
+                trifill(tx - 1, ly - 14, tx + 7, ly - 14, tx + 3, ly - 20, col::PURPLE);
+            }
+            for k in 0..4 {
+                rectfill(lx - 10 + k * 5, ly - 9, 3, 3, c);
+            }
+            rectfill(lx - 3, ly - 1, 4, 5, col::BLACK);
+            if (t / 30).is_multiple_of(2) {
+                pset(lx - 11, ly - 10, col::YELLOW);
+            }
+        }
+    }
+}
+
 // ------------------------------------------------------------------ save
 
-const SAVE_VER: u8 = 1;
+/// Version 1 saves (three stages) still load.
+const SAVE_VER: u8 = 2;
 
 struct Progress {
     unlocked: usize,
@@ -743,13 +1302,24 @@ impl Progress {
     fn load() -> Progress {
         let mut p = Progress { unlocked: 1, gems: [0; levels::COUNT], best: [0; levels::COUNT] };
         let mut buf = [0u8; 4 + levels::COUNT * 5];
-        if load(&mut buf) == Some(buf.len()) && buf[..3] == [b'S', b'6', SAVE_VER] {
-            p.unlocked = (buf[3] as usize).clamp(1, levels::COUNT);
-            for i in 0..levels::COUNT {
-                p.gems[i] = buf[4 + i];
-                let o = 4 + levels::COUNT + i * 4;
-                p.best[i] = u32::from_le_bytes([buf[o], buf[o + 1], buf[o + 2], buf[o + 3]]);
-            }
+        let Some(len) = load(&mut buf) else { return p };
+        let n = match buf[..3] {
+            [b'S', b'6', 1] => 3,
+            [b'S', b'6', SAVE_VER] => levels::COUNT,
+            _ => return p,
+        };
+        if len < 4 + n * 5 {
+            return p;
+        }
+        p.unlocked = (buf[3] as usize).clamp(1, levels::COUNT);
+        for i in 0..n {
+            p.gems[i] = buf[4 + i];
+            let o = 4 + n + i * 4;
+            p.best[i] = u32::from_le_bytes([buf[o], buf[o + 1], buf[o + 2], buf[o + 3]]);
+        }
+        // Clearing the old last stage opens the first new one.
+        if n < levels::COUNT && p.best[n - 1] > 0 {
+            p.unlocked = p.unlocked.max(n + 1);
         }
         p
     }
@@ -774,13 +1344,15 @@ impl Progress {
 enum Scene {
     Title,
     Select,
-    Levels,
+    /// The overworld: travel between stages.
+    Map,
     Play,
 }
 
 struct Clear {
     time: u32,
     deaths: u32,
+    kills: u32,
     gems: u32,
     new_best: bool,
 }
@@ -789,6 +1361,8 @@ struct Run {
     level: usize,
     w: World,
     tiles: Vec<u8>,
+    /// Belt tiles (index into `tiles`, moving right?), animated each frame.
+    belts: Vec<(usize, bool)>,
     fx: Fx,
     cam: (f32, f32),
     paused: bool,
@@ -833,6 +1407,9 @@ struct Game {
     minimaps: Vec<MiniMap>,
     run: Option<Run>,
     sfx: crate::sfx::Sfx,
+    /// Overworld travel in progress: (from, to, progress 0..1).
+    walk: Option<(usize, usize, f32)>,
+    auto_walk: bool,
 }
 
 fn pad() -> Input {
@@ -852,7 +1429,7 @@ fn confirm() -> bool {
     btnp(BTN_A) || btnp(START)
 }
 
-const PAUSE_ITEMS: [&str; 4] = ["RESUME", "RESTART", "STAGES", "RUNNERS"];
+const PAUSE_ITEMS: [&str; 4] = ["RESUME", "RESTART", "WORLD MAP", "RUNNERS"];
 
 impl Game {
     fn go(&mut self, s: Scene) {
@@ -864,10 +1441,20 @@ impl Game {
     fn start_run(&mut self) {
         let lvl = levels::load(self.lsel);
         let tiles = render_tiles(&lvl);
+        let mut belts = Vec::new();
+        for ty in 0..lvl.h {
+            for tx in 0..lvl.w {
+                match lvl.tile(tx, ty) {
+                    Tile::BeltL => belts.push(((ty * lvl.w + tx) as usize, false)),
+                    Tile::BeltR => belts.push(((ty * lvl.w + tx) as usize, true)),
+                    _ => {}
+                }
+            }
+        }
         let w = World::new(lvl, self.sel);
         let (cx, cy) = w.p.center();
         let cam = ((cx - W as f32 / 2.0).max(0.0), (cy - H as f32 / 2.0).max(0.0));
-        self.run = Some(Run { level: self.lsel, w, tiles, fx: Fx::default(), cam, paused: false, menu: 0, win_t: 0, clear: None });
+        self.run = Some(Run { level: self.lsel, w, tiles, belts, fx: Fx::default(), cam, paused: false, menu: 0, win_t: 0, clear: None });
     }
 
     // ------------------------------------------------------------ update
@@ -883,7 +1470,13 @@ impl Game {
                 match s {
                     Scene::Play => self.start_run(),
                     Scene::Select => self.demo = Demo::new(self.sel),
-                    Scene::Levels => self.lsel = self.lsel.min(self.progress.unlocked - 1),
+                    Scene::Map => {
+                        self.lsel = self.lsel.min(self.progress.unlocked - 1);
+                        self.walk = None;
+                        if core::mem::take(&mut self.auto_walk) && self.lsel + 1 < self.progress.unlocked {
+                            self.walk = Some((self.lsel, self.lsel + 1, 0.0));
+                        }
+                    }
                     Scene::Title => {}
                 }
             }
@@ -893,7 +1486,7 @@ impl Game {
         match self.scene {
             Scene::Title => self.update_title(),
             Scene::Select => self.update_select(),
-            Scene::Levels => self.update_levels(),
+            Scene::Map => self.update_map(),
             Scene::Play => self.update_play(),
         }
     }
@@ -919,7 +1512,7 @@ impl Game {
         if btnp(BTN_B) {
             self.go(Scene::Title);
         } else if confirm() {
-            self.go(Scene::Levels);
+            self.go(Scene::Map);
         }
         if self.demo.ch != self.sel {
             self.demo = Demo::new(self.sel);
@@ -936,18 +1529,52 @@ impl Game {
         d.fx.tick(&d.w);
     }
 
-    fn update_levels(&mut self) {
-        let n = self.progress.unlocked;
-        if btnp(UP) {
-            self.lsel = (self.lsel + n - 1) % n;
-        }
-        if btnp(DOWN) {
-            self.lsel = (self.lsel + 1) % n;
+    fn update_map(&mut self) {
+        if let Some((from, to, f)) = self.walk {
+            let f = f + 1.0 / 26.0;
+            if f >= 1.0 {
+                self.walk = None;
+                self.lsel = to;
+            } else {
+                self.walk = Some((from, to, f));
+                if ((f * 26.0) as u32).is_multiple_of(7) {
+                    self.sfx.menu_move();
+                }
+            }
+            return;
         }
         if btnp(BTN_B) {
             self.go(Scene::Select);
-        } else if confirm() {
+            return;
+        }
+        if confirm() {
             self.go(Scene::Play);
+            return;
+        }
+        // Travel to the neighbouring stage that lies the way pressed.
+        let d = match () {
+            _ if btnp(LEFT) => (-1.0, 0.0),
+            _ if btnp(RIGHT) => (1.0, 0.0),
+            _ if btnp(UP) => (0.0, -1.0),
+            _ if btnp(DOWN) => (0.0, 1.0),
+            _ => return,
+        };
+        let here = NODES[self.lsel];
+        let mut best = None;
+        for n in [self.lsel.wrapping_sub(1), self.lsel + 1] {
+            if n >= self.progress.unlocked {
+                continue;
+            }
+            let (dx, dy) = ((NODES[n].0 - here.0) as f32, (NODES[n].1 - here.1) as f32);
+            let len = (dx * dx + dy * dy).sqrt();
+            let dot = (dx * d.0 + dy * d.1) / len;
+            if dot > 0.25 && best.is_none_or(|(_, b)| dot > b) {
+                best = Some((n, dot));
+            }
+        }
+        match best {
+            Some((n, _)) => self.walk = Some((self.lsel, n, 0.0)),
+            None => self.sfx.menu_back(),
         }
     }
 
@@ -962,8 +1589,10 @@ impl Game {
         let run = self.run.as_mut()?;
         if run.clear.is_some() {
             if confirm() {
-                self.lsel = (run.level + 1).min(self.progress.unlocked - 1);
-                return Some(Scene::Levels);
+                // Back on the map, walk on to the next stage.
+                self.lsel = run.level;
+                self.auto_walk = true;
+                return Some(Scene::Map);
             }
             run.fx.tick(&run.w);
             return None;
@@ -985,7 +1614,7 @@ impl Game {
                         self.sfx.pause();
                     }
                     1 => return Some(Scene::Play),
-                    2 => return Some(Scene::Levels),
+                    2 => return Some(Scene::Map),
                     _ => return Some(Scene::Select),
                 }
             }
@@ -999,6 +1628,10 @@ impl Game {
         }
 
         run.w.step(&pad());
+        let k = (self.t / 4) as usize % 4;
+        for &(i, right) in &run.belts {
+            run.tiles[i] = BELT + if right { k } else { 3 - k } as u8;
+        }
         self.sfx.events(&run.w.events);
         run.fx.events(&run.w);
         run.fx.tick(&run.w);
@@ -1021,7 +1654,7 @@ impl Game {
                 }
                 self.progress.unlocked = self.progress.unlocked.max(l + 2).min(levels::COUNT);
                 dirty = true;
-                run.clear = Some(Clear { time, deaths: run.w.deaths, gems: self.progress.gems[l].count_ones(), new_best });
+                run.clear = Some(Clear { time, deaths: run.w.deaths, kills: run.w.kills, gems: self.progress.gems[l].count_ones(), new_best });
             }
         }
         if dirty {
@@ -1134,7 +1767,7 @@ impl Game {
         draw_tiles(&self.demo_tiles, &d.w.lvl, (0, 0), (vw, vh));
         d.fx.draw_ghosts();
         if d.w.dead_t == 0 {
-            draw_player(&d.w);
+            draw_player(&d.w, self.t);
         }
         d.fx.draw_parts();
         camera(0, 0);
@@ -1160,63 +1793,121 @@ impl Game {
         text("Z PICK   X BACK", x, 170, col::SLATE);
     }
 
-    fn draw_levels(&self) {
-        cls(col::NAVY);
-        for y in (0..H).step_by(8) {
-            shade(0, y, W, 1, 4, col::cube(1, 1, 2));
+    fn draw_map(&self) {
+        let t = self.t;
+        let tf = t as f32;
+        // Sea.
+        gradient(0, 0, W, H, col::cube(0, 1, 3), col::cube(0, 2, 4), true);
+        for i in 0..36 {
+            let h = hash(i + 4000);
+            let x = wrap(h as f32 % 360.0 + tf * 0.15 * (1 + h % 2) as f32, 360.0) as i32 - 20;
+            let y = (h >> 7) % 132 + 4;
+            let k = ((tf * 0.05 + i as f32) as i32) % 4;
+            line(x, y, x + 3 + k, y, col::cube(1, 3, 4));
         }
-        big();
-        centered("CHOOSE A STAGE", 6, col::WHITE);
-        spr_ex(CHAR0 as i32 + self.sel as i32 * 2 + ((self.t / 8) % 2) as i32, 10, 2, 1, 1, 2, 0);
-        small();
-        text(CHARS[self.sel].name, 30, 8, CHAR_COL[self.sel]);
-
-        for i in 0..levels::COUNT {
-            let y = 22 + i as i32 * 50;
-            let on = i == self.lsel;
-            let locked = i >= self.progress.unlocked;
-            let m = &self.minimaps[i];
-            let (mw, mh) = (m.w, m.h);
-            panel(8, y, 304, 46, if on { col::YELLOW } else { col::cube(1, 1, 3) });
-            let (mx, my) = (14, y + 23 - mh / 2);
-            rectfill(mx - 1, my - 1, mw + 2, mh + 2, col::BLACK);
-            if locked {
-                for c in 1..=255 {
-                    pal(c, col::cube(1, 1, 2));
+        // Paths between stages (dim past the last open one).
+        for i in 0..levels::COUNT - 1 {
+            let open = i + 1 < self.progress.unlocked;
+            for k in 0..=24 {
+                let (x, y) = path_point(i, k as f32 / 24.0);
+                if k % 2 == 0 {
+                    let c = if open { col::cube(5, 4, 3) } else { col::cube(1, 2, 3) };
+                    rectfill(x - 1, y - 1, 2, 2, c);
                 }
             }
-            Image::new(&m.img, 8, mw, mh).draw(mx, my, 0);
-            pal_reset();
-            let x = 202;
-            big();
-            if locked {
-                shadow_text("LOCKED", x, y + 6, col::SLATE);
-                small();
-                text("CLEAR THE STAGE ABOVE", x, y + 20, col::SLATE);
-                continue;
-            }
-            text(m.name, x, y + 6, if on { col::WHITE } else { col::GREY });
-            let mask = self.progress.gems[i];
-            for g in 0..5 {
-                gem_icon(x + g * 10, y + 18, mask & (1 << g) != 0);
-            }
-            small();
-            let best = self.progress.best[i];
-            if best > 0 {
-                text!(x, y + 32, col::GREY, "BEST {}", time_str(best).as_str());
+        }
+        // Islands with a landmark each.
+        for (i, &(x, y)) in NODES.iter().enumerate() {
+            island(i, x, y, t, i < self.progress.unlocked);
+        }
+        // Stage markers.
+        for (i, &(x, y)) in NODES.iter().enumerate() {
+            let open = i < self.progress.unlocked;
+            let cleared = self.progress.best[i] > 0;
+            let c = if !open {
+                col::SLATE
+            } else if cleared {
+                col::YELLOW
             } else {
-                text("NOT CLEARED", x, y + 32, col::SLATE);
+                col::WHITE
+            };
+            circfill(x, y + 1, 5, col::BLACK);
+            circfill(x, y, 5, c);
+            circfill(x, y, 3, if open { THEMES[i].top } else { col::cube(1, 1, 2) });
+            if i == self.lsel && self.walk.is_none() {
+                let r = 7 + ((t / 8) % 2) as i32;
+                circ(x, y, r, col::WHITE);
             }
-            // Gem markers on the minimap.
-            for (g, &(gx, gy)) in m.gems.iter().enumerate() {
-                let got = mask & (1 << g) != 0;
-                if got || (self.t / 10).is_multiple_of(2) {
-                    pset(mx + gx, my + gy, if got { col::YELLOW } else { col::SKY });
+            if open {
+                let mask = self.progress.gems[i];
+                for g in 0..5 {
+                    let got = mask & (1 << g) != 0;
+                    pset(x - 4 + g * 2, y + 8, if got { col::SKY } else { col::cube(1, 1, 2) });
                 }
+            } else {
+                // A padlock.
+                rect(x - 2, y - 4, 5, 4, col::GREY);
+                rectfill(x - 3, y - 1, 7, 5, col::GREY);
             }
         }
+        // The runner, hopping along the path.
+        let (rx, ry) = match self.walk {
+            Some((from, to, f)) => {
+                let (seg, f) = if to > from { (from, f) } else { (to, 1.0 - f) };
+                let (x, y) = path_point(seg, f);
+                let hop = (math::sin(f * 26.0 / 6.5 * core::f32::consts::PI).abs() * 4.0) as i32;
+                (x, y - hop)
+            }
+            None => NODES[self.lsel],
+        };
+        let going_left = matches!(self.walk, Some((from, to, _)) if NODES[to].0 < NODES[from].0);
+        let frame = if self.walk.is_some() { ((t / 5) % 2) as i32 } else { ((t / 20) % 2) as i32 };
+        spr(CHAR0 as i32 + self.sel as i32 * 2 + frame, rx - 4, ry - 12, if going_left { FLIP_X } else { 0 });
+
+        // Header.
+        rectfill(0, 0, W, 11, col::NAVY);
+        line(0, 11, W, 11, col::BLACK);
         small();
-        centered("Z PLAY   X CHANGE RUNNER", 172, col::SLATE);
+        text("WORLD MAP", 4, 3, col::WHITE);
+        spr(CHAR0 as i32 + self.sel as i32 * 2, 60, 2, 0);
+        text(CHARS[self.sel].name, 70, 3, CHAR_COL[self.sel]);
+        let total = self.progress.total_gems();
+        gem_icon(W - 52, 1, total > 0);
+        text!(W - 42, 3, col::WHITE, "{}/{}", total, levels::COUNT * 5);
+
+        // Stage card.
+        let i = match self.walk {
+            Some((_, to, _)) => to,
+            None => self.lsel,
+        };
+        let m = &self.minimaps[i];
+        panel(4, 132, 312, 44, CHAR_COL[self.sel]);
+        big();
+        shadow_text(m.name, 10, 137, col::WHITE);
+        let mask = self.progress.gems[i];
+        for g in 0..5 {
+            gem_icon(10 + g * 10, 148, mask & (1 << g) != 0);
+        }
+        small();
+        let best = self.progress.best[i];
+        if best > 0 {
+            text!(10, 159, col::GREY, "BEST {}", time_str(best).as_str());
+        } else {
+            text("NOT CLEARED", 10, 159, col::SLATE);
+        }
+        text("Z PLAY  X RUNNERS", 10, 168, col::SLATE);
+        let (mw, mh) = (m.w.min(186), m.h);
+        let (mx, my) = (124, 154 - mh / 2);
+        rectfill(mx - 1, my - 1, mw + 2, mh + 2, col::BLACK);
+        clip(mx, my, mw, mh);
+        Image::new(&m.img, 8, m.w, m.h).draw(mx, my, 0);
+        noclip();
+        for (g, &(gx, gy)) in m.gems.iter().enumerate() {
+            let got = mask & (1 << g) != 0;
+            if (got || (t / 10).is_multiple_of(2)) && gx < mw {
+                pset(mx + gx, my + gy, if got { col::YELLOW } else { col::SKY });
+            }
+        }
     }
 
     fn draw_play(&self) {
@@ -1277,10 +1968,11 @@ impl Game {
             }
         }
 
+        draw_things(w, self.t);
         run.fx.draw_ghosts();
         let show = w.dead_t == 0 && (run.win_t < 12 || run.win_t % 2 == 0) && run.win_t < 24;
         if show {
-            draw_player(w);
+            draw_player(w, self.t);
         }
         run.fx.draw_parts();
         camera(0, 0);
@@ -1299,6 +1991,24 @@ impl Game {
         text!(56, 3, col::WHITE, "{}/5", got);
         text!(80, 3, col::WHITE, "{}", time_str(w.frames).as_str());
         text!(124, 3, col::PINK, "x{}", w.deaths);
+        // Power-ups in hand, with what's left of the timed ones.
+        let mut hx = 150;
+        let p = &w.p;
+        let timed = [(p.shield, 0, 0u16, 1u16), (p.boots_t > 0, 2, p.boots_t, BOOTS_FRAMES), (p.star_t > 0, 3, p.star_t, STAR_FRAMES)];
+        for (on, k, left, full) in timed {
+            if !on {
+                continue;
+            }
+            spr(POWER0 as i32 + k, hx, 2, 0);
+            if left > 0 {
+                let n = (left as i32 * 12 / full as i32).max(1);
+                rectfill(hx + 10, 5, 12, 2, col::BLACK);
+                rectfill(hx + 10, 5, n, 2, POWER_COL[k as usize]);
+                hx += 26;
+            } else {
+                hx += 12;
+            }
+        }
         let name = w.lvl.name;
         text(name, W - text_width(name) - 4, 3, col::GREY);
 
@@ -1313,8 +2023,10 @@ impl Game {
             if c.new_best {
                 text("NEW BEST!", 140, 78, if (self.t / 8).is_multiple_of(2) { col::LIME } else { col::YELLOW });
             }
-            text("FALLS", 104, 90, col::GREY);
-            text!(140, 90, col::WHITE, "{}", c.deaths);
+            text("FALLS", 104, 88, col::GREY);
+            text!(140, 88, col::WHITE, "{}", c.deaths);
+            text("FOES", 170, 88, col::GREY);
+            text!(196, 88, col::WHITE, "{}", c.kills);
             text("GEMS", 104, 102, col::GREY);
             for g in 0..5 {
                 gem_icon(140 + g * 10, 100, (self.progress.gems[run.level] >> g) & 1 != 0);
@@ -1365,6 +2077,8 @@ impl Cart for Game {
             minimaps,
             run: None,
             sfx: Default::default(),
+            walk: None,
+            auto_walk: false,
         };
         Image::new(&g.sheet, 8, 64, rows * 8).use_as_sheet(8, 8);
         g
@@ -1394,7 +2108,7 @@ impl Cart for Game {
         match self.scene {
             Scene::Title => self.draw_title(),
             Scene::Select => self.draw_select(),
-            Scene::Levels => self.draw_levels(),
+            Scene::Map => self.draw_map(),
             Scene::Play => self.draw_play(),
         }
         if self.fade > 0 {

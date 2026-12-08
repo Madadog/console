@@ -223,13 +223,23 @@ It hides the host pointer with `cursor(0)` and draws its own.
 ## SIXFOLD: the example platformer
 
 `carts/sixfold` is a complete game: a platformer with six playable characters,
-each with a different way of moving. It has three stages, five gems per stage,
-checkpoints, best times, and a save file.
+each with a different way of moving. It has six stages on an island world map,
+four kinds of enemy, four powerups, five gems per stage, checkpoints, best
+times, and a save file.
 
 | | |
 |---|---|
 | ![](docs/sixfold-title.png) | ![](docs/sixfold-select.png) |
+| ![](docs/sixfold-map.png) | ![](docs/sixfold-foundry.png) |
+| ![](docs/sixfold-glacier.png) | ![](docs/sixfold-citadel.png) |
 | ![](docs/sixfold-cavern.png) | ![](docs/sixfold-skyway.png) |
+
+The stages are MEADOW, CAVERN, SKYWAY, FOUNDRY, GLACIER and CITADEL. Each one
+unlocks the next. On the **world map** the arrow keys walk the runner along the
+paths between islands. The card at the bottom shows the stage's gems, best
+time and a minimap. Z plays the stage and X goes back to the runner select.
+Clearing a stage walks you to the next island. The pause menu has a WORLD MAP
+item. Saves from the three-stage version carry over.
 
 | Runner | Move (X) | Feel |
 |---|---|---|
@@ -244,9 +254,39 @@ Every runner has a variable-height jump (on Z), coyote time, and jump
 buffering. Down + jump drops through wooden platforms. The character select
 screen plays a live demo of each runner's move, using the real game physics.
 
+| Enemy | |
+|---|---|
+| **Walker** (red shell) | Patrols its floor. Turns at walls, ledges, spikes and four tiles from home. Jump on it |
+| **Spiky** | A walker you can't stomp: go over it, dash through it (ZIP) or use a star |
+| **Bat** | Swoops back and forth in the air. Jump on it |
+| **Turret** | Faces one way. Fires a slow shot every 100 frames at a runner in front of it and in range. Jump on it |
+
+Touching an enemy from the side kills you, unless you have a shield.
+Stomping one bounces you up (higher if you hold jump). Enemies and powerups
+reset when you respawn at a checkpoint. The clear card counts FOES knocked
+out.
+
+| Powerup | |
+|---|---|
+| **Shield** (bubble) | Absorbs one hit from an enemy, a shot or spikes |
+| **Orb** | Touch it in mid-air to restore your air move (double jump, dash, ...). Grows back |
+| **Boots** | 10 seconds of faster running |
+| **Star** | 7 seconds of invincibility. Touching an enemy knocks it out, and spikes just bounce you |
+
+New obstacles:
+* **Crumbling blocks** shake and fall a moment after you stand on them, then
+  grow back.
+* **Conveyor belts** carry you left or right.
+* **Ice** is slippery: slow to speed up and slow to stop.
+* **Moving platforms** go back and forth along a track, sideways or up and
+  down, and carry whoever is on them.
+
+The HUD shows the active powerups, with a bar for the time left.
+
 **Level design rule:** every runner can finish every stage using only run and
-jump. The specials reach the gems: each gem is placed for one or two
-particular runners, so collecting all 15 takes several characters.
+jump, getting past every enemy without a powerup. The specials reach the gems:
+each gem is placed for one or two particular runners, so collecting all 30
+takes several characters.
 
 The game rules (`sim.rs`) are plain Rust with no console calls, so they also
 build natively and are tested:
@@ -257,9 +297,14 @@ cd carts && cargo test -p sixfold --release --target x86_64-unknown-linux-gnu
 
 The tests:
 * measure each runner's jump height;
-* run a simple bot (run right, jump at walls, gaps and spikes) through every
-  stage with every runner, with zero deaths allowed;
-* replay a scripted input proof that some runner can reach each of the 15 gems;
+* run a simple bot through every stage with every runner, with zero deaths
+  allowed. The bot runs right and jumps at walls, gaps, spikes, enemies and
+  shots. It backs off from a foe that is too close and waits for a spiky to
+  walk away;
+* replay a scripted input proof that some runner can reach each of the 30 gems;
+* check each enemy, powerup and obstacle: stomps, shields, spikies vs. stars
+  and dashes, orbs, crumbling, belts, ice, platforms, turrets, boots, and the
+  reset on death;
 * check that each character select demo actually shows that runner's move.
 
 Every move, pickup, death and menu choice has a sound effect: a short pitch
@@ -267,6 +312,9 @@ sweep or arpeggio on the chip (`sfx.rs`).
 
 Run the ignored `bot_replay` test with `BOT=level,char` to export the bot's
 run as `--at` arguments, then replay it through the real cart.
+When the bot gets stuck, `WHY=3 cargo test ... why -- --nocapture` replays it
+on stage 3 (counting from 0) with every runner, and prints each runner's last
+40 positions before every death.
 
 ## RELAY: the example shooter
 

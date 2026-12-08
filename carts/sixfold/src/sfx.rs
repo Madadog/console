@@ -2,7 +2,7 @@
 //! channel at a time. Channel 0: the runner's moves. Channel 1: pickups and
 //! menus. Channel 2: noise (landings, dashes, deaths).
 
-use crate::sim::Event;
+use crate::sim::{Event, Power};
 use lumen_sdk::snd::{self, waves};
 
 #[derive(Clone, Copy)]
@@ -69,6 +69,16 @@ const MENU_MOVE: Patch = sweep(TRI, 880.0, 880.0, 3, 0.35);
 const MENU_OK: Patch = arp(P25, &[79, 86], 3, 0.25);
 const MENU_BACK: Patch = arp(P25, &[74, 67], 3, 0.2);
 const PAUSE: Patch = arp(TRI, &[76, 71], 3, 0.4);
+const STOMP: Patch = sweep(SQ, 700.0, 180.0, 7, 0.4);
+const KILL: Patch = sweep(SAW, 1200.0, 300.0, 9, 0.3);
+const HURT: Patch = sweep(P12, 500.0, 150.0, 16, 0.35);
+const POWER: Patch = arp(P12, &[72, 76, 79, 84, 88], 2, 0.3);
+const ORB: Patch = arp(TRI, &[84, 91, 96], 2, 0.45);
+const SHIELD: Patch = arp(TRI, &[67, 74, 79, 86], 3, 0.45);
+const STAR: Patch = arp(SQ, &[72, 79, 76, 84, 79, 88, 84, 91], 2, 0.2);
+const CRACK: Patch = Patch { env: (0.001, 0.02, 0.0, 0.02), filter: (snd::HIGHPASS, 3000.0), ..sweep(Src::Noise, 6000.0, 6000.0, 2, 0.2) };
+const CRUMBLE: Patch = Patch { env: (0.001, 0.15, 0.0, 0.05), filter: (snd::LOWPASS, 1200.0), ..sweep(Src::Noise, 3000.0, 600.0, 10, 0.4) };
+const SHOOT: Patch = Patch { env: (0.001, 0.05, 0.0, 0.03), filter: (snd::BANDPASS, 1400.0), ..sweep(Src::Noise, 4000.0, 1000.0, 5, 0.3) };
 
 #[derive(Clone, Copy, Default)]
 struct Voice {
@@ -156,6 +166,33 @@ impl Sfx {
                     self.play(2, DIE_NOISE);
                 }
                 Event::Goal => self.play(1, GOAL),
+                Event::Stomp(..) => self.play(0, STOMP),
+                Event::Kill(..) => self.play(2, KILL),
+                Event::Hurt => {
+                    self.play(0, HURT);
+                    self.play(2, CRUMBLE);
+                }
+                Event::Power(k) => self.play(
+                    1,
+                    match k {
+                        Power::Orb => ORB,
+                        Power::Shield => SHIELD,
+                        Power::Star => STAR,
+                        Power::Boots => POWER,
+                    },
+                ),
+                Event::Crack(..) => {
+                    if self.voices[2].patch.is_none() {
+                        self.play(2, CRACK)
+                    }
+                }
+                Event::Crumble(..) => self.play(2, CRUMBLE),
+                // Shots are frequent: don't cut anything off for them.
+                Event::Shoot(..) => {
+                    if self.voices[2].patch.is_none() {
+                        self.play(2, SHOOT)
+                    }
+                }
             }
         }
     }

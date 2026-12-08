@@ -93,7 +93,31 @@ fn bot_input(w: &World, hold: &mut u32) -> Input {
         let tl = t(front + d as f32, feet - 1.0);
         tl == Tile::Spike || t(front + d as f32, feet + 1.0) == Tile::Spike
     });
-    if p.on_ground && (wall_ahead || no_floor || spike_ahead) && p.vy.abs() < 0.01 {
+    // Enemies on the ground ahead, and shots coming at us: jump them.
+    let (cx, cy) = p.center();
+    let foe_ahead = w.enemies.iter().any(|e| {
+        let (ex, ey) = e.center();
+        e.alive && e.kind != Kind::Flyer && (ey - cy).abs() < 10.0 && ex > cx && ex - cx < 24.0 + (-e.vx).max(0.0) * 20.0
+    });
+    let shot_ahead = w.bullets.iter().any(|b| (b.y - cy).abs() < 8.0 && b.x > cx && b.x - cx < 40.0 && b.vx < 0.0)
+        || w.bullets.iter().any(|b| (b.y - cy).abs() < 8.0 && b.x < cx && cx - b.x < 10.0 && b.vx > 0.0);
+    // A spiky walking away: wait for it to turn and come back.
+    let spiky_leaving = w.enemies.iter().any(|e| {
+        let (ex, ey) = e.center();
+        e.alive && e.kind == Kind::Spiky && e.vx > 0.0 && (ey - cy).abs() < 3.0 && ex > cx && ex - cx < 48.0
+    });
+    if p.on_ground && spiky_leaving && *hold == 0 {
+        return Input::default();
+    }
+    // Landed right in front of one: back off first.
+    let too_close = w.enemies.iter().any(|e| {
+        let (ex, ey) = e.center();
+        e.alive && e.kind != Kind::Flyer && (ey - cy).abs() < 10.0 && ex > cx && ex - cx < 13.0
+    });
+    if p.on_ground && too_close && *hold == 0 {
+        return Input { left: true, ..Default::default() };
+    }
+    if p.on_ground && (wall_ahead || no_floor || spike_ahead || foe_ahead || shot_ahead) && p.vy.abs() < 0.01 {
         if *hold > 0 {
             // Still holding from the last jump: release for a frame so the next press registers.
             *hold = 0;
@@ -255,6 +279,24 @@ static PROOFS: &[Proof] = &[
     Proof { level: 2, ch: HOOK, gem: (115, 10), start: (112, 20), steps: &[(2, ""), (70, "UB"), (200, "RB")] },
     Proof { level: 2, ch: TUMBLE, gem: (148, 10), start: (146, 19), steps: &[(2, ""), (70, "B"), (30, "R")] },
     Proof { level: 2, ch: CLINK, gem: (170, 2), start: (167, 17), steps: &[(12, "RA"), (300, "RU")] },
+    // FOUNDRY
+    Proof { level: 3, ch: TUMBLE, gem: (33, 15), start: (33, 19), steps: &[(2, ""), (80, "B")] },
+    Proof { level: 3, ch: CLINK, gem: (55, 13), start: (55, 19), steps: &[(2, ""), (14, "A"), (2, ""), (40, "A")] },
+    Proof { level: 3, ch: CLINK, gem: (78, 3), start: (75, 18), steps: &[(12, "RA"), (300, "RU")] },
+    Proof { level: 3, ch: WISP, gem: (92, 11), start: (91, 19), steps: &[(6, "R"), (80, "")] },
+    Proof { level: 3, ch: HOP, gem: (140, 12), start: (140, 19), steps: &[(16, "A"), (2, ""), (40, "A")] },
+    // GLACIER
+    Proof { level: 4, ch: HOP, gem: (57, 18), start: (57, 21), steps: &[(2, ""), (20, "A")] },
+    Proof { level: 4, ch: WISP, gem: (81, 8), start: (75, 20), steps: &[(172, ""), (60, "R")] },
+    Proof { level: 4, ch: CLINK, gem: (109, 7), start: (106, 21), steps: &[(12, "RA"), (300, "RU")] },
+    Proof { level: 4, ch: TUMBLE, gem: (146, 8), start: (146, 20), steps: &[(2, ""), (80, "B")] },
+    Proof { level: 4, ch: CLINK, gem: (158, 14), start: (158, 20), steps: &[(2, ""), (14, "A"), (2, ""), (40, "A")] },
+    // CITADEL
+    Proof { level: 5, ch: TUMBLE, gem: (37, 15), start: (37, 19), steps: &[(2, ""), (80, "B")] },
+    Proof { level: 5, ch: TUMBLE, gem: (49, 14), start: (49, 19), steps: &[(2, ""), (80, "B")] },
+    Proof { level: 5, ch: CLINK, gem: (71, 4), start: (67, 19), steps: &[(12, "RA"), (300, "RU")] },
+    Proof { level: 5, ch: TUMBLE, gem: (101, 10), start: (99, 19), steps: &[(2, ""), (40, "B"), (30, "R")] },
+    Proof { level: 5, ch: HOP, gem: (116, 16), start: (116, 19), steps: &[(2, ""), (20, "A")] },
 ];
 
 #[test]
@@ -336,4 +378,237 @@ fn bot_replay() {
     }
     std::fs::write(std::env::var("BOT_OUT").unwrap(), out.trim()).unwrap();
     println!("{} frames", frames.len());
+}
+
+// ------------------------------------------------------ new mechanics
+
+fn level(rows: &[&str]) -> Level {
+    let rows: Vec<&'static str> = rows.iter().map(|s| &*Box::leak(s.to_string().into_boxed_str())).collect();
+    let mut l = Level::parse("test", &rows);
+    if !rows.iter().any(|r| r.contains('G')) {
+        l.goal = (-50, -50);
+    }
+    l
+}
+
+/// Run `keys` (letters from "LRUDAB") for `n` frames.
+fn hold(w: &mut World, keys: &str, n: u32, prev: &mut Input) {
+    for _ in 0..n {
+        let i = Input::from_keys(keys, prev);
+        *prev = i;
+        w.step(&i);
+    }
+}
+
+#[test]
+fn stomping_a_walker_bounces() {
+    // Fall straight onto a walker.
+    let mut w = World::new(level(&["", " S", "", "", "", "", "#w#", "###"]), HOP);
+    w.p.x = w.enemies[0].x;
+    let mut prev = Input::default();
+    let mut stomped = false;
+    for _ in 0..60 {
+        hold(&mut w, "", 1, &mut prev);
+        stomped |= w.events.iter().any(|e| matches!(e, Event::Stomp(..)));
+        if stomped {
+            assert!(w.p.vy < 0.0, "bounces up");
+            break;
+        }
+    }
+    assert!(stomped && !w.enemies[0].alive && w.deaths == 0);
+}
+
+#[test]
+fn running_into_enemies_hurts_and_shields_save() {
+    let map = ["", "", "S  +  w", "##########"];
+    // Without the shield (stand still; the walker comes to us).
+    let mut w = World::new(level(&["", "", "S  w", "##########"]), CLINK);
+    let mut prev = Input::default();
+    hold(&mut w, "", 200, &mut prev);
+    assert!(w.deaths >= 1, "the walker kills");
+    // With the shield.
+    let mut w = World::new(level(&map), CLINK);
+    hold(&mut w, "R", 20, &mut prev);
+    assert!(w.p.shield);
+    for _ in 0..200 {
+        hold(&mut w, "", 1, &mut prev);
+        if w.events.contains(&Event::Hurt) {
+            break;
+        }
+    }
+    hold(&mut w, "L", 40, &mut prev);
+    assert_eq!(w.deaths, 0);
+    assert!(!w.p.shield, "the shield took the hit");
+}
+
+#[test]
+fn spiky_cannot_be_stomped_but_a_star_or_dash_knocks_out() {
+    let mut w = World::new(level(&["", " S", "", "", "", "", " k", "####"]), HOP);
+    w.p.x = w.enemies[0].x;
+    let mut prev = Input::default();
+    hold(&mut w, "", 40, &mut prev);
+    assert_eq!(w.deaths, 1, "landing on a spiky hurts");
+
+    let mut w = World::new(level(&["", " S", "", "", "", " !", " k", "####"]), HOP);
+    w.p.x = w.enemies[0].x;
+    hold(&mut w, "", 40, &mut prev);
+    assert!(w.p.star_t > 0 && !w.enemies[0].alive && w.deaths == 0);
+
+    let mut w = World::new(level(&["", "", "S   k", "########"]), ZIP);
+    hold(&mut w, "", 2, &mut prev);
+    hold(&mut w, "RB", 12, &mut prev);
+    assert!(!w.enemies[0].alive && w.deaths == 0, "the dash goes through");
+}
+
+#[test]
+fn orb_gives_an_extra_jump_and_grows_back() {
+    // CLINK has no air jump of its own.
+    let mut w = World::new(level(&["", "", "", "", "", "@", "", "S", "####"]), CLINK);
+    let mut prev = Input::default();
+    hold(&mut w, "", 2, &mut prev);
+    hold(&mut w, "A", 12, &mut prev);
+    assert!(w.items[0].taken, "picked up mid-jump");
+    hold(&mut w, "", 2, &mut prev);
+    hold(&mut w, "A", 1, &mut prev);
+    assert!(w.events.contains(&Event::AirJump), "the orb's jump");
+    hold(&mut w, "", ORB_REGROW as u32 + 5, &mut prev);
+    assert!(!w.items[0].taken, "grew back");
+}
+
+#[test]
+fn crumbling_blocks_fall_and_grow_back() {
+    let mut w = World::new(level(&["", "", " S", " %%", "", "", "", "", "", "", "", "", "", "", "", "####"]), HOP);
+    let mut prev = Input::default();
+    hold(&mut w, "", 10, &mut prev);
+    assert!(w.p.on_ground);
+    hold(&mut w, "", CRUMBLE_FRAMES as u32 + 20, &mut prev);
+    assert_eq!(w.lvl.tile(1, 3), Tile::Empty, "fell away");
+    assert!(w.p.y > 4.0 * TILE, "the runner dropped");
+    hold(&mut w, "", REGROW_FRAMES as u32 + 10, &mut prev);
+    assert_eq!(w.lvl.tile(1, 3), Tile::Crumble, "grew back");
+}
+
+#[test]
+fn belts_carry_and_ice_slides() {
+    let mut prev = Input::default();
+    let mut w = World::new(level(&["", "", "      S", ">>>>>>>>>>>>>>>>>>>"]), HOP);
+    let x0 = w.p.x;
+    hold(&mut w, "", 60, &mut prev);
+    assert!(w.p.x > x0 + 30.0, "carried right");
+
+    let stop = |ground: &str| {
+        let mut w = World::new(level(&["", "", "S", ground]), HOP);
+        let mut prev = Input::default();
+        hold(&mut w, "R", 50, &mut prev);
+        let x = w.p.x;
+        hold(&mut w, "", 60, &mut prev);
+        w.p.x - x
+    };
+    let (grass, ice) = (stop(&"#".repeat(60)), stop(&"~".repeat(60)));
+    assert!(ice > grass * 4.0, "ice slides further: {ice} vs {grass}");
+}
+
+#[test]
+fn platforms_carry_their_rider() {
+    // A sideways platform in a pit; drop onto it.
+    let mut w = World::new(level(&["", " S", "", "#MMM     #", "", "", "", "##########"]), HOP);
+    w.p.x = 2.0 * TILE;
+    let mut prev = Input::default();
+    hold(&mut w, "", 20, &mut prev);
+    assert!(w.p.riding.is_some(), "landed on it");
+    let x = w.p.x;
+    hold(&mut w, "", 40, &mut prev);
+    assert!(w.p.x > x + 15.0 && w.p.riding.is_some(), "and rode it");
+    // It turns at the wall and brings us back.
+    hold(&mut w, "", 200, &mut prev);
+    assert!(w.p.riding.is_some() && w.deaths == 0);
+
+    // A lift.
+    let mut w = World::new(level(&["", "", "", "", "", "", " S", "#HHH#", "#   #", "#####"]), HOP);
+    hold(&mut w, "", 10, &mut prev);
+    let y = w.p.y;
+    hold(&mut w, "", 30, &mut prev);
+    assert!(w.p.y < y - 10.0 && w.p.riding.is_some(), "lifted: {} -> {}", y, w.p.y);
+}
+
+#[test]
+fn turrets_fire_at_the_runner() {
+    let mut w = World::new(level(&["", "", "S           t", "##############"]), HOP);
+    let mut prev = Input::default();
+    let mut shot = false;
+    for _ in 0..400 {
+        hold(&mut w, "", 1, &mut prev);
+        shot |= w.events.iter().any(|e| matches!(e, Event::Shoot(..)));
+        if w.deaths > 0 {
+            break;
+        }
+    }
+    assert!(shot && w.deaths == 1, "a shot hit");
+}
+
+#[test]
+fn boots_make_you_faster() {
+    let top = |m: &str| {
+        let mut w = World::new(level(&["", "", m, &"#".repeat(80)]), HOP);
+        let mut prev = Input::default();
+        hold(&mut w, "R", 60, &mut prev);
+        w.p.vx
+    };
+    assert!(top("S&") > top("S ") * 1.3);
+}
+
+#[test]
+fn deaths_reset_enemies_and_items() {
+    let mut w = World::new(level(&["", "", "S +", "####  ", ""]), CLINK);
+    let mut prev = Input::default();
+    hold(&mut w, "R", 30, &mut prev);
+    assert!(w.p.shield);
+    // Walk off the edge.
+    while w.deaths == 0 && w.frames < 400 {
+        hold(&mut w, "R", 1, &mut prev);
+    }
+    assert_eq!(w.deaths, 1);
+    hold(&mut w, "", RESPAWN_FRAMES + 2, &mut prev);
+    assert!(!w.p.shield && !w.items[0].taken);
+}
+/// Debug aid: `WHY=level` prints what killed the bot, for every runner.
+#[test]
+fn why() {
+    let Ok(lv) = std::env::var("WHY") else { return };
+    let lv: usize = lv.parse().unwrap();
+    for ch in 0..CHARS.len() {
+        let mut w = World::new(crate::levels::load(lv), ch);
+        let (mut hold, mut prev_a) = (0, false);
+        let mut last = Vec::new();
+        while !w.won && w.frames < 60 * 90 && w.deaths < 3 {
+            let mut inp = bot_input(&w, &mut hold);
+            inp.a_pressed = inp.a && !prev_a;
+            prev_a = inp.a;
+            let before = (w.p.x, w.p.y, w.p.vx, w.p.vy);
+            w.step(&inp);
+            last.push(before);
+            if last.len() > 40 {
+                last.remove(0);
+            }
+            if let Some(Event::Died(x, y)) = w.events.iter().find(|e| matches!(e, Event::Died(..))) {
+                let (x, y) = (*x, *y);
+                let mut cause = String::new();
+                for e in &w.enemies {
+                    let (ex, ey) = e.center();
+                    if e.alive && (ex - x).abs() < 12.0 && (ey - y).abs() < 12.0 {
+                        cause += &format!("{:?}@({:.1},{:.1}) ", e.kind, ex / TILE, ey / TILE);
+                    }
+                }
+                if y > w.lvl.px_h() {
+                    cause += "fell ";
+                }
+                if cause.is_empty() {
+                    cause = "spikes/shot?".into();
+                }
+                let (sx, sy, _, _) = last[0];
+                println!("{:7} died at ({:.1},{:.1}) by {cause}  [40f ago at ({:.1},{:.1})]", CHARS[ch].name, x / TILE, y / TILE, sx / TILE, sy / TILE);
+            }
+        }
+        println!("{:7} won={}", CHARS[ch].name, w.won);
+    }
 }
