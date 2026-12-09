@@ -479,14 +479,16 @@ pub enum RoomKind {
     /// The guardian of an act's second floor.
     Mini,
     Boss,
+    /// No fight: wares paid for out of your greatest health.
+    Altar,
 }
 
 impl RoomKind {
     pub fn name(self) -> &'static str {
-        ["START", "FIGHT", "HORDE", "HUNT", "SPRING", "SHOP", "VAULT", "GUARDIAN", "BOSS"][self as usize]
+        ["START", "FIGHT", "HORDE", "HUNT", "SPRING", "SHOP", "VAULT", "GUARDIAN", "BOSS", "ALTAR"][self as usize]
     }
     pub fn desc(self) -> &'static str {
-        ["", "COINS", "MORE COINS", "RUNE SHARDS", "HEAL, A BOON", "SPEND COINS", "A CACHE", "TWO PICKS", "A RELIC"]
+        ["", "COINS", "MORE COINS", "RUNE SHARDS", "HEAL, A BOON", "SPEND COINS", "A CACHE", "TWO PICKS", "A RELIC", "PAY IN HEALTH"]
             [self as usize]
     }
     /// Whether its doors shut behind you until everything in it is dead.
@@ -507,6 +509,8 @@ pub enum Item {
 pub struct Ware {
     pub item: Item,
     pub price: u32,
+    /// Paid in greatest health, not coins.
+    pub blood: bool,
     pub sold: bool,
     pub pos: V2,
 }
@@ -1028,6 +1032,8 @@ pub enum Ev {
     Coin,
     /// Something was bought at this spot.
     Buy(V2),
+    /// The player stepped across the floor to a room they had found.
+    Warp,
     Boss,
     Revive,
     Dead,
@@ -1044,6 +1050,8 @@ pub struct Input {
     pub aim: Option<V2>,
     pub cast: [bool; MAX_SLOTS],
     pub dodge: bool,
+    /// Step to this room, if `Sim::can_warp` allows it.
+    pub warp: Option<u8>,
 }
 
 #[derive(Clone, Copy, Default, Debug)]
@@ -1186,7 +1194,7 @@ pub fn exit_kind(depth: u32) -> RoomKind {
 /// How hard a floor is, on the scale the foes' numbers were tuned to.
 fn level(depth: u32) -> f32 {
     let d = depth.saturating_sub(1) as f32;
-    1.0 + 1.5 * d + 0.12 * d * d
+    1.0 + 1.45 * d + 0.11 * d * d
 }
 fn hp_scale(depth: u32) -> f32 {
     let d = level(depth) - 1.0;
@@ -1221,7 +1229,7 @@ fn attach(rooms: &mut Vec<Room>, parent: usize, kind: RoomKind, rng: &mut Rng) -
 pub fn gen_floor(rng: &mut Rng, depth: u32) -> Vec<Room> {
     'again: loop {
         let mut rooms = vec![Room::new(RoomKind::Start, (0, 0), rng.next_u32())];
-        let n = rng.range(2, 4);
+        let n = rng.range(1, 3);
         let mut cur = 0;
         for k in 0..=n {
             let kind = if k == n {
@@ -1247,6 +1255,9 @@ pub fn gen_floor(rng: &mut Rng, depth: u32) -> Vec<Room> {
         }
         if rng.chance(0.5) {
             sides.push([RoomKind::Fight, RoomKind::Horde, RoomKind::Hunt][rng.range(0, 3) as usize]);
+        }
+        if depth > 1 && rng.chance(0.3) {
+            sides.push(RoomKind::Altar);
         }
         for kind in sides {
             let mut placed = false;
@@ -1298,7 +1309,7 @@ pub fn gen_room(rng: &mut Rng, kind: RoomKind) -> [u8; RW * RH] {
         mid || lane || side
     };
     let want = match kind {
-        RoomKind::Start | RoomKind::Shop => 0,
+        RoomKind::Start | RoomKind::Shop | RoomKind::Altar => 0,
         RoomKind::Boss | RoomKind::Mini => 3,
         _ => rng.range(4, 9),
     };
@@ -1635,8 +1646,10 @@ impl Sim {
             }
         } else {
             self.rooms[i].cleared = true;
-            if kind == RoomKind::Shop && first {
+            if first && kind == RoomKind::Shop {
                 self.stock(i);
+            } else if first && kind == RoomKind::Altar {
+                self.stock_altar(i);
             }
             self.phase = if self.reward_waiting() { Phase::Cleared } else { Phase::Open };
         }
@@ -1702,6 +1715,28 @@ impl Sim {
                 items.push((Item::Opt(o), 75));
             }
         }
+        self.shelve(i, items, false);
+    }
+
+    /// An altar's offers: two cards a cache might hold and a relic (a boon
+    /// once the relics are gone), each for a slice of your greatest health.
+    fn stock_altar(&mut self, i: usize) {
+        let mut items = Vec::new();
+        for o in self.roll_cache().into_iter().take(2) {
+            items.push((Item::Opt(o), if matches!(o, Opt::Skill(_)) { 15 } else { 12 }));
+        }
+        match self.roll_relics().first() {
+            Some(&o) => items.push((Item::Opt(o), 25)),
+            None => {
+                if let Some(&o) = self.roll_boons().first() {
+                    items.push((Item::Opt(o), 10));
+                }
+            }
+        }
+        self.shelve(i, items, true);
+    }
+
+    fn shelve(&mut self, i: usize, items: Vec<(Item, u32)>, blood: bool) {
         let n = items.len() as f32;
         self.rooms[i].wares = items
             .into_iter()
@@ -1709,10 +1744,42 @@ impl Sim {
             .map(|(k, (item, price))| Ware {
                 item,
                 price,
+                blood,
                 sold: false,
                 pos: v2(centre().x + (k as f32 - (n - 1.0) / 2.0) * 40.0, centre().y),
             })
             .collect();
+    }
+
+    /// Whether you have what a ware costs. An altar leaves you 40 health.
+    pub fn can_pay(&self, w: &Ware) -> bool {
+        if w.blood {
+            self.player.max_hp - w.price as f32 >= 40.0
+        } else {
+            self.coins >= w.price
+        }
+    }
+
+    /// Whether you may step from here straight to room `i`: only out of a
+    /// fight, and only to a shop or the stairs once you have found them.
+    pub fn can_warp(&self, i: usize) -> bool {
+        self.phase == Phase::Open
+            && self.choice.is_none()
+            && i != self.room
+            && self.rooms.get(i).is_some_and(|r| r.seen && (r.exit || r.kind == RoomKind::Shop))
+    }
+
+    /// Step straight to room `i`, if `can_warp` allows it.
+    pub fn warp(&mut self, i: usize) -> bool {
+        if !self.can_warp(i) {
+            return false;
+        }
+        self.enter_room(i, None);
+        // Set down just inside a door, clear of the shelves and the stairs.
+        let d = (0..4).find(|&d| self.rooms[i].doors[d].is_some()).unwrap_or(2);
+        self.player.pos = door_inside(d);
+        self.events.push(Ev::Warp);
+        true
     }
 
     /// Whether a ware can still be bought and used.
@@ -1729,7 +1796,12 @@ impl Sim {
 
     fn buy_ware(&mut self, i: usize) {
         let w = self.rooms[self.room].wares[i];
-        self.coins -= w.price;
+        if w.blood {
+            self.player.max_hp -= w.price as f32;
+            self.player.hp = self.player.hp.min(self.player.max_hp);
+        } else {
+            self.coins -= w.price;
+        }
         self.rooms[self.room].wares[i].sold = true;
         match w.item {
             Item::Heal => {
@@ -2086,6 +2158,9 @@ impl Sim {
         if self.choice.is_some() || matches!(self.phase, Phase::Dead | Phase::Won) {
             return;
         }
+        if inp.warp.is_some_and(|i| self.warp(i as usize)) {
+            return;
+        }
         self.tick += 1;
         self.stats.time += DT;
         self.lull += DT;
@@ -2188,7 +2263,7 @@ impl Sim {
                 // Stand on a ware you can pay for and it is yours.
                 let near = self.rooms[self.room].wares.iter().position(|w| self.for_sale(w) && w.pos.dist(pp) < 10.0);
                 self.buy = match near {
-                    Some(i) if self.coins >= self.rooms[self.room].wares[i].price => {
+                    Some(i) if self.can_pay(&self.rooms[self.room].wares[i]) => {
                         let t = match self.buy {
                             Some((j, t)) if j == i => t + DT,
                             _ => 0.0,
@@ -2290,7 +2365,9 @@ impl Sim {
             _ => 1.0,
         };
         let momentum = if self.has_relic(Relic::Momentum) { 1.15 } else { 1.0 };
-        let speed = 92.0 * (1.0 + 0.08 * self.boons[Boon::Fleet as usize] as f32) * class * momentum;
+        // With nothing to fight you stride out.
+        let stride = if self.phase == Phase::Fight { 1.0 } else { 1.3 };
+        let speed = 92.0 * (1.0 + 0.08 * self.boons[Boon::Fleet as usize] as f32) * class * momentum * stride;
         if let Some(mut r) = self.player.rush {
             r.t -= DT;
             let np = self.slide(pos, r.dir * (520.0 * DT), PLAYER_R);

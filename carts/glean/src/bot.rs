@@ -12,7 +12,10 @@ pub fn input(s: &Sim) -> Input {
     let mut go = V2::ZERO;
     match s.phase {
         Phase::Cleared => go = walk_to(s, centre()),
-        Phase::Open => go = walk_to(s, errand(s)),
+        Phase::Open => {
+            inp.warp = warp(s);
+            go = walk_to(s, errand(s));
+        }
         _ => {
             for e in &s.enemies {
                 let d = p - e.pos;
@@ -90,9 +93,21 @@ pub fn input(s: &Sim) -> Input {
 }
 
 /// Where to go when there is nothing to fight.
+/// The room to step straight to, once there is nothing left to find on
+/// foot: a shop it can pay, else the stairs.
+pub fn warp(s: &Sim) -> Option<u8> {
+    let wanted = |w: &Ware| s.for_sale(w) && !w.blood && w.price <= s.coins && (w.item != Item::Heal || s.player.hp < s.player.max_hp * 0.7);
+    if s.phase != Phase::Open || s.rooms[s.room].wares.iter().any(wanted) || route(s, |r| !r.seen).is_some() {
+        return None;
+    }
+    let shop = s.rooms.iter().position(|r| r.wares.iter().any(wanted));
+    let to = shop.or(s.rooms.iter().position(|r| r.exit))?;
+    s.can_warp(to).then_some(to as u8)
+}
+
 fn errand(s: &Sim) -> V2 {
     let p = s.player.pos;
-    let wanted = |w: &&Ware| s.for_sale(w) && w.price <= s.coins && (w.item != Item::Heal || s.player.hp < s.player.max_hp * 0.7);
+    let wanted = |w: &&Ware| s.for_sale(w) && !w.blood && w.price <= s.coins && (w.item != Item::Heal || s.player.hp < s.player.max_hp * 0.7);
     // Here and able to pay: buy.
     if let Some(w) = s.rooms[s.room].wares.iter().filter(wanted).min_by(|a, b| a.pos.dist(p).total_cmp(&b.pos.dist(p))) {
         return w.pos;

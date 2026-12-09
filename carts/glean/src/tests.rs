@@ -606,7 +606,7 @@ fn through(s: &mut Sim, d: usize) {
 
 #[test]
 fn floors_join_up_and_always_hold_a_shop() {
-    let mut seen = [0u32; 9];
+    let mut seen = [0u32; 10];
     for seed in 1..=300 {
         for depth in 1..=12 {
             let rooms = gen_floor(&mut Rng::new(seed), depth);
@@ -646,7 +646,7 @@ fn floors_join_up_and_always_hold_a_shop() {
                 }
             }
             assert!(dist.iter().all(|&d| d != u32::MAX));
-            assert!(dist[rooms.iter().position(|r| r.exit).unwrap()] >= 3);
+            assert!(dist[rooms.iter().position(|r| r.exit).unwrap()] >= 2);
             for r in &rooms {
                 seen[r.kind as usize] += 1;
             }
@@ -660,7 +660,7 @@ fn floors_join_up_and_always_hold_a_shop() {
 #[test]
 fn doors_shut_for_a_fight_and_rooms_remember() {
     let mut s = started(3);
-    let d = s.rooms[0].doors.iter().position(|x| x.is_some()).unwrap();
+    let d = s.rooms[0].doors.iter().position(|x| x.is_some_and(|j| s.rooms[j as usize].kind.fight())).unwrap();
     let next = s.rooms[0].doors[d].unwrap() as usize;
     assert!(door_tiles(d).iter().all(|&t| s.tiles[t] == 0), "the start's doors stand open");
     let serial = s.layout_serial;
@@ -1272,4 +1272,75 @@ fn each_act_has_its_own_foes() {
         assert!(seen.len() >= 2, "floor {depth} is thin: {seen:?}");
         assert!(seen.iter().all(|k| theme.contains(k)), "floor {depth}: {seen:?}");
     }
+}
+
+#[test]
+fn found_shops_and_stairs_can_be_stepped_to() {
+    let mut s = started(3);
+    let (shop, exit) = (find(&s, RoomKind::Shop).unwrap(), s.rooms.iter().position(|r| r.exit).unwrap());
+    assert!(!s.can_warp(shop) && !s.can_warp(exit), "not before they are found");
+    s.rooms[shop].seen = true;
+    s.rooms[exit].seen = true;
+    s.rooms[exit].cleared = true;
+    assert!(s.can_warp(shop) && s.can_warp(exit));
+    assert!(!s.can_warp(0), "only to shops and stairs");
+    // Asked for through the input, as the cart and the bot do.
+    s.step(&Input { warp: Some(shop as u8), ..Default::default() });
+    assert_eq!((s.room, s.room_kind, s.phase), (shop, RoomKind::Shop, Phase::Open));
+    let open = |s: &Sim, p: V2| s.tiles[(p.y / TILE) as usize * RW + (p.x / TILE) as usize] == 0;
+    assert!(open(&s, s.player.pos));
+    // Arriving buys nothing and walks through no door.
+    let coins = s.coins;
+    for _ in 0..90 {
+        s.step(&Input::default());
+    }
+    assert_eq!((s.room, s.coins), (shop, coins));
+    assert!(!s.can_warp(shop), "not to where you stand");
+    // Never out of a fight.
+    let mut f = fighting(3);
+    let here = f.room;
+    f.rooms[shop].seen = true;
+    assert!(!f.warp(shop));
+    assert_eq!(f.room, here);
+}
+
+#[test]
+fn an_altar_takes_health_for_its_wares() {
+    let mut s = started(5);
+    let i = s.rooms.len();
+    s.rooms.push(s.rooms[0].clone());
+    s.rooms[i].kind = RoomKind::Altar;
+    s.rooms[i].seen = false;
+    s.enter_room(i, Some(0));
+    assert_eq!(s.phase, Phase::Open);
+    let wares = s.rooms[i].wares.clone();
+    assert!(wares.len() >= 2 && wares.iter().all(|w| w.blood && s.for_sale(w)));
+    let (w, max) = (wares[0], s.player.max_hp);
+    s.player.pos = w.pos;
+    for _ in 0..60 {
+        s.step(&Input::default());
+        if s.choice.is_some() {
+            s.choose(0);
+        }
+    }
+    assert!(s.rooms[i].wares[0].sold);
+    assert_eq!((s.player.max_hp, s.coins), (max - w.price as f32, 0));
+    assert!(s.player.hp <= s.player.max_hp);
+    // It will not take your last.
+    s.player.max_hp = 45.0;
+    s.player.hp = 45.0;
+    assert!(!s.can_pay(&wares[1]));
+    s.player.pos = wares[1].pos;
+    for _ in 0..90 {
+        s.step(&Input::default());
+    }
+    assert!(!s.rooms[i].wares[1].sold);
+    // Floors after the first sometimes hold one, never more.
+    let mut any = false;
+    for seed in 0..60 {
+        let n = gen_floor(&mut Rng::new(seed), 4).iter().filter(|r| r.kind == RoomKind::Altar).count();
+        assert!(n <= 1 && gen_floor(&mut Rng::new(seed), 1).iter().all(|r| r.kind != RoomKind::Altar));
+        any |= n == 1;
+    }
+    assert!(any);
 }

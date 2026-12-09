@@ -224,6 +224,7 @@ choose who goes down and how hard it is.
 | ![](../docs/glean.png) | ![](../docs/glean-cache.png) |
 | ![](../docs/glean-boss.png) | ![](../docs/glean-build.png) |
 | ![](../docs/glean-shop.png) | ![](../docs/glean-relic.png) |
+| ![](../docs/glean-map.png) | |
 
 | Keys | |
 |---|---|
@@ -233,6 +234,7 @@ choose who goes down and how hard it is.
 | Space or Shift | Dodge: a short dash that nothing can hurt |
 | F | Auto-cast everything |
 | Tab | The build sheet (pauses) |
+| M | The floor's map (pauses); from it, step straight to a shop or stairs you have found |
 | Left / right, up / down on the title | Who goes down, and the tier |
 | B, on the title | Watch a bot play a run |
 
@@ -282,7 +284,9 @@ damage, PRISM puts a free Fork on every skill, and so on.
 
 A floor's doors shut while there is a fight in the room and open when it
 is won; each open door says what is behind it, and the map in the corner
-fills in as you go. Rooms stay as you left them, so you can go back.
+fills in as you go. Rooms stay as you left them, so you can go back. Out
+of a fight you walk faster, and once you have found a floor's shop or its
+stairs, the map (M) will set you down in them from anywhere.
 
 | Room | |
 |---|---|
@@ -292,6 +296,7 @@ fills in as you go. Rooms stay as you left them, so you can go back.
 | **SPRING** | No fight: 30% of your health back and a boon |
 | **VAULT** | No fight: a cache |
 | **SHOP** | One on every floor: a draught of health, runes, ranks, skills, a boon, and now and then a relic, for coins. Stand on a ware to buy it |
+| **ALTAR** | Now and then, past the first floor: two cards and a relic, paid for out of your greatest health, for good. It leaves you at least 40 |
 | **GUARDIAN** | The second floor of each act: a lesser boss, a shard, and a cache with two picks |
 | **BOSS** | The third: a relic, then a cache |
 
@@ -351,7 +356,9 @@ The tests:
 * generate floors and check that the rooms join up, each door has its way
   back, there is exactly one shop and the stairs are at the far end; that
   doors shut for a fight and rooms remember what was done in them; that
-  shops sell for coins and foes pay in them;
+  shops sell for coins and foes pay in them; that a found shop or stairs
+  can be stepped to, but never out of a fight; that an altar takes health
+  and stops short of your last;
 * check that every boss and guardian attacks and stays in its room, that
   the twins fall only together, and that each act fields its own foes;
 * check each kind of room, the relics, the classes and tiers, and that the newer skills and

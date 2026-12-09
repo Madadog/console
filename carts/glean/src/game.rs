@@ -85,6 +85,7 @@ fn room_col(k: RoomKind) -> u32 {
         RoomKind::Vault => 0x5FE3_FFFF,
         RoomKind::Mini => 0xFF7A_9AFF,
         RoomKind::Boss => RED,
+        RoomKind::Altar => 0xD83A_52FF,
     }
 }
 
@@ -190,6 +191,9 @@ struct Record {
 }
 
 const TOP_TIER: u32 = 5;
+/// A room on the big map, and the step from one to the next.
+const MAP_CELL: (i32, i32) = (40, 18);
+const MAP_STEP: (i32, i32) = (48, 26);
 
 pub struct Game {
     sim: Sim,
@@ -211,6 +215,9 @@ pub struct Game {
     sel: usize,
     choice_t: f32,
     sheet: bool,
+    /// The floor's map is up, and which warp is picked on it.
+    map: bool,
+    map_sel: usize,
     auto: bool,
     /// The bot is playing: the title screen's demo.
     demo: bool,
@@ -254,6 +261,8 @@ impl Game {
             sel: 1,
             choice_t: 0.0,
             sheet: false,
+            map: false,
+            map_sel: 0,
             auto: false,
             demo: false,
             banner: (String::new(), 0.0),
@@ -311,6 +320,7 @@ impl Game {
         self.rings.clear();
         self.streaks.clear();
         self.sheet = false;
+        self.map = false;
         self.demo = false;
         self.over_t = 0.0;
         self.new_best = false;
@@ -514,7 +524,17 @@ impl Game {
             self.auto = !self.auto;
             self.sfx.play(2, sfx::MOVE);
         }
+        if keyp(b'M' as u32) && !self.sheet && self.sim.choice.is_none() {
+            self.map = !self.map;
+            self.map_sel = 0;
+            self.sfx.play(2, sfx::MOVE);
+        }
         if self.sheet {
+            self.map = false;
+            return;
+        }
+        if self.map {
+            self.update_map();
             return;
         }
         if self.sim.choice.is_some() {
@@ -586,6 +606,65 @@ impl Game {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Where on the screen the big map puts each room it shows.
+    fn map_cells(&self) -> Vec<(usize, i32, i32)> {
+        let s = &self.sim;
+        let known = |i: usize| s.rooms[i].seen || s.rooms[i].doors.iter().flatten().any(|&j| s.rooms[j as usize].seen);
+        let shown: Vec<usize> = (0..s.rooms.len()).filter(|&i| known(i)).collect();
+        let xs = shown.iter().map(|&i| s.rooms[i].at.0 as i32);
+        let ys = shown.iter().map(|&i| s.rooms[i].at.1 as i32);
+        let (x0, x1) = (xs.clone().min().unwrap_or(0), xs.max().unwrap_or(0));
+        let (y0, y1) = (ys.clone().min().unwrap_or(0), ys.max().unwrap_or(0));
+        let (ox, oy) = (W / 2 - ((x1 - x0) * MAP_STEP.0 + MAP_CELL.0) / 2, 108 - ((y1 - y0) * MAP_STEP.1 + MAP_CELL.1) / 2);
+        shown.iter().map(|&i| (i, ox + (s.rooms[i].at.0 as i32 - x0) * MAP_STEP.0, oy + (s.rooms[i].at.1 as i32 - y0) * MAP_STEP.1)).collect()
+    }
+
+    /// The map is up and the run waits: pick a found shop or stairs and go.
+    fn update_map(&mut self) {
+        let targets: Vec<usize> = (0..self.sim.rooms.len()).filter(|&i| self.sim.can_warp(i)).collect();
+        if keyp(keys::ESCAPE) || keyp(b'X' as u32) {
+            self.map = false;
+            return;
+        }
+        if targets.is_empty() || self.demo {
+            return;
+        }
+        let n = targets.len();
+        self.map_sel = self.map_sel.min(n - 1);
+        if btnp(LEFT) || btnp(UP) || keyp(b'A' as u32) || keyp(b'W' as u32) {
+            self.map_sel = (self.map_sel + n - 1) % n;
+            self.sfx.play(2, sfx::MOVE);
+        }
+        if btnp(RIGHT) || btnp(DOWN) || keyp(b'D' as u32) || keyp(b'S' as u32) {
+            self.map_sel = (self.map_sel + 1) % n;
+            self.sfx.play(2, sfx::MOVE);
+        }
+        let (mx, my) = mouse();
+        let mut hover = None;
+        for (i, x, y) in self.map_cells() {
+            if mx >= x && mx < x + MAP_CELL.0 && my >= y && my < y + MAP_CELL.1 {
+                hover = targets.iter().position(|&t| t == i);
+            }
+        }
+        if self.mouse_active() {
+            if let Some(k) = hover {
+                self.map_sel = k;
+            }
+        }
+        let mut go = None;
+        if keyp(b'Z' as u32) || keyp(keys::ENTER) || keyp(keys::SPACE) {
+            go = Some(self.map_sel);
+        }
+        if mouse_pressed() & MOUSE_LEFT != 0 && hover.is_some() {
+            go = hover;
+        }
+        if let Some(k) = go {
+            self.map = false;
+            self.sim.step(&Input { warp: Some(targets[k] as u8), ..Default::default() });
+            self.handle_events();
         }
     }
 
@@ -817,12 +896,20 @@ impl Game {
                         RoomKind::Shop => "THE SHOP",
                         RoomKind::Rest if !room.looted => "A SPRING",
                         RoomKind::Vault if !room.looted => "A VAULT",
+                        RoomKind::Altar => "AN ALTAR",
                         _ => "",
                     };
                     if room.kind != RoomKind::Start {
                         self.sfx.play(0, sfx::DODGE);
                         self.banner = (text.into(), 1.6);
                     }
+                }
+                Ev::Warp => {
+                    self.sfx.play(2, sfx::GATE);
+                    let pos = self.sim.player.pos;
+                    let col = hex(PALS[act_of(self.sim.depth)].accent);
+                    self.rings.push(Ring { pos, r: 34.0, life: 0.5, max: 0.5, col });
+                    self.burst(pos, 20, 90.0, col, 0.5);
                 }
                 Ev::Coin => {
                     let bend = self.rng.span(-1.0, 1.0);
@@ -941,6 +1028,9 @@ impl Game {
                 if self.sheet {
                     self.draw_sheet();
                 }
+                if self.map {
+                    self.draw_big_map();
+                }
                 if self.screen == Screen::Over {
                     self.draw_over();
                 }
@@ -949,7 +1039,7 @@ impl Game {
         // Our own pointer: a crosshair in a fight, an arrow over a menu.
         if self.mouse_active() {
             let (mx, my) = mouse();
-            let menu = self.screen != Screen::Play || self.sim.choice.is_some() || self.sheet;
+            let menu = self.screen != Screen::Play || self.sim.choice.is_some() || self.sheet || self.map;
             if menu {
                 trifill(mx, my, mx + 7, my + 4, mx + 3, my + 8, WHITE);
                 tri(mx, my, mx + 7, my + 4, mx + 3, my + 8, INK);
@@ -1033,7 +1123,7 @@ impl Game {
             trifill(x - 4, y - 17 + bob, x + 4, y - 17 + bob, x, y - 12 + bob, accent);
         }
 
-        // The shop: a keeper, and wares on their plinths.
+        // The shop's keeper, or the altar's stone; and wares on their plinths.
         if s.room_kind == RoomKind::Shop {
             let (x, y) = px(centre() + v2(0.0, -34.0));
             ellipsefill(x, y + 9, 8, 3, 0x0000_0070);
@@ -1042,6 +1132,19 @@ impl Game {
             let look = (s.player.pos - v2(x as f32, y as f32)).norm();
             pset(x - 1 + (look.x * 1.5) as i32, y - 5, GOLD);
             pset(x + 2 + (look.x * 1.5) as i32, y - 5, GOLD);
+        } else if s.room_kind == RoomKind::Altar {
+            let (x, y) = px(centre() + v2(0.0, -36.0));
+            let c = room_col(RoomKind::Altar);
+            let pulse = 0.5 + 0.5 * math::sin(t * 2.5);
+            ellipsefill(x, y + 10, 16, 4, 0x0000_0070);
+            rrectfill(x - 14, y, 28, 9, 2, 0x2A1A_22FF);
+            rrect(x - 14, y, 28, 9, 2, mix(c, INK, 0.3));
+            rectfill(x - 10, y - 4, 20, 4, 0x3A22_2CFF);
+            Self::glow(x, y - 10, 10, c, 0.2 + 0.15 * pulse);
+            trifill(x - 4, y - 6, x + 4, y - 6, x, y - 15 - (pulse * 2.0) as i32, c);
+            pset(x, y - 8, WHITE);
+        }
+        if !here.wares.is_empty() {
             for (i, w) in here.wares.iter().enumerate() {
                 let (x, y) = px(w.pos);
                 ellipsefill(x, y + 4, 10, 4, 0x0000_0070);
@@ -1051,7 +1154,7 @@ impl Game {
                     continue;
                 }
                 let live = s.for_sale(w);
-                let can = live && s.coins >= w.price;
+                let can = live && s.can_pay(w);
                 let bob = (math::sin(t * 3.0 + i as f32) * 1.5) as i32;
                 let (cx, cy) = (x, y - 7 + bob);
                 let dim = |c: u32| if live { c } else { mix(c, INK, 0.65) };
@@ -1080,7 +1183,19 @@ impl Game {
                 }
                 let price = format!("{}", w.price);
                 let pw = text_width(&price);
-                let pc = if can { GOLD } else if live { RED } else { DIM };
+                let pc = if !live {
+                    DIM
+                } else if w.blood {
+                    if can { room_col(RoomKind::Altar) } else { mix(RED, INK, 0.5) }
+                } else if can {
+                    GOLD
+                } else {
+                    RED
+                };
+                if w.blood {
+                    // A drop, not a coin.
+                    trifill(x - pw / 2 - 5, y + 13, x - pw / 2 - 1, y + 13, x - pw / 2 - 3, y + 9, pc);
+                }
                 circfill(x - pw / 2 - 3, y + 13, 2, pc);
                 Self::shadow_text(&price, x - pw / 2 + 2, y + 11, pc);
                 // Standing on it fills a ring; a full ring is a sale.
@@ -1884,7 +1999,13 @@ impl Game {
             Self::shadow_text(&tier, W - 6 - text_width(&tier), 22, RED);
         }
 
-        self.draw_map(if s.tier > 0 { 32 } else { 25 });
+        let below = self.draw_map(if s.tier > 0 { 32 } else { 25 });
+        if !self.demo && s.choice.is_none() {
+            font(FONT_MICRO, 1);
+            let warp = (0..s.rooms.len()).any(|i| s.can_warp(i));
+            let label = if warp { "M: MAP, WARP" } else { "M: MAP" };
+            Self::shadow_text(label, W - 6 - text_width(label), below + 2, if warp { GOLD } else { 0x5A60_70FF });
+        }
 
         // The boss, or the pair of them.
         let bosses: Vec<&Enemy> = s.enemies.iter().filter(|e| e.kind == Kind::Boss).collect();
@@ -1986,7 +2107,7 @@ impl Game {
             Self::centred("GO THROUGH A DOOR. SOMEWHERE ON EACH FLOOR ARE STAIRS DOWN.", W / 2, H - 58, fade(GOLD, a));
         }
         // What the shelf in front of you holds.
-        if s.room_kind == RoomKind::Shop && s.choice.is_none() && self.banner.1 <= 0.0 {
+        if !s.rooms[s.room].wares.is_empty() && s.choice.is_none() && self.banner.1 <= 0.0 {
             let near = s.rooms[s.room].wares.iter().filter(|w| !w.sold).min_by(|a, b| a.pos.dist(p.pos).total_cmp(&b.pos.dist(p.pos)));
             match near.filter(|w| w.pos.dist(p.pos) < 22.0) {
                 Some(w) => {
@@ -1998,12 +2119,13 @@ impl Game {
                     font(FONT_8X8, 1);
                     Self::centred(name, W / 2, 31, col);
                     font(FONT_MICRO, 1);
-                    Self::centred(&format!("{} - {} COINS", kind, w.price), W / 2, 41, DIM);
+                    let cost = if w.blood { format!("{} - {} OF YOUR GREATEST HEALTH", kind, w.price) } else { format!("{} - {} COINS", kind, w.price) };
+                    Self::centred(&cost, W / 2, 41, if w.blood { room_col(RoomKind::Altar) } else { DIM });
                     Self::centred(note, W / 2, 48, CREAM);
                     let (msg, mc) = if !s.for_sale(w) {
                         ("NO USE TO YOU NOW", DIM)
-                    } else if s.coins < w.price {
-                        ("NOT ENOUGH COINS", RED)
+                    } else if !s.can_pay(w) {
+                        (if w.blood { "YOU HAVE TOO LITTLE LEFT TO GIVE" } else { "NOT ENOUGH COINS" }, RED)
                     } else if w.pos.dist(p.pos) < 10.0 {
                         ("HOLD STILL...", GOLD)
                     } else {
@@ -2013,14 +2135,15 @@ impl Game {
                 }
                 None => {
                     font(FONT_MICRO, 1);
-                    Self::centred("STAND ON A WARE TO BUY IT", W / 2, 30, fade(GOLD, 0.6 + 0.4 * math::sin(self.t * 5.0)));
+                    let msg = if s.room_kind == RoomKind::Altar { "THE ALTAR TAKES HEALTH, FOR GOOD. STAND ON AN OFFER TO ACCEPT" } else { "STAND ON A WARE TO BUY IT" };
+                    Self::centred(msg, W / 2, 30, fade(GOLD, 0.6 + 0.4 * math::sin(self.t * 5.0)));
                 }
             }
         }
     }
 
     /// The floor so far: rooms you have seen, and the ones their doors show.
-    fn draw_map(&self, top: i32) {
+    fn draw_map(&self, top: i32) -> i32 {
         let s = &self.sim;
         let known = |i: usize| s.rooms[i].seen || s.rooms[i].doors.iter().flatten().any(|&j| s.rooms[j as usize].seen);
         let (mut x0, mut x1, mut y0, mut y1) = (i32::MAX, i32::MIN, i32::MAX, i32::MIN);
@@ -2033,7 +2156,7 @@ impl Game {
             }
         }
         if x0 > x1 {
-            return;
+            return top;
         }
         let (cw, ch, sx, sy) = (7, 5, 10, 8);
         let (w, h) = ((x1 - x0) * sx + cw, (y1 - y0) * sy + ch);
@@ -2079,6 +2202,67 @@ impl Game {
                 rect(x - 1, y - 1, cw + 2, ch + 2, if blink { WHITE } else { CREAM });
             }
         }
+        oy + h + 3
+    }
+
+    /// The whole floor, named, with the rooms you can step to picked out.
+    fn draw_big_map(&mut self) {
+        let s = &self.sim;
+        rectfill(0, 0, W, H, 0x0508_0CD8);
+        font(FONT_8X8, 1);
+        let name = if s.depth > LAST_FLOOR { "THE DEEP" } else { ACT_NAMES[act_of(s.depth)] };
+        Self::centred(&format!("{} - FLOOR {}", name, s.depth), W / 2, 10, GOLD);
+        let cells = self.map_cells();
+        let targets: Vec<usize> = (0..s.rooms.len()).filter(|&i| s.can_warp(i)).collect();
+        let picked = targets.get(self.map_sel.min(targets.len().saturating_sub(1))).copied();
+        let (cw, ch) = MAP_CELL;
+        let find = |j: usize| cells.iter().find(|c| c.0 == j);
+        for &(i, x, y) in &cells {
+            for d in [1, 2] {
+                if let Some(&(j, nx, ny)) = s.rooms[i].doors[d].and_then(|j| find(j as usize)) {
+                    if s.rooms[i].seen || s.rooms[j].seen {
+                        line(x + cw / 2, y + ch / 2, nx + cw / 2, ny + ch / 2, 0x5A60_70FF);
+                    }
+                }
+            }
+        }
+        font(FONT_MICRO, 1);
+        for &(i, x, y) in &cells {
+            let r = &s.rooms[i];
+            let c = room_col(r.kind);
+            let spent = r.seen && r.cleared && (r.looted || !matches!(r.kind, RoomKind::Rest | RoomKind::Vault)) && !r.exit && !matches!(r.kind, RoomKind::Shop | RoomKind::Altar);
+            let c = if spent { mix(c, INK, 0.55) } else { c };
+            rrectfill(x, y, cw, ch, 2, if r.seen { mix(c, INK, 0.75) } else { 0x0B0D_12FF });
+            rrect(x, y, cw, ch, 2, if r.seen { c } else { mix(c, INK, 0.5) });
+            let label = if r.exit && r.kind == RoomKind::Fight { "STAIRS" } else { r.kind.name() };
+            Self::centred(label, x + cw / 2, y + if r.exit && r.kind != RoomKind::Fight { 3 } else { ch / 2 - 2 }, if r.seen { c } else { mix(c, INK, 0.4) });
+            if r.exit && r.kind != RoomKind::Fight {
+                Self::centred("STAIRS", x + cw / 2, y + 10, mix(c, INK, 0.3));
+            }
+            if i == s.room {
+                rrect(x - 2, y - 2, cw + 4, ch + 4, 3, WHITE);
+                Self::centred("YOU", x + cw / 2, y - 9, WHITE);
+            }
+            if targets.contains(&i) {
+                let on = picked == Some(i);
+                let a = if on { 0.7 + 0.3 * math::sin(self.t * 8.0) } else { 0.45 };
+                rrect(x - 2, y - 2, cw + 4, ch + 4, 3, fade(GOLD, a));
+                if on {
+                    rrect(x - 3, y - 3, cw + 6, ch + 6, 4, fade(GOLD, a * 0.6));
+                    trifill(x + cw / 2 - 4, y - 10, x + cw / 2 + 4, y - 10, x + cw / 2, y - 5, GOLD);
+                }
+            }
+        }
+        let hint = if s.phase == Phase::Fight {
+            "NO WARPS IN A FIGHT        M: BACK"
+        } else if s.phase == Phase::Cleared {
+            "TAKE WHAT IS HERE FIRST        M: BACK"
+        } else if targets.is_empty() {
+            "FIND THE SHOP OR THE STAIRS AND YOU CAN STEP BACK TO THEM        M: BACK"
+        } else {
+            "LEFT/RIGHT AND Z, OR CLICK: STEP TO A SHOP OR THE STAIRS        M: BACK"
+        };
+        Self::centred(hint, W / 2, H - 12, DIM);
     }
 
     // -------------------------------------------------------------- choices
@@ -2373,7 +2557,7 @@ impl Game {
             Self::centred(&tier, W / 2, 129, if self.tier > 0 { RED } else { DIM });
         }
         Self::centred("NINE FLOORS OF ROOMS. FIND THE STAIRS, SPEND COINS IN THE SHOPS. RUNES STACK WITHOUT LIMIT.", W / 2, 142, CREAM);
-        Self::centred("WASD OR ARROWS: MOVE      SPACE: DODGE      TAB: BUILD      F: AUTO-CAST", W / 2, 153, DIM);
+        Self::centred("WASD OR ARROWS: MOVE    SPACE: DODGE    TAB: BUILD    M: MAP    F: AUTO-CAST", W / 2, 153, DIM);
         Self::centred("SKILLS: LEFT / RIGHT MOUSE, Q, E  -  OR Z X C V AND IT AIMS FOR YOU", W / 2, 161, DIM);
         if self.record.runs > 0 {
             let rec = format!("DEEPEST FLOOR {}    WINS {}    RUNS {}", self.record.deepest, self.record.wins, self.record.runs);
