@@ -191,3 +191,5 @@ impl Sfx {
         }
     }
 }
+pub const COIN: Patch = Patch { env: (0.001, 0.04, 0.0, 0.03), ..sweep(SQ, 1320.0, 1760.0, 3, 0.12) };
+pub const BUY: Patch = Patch { rank: 4, ..arp(SQ, &[76, 83, 88], 3, 0.3) };

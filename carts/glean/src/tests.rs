@@ -6,6 +6,20 @@ fn started(seed: u32) -> Sim {
     s
 }
 
+/// The index of the first room of this kind on the floor.
+fn find(s: &Sim, kind: RoomKind) -> Option<usize> {
+    s.rooms.iter().position(|r| r.kind == kind)
+}
+
+/// A run stood in the first fight of its first floor.
+fn fighting(seed: u32) -> Sim {
+    let mut s = started(seed);
+    let i = s.rooms[0].doors.iter().flatten().map(|&i| i as usize).find(|&i| s.rooms[i].kind == RoomKind::Fight).unwrap();
+    let d = s.rooms[0].doors.iter().position(|&x| x == Some(i as u8)).unwrap();
+    s.enter_room(i, Some(d));
+    s
+}
+
 /// A sim holding exactly these skills, in an empty first room.
 fn with(skills: &[Skill]) -> Sim {
     let mut s = started(7);
@@ -41,20 +55,11 @@ fn dummy(s: &mut Sim, dx: f32, dy: f32) -> u32 {
 }
 
 fn template(s: &mut Sim) -> Enemy {
-    if s.enemies.is_empty() {
-        for _ in 0..3 {
-            s.step(&Input::default());
-        }
-    }
-    let mut e = s.enemies[0];
-    if s.enemies.iter().all(|e| e.id < 9000) {
-        s.enemies.clear();
-    }
-    e.kind = Kind::Brute;
+    let at = s.player.pos;
+    let mut e = s.make_enemy(Kind::Brute, at, false);
     e.hp = 100_000.0;
     e.max_hp = 100_000.0;
     e.spawn = 0.0;
-    e.elite = false;
     e.state = 5; // a brute's idle-after-slam state: it stands still
     e.t = 1e9;
     e
@@ -79,10 +84,19 @@ fn hold(s: &mut Sim, slot: usize, frames: u32) -> Vec<Ev> {
 #[test]
 fn rooms_are_open_and_keep_their_lanes_clear() {
     for seed in 1..300 {
-        for depth in [1, 3, 5, 9, 10, 14, 15, 22] {
+        for depth in [RoomKind::Start, RoomKind::Fight, RoomKind::Hunt, RoomKind::Shop, RoomKind::Vault, RoomKind::Mini, RoomKind::Boss] {
             let t = gen_room(&mut Rng::new(seed), depth);
             let open = |p: V2| t[(p.y / TILE) as usize * RW + (p.x / TILE) as usize] == 0;
-            assert!(open(spawn_point()) && open(centre()) && open(gate_point()));
+            assert!(open(centre()) && open(stairs_point()) && (0..4).all(|d| open(door_inside(d))));
+            // The way in from every door is two tiles wide and clear.
+            for (d, &(dx, dy)) in DOOR_DIRS.iter().enumerate() {
+                for i in door_tiles(d) {
+                    for k in 1..4 {
+                        let (x, y) = ((i % RW) as i32 - dx as i32 * k, (i / RW) as i32 - dy as i32 * k);
+                        assert_eq!(t[y as usize * RW + x as usize], 0, "seed {seed} {depth:?}: door {d} is blocked");
+                    }
+                }
+            }
             // Flood from the entrance: every floor tile is reached.
             let mut seen = [false; RW * RH];
             let start = (spawn_point().y / TILE) as usize * RW + (spawn_point().x / TILE) as usize;
@@ -96,7 +110,7 @@ fn rooms_are_open_and_keep_their_lanes_clear() {
                     }
                 }
             }
-            assert!((0..RW * RH).all(|i| t[i] != 0 || seen[i]), "seed {seed} depth {depth}: sealed pocket");
+            assert!((0..RW * RH).all(|i| t[i] != 0 || seen[i]), "seed {seed} {depth:?}: sealed pocket");
             // No gap one tile wide: every floor tile sits in some open 2x2.
             for y in 1..RH - 1 {
                 for x in 1..RW - 1 {
@@ -108,7 +122,7 @@ fn rooms_are_open_and_keep_their_lanes_clear() {
                         let (x0, y0) = (x - ox, y - oy);
                         free(x0, y0) && free(x0 + 1, y0) && free(x0, y0 + 1) && free(x0 + 1, y0 + 1)
                     });
-                    assert!(roomy, "seed {seed} depth {depth}: tight spot at {x},{y}");
+                    assert!(roomy, "seed {seed} {depth:?}: tight spot at {x},{y}");
                 }
             }
             // Mirrored left to right.
@@ -336,7 +350,16 @@ fn choices_build_the_run() {
     assert_eq!(s.slots.len(), 1);
     assert!(s.choice.is_none());
 
-    // Clear the room by hand: the cache opens a choice with a second skill in it.
+    // The floor starts in an empty room with its doors open.
+    assert_eq!((s.room_kind, s.phase), (RoomKind::Start, Phase::Open));
+    for _ in 0..120 {
+        s.step(&Input::default());
+    }
+    assert!(s.enemies.is_empty());
+    // Walk to the end of the floor and clear it by hand: the cache there
+    // opens a choice with a second skill in it.
+    let exit = s.rooms.iter().position(|r| r.exit).unwrap();
+    s.enter_room(exit, None);
     for _ in 0..5 {
         s.step(&Input::default());
     }
@@ -363,11 +386,12 @@ fn choices_build_the_run() {
         assert!(ch.opts.iter().skip(i + 1).all(|b| a != b), "offers differ");
     }
     s.choose(0);
-    assert_eq!(s.phase, Phase::Gate);
-    s.player.pos = s.gates[0].0;
+    // And then the stairs, down to the next floor.
+    assert_eq!(s.phase, Phase::Open);
+    s.player.pos = s.stairs().expect("the stairs appear");
     s.step(&Input::default());
-    assert_eq!((s.depth, s.phase), (2, Phase::Fight));
-    assert_eq!(s.player.pos, spawn_point());
+    assert_eq!((s.depth, s.room, s.room_kind, s.phase), (2, 0, RoomKind::Start, Phase::Open));
+    assert_eq!(s.player.pos, centre());
 }
 
 #[test]
@@ -440,8 +464,20 @@ fn bot_run_as(seed: u32, max_frames: u32, class: Class, tier: u32) -> Run {
         }
         assert!(s.glaives.len() <= 24 && s.totems.len() <= 6 && s.pools.len() <= 10);
         // No room should hold the bot for five minutes.
-        stuck = if stuck.0 == s.depth { (stuck.0, stuck.1 + 1) } else { (s.depth, 0) };
-        assert!(stuck.1 < 60 * 300, "seed {seed} stuck in room {} ({:?}, {} foes)", s.depth, s.room_kind, s.enemies.len());
+        stuck = if stuck.0 == s.room_serial { (stuck.0, stuck.1 + 1) } else { (s.room_serial, 0) };
+        assert!(
+            stuck.1 < 60 * 300,
+            "seed {seed} stuck on floor {} ({:?} {:?}, {} foes {:?}, at {:?}, {} coins, wares {:?}, doors {:?})",
+            s.depth,
+            s.room_kind,
+            s.phase,
+            s.enemies.len(),
+            s.enemies.iter().map(|e| (e.kind, e.variant, e.hp as i32, e.pos.x as i32, e.pos.y as i32, e.state)).collect::<Vec<_>>(),
+            s.player.pos,
+            s.coins,
+            s.rooms[s.room].wares,
+            s.rooms[s.room].doors,
+        );
         let p = s.player.pos;
         assert!(p.x.is_finite() && p.y.is_finite() && !s.hits(p, 4.9), "player out of the room");
         assert!(s.enemies.iter().all(|e| e.pos.x.is_finite() && e.hp.is_finite()));
@@ -562,44 +598,118 @@ fn take_cache(s: &mut Sim) -> Vec<ChoiceKind> {
     kinds
 }
 
-fn enter(s: &mut Sim, gate: usize) {
-    s.player.pos = s.gates[gate].0;
+/// Walk the player through door `d` of the room they are in.
+fn through(s: &mut Sim, d: usize) {
+    s.player.pos = door_point(d);
     s.step(&Input::default());
 }
 
 #[test]
-fn gates_offer_two_different_rooms() {
-    let mut seen = [0u32; 5];
-    for seed in 1..=30 {
-        let mut s = started(seed);
-        clear_room(&mut s);
-        take_cache(&mut s);
-        assert_eq!(s.phase, Phase::Gate);
-        assert_eq!(s.gates.len(), 2);
-        assert_ne!(s.gates[0].1, s.gates[1].1, "two gates, two rooms");
-        assert!(s.gates.iter().all(|g| !s.blocked(g.0, 5.0) && g.1 != RoomKind::Boss));
-        for g in &s.gates {
-            seen[g.1 as usize] += 1;
+fn floors_join_up_and_always_hold_a_shop() {
+    let mut seen = [0u32; 9];
+    for seed in 1..=300 {
+        for depth in 1..=12 {
+            let rooms = gen_floor(&mut Rng::new(seed), depth);
+            assert_eq!(rooms[0].kind, RoomKind::Start);
+            assert_eq!(rooms.iter().filter(|r| r.kind == RoomKind::Start).count(), 1);
+            assert_eq!(rooms.iter().filter(|r| r.kind == RoomKind::Shop).count(), 1, "one shop a floor");
+            assert!(rooms.iter().filter(|r| r.kind == RoomKind::Rest).count() <= 1);
+            // One way down, at a dead end, held by what the floor calls for.
+            let exits: Vec<&Room> = rooms.iter().filter(|r| r.exit).collect();
+            assert_eq!(exits.len(), 1);
+            assert_eq!(exits[0].kind, exit_kind(depth));
+            assert_eq!(exits[0].doors.iter().flatten().count(), 1);
+            assert!(rooms.iter().all(|r| r.exit || !matches!(r.kind, RoomKind::Boss | RoomKind::Mini)));
+            // No two rooms share a cell, and every door leads to the room
+            // next door, which has the door back.
+            for (i, r) in rooms.iter().enumerate() {
+                assert!(rooms.iter().skip(i + 1).all(|o| o.at != r.at));
+                for (d, door) in r.doors.iter().enumerate() {
+                    if let Some(j) = *door {
+                        let o = &rooms[j as usize];
+                        assert_eq!(o.at, (r.at.0 + DOOR_DIRS[d].0, r.at.1 + DOOR_DIRS[d].1));
+                        assert_eq!(o.doors[(d + 2) % 4], Some(i as u8));
+                    }
+                }
+            }
+            // Everything can be walked to, and the stairs are at least
+            // three rooms from the start.
+            let mut dist = vec![u32::MAX; rooms.len()];
+            dist[0] = 0;
+            let mut queue = vec![0];
+            while let Some(i) = queue.pop() {
+                for j in rooms[i].doors.iter().flatten().map(|&j| j as usize) {
+                    if dist[j] == u32::MAX {
+                        dist[j] = dist[i] + 1;
+                        queue.push(j);
+                    }
+                }
+            }
+            assert!(dist.iter().all(|&d| d != u32::MAX));
+            assert!(dist[rooms.iter().position(|r| r.exit).unwrap()] >= 3);
+            for r in &rooms {
+                seen[r.kind as usize] += 1;
+            }
         }
-        let want = s.gates[1].1;
-        enter(&mut s, 1);
-        assert_eq!((s.depth, s.room_kind), (2, want));
     }
-    assert!(seen[..4].iter().all(|&n| n > 0), "every kind of room turns up: {seen:?}");
+    assert!(seen.iter().all(|&n| n > 0), "every kind of room turns up: {seen:?}");
+    assert_eq!((exit_kind(1), exit_kind(2), exit_kind(3), exit_kind(8), exit_kind(9)), (RoomKind::Fight, RoomKind::Mini, RoomKind::Boss, RoomKind::Mini, RoomKind::Boss));
+    assert_eq!([act_of(1), act_of(3), act_of(4), act_of(6), act_of(7), act_of(9), act_of(10)], [0, 0, 1, 1, 2, 2, 0]);
 }
 
-/// A run stood in room 2 of the given kind.
+#[test]
+fn doors_shut_for_a_fight_and_rooms_remember() {
+    let mut s = started(3);
+    let d = s.rooms[0].doors.iter().position(|x| x.is_some()).unwrap();
+    let next = s.rooms[0].doors[d].unwrap() as usize;
+    assert!(door_tiles(d).iter().all(|&t| s.tiles[t] == 0), "the start's doors stand open");
+    let serial = s.layout_serial;
+    through(&mut s, d);
+    assert_eq!((s.room, s.phase), (next, Phase::Fight));
+    assert_eq!(s.player.pos, door_inside((d + 2) % 4));
+    assert!(s.layout_serial > serial);
+    let back = (d + 2) % 4;
+    assert!(door_tiles(back).iter().all(|&t| s.tiles[t] == 1), "and shut behind you");
+    // Shut means shut: pushing at the door goes nowhere.
+    let (dx, dy) = DOOR_DIRS[back];
+    for _ in 0..90 {
+        s.enemies.clear();
+        s.step(&Input { mx: dx as f32, my: dy as f32, ..Default::default() });
+        s.player.hp = s.player.max_hp;
+        if s.choice.is_some() {
+            s.choose(0);
+        }
+        if s.phase != Phase::Fight {
+            break;
+        }
+    }
+    assert_eq!(s.room, next);
+    s.player.pos = centre();
+    clear_room(&mut s);
+    assert!(s.rooms[next].cleared && door_tiles(back).iter().all(|&t| s.tiles[t] == 0));
+    // Out and back in: no second fight.
+    s.events.clear();
+    through(&mut s, back);
+    assert_eq!((s.room, s.phase), (0, Phase::Open));
+    through(&mut s, d);
+    assert_eq!((s.room, s.phase), (next, Phase::Open));
+    for _ in 0..120 {
+        s.step(&Input::default());
+    }
+    assert!(s.enemies.is_empty());
+    assert!(s.stairs().is_none(), "no stairs here");
+}
+
+/// A run stood in a room of the given kind on its first floor.
 fn room_of(kind: RoomKind) -> Sim {
     for seed in 1..200 {
         let mut s = started(seed);
-        clear_room(&mut s);
-        take_cache(&mut s);
-        if let Some(i) = s.gates.iter().position(|g| g.1 == kind) {
-            enter(&mut s, i);
+        if let Some(i) = find(&s, kind).filter(|&i| !s.rooms[i].exit) {
+            s.enter_room(i, Some(0));
             return s;
         }
     }
-    panic!("no {kind:?} gate in 200 seeds");
+    panic!("no {kind:?} room in 200 seeds");
 }
 
 #[test]
@@ -614,12 +724,106 @@ fn a_spring_heals_and_gives_a_boon_without_a_fight() {
     assert_eq!(take_cache(&mut s), [ChoiceKind::Spring]);
     assert!(s.player.hp >= 10.0 + s.player.max_hp * 0.3 - 0.01);
     assert_eq!(s.boons.iter().map(|&b| b as u32).sum::<u32>(), boons + 1);
-    assert_eq!(s.phase, Phase::Gate);
-    assert!(s.gates.iter().all(|g| g.1 != RoomKind::Rest), "never two springs running");
+    assert_eq!(s.phase, Phase::Open);
+    // Once only.
+    let hp = s.player.hp;
+    s.player.pos = centre();
+    s.step(&Input::default());
+    assert!(s.choice.is_none() && s.player.hp == hp);
+
+    // A vault is a cache with nothing guarding it.
+    let mut s = room_of(RoomKind::Vault);
+    assert_eq!(s.phase, Phase::Cleared);
+    assert_eq!(take_cache(&mut s), [ChoiceKind::Cache]);
+    assert_eq!(s.phase, Phase::Open);
 }
 
 #[test]
-fn a_hunt_is_all_elites_and_a_horde_pays_twice() {
+fn shops_sell_for_coins() {
+    let mut s = room_of(RoomKind::Shop);
+    assert_eq!(s.phase, Phase::Open);
+    let wares = s.rooms[s.room].wares.clone();
+    assert!(wares.len() >= 4 && wares[0].item == Item::Heal);
+    assert!(wares.iter().any(|w| matches!(w.item, Item::Opt(Opt::Boon(_)))));
+    assert!(wares.iter().all(|w| w.price > 0 && !s.blocked(w.pos, 5.0)));
+    for (i, a) in wares.iter().enumerate() {
+        assert!(wares.iter().skip(i + 1).all(|b| a.item != b.item && a.pos.dist(b.pos) > 30.0));
+    }
+    // Penniless, standing on a ware does nothing.
+    let boon = wares.iter().position(|w| matches!(w.item, Item::Opt(Opt::Boon(_)))).unwrap();
+    s.player.pos = wares[boon].pos;
+    for _ in 0..120 {
+        s.step(&Input::default());
+    }
+    assert!(s.buy.is_none() && !s.rooms[s.room].wares[boon].sold);
+    // With the money, it takes a moment's standing still, not a brush past.
+    s.coins = wares[boon].price + 5;
+    let boons: u32 = s.boons.iter().map(|&b| b as u32).sum();
+    for _ in 0..20 {
+        s.step(&Input::default());
+    }
+    assert!(s.buy.is_some() && !s.rooms[s.room].wares[boon].sold);
+    for _ in 0..40 {
+        s.step(&Input::default());
+    }
+    assert!(s.rooms[s.room].wares[boon].sold);
+    assert_eq!(s.coins, 5);
+    assert_eq!(s.boons.iter().map(|&b| b as u32).sum::<u32>(), boons + 1);
+    assert!(s.events.iter().any(|e| matches!(e, Ev::Buy(_))));
+    // Sold is sold.
+    s.coins = 500;
+    for _ in 0..120 {
+        s.step(&Input::default());
+    }
+    assert_eq!(s.coins, 500);
+    // Health is on the shelf too.
+    s.player.hp = 1.0;
+    s.player.pos = wares[0].pos;
+    for _ in 0..60 {
+        s.step(&Input::default());
+    }
+    assert!((s.player.hp - (1.0 + s.player.max_hp * 0.4)).abs() < 0.01);
+    assert_eq!(s.coins, 500 - wares[0].price);
+    // The shelves stay as they were when you come back.
+    let left = s.rooms[s.room].wares.clone();
+    let shop = s.room;
+    s.enter_room(0, None);
+    s.enter_room(shop, None);
+    assert_eq!(s.rooms[shop].wares.len(), left.len());
+    assert!(s.rooms[shop].wares.iter().zip(&left).all(|(a, b)| a.item == b.item && a.sold == b.sold));
+}
+
+#[test]
+fn foes_pay_in_coins() {
+    let mut s = fighting(2);
+    assert_eq!(s.coins, 0);
+    clear_room(&mut s);
+    for _ in 0..200 {
+        s.step(&Input::default());
+        if s.choice.is_some() {
+            s.choose(0);
+        }
+    }
+    assert!(s.coins >= 6, "a fight pays: {}", s.coins);
+    // Elites and bosses carry more.
+    let mut s = with(&[Skill::Nova]);
+    let id = dummy(&mut s, 0.0, -20.0);
+    let e = s.enemies.iter_mut().find(|e| e.id == id).unwrap();
+    e.elite = true;
+    e.hp = 1.0;
+    let mut inp = Input::default();
+    inp.cast[0] = true;
+    for _ in 0..200 {
+        s.step(&inp);
+        if s.choice.is_some() {
+            s.choose(0);
+        }
+    }
+    assert!(s.coins >= 3);
+}
+
+#[test]
+fn a_hunt_is_all_elites_and_a_horde_pays_more() {
     let mut s = room_of(RoomKind::Hunt);
     for _ in 0..5 {
         s.step(&Input::default());
@@ -634,33 +838,33 @@ fn a_hunt_is_all_elites_and_a_horde_pays_twice() {
     for _ in 0..20 {
         s.step(&Input::default());
     }
-    assert_eq!(s.motes.iter().filter(|m| m.kind == MoteKind::Rune).count(), 2, "every one drops a shard");
-    assert_eq!(s.phase, Phase::Cleared, "one wave and it's done");
+    assert!(s.motes.iter().any(|m| m.kind == MoteKind::Rune), "a hunt always ends in a shard");
+    assert_eq!(s.phase, Phase::Open, "one wave and it's done");
 
     let mut s = room_of(RoomKind::Horde);
     for _ in 0..5 {
         s.step(&Input::default());
     }
-    assert!(s.enemies.len() >= 8 && s.enemies.iter().all(|e| !e.elite), "{} foes", s.enemies.len());
+    assert!(s.enemies.len() >= 6 && s.enemies.iter().all(|e| !e.elite), "{} foes", s.enemies.len());
     clear_room(&mut s);
-    assert_eq!(take_cache(&mut s), [ChoiceKind::Cache, ChoiceKind::Cache]);
+    let coins: u32 = s.motes.iter().map(|m| if let MoteKind::Coin(v) = m.kind { v } else { 0 }).sum();
+    assert!(s.coins + coins >= 10, "a horde pays more: {}", s.coins + coins);
 }
 
 #[test]
 fn bosses_guard_relics_and_relics_bend_the_build() {
     let mut s = started(11);
-    s.depth = 4;
-    s.room_kind = RoomKind::Fight;
-    clear_room(&mut s);
-    take_cache(&mut s);
-    assert_eq!(s.gates.len(), 1);
-    assert_eq!(s.gates[0].1, RoomKind::Boss);
-    enter(&mut s, 0);
-    assert!(is_boss_room(s.depth));
+    s.depth = 3;
+    s.begin_floor();
+    let exit = find(&s, RoomKind::Boss).unwrap();
+    s.enter_room(exit, None);
+    assert_eq!(s.enemies.len(), 1);
+    assert!(s.enemies[0].kind == Kind::Boss && !s.enemies[0].mini() && s.enemies[0].variant < 2);
     for _ in 0..5 {
         s.step(&Input::default());
     }
     clear_room(&mut s);
+    assert!(s.stairs().is_none(), "no stairs until the hoard is taken");
     s.player.pos = centre();
     s.step(&Input::default());
     let ch = s.choice.clone().expect("the boss's cache opens");
@@ -670,6 +874,36 @@ fn bosses_guard_relics_and_relics_bend_the_build() {
     s.choose(0);
     assert_eq!(s.relics.iter().filter(|&&r| r).count(), 1);
     assert_eq!(s.choice.as_ref().map(|c| c.kind), Some(ChoiceKind::Cache), "and a cache after it");
+    s.choose(0);
+    assert!(s.choice.is_none() && s.stairs().is_some());
+
+    // A guardian holds the second floor of each act: two picks and a shard.
+    let mut s = started(11);
+    s.depth = 2;
+    s.begin_floor();
+    let exit = find(&s, RoomKind::Mini).unwrap();
+    s.enter_room(exit, None);
+    assert!(s.enemies.len() == 1 && s.enemies[0].mini());
+    let boss = { let mut b = started(11); b.depth = 3; b.begin_floor(); let i = find(&b, RoomKind::Boss).unwrap(); b.enter_room(i, None); b.enemies[0].max_hp };
+    assert!(s.enemies[0].max_hp < boss * 0.7, "a guardian is no boss");
+    clear_room(&mut s);
+    assert!(s.motes.iter().any(|m| m.kind == MoteKind::Rune));
+    assert_eq!(take_cache(&mut s), [ChoiceKind::Cache, ChoiceKind::Cache]);
+    assert!(s.relics.iter().all(|&r| !r));
+
+    // The ninth floor's stairs are the way out; past them it goes on.
+    let mut s = started(11);
+    s.depth = LAST_FLOOR;
+    s.begin_floor();
+    let exit = find(&s, RoomKind::Boss).unwrap();
+    s.enter_room(exit, None);
+    clear_room(&mut s);
+    take_cache(&mut s);
+    s.player.pos = s.stairs().unwrap();
+    s.step(&Input::default());
+    assert!(s.won && s.phase == Phase::Won && s.depth == LAST_FLOOR);
+    s.descend();
+    assert_eq!((s.depth, s.room_kind, s.phase), (LAST_FLOOR + 1, RoomKind::Start, Phase::Open));
 
     // Glass: half the health, half again the damage.
     let mut s = with(&[Skill::Bolt]);
@@ -731,6 +965,8 @@ fn classes_and_tiers_change_the_start() {
     rat.choose(0);
     assert!(rat.choice.is_none());
     assert_eq!(rat.slots.len(), 2);
+    let exit = rat.rooms.iter().position(|r| r.exit).unwrap();
+    rat.enter_room(exit, None);
     clear_room(&mut rat);
     rat.player.pos = centre();
     rat.step(&Input::default());
@@ -740,6 +976,8 @@ fn classes_and_tiers_change_the_start() {
     let hp = |tier: u32| {
         let mut s = Sim::with(4, Class::Wanderer, tier);
         s.choose(0);
+        let fight = find(&s, RoomKind::Fight).unwrap();
+        s.enter_room(fight, None);
         for _ in 0..5 {
             s.step(&Input::default());
         }
@@ -941,4 +1179,97 @@ fn corners_do_not_snag() {
         s.step(&Input { my: -1.0, ..Default::default() });
     }
     assert!((s.player.pos.y - (9.0 * TILE + 5.0)).abs() < 0.1 && (s.player.pos.x - 10.5 * TILE).abs() < 0.1);
+}
+
+/// A floor with its last room entered, held by the given boss.
+fn facing(variant: u8) -> Sim {
+    let mut s = started(40 + variant as u32);
+    s.depth = match variant {
+        0 | 1 => 3,
+        2 | 3 => 6,
+        4 | 5 => 9,
+        _ => (variant as u32 - FIRST_MINI as u32) * 3 + 2,
+    };
+    s.begin_floor();
+    s.boss = variant;
+    let exit = s.rooms.iter().position(|r| r.exit).unwrap();
+    s.enter_room(exit, None);
+    s
+}
+
+#[test]
+fn every_boss_fights_its_own_way_and_stays_in_the_room() {
+    let mut names = Vec::new();
+    for variant in [0, 1, 2, 3, 4, 5, 7, 8, 9] {
+        let mut s = facing(variant);
+        assert!(s.enemies.iter().all(|e| e.kind == Kind::Boss), "boss {variant}");
+        assert_eq!(s.enemies.len(), if variant == 5 { 2 } else { 1 }, "boss {variant}");
+        assert_eq!(s.enemies[0].mini(), variant >= FIRST_MINI);
+        names.push(s.enemies[0].boss_name());
+        let mut harm = 0;
+        for f in 0..60 * 45 {
+            s.player.hp = s.player.max_hp;
+            // Walk a slow circle so aimed moves have something to chase.
+            let a = f as f32 * 0.02;
+            s.step(&Input { mx: a.cos(), my: a.sin(), ..Default::default() });
+            harm += s.eshots.len() + s.blasts.iter().filter(|b| b.hostile).count();
+            for e in &s.enemies {
+                assert!(e.pos.x.is_finite() && e.pos.y.is_finite());
+                assert!(e.pos.x > TILE && e.pos.x < (RW - 1) as f32 * TILE && e.pos.y > TILE && e.pos.y < (RH - 1) as f32 * TILE, "boss {variant} left the room at {:?}", e.pos);
+            }
+            assert!(s.eshots.len() <= MAX_ESHOTS, "boss {variant}");
+            s.events.clear();
+        }
+        assert!(harm > 0, "boss {variant} never attacked");
+        assert_eq!(s.phase, Phase::Fight);
+    }
+    names.sort();
+    names.dedup();
+    assert_eq!(names.len(), 9, "every boss has its own name");
+}
+
+#[test]
+fn the_twins_fall_only_together() {
+    let mut s = facing(5);
+    s.step(&Input::default());
+    s.enemies[0].hp = 0.0;
+    for _ in 0..30 {
+        s.player.hp = s.player.max_hp;
+        s.step(&Input::default());
+    }
+    assert_eq!((s.phase, s.enemies.len()), (Phase::Fight, 1));
+    clear_room(&mut s);
+    assert_ne!(s.phase, Phase::Fight);
+}
+
+#[test]
+fn each_act_has_its_own_foes() {
+    use Kind::*;
+    let themes: [&[Kind]; 3] = [
+        &[Grub, Dart, Spitter, Splitter, Hopper, Hive, Mite],
+        &[Cinder, Bomber, Brute, Mortar, Lancer, Mite],
+        &[Wisp, Wraith, Weaver, Blinker, Husk, Mite],
+    ];
+    for depth in 1..=LAST_FLOOR {
+        let mut seen = Vec::new();
+        for seed in 0..6 {
+            let mut s = started(seed);
+            s.depth = depth;
+            s.begin_floor();
+            let Some(i) = s.rooms.iter().position(|r| r.kind == RoomKind::Fight && !r.exit) else { continue };
+            s.enter_room(i, Some(0));
+            for _ in 0..60 * 12 {
+                s.player.hp = s.player.max_hp;
+                s.step(&Input::default());
+                for e in &s.enemies {
+                    if !seen.contains(&e.kind) {
+                        seen.push(e.kind);
+                    }
+                }
+            }
+        }
+        let theme = themes[act_of(depth)];
+        assert!(seen.len() >= 2, "floor {depth} is thin: {seen:?}");
+        assert!(seen.iter().all(|k| theme.contains(k)), "floor {depth}: {seen:?}");
+    }
 }

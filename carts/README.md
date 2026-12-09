@@ -210,18 +210,20 @@ cargo test -p relay --target x86_64-unknown-linux-gnu
 ## GLEAN: the example roguelike
 
 `glean/` is an action roguelike about piling up power. Fight down
-through fifteen rooms in three acts, a boss at the end of each. Every room
-you clear leaves a cache: a new skill, a rune to bolt onto one you have, or a
-rank. Every level is a boon. Runes stack without limit, and elites drop
-shards that add one more at random, so a run is the build you end up with.
-Past each cache two gates say what lies behind them, bosses guard relics
-that bend the whole build, and you choose who goes down and how hard it is.
+through nine floors in three acts. Each floor is a handful of rooms joined
+by doors: fights, hordes, hunts, a shop, sometimes a spring or a vault, and
+one room that holds the stairs. A guardian waits on the second floor of an
+act and a boss on the third. Caches give a new skill, a rune to bolt onto
+one you have, or a rank; every level is a boon. Runes stack without limit,
+and elites drop shards that add one more at random, so a run is the build
+you end up with. Bosses guard relics that bend the whole build, and you
+choose who goes down and how hard it is.
 
 | | |
 |---|---|
 | ![](../docs/glean.png) | ![](../docs/glean-cache.png) |
 | ![](../docs/glean-boss.png) | ![](../docs/glean-build.png) |
-| ![](../docs/glean-gates.png) | ![](../docs/glean-relic.png) |
+| ![](../docs/glean-shop.png) | ![](../docs/glean-relic.png) |
 
 | Keys | |
 |---|---|
@@ -278,14 +280,37 @@ KINDLING has burning foes pass the fire on as they die, CONDUIT arcs hits
 on shocked foes to another, GLASS trades half your health for half again the
 damage, PRISM puts a free Fork on every skill, and so on.
 
-Past each cache there are two gates, and each says what is behind it:
+A floor's doors shut while there is a fight in the room and open when it
+is won; each open door says what is behind it, and the map in the corner
+fills in as you go. Rooms stay as you left them, so you can go back.
 
-| Gate | |
+| Room | |
 |---|---|
-| **FIGHT** | The usual three waves and a cache |
-| **HORDE** | Many more foes, all small; the cache gives two picks |
-| **HUNT** | A few elites and nothing else; every one drops a shard |
-| **SPRING** | No fight: 30% of your health back and a boon, but no cache |
+| **FIGHT** | Waves of the act's foes; pays coins |
+| **HORDE** | Many more foes, all small; pays more coins |
+| **HUNT** | A few elites and nothing else; ends in a rune shard |
+| **SPRING** | No fight: 30% of your health back and a boon |
+| **VAULT** | No fight: a cache |
+| **SHOP** | One on every floor: a draught of health, runes, ranks, skills, a boon, and now and then a relic, for coins. Stand on a ware to buy it |
+| **GUARDIAN** | The second floor of each act: a lesser boss, a shard, and a cache with two picks |
+| **BOSS** | The third: a relic, then a cache |
+
+The room with the stairs is always guarded, and gives a cache before the
+stairs open. Coins come from cleared rooms, elites, guardians and bosses.
+
+Each act has its own foes. The Fallows: grubs, darts, spitters, splitters,
+hoppers and hives. The Kiln: cinders that leave fire where they die,
+bombers, brutes, mortars that shell the spot you stand on, and lancers.
+The Hollow: weaving wisps, wraiths, weavers, blinkers that step to your
+side and strike, and husks that shed rings of shots.
+
+Two bosses can hold the end of each act, and a run meets one of them:
+
+| | Guardian | Bosses |
+|---|---|---|
+| **The Fallows** | THE MATRON breeds mites | THE BROOD charges and summons; THE BOUNDER leaps on you and lands in a ring of shots |
+| **The Kiln** | THE BELLOWS charges, leaving fire | THE LENS lines up turning rays; THE FURNACE rains fire and blazes a trail |
+| **The Hollow** | THE VEIL blinks and fires rays | THE MAW does a bit of everything; THE TWINS come as a pair, and the one left alone is enraged |
 
 Before a run you choose who goes down:
 
@@ -300,15 +325,13 @@ Winning opens the next of five tiers (up / down on the title): each gives
 foes 20% more health and 12% more damage, and makes elites more common.
 
 The rooms are generated: a walled box with mirrored clumps of pillars, the
-middle, the entrance and the gate kept clear, and every gap at least two
-tiles wide. Enemies find you around the pillars down a flow field. Grubs
-and mites swarm, darts line up a lunge (the line shows first), spitters and
-weavers keep their distance and shoot, splitters come apart, brutes and
-bombers mark the ground before they go off. Hoppers leap to where you
-stood, hives sit still and hatch mites until they are dug out, lancers
-track you with a thin line that locks before it fires, and wraiths come
-straight through the pillars. After the third boss you can keep the build
-and go on down with no end.
+middle, the stairs and the way in from each of the four doors kept clear,
+and every gap at least two tiles wide. A floor is a path of rooms from the
+start to the stairs with dead ends hung off it. Enemies find you around
+the pillars down a flow field, and everything dangerous shows on the floor
+before it lands: a dart's lunge, a lancer's line, a mortar's shell, the
+spot a blinker or a leaping boss will come down on. After the third boss
+you can keep the build and go on down with no end, every act's foes mixed.
 
 The rules (`sim.rs`) make no console calls, so they build natively and are
 tested:
@@ -325,12 +348,17 @@ The tests:
 * check that a link fires where the hit lands, costs no cooldown, and that
   a ring of links ends;
 * give all four skills six of every rune and check that nothing overflows;
-* check the gates (two, different, never two springs running), each kind of
-  room, the relics, the classes and tiers, and that the newer skills and
+* generate floors and check that the rooms join up, each door has its way
+  back, there is exactly one shop and the stairs are at the far end; that
+  doors shut for a fight and rooms remember what was done in them; that
+  shops sell for coins and foes pay in them;
+* check that every boss and guardian attacks and stays in its room, that
+  the twins fall only together, and that each act fields its own foes;
+* check each kind of room, the relics, the classes and tiers, and that the newer skills and
   foes do what they say: a glaive hits out and back, a lancer's beam misses
   whoever dodges through it, a hive runs dry;
 * play forty whole runs with a bot (`bot.rs`: back away, sidestep, hold
-  every button, pick cards at random). It has to reach the first boss on
+  every button, pick cards at random). It has to get well down on
   most seeds and must not win them all, and the same seed has to give the
   same run. Shorter batches play each class, and the Wanderer three tiers
   up. It is the same bot the title screen's demo shows.

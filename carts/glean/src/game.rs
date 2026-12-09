@@ -64,6 +64,11 @@ fn kind_col(k: Kind) -> u32 {
         Kind::Hive => 0xD89A_E8FF,
         Kind::Lancer => 0xFF5A_3AFF,
         Kind::Wraith => 0xB8C8_E8FF,
+        Kind::Cinder => 0xFF7A_2AFF,
+        Kind::Mortar => 0xB884_5AFF,
+        Kind::Wisp => 0xD0B0_FFFF,
+        Kind::Blinker => 0x6AF0_E0FF,
+        Kind::Husk => 0x9A86_C0FF,
     }
 }
 
@@ -71,11 +76,40 @@ const RELIC_COL: u32 = 0xFF7A_E0FF;
 
 fn room_col(k: RoomKind) -> u32 {
     match k {
+        RoomKind::Start => DIM,
         RoomKind::Fight => CREAM,
-        RoomKind::Horde => 0xFF9A_3AFF,
-        RoomKind::Hunt => GOLD,
+        RoomKind::Horde => 0xFF8A_3AFF,
+        RoomKind::Hunt => 0xC58A_FFFF,
         RoomKind::Rest => HEAL_COL,
+        RoomKind::Shop => GOLD,
+        RoomKind::Vault => 0x5FE3_FFFF,
+        RoomKind::Mini => 0xFF7A_9AFF,
         RoomKind::Boss => RED,
+    }
+}
+
+fn boss_col(variant: u8) -> u32 {
+    [
+        0x9AD8_4AFF, 0xD8E0_4AFF, 0x5AD8_F0FF, 0xFF7A_2AFF, 0xE84A_5AFF, 0xC58A_FFFF, 0x8AA8_FFFF, 0xD89A_E8FF,
+        0xFFB0_3AFF, 0xB8C8_E8FF,
+    ][variant as usize % NBOSSES]
+}
+
+/// What a card or a shop's shelf says of a thing: its sort, name, colour and
+/// what it does.
+fn opt_info(s: &Sim, opt: Opt) -> (String, &'static str, u32, &'static str) {
+    match opt {
+        Opt::Skill(k) => ("NEW SKILL".into(), k.name(), skill_col(k), k.desc()),
+        Opt::Rune(slot, r) => {
+            let sk = s.slots[slot].skill;
+            (format!("RUNE FOR {}", sk.name()), r.name(), rune_col(r), r.note(sk))
+        }
+        Opt::Rank(slot) => {
+            let sl = &s.slots[slot];
+            ("RANK UP".into(), sl.skill.name(), skill_col(sl.skill), "+25% of its base damage.")
+        }
+        Opt::Boon(b) => ("BOON".into(), b.name(), XP_COL, b.desc()),
+        Opt::Relic(r) => ("RELIC".into(), r.name(), RELIC_COL, r.desc()),
     }
 }
 
@@ -167,6 +201,7 @@ pub struct Game {
     shake: f32,
     floor: Vec<u8>,
     floor_serial: u32,
+    floor_layout: u32,
     parts: Vec<Part>,
     nums: Vec<Num>,
     rings: Vec<Ring>,
@@ -209,6 +244,7 @@ impl Game {
             shake: 0.0,
             floor: vec![0; FW * FH * 4],
             floor_serial: 0,
+            floor_layout: 0,
             parts: Vec::new(),
             nums: Vec::new(),
             rings: Vec::new(),
@@ -235,11 +271,13 @@ impl Game {
             unlocked: false,
         };
         // 'G' is the first version's save: the same, without the last three.
+        // 'G' and 'H' counted rooms, fifteen to a run; 'I' counts floors.
         let mut buf = [0u8; 12];
         let got = load(&mut buf);
-        if (got == Some(8) && buf[0] == b'G') || (got == Some(12) && buf[0] == b'H') {
+        if (got == Some(8) && buf[0] == b'G') || (got == Some(12) && matches!(buf[0], b'H' | b'I')) {
+            let deepest = buf[1] as u32 | (buf[2] as u32) << 8;
             g.record = Record {
-                deepest: buf[1] as u32 | (buf[2] as u32) << 8,
+                deepest: if buf[0] == b'I' { deepest } else { (deepest * 3).div_ceil(5) },
                 wins: buf[3] as u32 | (buf[4] as u32) << 8,
                 runs: buf[5] as u32 | (buf[6] as u32) << 8,
                 tier_max: (buf[8] as u32).min(TOP_TIER),
@@ -257,7 +295,7 @@ impl Game {
         let lo = |v: u32| (v.min(65535) & 255) as u8;
         let hi = |v: u32| (v.min(65535) >> 8) as u8;
         let (d, w, n) = (r.deepest, r.wins, r.runs);
-        save(&[b'H', lo(d), hi(d), lo(w), hi(w), lo(n), hi(n), 0, r.tier_max as u8, self.class as u8, self.tier as u8, 0]);
+        save(&[b'I', lo(d), hi(d), lo(w), hi(w), lo(n), hi(n), 0, r.tier_max as u8, self.class as u8, self.tier as u8, 0]);
     }
 
     fn start_run(&mut self) {
@@ -290,6 +328,7 @@ impl Game {
     fn paint_floor(&mut self) {
         let s = &self.sim;
         self.floor_serial = s.room_serial;
+        self.floor_layout = s.layout_serial;
         let pal = &PALS[act_of(s.depth)];
         let seed = s.room_serial.wrapping_mul(7919);
         let wall_at = |tx: i32, ty: i32| {
@@ -506,6 +545,10 @@ impl Game {
             self.sim.step(&inp);
         }
         self.handle_events();
+        if self.sim.layout_serial != self.floor_layout && self.sim.room_serial == self.floor_serial {
+            // The doors moved: the same room, with its walls redrawn.
+            self.paint_floor();
+        }
         if self.sim.room_serial != self.floor_serial {
             self.paint_floor();
             self.cam = self.cam_target();
@@ -519,14 +562,14 @@ impl Game {
         let target = self.cam_target();
         self.cam += (target - self.cam) * 0.14;
 
-        // Ambient sparks: the open gate, the waiting cache.
+        // Ambient sparks: the stairs, the waiting cache.
         match self.sim.phase {
-            Phase::Gate => {
-                for i in 0..self.sim.gates.len() {
-                    let (g, kind) = self.sim.gates[i];
-                    let pos = v2(g.x + self.rng.span(-9.0, 9.0), g.y + self.rng.span(-4.0, 6.0));
+            Phase::Open => {
+                if let Some(g) = self.sim.stairs() {
+                    let pos = v2(g.x + self.rng.span(-11.0, 11.0), g.y + self.rng.span(-6.0, 6.0));
                     let up = self.rng.span(-40.0, -15.0);
-                    self.spark(pos, v2(0.0, up), 0.6, room_col(kind), 1);
+                    let col = hex(PALS[act_of(self.sim.depth)].accent);
+                    self.spark(pos, v2(0.0, up), 0.6, col, 1);
                 }
             }
             Phase::Cleared if self.sim.choice.is_none() => {
@@ -756,25 +799,44 @@ impl Game {
                     self.sfx.play(2, sfx::CACHE);
                     self.burst(centre(), 30, 120.0, GOLD, 0.7);
                 }
-                Ev::NewRoom => {
+                Ev::NewFloor => {
                     let d = self.sim.depth;
                     if d > 1 {
                         self.sfx.play(2, sfx::GATE);
                     }
-                    let name = ACT_NAMES[act_of(d)];
-                    let text = match self.sim.room_kind {
-                        RoomKind::Boss => String::new(),
-                        RoomKind::Fight => format!("{name} - ROOM {d}"),
-                        RoomKind::Horde => format!("ROOM {d} - A HORDE"),
-                        RoomKind::Hunt => format!("ROOM {d} - A HUNT"),
-                        RoomKind::Rest => format!("ROOM {d} - A SPRING"),
-                    };
-                    self.banner = (text, 2.2);
+                    let name = if d > LAST_FLOOR { "THE DEEP" } else { ACT_NAMES[act_of(d)] };
+                    self.banner = (format!("{name} - FLOOR {d}"), 2.4);
                     self.record_depth();
+                }
+                Ev::NewRoom => {
+                    let room = &self.sim.rooms[self.sim.room];
+                    let fight = self.sim.phase == Phase::Fight;
+                    let text = match room.kind {
+                        RoomKind::Horde if fight => "A HORDE",
+                        RoomKind::Hunt if fight => "A HUNT",
+                        RoomKind::Shop => "THE SHOP",
+                        RoomKind::Rest if !room.looted => "A SPRING",
+                        RoomKind::Vault if !room.looted => "A VAULT",
+                        _ => "",
+                    };
+                    if room.kind != RoomKind::Start {
+                        self.sfx.play(0, sfx::DODGE);
+                        self.banner = (text.into(), 1.6);
+                    }
+                }
+                Ev::Coin => {
+                    let bend = self.rng.span(-1.0, 1.0);
+                    self.sfx.play_bent(2, sfx::COIN, bend, 0.0);
+                }
+                Ev::Buy(pos) => {
+                    self.sfx.play(2, sfx::BUY);
+                    self.burst(pos, 24, 110.0, GOLD, 0.6);
+                    self.rings.push(Ring { pos, r: 26.0, life: 0.4, max: 0.4, col: GOLD });
                 }
                 Ev::Boss => {
                     self.sfx.play(3, sfx::BOSS);
-                    self.banner = (BOSS_NAMES[act_of(self.sim.depth)].into(), 2.6);
+                    let name = self.sim.enemies.iter().find(|e| e.kind == Kind::Boss).map_or("", |e| e.boss_name());
+                    self.banner = (name.into(), 2.6);
                     self.shake = 5.0;
                 }
                 Ev::Revive => {
@@ -815,10 +877,9 @@ impl Game {
                     self.burst(pos, 12, 90.0, 0x9AE0_FFFF, 0.4);
                 }
                 Ev::GateOpen => {
-                    for i in 0..self.sim.gates.len() {
-                        let (g, kind) = self.sim.gates[i];
-                        self.burst(g, 14, 80.0, room_col(kind), 0.6);
-                    }
+                    self.sfx.play(2, sfx::GATE);
+                    let col = hex(PALS[act_of(self.sim.depth)].accent);
+                    self.burst(stairs_point(), 24, 90.0, col, 0.7);
                 }
             }
         }
@@ -924,29 +985,124 @@ impl Game {
         let accent = hex(pal.accent);
         let t = self.t;
 
-        // The gates in the far wall: shut, or open and saying where they lead.
-        if s.phase == Phase::Gate {
-            font(FONT_MICRO, 1);
-            for &(g, kind) in &s.gates {
-                let (gx, gy) = px(g);
-                let c = room_col(kind);
-                let pulse = 0.5 + 0.5 * math::sin(t * 5.0 + g.x);
-                rrectfill(gx - 11, 1, 22, 15, 3, mix(INK, c, 0.35));
-                rrect(gx - 11, 1, 22, 15, 3, c);
-                ellipsefill(gx, gy + 2, 12, 6, fade(c, 0.25 + 0.2 * pulse));
-                ellipse(gx, gy + 2, 12, 6, c);
-                Self::glow(gx, gy - 6, 16, c, 0.2 + 0.1 * pulse);
-                Self::centred(kind.name(), gx, gy + 13, c);
-                Self::centred(kind.desc(), gx, gy + 20, fade(c, 0.6));
+        // Doors: barred while there is a fight, else saying where they lead.
+        font(FONT_MICRO, 1);
+        let here = &s.rooms[s.room];
+        for d in 0..4 {
+            let Some(to) = here.doors[d] else { continue };
+            let to = &s.rooms[to as usize];
+            let (dx, dy) = px(door_point(d));
+            let (x, y, w, h) = if d % 2 == 0 { (dx - 16, dy - 8, 32, 16) } else { (dx - 8, dy - 16, 16, 32) };
+            if s.phase == Phase::Fight {
+                rectfill(x, y, w, h, 0x0A0C_10FF);
+                for k in 0..4 {
+                    if d % 2 == 0 {
+                        rectfill(x + 3 + k * 8, y, 2, h, accent);
+                    } else {
+                        rectfill(x, y + 3 + k * 8, w, 2, accent);
+                    }
+                }
+                rect(x, y, w, h, mix(accent, INK, 0.5));
+            } else {
+                let c = room_col(to.kind);
+                let done = to.seen && to.cleared && !to.exit && to.kind != RoomKind::Shop;
+                let pulse = if done { 0.0 } else { 0.5 + 0.5 * math::sin(t * 4.0 + d as f32) };
+                rectfill(x, y, w, h, fade(c, if done { 0.08 } else { 0.16 + 0.12 * pulse }));
+                let label = if to.exit && to.kind == RoomKind::Fight { "STAIRS" } else { to.kind.name() };
+                let lc = if done { mix(c, INK, 0.5) } else { c };
+                match d {
+                    0 => Self::centred(label, dx, dy + 12, lc),
+                    2 => Self::centred(label, dx, dy - 17, lc),
+                    1 => Self::shadow_text(label, dx - 12 - text_width(label), dy - 3, lc),
+                    _ => Self::shadow_text(label, dx + 12, dy - 3, lc),
+                }
             }
-        } else {
-            let (gx, _) = px(gate_point());
-            rrectfill(gx - 11, 1, 22, 15, 3, 0x0000_00C0);
-            rrect(gx - 11, 1, 22, 15, 3, fade(accent, 0.5));
+        }
+
+        // The stairs down.
+        if let Some(g) = s.stairs() {
+            let (x, y) = px(g);
+            let pulse = 0.5 + 0.5 * math::sin(t * 4.0);
+            rrectfill(x - 13, y - 9, 26, 18, 2, 0x0608_0CFF);
+            for k in 0..5 {
+                rectfill(x - 11 + k, y - 7 + k * 3, 22 - 2 * k, 2, mix(hex(pal.wall), INK, 0.2 + 0.16 * k as f32));
+            }
+            rrect(x - 13, y - 9, 26, 18, 2, accent);
+            Self::glow(x, y, 20, accent, 0.12 + 0.1 * pulse);
+            let bob = (pulse * 2.0) as i32;
+            trifill(x - 4, y - 17 + bob, x + 4, y - 17 + bob, x, y - 12 + bob, accent);
+        }
+
+        // The shop: a keeper, and wares on their plinths.
+        if s.room_kind == RoomKind::Shop {
+            let (x, y) = px(centre() + v2(0.0, -34.0));
+            ellipsefill(x, y + 9, 8, 3, 0x0000_0070);
+            trifill(x - 8, y + 9, x + 8, y + 9, x, y - 10, 0x6A4A_8AFF);
+            circfill(x, y - 5, 4, 0x2A20_3CFF);
+            let look = (s.player.pos - v2(x as f32, y as f32)).norm();
+            pset(x - 1 + (look.x * 1.5) as i32, y - 5, GOLD);
+            pset(x + 2 + (look.x * 1.5) as i32, y - 5, GOLD);
+            for (i, w) in here.wares.iter().enumerate() {
+                let (x, y) = px(w.pos);
+                ellipsefill(x, y + 4, 10, 4, 0x0000_0070);
+                ellipsefill(x, y + 2, 9, 4, mix(hex(pal.wall), INK, 0.3));
+                ellipse(x, y + 2, 9, 4, mix(hex(pal.wall), WHITE, 0.2));
+                if w.sold {
+                    continue;
+                }
+                let live = s.for_sale(w);
+                let can = live && s.coins >= w.price;
+                let bob = (math::sin(t * 3.0 + i as f32) * 1.5) as i32;
+                let (cx, cy) = (x, y - 7 + bob);
+                let dim = |c: u32| if live { c } else { mix(c, INK, 0.65) };
+                if can {
+                    Self::glow(cx, cy, 11, GOLD, 0.12);
+                }
+                match w.item {
+                    Item::Heal => {
+                        circfill(cx, cy, 6, dim(0x1A3A_22FF));
+                        rectfill(cx - 1, cy - 4, 2, 8, dim(HEAL_COL));
+                        rectfill(cx - 4, cy - 1, 8, 2, dim(HEAL_COL));
+                    }
+                    Item::Opt(Opt::Skill(k)) => icon_skill(k, cx, cy, 1.0, dim(skill_col(k))),
+                    Item::Opt(Opt::Rank(slot)) => {
+                        let k = s.slots.get(slot).map_or(Skill::Bolt, |x| x.skill);
+                        icon_skill(k, cx, cy, 1.0, dim(skill_col(k)));
+                        trifill(cx + 6, cy - 9, cx + 10, cy - 5, cx + 2, cy - 5, dim(GOLD));
+                    }
+                    Item::Opt(Opt::Rune(_, r)) => icon_rune(r, cx, cy, 6),
+                    Item::Opt(Opt::Boon(b)) => {
+                        circfill(cx, cy, 6, mix(XP_COL, INK, 0.7));
+                        circ(cx, cy, 6, dim(XP_COL));
+                        text(&b.name()[..1], cx - 1, cy - 2, dim(XP_COL));
+                    }
+                    Item::Opt(Opt::Relic(r)) => icon_relic(r, cx, cy, 6, dim(RELIC_COL)),
+                }
+                let price = format!("{}", w.price);
+                let pw = text_width(&price);
+                let pc = if can { GOLD } else if live { RED } else { DIM };
+                circfill(x - pw / 2 - 3, y + 13, 2, pc);
+                Self::shadow_text(&price, x - pw / 2 + 2, y + 11, pc);
+                // Standing on it fills a ring; a full ring is a sale.
+                if let Some((j, held)) = s.buy {
+                    if j == i {
+                        let n = (held / 0.7 * 24.0) as i32;
+                        for k in 0..n.min(24) {
+                            let a = TAU * k as f32 / 24.0 - FRAC_PI_2;
+                            pset(x + (math::cos(a) * 13.0) as i32, y + (math::sin(a) * 7.0) as i32 + 2, WHITE);
+                        }
+                    }
+                }
+            }
         }
 
         // The spring, or the cache.
-        if s.phase == Phase::Cleared && s.room_kind == RoomKind::Rest {
+        if s.room_kind == RoomKind::Rest && s.phase != Phase::Cleared {
+            let (x, y) = px(centre());
+            ellipsefill(x, y + 1, 15, 8, 0x0A14_18FF);
+            ellipsefill(x, y + 1, 13, 6, 0x1420_26FF);
+            ellipse(x, y + 1, 15, 8, mix(HEAL_COL, INK, 0.6));
+        } else if s.phase == Phase::Cleared && s.room_kind == RoomKind::Rest {
             let (x, y) = px(centre());
             let pulse = 0.5 + 0.5 * math::sin(t * 3.0);
             ellipsefill(x, y + 1, 15, 8, 0x0A14_18FF);
@@ -1043,6 +1199,12 @@ impl Game {
                     polyfill(&d, GOLD);
                     poly(&d, WHITE);
                 }
+                MoteKind::Coin(_) => {
+                    let wide = ((t * 8.0 + x as f32).sin().abs() * 2.0) as i32 + 1;
+                    Self::glow(x, y, 4, GOLD, 0.25);
+                    ellipsefill(x, y, wide, 2, GOLD);
+                    pset(x, y - 1, WHITE);
+                }
                 MoteKind::Heal => {
                     Self::glow(x, y, 5, HEAL_COL, 0.3);
                     rectfill(x - 1, y - 3, 2, 6, HEAL_COL);
@@ -1051,9 +1213,25 @@ impl Game {
             }
         }
 
+        // A boss lining up its rays: thin while they turn, hot once they hold.
+        for e in &s.enemies {
+            if e.rays > 0 && e.tell > 0.0 && e.hp > 0.0 {
+                let locked = e.tell < 0.4;
+                for k in 0..e.rays {
+                    let d = e.aim.rot(TAU * k as f32 / e.rays as f32);
+                    let ((x0, y0), (x1, y1)) = (px(e.pos), px(e.pos + d * s.ray(e.pos, d, 420.0)));
+                    line(x0, y0, x1, y1, fade(RED, if locked { 0.9 } else { 0.4 }));
+                    if locked {
+                        let (ox, oy) = px(d.perp() * 2.0);
+                        line(x0 + ox, y0 + oy, x1 + ox, y1 + oy, fade(RED, 0.3));
+                        line(x0 - ox, y0 - oy, x1 - ox, y1 - oy, fade(RED, 0.3));
+                    }
+                }
+            }
+        }
         for e in &s.enemies {
             if e.spawn <= 0.0 && e.hp > 0.0 {
-                Self::draw_enemy(e, t, s.player.pos, act_of(s.depth));
+                Self::draw_enemy(e, t, s.player.pos);
             }
         }
         self.draw_player();
@@ -1239,7 +1417,7 @@ impl Game {
         pset(ax, ay, c);
     }
 
-    fn draw_enemy(e: &Enemy, t: f32, player: V2, act: usize) {
+    fn draw_enemy(e: &Enemy, t: f32, player: V2) {
         let (x, ground) = px(e.pos);
         let r = e.r as i32;
         // A hopper mid-leap rides an arc above its shadow.
@@ -1247,12 +1425,16 @@ impl Game {
             let f = e.from.dist(e.pos) / e.from.dist(e.goal).max(1.0);
             math::sin(f.clamp(0.0, 1.0) * core::f32::consts::PI) * 20.0
         } else {
-            0.0
+            e.lift * 34.0
         };
         let y = ground - lift as i32;
         let mut c = kind_col(e.kind);
         if e.kind == Kind::Wraith {
             c = fade(c, 0.55 + 0.15 * math::sin(t * 6.0 + e.id as f32));
+        }
+        if e.kind == Kind::Blinker && e.state == 1 {
+            // Going: it thins out here and gathers where it will land.
+            c = fade(c, (e.t / 0.7).clamp(0.15, 1.0));
         }
         if e.chill_t > 0.0 {
             c = mix(c, 0x9AE0_FFFF, 0.55);
@@ -1263,13 +1445,14 @@ impl Game {
         let dark = mix(c, INK, 0.45);
         let f = e.facing;
         let wob = math::sin(t * 9.0 + e.id as f32);
-        ellipsefill(x, ground + r, r, (r / 3).max(1), 0x0000_0070);
+        let sh = (r as f32 * (1.0 - 0.5 * e.lift)) as i32;
+        ellipsefill(x, ground + r, sh, (sh / 3).max(1), 0x0000_0070);
         if e.elite {
             Self::glow(x, y, r + 5, GOLD, 0.25);
             circ(x, y, r + 2, GOLD);
         }
         // A lunge about to happen: the line it will take.
-        if e.tell > 0.0 {
+        if e.tell > 0.0 && e.rays == 0 {
             let len = e.reach;
             let ((x0, y0), (x1, y1)) = (px(e.pos), px(e.pos + e.aim * len));
             // A lancer's line is thin until it locks, then it burns.
@@ -1361,28 +1544,58 @@ impl Game {
                 circfill(x, y, 2, INK);
                 pset(px(e.pos + f * 1.0).0, px(e.pos + f * 1.0).1, WHITE);
             }
-            Kind::Boss => {
-                let c = if e.flash > 0.0 { WHITE } else { [0x9AD8_4AFF, 0x5AD8_F0FF, 0xE84A_5AFF][act] };
-                let dark = mix(c, INK, 0.55);
-                let rage = e.hp < e.max_hp * 0.5;
-                Self::glow(x, y, r + 10, c, if rage { 0.3 } else { 0.16 });
-                // A ring of spikes turning round a body, an eye on you.
-                let n = 8 + 2 * act;
-                for i in 0..n {
-                    let a = t * (if rage { 2.4 } else { 1.2 }) + TAU * i as f32 / n as f32;
-                    let d = V2::from_angle(a);
-                    let (ax, ay) = px(e.pos + d * (e.r + 6.0));
-                    let (bx, by) = px(e.pos + d * (e.r - 2.0) + d.perp() * 3.0);
-                    let (cx2, cy2) = px(e.pos + d * (e.r - 2.0) - d.perp() * 3.0);
-                    trifill(ax, ay, bx, by, cx2, cy2, c);
+            Kind::Boss => Self::draw_boss(e, t, player, x, y),
+            Kind::Cinder => {
+                // A lick of flame on a coal.
+                let k = ((t * 12.0 + e.id as f32) as i32 % 3) - 1;
+                trifill(x - r + 1, y, x + r - 1, y, x + k, y - r - 4, mix(c, GOLD, 0.5));
+                circfill(x, y, r - 1, c);
+                circfill(x, y + 1, r - 3, mix(c, INK, 0.5));
+                Self::glow(x, y, r + 3, c, 0.25);
+            }
+            Kind::Mortar => {
+                // A squat tub with its barrel in the air; it kicks as it fires.
+                let kick = if e.t > 2.6 { 2 } else { 0 };
+                rrectfill(x - r, y - 2 + kick, r * 2, r + 1, 2, dark);
+                rrect(x - r, y - 2 + kick, r * 2, r + 1, 2, c);
+                rectfill(x - 2, y - r - 2 + kick * 2, 5, r + 1, c);
+                rect(x - 2, y - r - 2 + kick * 2, 5, r + 1, dark);
+                if e.t < 0.4 || kick > 0 {
+                    Self::glow(x, y - r - 2, 5, 0xFF8A_2AFF, 0.6);
                 }
-                circfill(x, y, r, dark);
-                circ(x, y, r, c);
-                circ(x, y, r - 3, mix(c, INK, 0.3));
-                let look = (player - e.pos).norm();
-                let (ex, ey) = px(e.pos + look * 4.0);
-                circfill(ex, ey, 5, CREAM);
-                circfill(px(e.pos + look * 6.0).0, px(e.pos + look * 6.0).1, 2, if rage { RED } else { INK });
+                pset(x - 3, y + 2 + kick, INK);
+                pset(x + 3, y + 2 + kick, INK);
+            }
+            Kind::Wisp => {
+                Self::glow(x, y, r + 4, c, 0.3 + 0.15 * wob);
+                circfill(x, y, r - 1, c);
+                pset(x, y, WHITE);
+                let (tx, ty) = px(e.pos - f * (e.r + 3.0));
+                pset(tx, ty, fade(c, 0.6));
+            }
+            Kind::Blinker => {
+                let d: [[i32; 2]; 4] = [[x, y - r - 1], [x + r - 1, y], [x, y + r + 1], [x - r + 1, y]];
+                polyfill(&d, c);
+                poly(&d, dark);
+                rectfill(x - 2, y - 1, 2, 2, INK);
+                rectfill(x + 1, y - 1, 2, 2, INK);
+                if e.state == 1 {
+                    let (gx, gy) = px(e.goal);
+                    let a = 1.0 - (e.t / 0.7).clamp(0.0, 1.0);
+                    let g: [[i32; 2]; 4] = [[gx, gy - r - 1], [gx + r - 1, gy], [gx, gy + r + 1], [gx - r + 1, gy]];
+                    poly(&g, fade(kind_col(Kind::Blinker), 0.3 + 0.7 * a));
+                }
+            }
+            Kind::Husk => {
+                let swell = if e.t < 0.5 { 1 } else { 0 };
+                circfill(x, y, r + swell, dark);
+                circ(x, y, r + swell, c);
+                for k in 0..8 {
+                    let (ax, ay) = px(e.pos + V2::from_angle(e.id as f32 + TAU * k as f32 / 8.0) * (e.r - 2.0));
+                    rectfill(ax - 1, ay - 1 - (ground - y), 2, 2, if swell > 0 { 0xFF4A_8AFF } else { c });
+                }
+                circfill(x, y, 3, INK);
+                pset(px(e.pos + f * 1.5).0, px(e.pos + f * 1.5).1, RED);
             }
             Kind::Hopper => {
                 // Squat before the leap, stretched in the air.
@@ -1451,6 +1664,143 @@ impl Game {
         }
     }
 
+    /// Each boss has its own body; all of them watch you, and redden when
+    /// they are half dead.
+    fn draw_boss(e: &Enemy, t: f32, player: V2, x: i32, y: i32) {
+        let r = e.r as i32;
+        let c = if e.flash > 0.0 { WHITE } else { boss_col(e.variant) };
+        let dark = mix(c, INK, 0.55);
+        let rage = e.hp < e.max_hp * 0.5;
+        let at = v2(e.pos.x, y as f32);
+        let look = (player - e.pos).norm();
+        Self::glow(x, y, r + 10, c, if rage { 0.3 } else { 0.16 });
+        let spikes = |n: i32, len: f32, spin: f32| {
+            for i in 0..n {
+                let d = V2::from_angle(t * spin * if rage { 2.0 } else { 1.0 } + TAU * i as f32 / n as f32);
+                let (ax, ay) = px(at + d * (e.r + len));
+                let (bx, by) = px(at + d * (e.r - 2.0) + d.perp() * 3.0);
+                let (cx, cy) = px(at + d * (e.r - 2.0) - d.perp() * 3.0);
+                trifill(ax, ay, bx, by, cx, cy, c);
+            }
+        };
+        let eye = |off: f32, size: i32| {
+            let (ex, ey) = px(at + look * off);
+            circfill(ex, ey, size, CREAM);
+            let (qx, qy) = px(at + look * (off + size as f32 * 0.4));
+            circfill(qx, qy, (size / 2).max(1), if rage { RED } else { INK });
+        };
+        match e.variant {
+            1 => {
+                // The Bounder: a great squat hopper.
+                let s = if e.lift > 0.0 { -2 } else if e.state != 0 { 2 } else { 0 };
+                for side in [-1, 1] {
+                    line(x + side * (r - 2), y + r - 6, x + side * (r + 7), y + r - 9 - s, dark);
+                    line(x + side * (r + 7), y + r - 9 - s, x + side * (r + 5), y + r - 2, dark);
+                }
+                ellipsefill(x, y, r + 2 + s, r - 3 - s, dark);
+                ellipsefill(x, y - 2, r + s, r - 5 - s, c);
+                ellipse(x, y, r + 2 + s, r - 3 - s, c);
+                eye(5.0, 4);
+            }
+            2 => {
+                // The Lens: glass rings round one wide eye, prisms in orbit.
+                for i in 0..4 {
+                    let p = at + V2::from_angle(t * 1.4 + i as f32 * FRAC_PI_2) * (e.r + 8.0);
+                    let (qx, qy) = px(p);
+                    polyfill(&[[qx, qy - 4], [qx + 3, qy], [qx, qy + 4], [qx - 3, qy]], mix(c, WHITE, 0.4));
+                }
+                circfill(x, y, r, dark);
+                circ(x, y, r, c);
+                circ(x, y, r - 3, mix(c, WHITE, 0.4));
+                eye(2.0, 7);
+            }
+            3 => {
+                // The Furnace: an iron box with fire behind its grate.
+                let hot = mix(0xFF5A_1AFF, GOLD, 0.5 + 0.5 * math::sin(t * 8.0));
+                for k in -1..=1 {
+                    let h = 5 + ((t * 10.0 + k as f32 * 2.0).sin() * 2.0) as i32;
+                    trifill(x + k * 8 - 3, y - r, x + k * 8 + 3, y - r, x + k * 8, y - r - h, hot);
+                }
+                rrectfill(x - r, y - r, r * 2, r * 2, 4, dark);
+                rrect(x - r, y - r, r * 2, r * 2, 4, c);
+                rectfill(x - r + 4, y + 2, r * 2 - 8, r - 6, hot);
+                for k in 0..5 {
+                    rectfill(x - r + 5 + k * 5, y + 2, 2, r - 6, INK);
+                }
+                for side in [-1, 1] {
+                    rectfill(x + side * 6 - 2, y - 8, 5, 4, CREAM);
+                    rectfill(x + side * 6 - 1 + (look.x * 1.5) as i32, y - 7 + (look.y * 1.2) as i32, 2, 2, if rage { RED } else { INK });
+                }
+            }
+            4 => {
+                // The Maw: spikes, and jaws that follow you.
+                spikes(12, 7.0, 1.6);
+                circfill(x, y, r, dark);
+                circ(x, y, r, c);
+                let gape = 0.45 + 0.2 * math::sin(t * 5.0);
+                let (ax, ay) = px(at + look.rot(gape) * (e.r - 1.0));
+                let (bx, by) = px(at + look.rot(-gape) * (e.r - 1.0));
+                let (mx, my) = px(at - look * 3.0);
+                trifill(mx, my, ax, ay, bx, by, 0x2A06_0CFF);
+                for k in [0.35, 0.7] {
+                    for (px0, py0) in [(ax, ay), (bx, by)] {
+                        pset(mx + ((px0 - mx) as f32 * k) as i32, my + ((py0 - my) as f32 * k) as i32, CREAM);
+                    }
+                }
+                for side in [-1.0, 1.0] {
+                    let (ex, ey) = px(at + look.rot(side * 1.2) * (e.r * 0.55));
+                    circfill(ex, ey, 2, CREAM);
+                    pset(ex, ey, if rage { RED } else { INK });
+                }
+            }
+            5 | 6 => {
+                // The Twins: one bright, one dark.
+                let d = [[x, y - r - 3], [x + r + 1, y], [x, y + r + 3], [x - r - 1, y]];
+                polyfill(&d, if e.variant == 5 { c } else { dark });
+                poly(&d, if e.variant == 5 { dark } else { c });
+                poly(&[[x, y - r], [x + r - 2, y], [x, y + r], [x - r + 2, y]], mix(c, WHITE, 0.3));
+                eye(1.5, 4);
+            }
+            7 => {
+                // The Matron: a swollen hive.
+                circfill(x, y, r + 1, dark);
+                circfill(x, y - 1, r - 1, c);
+                for (ox, oy) in [(-6, -4), (6, -5), (0, 7), (-7, 4), (7, 4), (0, -8)] {
+                    circfill(x + ox, y + oy, 2, INK);
+                }
+                eye(2.0, 3);
+            }
+            8 => {
+                // The Bellows: a bag of hot air with a lit wick.
+                let puff = (math::sin(t * 6.0) * 1.5) as i32;
+                ellipsefill(x, y, r + puff, r - puff, c);
+                ellipse(x, y, r + puff, r - puff, dark);
+                line(x - r - puff, y, x + r + puff, y, dark);
+                trifill(x - 3, y - r + puff, x + 3, y - r + puff, x, y - r - 6 + puff, mix(0xFF5A_1AFF, GOLD, 0.5 + 0.5 * math::sin(t * 9.0)));
+                eye(3.0, 4);
+            }
+            9 => {
+                // The Veil: more cloth than body.
+                let sway = math::sin(t * 4.0) * 3.0;
+                let (tx, ty) = px(at - look * (e.r + 9.0) + look.perp() * sway);
+                let (qx, qy) = px(at + look.perp() * (e.r + 1.0));
+                let (rx, ry) = px(at - look.perp() * (e.r + 1.0));
+                trifill(tx, ty, qx, qy, rx, ry, fade(c, 0.45));
+                circfill(x, y, r, fade(c, 0.75));
+                circ(x, y, r, fade(WHITE, 0.5));
+                eye(2.0, 4);
+            }
+            _ => {
+                // The Brood: a ring of spikes turning round a body.
+                spikes(8, 6.0, 1.2);
+                circfill(x, y, r, dark);
+                circ(x, y, r, c);
+                circ(x, y, r - 3, mix(c, INK, 0.3));
+                eye(4.0, 5);
+            }
+        }
+    }
+
     // ------------------------------------------------------------------ HUD
 
     fn bar(x: i32, y: i32, w: i32, h: i32, f: f32, col: u32) {
@@ -1505,6 +1855,9 @@ impl Game {
         if p.dodge_cd > 0.0 {
             Self::bar(6, 22, 24, 1, 1.0 - p.dodge_cd / 0.9, CREAM);
         }
+        circfill(38, 23, 2, GOLD);
+        pset(38, 22, WHITE);
+        Self::shadow_text(&format!("{}", s.coins), 43, 21, GOLD);
         if s.boon(Boon::Phoenix) > s.phoenix_used {
             Self::shadow_text("PHOENIX", 106, 7, GOLD);
         }
@@ -1520,22 +1873,29 @@ impl Game {
 
         // Where we are.
         font(FONT_8X8, 1);
-        let room = if s.depth <= LAST_ROOM { format!("{}/{}", s.depth, LAST_ROOM) } else { format!("{}", s.depth) };
+        let room = if s.depth <= LAST_FLOOR { format!("{}/{}", s.depth, LAST_FLOOR) } else { format!("{}", s.depth) };
         let w = text_width(&room);
         Self::shadow_text(&room, W - 6 - w, 5, CREAM);
         font(FONT_MICRO, 1);
-        let name = if s.depth > LAST_ROOM { "THE DEEP" } else { ACT_NAMES[act_of(s.depth)] };
+        let name = if s.depth > LAST_FLOOR { "THE DEEP" } else { ACT_NAMES[act_of(s.depth)] };
         Self::shadow_text(name, W - 6 - text_width(name), 15, hex(PALS[act_of(s.depth)].accent));
         if s.tier > 0 {
             let tier = format!("TIER {}", s.tier);
             Self::shadow_text(&tier, W - 6 - text_width(&tier), 22, RED);
         }
 
-        // The boss.
-        if let Some(b) = s.enemies.iter().find(|e| e.kind == Kind::Boss) {
-            let c = [0x9AD8_4AFF, 0x5AD8_F0FF, 0xE84A_5AFF][act_of(s.depth)];
-            Self::bar(W / 2 - 40, 12, 140, 4, b.hp / b.max_hp, c);
-            Self::centred(BOSS_NAMES[act_of(s.depth)], W / 2 + 30, 4, c);
+        self.draw_map(if s.tier > 0 { 32 } else { 25 });
+
+        // The boss, or the pair of them.
+        let bosses: Vec<&Enemy> = s.enemies.iter().filter(|e| e.kind == Kind::Boss).collect();
+        if let Some(b) = bosses.first() {
+            let n = bosses.len() as i32;
+            let w = (120 - (n - 1) * 4) / n;
+            for (i, b) in bosses.iter().enumerate() {
+                Self::bar(W / 2 - 60 + i as i32 * (w + 4), 12, w, 4, b.hp / b.max_hp, boss_col(b.variant));
+            }
+            font(FONT_MICRO, 1);
+            Self::centred(b.boss_name(), W / 2, 4, boss_col(b.variant));
         }
 
         // Skill slots.
@@ -1590,7 +1950,7 @@ impl Game {
         font(FONT_8X8, 1);
         if self.banner.1 > 0.0 && !self.banner.0.is_empty() && s.choice.is_none() {
             let a = self.banner.1.min(0.5) * 2.0;
-            let big = BOSS_NAMES.contains(&self.banner.0.as_str());
+            let big = BOSSES.iter().any(|b| b.name == self.banner.0);
             if big {
                 font(FONT_8X8, 2);
             }
@@ -1602,10 +1962,7 @@ impl Game {
         let goal = match s.phase {
             Phase::Cleared if s.room_kind == RoomKind::Rest => Some((centre(), "DRINK FROM THE SPRING")),
             Phase::Cleared => Some((centre(), "TAKE THE CACHE")),
-            Phase::Gate => {
-                let near = s.gates.iter().map(|g| g.0).min_by(|a, b| a.dist(p.pos).total_cmp(&b.dist(p.pos)));
-                Some((near.unwrap_or(gate_point()), if s.gates.len() > 1 { "TWO GATES: CHOOSE WHAT COMES NEXT" } else { "THE GATE IS OPEN" }))
-            }
+            Phase::Open => s.stairs().map(|g| (g, if s.depth == LAST_FLOOR { "THE WAY OUT" } else { "THE STAIRS LEAD DOWN" })),
             _ => None,
         };
         if let (Some((at, msg)), true) = (goal, s.choice.is_none() && self.banner.1 <= 0.0) {
@@ -1622,10 +1979,105 @@ impl Game {
                 trifill(ax, ay, bx, by, cx, cy, fade(GOLD, a));
             }
         }
-        if s.depth == 1 && s.phase == Phase::Fight && s.stats.time < 9.0 && s.choice.is_none() {
+        if s.depth == 1 && s.stats.rooms == 0 && s.stats.time < 12.0 && s.choice.is_none() && !self.demo {
             font(FONT_MICRO, 1);
-            let a = ((9.0 - s.stats.time) / 1.5).min(1.0);
+            let a = ((12.0 - s.stats.time) / 1.5).min(1.0);
             Self::centred("WASD/ARROWS MOVE - SPACE DODGE - TAB BUILD - F AUTO-CAST", W / 2, H - 50, fade(CREAM, a));
+            Self::centred("GO THROUGH A DOOR. SOMEWHERE ON EACH FLOOR ARE STAIRS DOWN.", W / 2, H - 58, fade(GOLD, a));
+        }
+        // What the shelf in front of you holds.
+        if s.room_kind == RoomKind::Shop && s.choice.is_none() && self.banner.1 <= 0.0 {
+            let near = s.rooms[s.room].wares.iter().filter(|w| !w.sold).min_by(|a, b| a.pos.dist(p.pos).total_cmp(&b.pos.dist(p.pos)));
+            match near.filter(|w| w.pos.dist(p.pos) < 22.0) {
+                Some(w) => {
+                    let (kind, name, col, note) = match w.item {
+                        Item::Heal => ("DRAUGHT".to_string(), "MENDING", HEAL_COL, "Two fifths of your health back."),
+                        Item::Opt(o) => opt_info(s, o),
+                    };
+                    rrectfill(W / 2 - 110, 28, 220, 34, 3, 0x0508_0CD0);
+                    font(FONT_8X8, 1);
+                    Self::centred(name, W / 2, 31, col);
+                    font(FONT_MICRO, 1);
+                    Self::centred(&format!("{} - {} COINS", kind, w.price), W / 2, 41, DIM);
+                    Self::centred(note, W / 2, 48, CREAM);
+                    let (msg, mc) = if !s.for_sale(w) {
+                        ("NO USE TO YOU NOW", DIM)
+                    } else if s.coins < w.price {
+                        ("NOT ENOUGH COINS", RED)
+                    } else if w.pos.dist(p.pos) < 10.0 {
+                        ("HOLD STILL...", GOLD)
+                    } else {
+                        ("STAND ON IT TO BUY", GOLD)
+                    };
+                    Self::centred(msg, W / 2, 55, mc);
+                }
+                None => {
+                    font(FONT_MICRO, 1);
+                    Self::centred("STAND ON A WARE TO BUY IT", W / 2, 30, fade(GOLD, 0.6 + 0.4 * math::sin(self.t * 5.0)));
+                }
+            }
+        }
+    }
+
+    /// The floor so far: rooms you have seen, and the ones their doors show.
+    fn draw_map(&self, top: i32) {
+        let s = &self.sim;
+        let known = |i: usize| s.rooms[i].seen || s.rooms[i].doors.iter().flatten().any(|&j| s.rooms[j as usize].seen);
+        let (mut x0, mut x1, mut y0, mut y1) = (i32::MAX, i32::MIN, i32::MAX, i32::MIN);
+        for (i, r) in s.rooms.iter().enumerate() {
+            if known(i) {
+                x0 = x0.min(r.at.0 as i32);
+                x1 = x1.max(r.at.0 as i32);
+                y0 = y0.min(r.at.1 as i32);
+                y1 = y1.max(r.at.1 as i32);
+            }
+        }
+        if x0 > x1 {
+            return;
+        }
+        let (cw, ch, sx, sy) = (7, 5, 10, 8);
+        let (w, h) = ((x1 - x0) * sx + cw, (y1 - y0) * sy + ch);
+        let (ox, oy) = (W - 7 - w, top + 3);
+        rrectfill(ox - 3, oy - 3, w + 6, h + 6, 2, 0x0000_0090);
+        let at = |r: &Room| (ox + (r.at.0 as i32 - x0) * sx, oy + (r.at.1 as i32 - y0) * sy);
+        for (i, r) in s.rooms.iter().enumerate() {
+            if !known(i) {
+                continue;
+            }
+            let (x, y) = at(r);
+            for d in [1, 2] {
+                if let Some(j) = r.doors[d] {
+                    if known(j as usize) && (r.seen || s.rooms[j as usize].seen) {
+                        let (nx, ny) = at(&s.rooms[j as usize]);
+                        line(x + cw / 2, y + ch / 2, nx + cw / 2, ny + ch / 2, 0x5A60_70FF);
+                    }
+                }
+            }
+        }
+        for (i, r) in s.rooms.iter().enumerate() {
+            if !known(i) {
+                continue;
+            }
+            let (x, y) = at(r);
+            let c = room_col(r.kind);
+            rectfill(x, y, cw, ch, 0x0B0D_12FF);
+            if r.seen {
+                let spent = r.cleared && (r.looted || !matches!(r.kind, RoomKind::Rest | RoomKind::Vault)) && r.kind != RoomKind::Shop;
+                rectfill(x, y, cw, ch, if spent && !r.exit { mix(c, INK, 0.6) } else { c });
+            } else {
+                rect(x, y, cw, ch, c);
+            }
+            if r.exit {
+                // The way down.
+                let m = if r.seen { INK } else { c };
+                line(x + 2, y + 1, x + 4, y + 1, m);
+                pset(x + 3, y + 3, m);
+                line(x + 2, y + 2, x + 4, y + 2, m);
+            }
+            if i == s.room {
+                let blink = (self.t * 3.0) as i32 % 2 == 0;
+                rect(x - 1, y - 1, cw + 2, ch + 2, if blink { WHITE } else { CREAM });
+            }
         }
     }
 
@@ -1639,7 +2091,7 @@ impl Game {
         let title = match ch.kind {
             ChoiceKind::Start if s.slots.is_empty() => "CHOOSE YOUR FIRST SKILL".to_string(),
             ChoiceKind::Start => "AND A SECOND".to_string(),
-            ChoiceKind::Relic => "THE BOSS'S HOARD - TAKE A RELIC".to_string(),
+            ChoiceKind::Relic => "THE HOARD - TAKE A RELIC".to_string(),
             ChoiceKind::Spring => "THE SPRING - CHOOSE A BOON".to_string(),
             ChoiceKind::Cache if ch.more > 0 => "THE CACHE - TAKE ONE, THEN ANOTHER".to_string(),
             ChoiceKind::Cache => "THE CACHE - TAKE ONE".to_string(),
@@ -1651,24 +2103,22 @@ impl Game {
             let (x, y, w, h) = card_rect(i, n);
             let on = i == self.sel;
             let y = if on { y - 3 } else { y };
-            let (kind, name, col, note, have): (String, &str, u32, &str, String) = match opt {
-                Opt::Skill(k) => ("NEW SKILL".into(), k.name(), skill_col(k), k.desc(), format!("SLOT {}", s.slots.len() + 1)),
+            let (kind, name, col, note) = opt_info(s, opt);
+            let have = match opt {
+                Opt::Skill(_) => format!("SLOT {}", s.slots.len() + 1),
                 Opt::Rune(slot, r) => {
-                    let sk = s.slots[slot].skill;
                     let have = s.slots[slot].rune(r);
-                    let stack = if have > 0 { format!("x{} > x{}", have, have + 1) } else { String::new() };
-                    (format!("RUNE FOR {}", sk.name()), r.name(), rune_col(r), r.note(sk), stack)
+                    if have > 0 { format!("x{} > x{}", have, have + 1) } else { String::new() }
                 }
                 Opt::Rank(slot) => {
-                    let sl = &s.slots[slot];
-                    let stack = format!("{} > {}", ROMAN[sl.rank as usize], ROMAN[sl.rank as usize + 1]);
-                    ("RANK UP".into(), sl.skill.name(), skill_col(sl.skill), "+25% of its base damage.", stack)
+                    let rank = s.slots[slot].rank as usize;
+                    format!("{} > {}", ROMAN[rank], ROMAN[rank + 1])
                 }
                 Opt::Boon(b) => {
                     let have = s.boon(b);
-                    ("BOON".into(), b.name(), XP_COL, b.desc(), if have > 0 { format!("HAVE {}", have) } else { String::new() })
+                    if have > 0 { format!("HAVE {}", have) } else { String::new() }
                 }
-                Opt::Relic(r) => ("RELIC".into(), r.name(), RELIC_COL, r.desc(), "ONE OF A KIND".into()),
+                Opt::Relic(_) => "ONE OF A KIND".into(),
             };
             rrectfill(x, y, w, h, 4, if on { 0x1A20_2CFF } else { 0x10141CFF });
             rrect(x, y, w, h, 4, if on { col } else { mix(col, INK, 0.6) });
@@ -1724,7 +2174,7 @@ impl Game {
         Self::shadow_text("YOUR BUILD", 24, 20, GOLD);
         font(FONT_MICRO, 1);
         let who = if s.tier > 0 { format!("{} T{}", s.class.name(), s.tier) } else { s.class.name().to_string() };
-        let info = format!("{}  ROOM {}  LEVEL {}  KILLS {}  TAB: BACK", who, s.depth, s.player.level + 1, s.stats.kills);
+        let info = format!("{}  FLOOR {}  LEVEL {}  COINS {}  KILLS {}  TAB: BACK", who, s.depth, s.player.level + 1, s.coins, s.stats.kills);
         Self::shadow_text(&info, W - 24 - text_width(&info), 22, DIM);
         let keys = self.slot_keys();
         for (i, slot) in s.slots.iter().enumerate() {
@@ -1815,7 +2265,7 @@ impl Game {
         let (title, col) = if won { ("THE HOLLOW IS QUIET", GOLD) } else { ("YOU FELL", RED) };
         Self::centred(title, W / 2, 26, col);
         font(FONT_8X8, 1);
-        let sub = if won { "FIFTEEN ROOMS, GLEANED CLEAN".to_string() } else { format!("IN ROOM {} OF {}", s.depth, ACT_NAMES[act_of(s.depth)]) };
+        let sub = if won { "NINE FLOORS, GLEANED CLEAN".to_string() } else { format!("ON FLOOR {}, IN {}", s.depth, if s.depth > LAST_FLOOR { "THE DEEP" } else { ACT_NAMES[act_of(s.depth)] }) };
         Self::centred(&sub, W / 2, 48, CREAM);
         font(FONT_MICRO, 1);
         let who = if s.tier > 0 { format!("AS THE {}, TIER {}", s.class.name(), s.tier) } else { format!("AS THE {}", s.class.name()) };
@@ -1824,9 +2274,10 @@ impl Game {
         let runes: u32 = s.slots.iter().map(|x| x.rune_total()).sum();
         let boons: u32 = s.boons.iter().map(|&b| b as u32).sum();
         let stats = format!(
-            "TIME {}:{:02}    KILLS {}    LEVEL {}    RUNES {}    BOONS {}    RELICS {}",
+            "TIME {}:{:02}    ROOMS {}    KILLS {}    LEVEL {}    RUNES {}    BOONS {}    RELICS {}",
             t / 60,
             t % 60,
+            s.stats.rooms,
             s.stats.kills,
             s.player.level + 1,
             runes,
@@ -1857,7 +2308,7 @@ impl Game {
             }
         }
         font(FONT_MICRO, 1);
-        let rec = format!("DEEPEST ROOM {}    WINS {}", self.record.deepest, self.record.wins);
+        let rec = format!("DEEPEST FLOOR {}    WINS {}", self.record.deepest, self.record.wins);
         Self::centred(&rec, W / 2, 156, if self.new_best { GOLD } else { DIM });
         if self.unlocked {
             Self::centred(&format!("TIER {} IS OPEN: CHOOSE IT ON THE TITLE", self.record.tier_max), W / 2, 164, RED);
@@ -1921,11 +2372,11 @@ impl Game {
             };
             Self::centred(&tier, W / 2, 129, if self.tier > 0 { RED } else { DIM });
         }
-        Self::centred("CLEAR A ROOM FOR A SKILL OR A RUNE. RUNES STACK WITHOUT LIMIT. BOSSES GUARD RELICS.", W / 2, 142, CREAM);
+        Self::centred("NINE FLOORS OF ROOMS. FIND THE STAIRS, SPEND COINS IN THE SHOPS. RUNES STACK WITHOUT LIMIT.", W / 2, 142, CREAM);
         Self::centred("WASD OR ARROWS: MOVE      SPACE: DODGE      TAB: BUILD      F: AUTO-CAST", W / 2, 153, DIM);
         Self::centred("SKILLS: LEFT / RIGHT MOUSE, Q, E  -  OR Z X C V AND IT AIMS FOR YOU", W / 2, 161, DIM);
         if self.record.runs > 0 {
-            let rec = format!("DEEPEST ROOM {}    WINS {}    RUNS {}", self.record.deepest, self.record.wins, self.record.runs);
+            let rec = format!("DEEPEST FLOOR {}    WINS {}    RUNS {}", self.record.deepest, self.record.wins, self.record.runs);
             Self::centred(&rec, W / 2, 173, accent);
         }
         if (self.t * 2.0) as i32 % 2 == 0 {
