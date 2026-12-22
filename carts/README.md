@@ -12,6 +12,7 @@ single file) that builds to a WebAssembly module.
 | [`sixfold/`](#sixfold-the-example-platformer) | A platformer with six characters and nine stages |
 | [`relay/`](#relay-the-example-shooter) | A first-person shooter |
 | [`glean/`](#glean-the-example-roguelike) | An action roguelike about stacking skills and runes |
+| [`rubble/`](#rubble-the-falling-sand-dungeon) | A falling-sand dungeon crawler with rigid bodies |
 | `c/hello.c` | The same ABI from C, through `sdk/lumen.h` |
 | `wat/bounce.wat` | The raw ABI in WebAssembly text; Lumen loads `.wat` files as they are |
 
@@ -373,3 +374,73 @@ The tests:
 Everything on screen is drawn with the console's primitives: the room is
 painted once into an RGBA image and blitted, and the glows, rings and beams
 are additive fills on top. A busy frame costs about 0.4 ms of host time.
+
+## RUBBLE: the falling-sand dungeon
+
+`rubble/` is a dungeon crawler in which every pixel is a material. Sand
+pours, water levels out, lava boils it, fire spreads along beams, and acid eats
+through walls. Whatever is solid can be broken, and a piece that nothing holds
+up any more falls as a rigid body, which can be shoved, cut, shattered and
+burned in turn. [Rapier](https://rapier.rs) moves the bodies, inside the cart.
+
+| | |
+|---|---|
+| ![](../docs/rubble-title.png) | ![](../docs/rubble.png) |
+| ![](../docs/rubble-flooded.png) | ![](../docs/rubble-dunes.png) |
+| ![](../docs/rubble-forge.png) | ![](../docs/rubble-boss.png) |
+
+Pick a class, then find the stairs down on each of four floors. A Warden bars
+the way out of the last.
+
+| Class | Health | Blow | Special |
+|---|---|---|---|
+| **SWORD** | 100 | Slices crates, beams and chains along a clean line | CRESCENT: a flying cut |
+| **DAGGER** | 75 | Quick; triple damage from behind or unseen. Has a second jump | SHADOWSTEP: dash through foes. A kill readies it again |
+| **HAMMER** | 135 | Slow; cracks stone, digs, and sends boulders flying | QUAKE: shatter the ground and throw what lies on it |
+
+| Action | Keys |
+|---|---|
+| Walk | A D or the arrows |
+| Jump, and again off a wall | Space, W or up |
+| Drop through a platform or grating | S or down |
+| Strike / special | left / right mouse button, or J (X) / K (C) |
+| Dodge | Shift or L |
+| Use the stairs | E |
+| Map, pause | M, P |
+
+Blows go towards the pointer, or straight ahead when the mouse isn't used.
+
+The world is a weapon. Falling and thrown rubble hurts whoever it hits: cut the
+chain of a hanging weight, break the board under a hopper of sand, or knock a
+boulder down a slope. Kegs explode, barrels spill oil that burns, and water
+puts fires out. Foes drop coins, and between floors you choose one of three
+boons and can buy a draught of health.
+
+How it works:
+
+* **Cells** (`cells.rs`): a 512x512 window of the world, one byte of material
+  and one of shade per pixel. It wraps, so moving the window copies nothing.
+  Only the dirty rectangle of each 64x64 chunk is visited, so a settled room
+  costs nothing.
+* **Chunks** (`world.rs`): only the 8x8 chunks around the screen are loaded.
+  They are painted from the floor's plan (`gen.rs`) when they come near.
+  Chunks that were changed are kept run-length encoded when they leave, and
+  their bodies go dormant with them.
+* **Bodies** (`world.rs`): each is a small picture made of materials. Every
+  tick Rapier moves it, and its pixels are stamped into the grid, so sand
+  piles up on it, water floats it, and blades and fire reach its pixels. When
+  it loses some it is split into the pieces that still hold together. After a
+  wall is hit, a flood fill looks for pieces that came loose.
+* **Colliders** for the walls are built per 32x32 tile, only near bodies.
+* **Drawing** (`game.rs`): bodies, weapons and foes are `Image::draw_xf`, the
+  back walls are repeating textured polygons, the streak behind a blade is a
+  triangle mesh, and the darkness is a small light map stretched over the
+  screen with `TEX_LINEAR` and multiply blending.
+
+The rules make no console calls. The tests cover the materials, bodies,
+breaking, streaming and floor plans, and a bot that has to find its way down
+with each class:
+
+```sh
+cargo test -p rubble --lib --release --target x86_64-unknown-linux-gnu
+```

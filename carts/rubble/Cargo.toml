@@ -1,0 +1,12 @@
+[package]
+name = "rubble"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+lumen-sdk.workspace = true
+rapier2d = { version = "0.36", default-features = false, features = ["dim2", "f32", "std"] }

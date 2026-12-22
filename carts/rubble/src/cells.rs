@@ -1,0 +1,903 @@
+//! The falling-sand grid: one material per pixel, simulated by rules that only
+//! look at a cell's neighbours.
+//!
+//! The grid holds an `N`x`N` window of the world. Cells are stored at their
+//! world position modulo `N`, so the window can slide along with the player
+//! without moving anything: chunks that fall off one side are saved and their
+//! slots reused for the ones that come in on the other.
+
+/// Cells along each side of the loaded window.
+pub const N: i32 = 512;
+/// Cells along each side of a chunk.
+pub const CHUNK: i32 = 64;
+/// Chunks along each side of the window.
+pub const SLOTS: i32 = N / CHUNK;
+/// Colliders are built per tile of this size.
+pub const TILE: i32 = 32;
+/// Tiles along each side of the window.
+pub const TILES: i32 = N / TILE;
+/// Light and shadow are counted per block of this size.
+pub const BLOCK: i32 = 8;
+/// Blocks along each side of the window.
+pub const BLOCKS: i32 = N / BLOCK;
+const AREA: usize = (N * N) as usize;
+/// Rules reach at most this far, so cells this close to the window's edge rest.
+const EDGE: i32 = 9;
+
+pub type Mat = u8;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    Empty,
+    Solid,
+    Powder,
+    Liquid,
+    Gas,
+    /// A cell covered by a rigid body; its low byte is the body's slot.
+    Body,
+}
+
+pub struct Info {
+    pub name: &'static str,
+    pub kind: Kind,
+    /// Weight per cell. Heavier liquids sink through lighter ones.
+    pub density: f32,
+    /// How strong a blow has to be to break it. 9 never breaks.
+    pub hard: u8,
+    /// Chance in 256, per tick, of catching from a flame next to it.
+    pub burn: u8,
+    /// Light given off.
+    pub glow: u8,
+    /// What it falls apart into.
+    pub debris: Mat,
+    /// 0xRRGGBB, darkest and brightest shade.
+    pub dark: u32,
+    pub light: u32,
+}
+
+macro_rules! mats {
+    ($($name:ident: $kind:ident, $density:expr, $hard:expr, $burn:expr, $glow:expr, $debris:ident, $dark:expr, $light:expr;)*) => {
+        #[allow(non_camel_case_types, clippy::upper_case_acronyms)]
+        #[repr(u8)]
+        enum Id { $($name),* }
+        $(pub const $name: Mat = Id::$name as Mat;)*
+        pub const INFO: &[Info] = &[$(Info {
+            name: stringify!($name), kind: Kind::$kind, density: $density, hard: $hard, burn: $burn,
+            glow: $glow, debris: $debris, dark: $dark, light: $light,
+        }),*];
+    };
+}
+
+mats! {
+    //        kind   density hard burn glow debris  dark      light
+    EMPTY:    Empty,  0.0,   0,   0,   0,  EMPTY,  0x000000, 0x000000;
+    ROCK:     Solid,  2.4,   3,   0,   0,  GRAVEL, 0x2B2836, 0x575468;
+    BRICK:    Solid,  2.4,   3,   0,   0,  GRAVEL, 0x2F2A38, 0x7E7288;
+    STONE:    Solid,  2.6,   3,   0,   0,  GRAVEL, 0x4C4F5E, 0xA3A6B0;
+    MOSS:     Solid,  1.6,   2,  20,   0,  ASH,    0x24452F, 0x5E9A4A;
+    WOOD:     Solid,  0.7,   2,  20,   0,  SPLINT, 0x4F3220, 0xA87445;
+    BEAM:     Solid,  0.7,   1,  26,   0,  SPLINT, 0x3E281C, 0x8A5C38;
+    CHAIN:    Solid,  3.0,   1,   0,   0,  EMPTY,  0x3B4048, 0x8C97A3;
+    GRATE:    Solid,  3.0,   9,   0,   0,  EMPTY,  0x30363F, 0x76828F;
+    IRON:     Solid,  4.0,   4,   0,   0,  EMPTY,  0x353B45, 0x8792A0;
+    CLAY:     Solid,  1.6,   1,   0,   0,  SAND,   0x7A3F2B, 0xC97B4E;
+    BONE:     Solid,  1.3,   1,   0,   0,  ASH,    0x8C8571, 0xEAE3CC;
+    FLESH:    Solid,  1.1,   1,   0,   0,  BLOOD,  0x5A1F2C, 0xB04A4E;
+    SLIME:    Solid,  1.0,   1,   0,   0,  ACID,   0x2F7A3A, 0x8BE06A;
+    CRYSTAL:  Solid,  2.2,   2,   0,   3,  EMPTY,  0x3A6FC0, 0xBDF2FF;
+    KEG:      Solid,  1.0,   1,   0,   0,  EMPTY,  0x6A1E1E, 0xD0503A;
+    EMBER:    Solid,  0.6,   0,   0,   5,  ASH,    0xB0380F, 0xFFC04A;
+    BEDROCK:  Solid,  5.0,   9,   0,   0,  EMPTY,  0x14121B, 0x201D2A;
+    SAND:     Powder, 1.6,   0,   0,   0,  SAND,   0xB58A4A, 0xEBCB82;
+    GRAVEL:   Powder, 2.0,   0,   0,   0,  GRAVEL, 0x45434F, 0x8B8998;
+    ASH:      Powder, 0.6,   0,   0,   0,  ASH,    0x3A3638, 0x6B6668;
+    SPLINT:   Powder, 0.5,   0,  30,   0,  SPLINT, 0x5E3E26, 0xB3814F;
+    COIN:     Powder, 3.0,   0,   0,   1,  COIN,   0xC98A1C, 0xFFE98A;
+    WATER:    Liquid, 1.0,   0,   0,   0,  WATER,  0x2A62B8, 0x3E80D8;
+    OIL:      Liquid, 0.8,   0,  60,   0,  OIL,    0x1E1A20, 0x3A3038;
+    BLOOD:    Liquid, 1.05,  0,   0,   0,  BLOOD,  0x6E1220, 0x9E1F2C;
+    ACID:     Liquid, 1.1,   0,   0,   2,  ACID,   0x59B82C, 0xB9F25A;
+    LAVA:     Liquid, 2.5,   0,   0,   9,  LAVA,   0xD6420E, 0xFFB02E;
+    FIRE:     Gas,    0.0,   0,   0,   7,  EMPTY,  0xF0561A, 0xFFE27A;
+    SMOKE:    Gas,    0.0,   0,   0,   0,  EMPTY,  0x2A272C, 0x4A464C;
+    STEAM:    Gas,    0.0,   0,   0,   0,  EMPTY,  0x8C98A8, 0xC2CCD8;
+    BODY:     Body,   0.0,   9,   0,   0,  EMPTY,  0x000000, 0x000000;
+}
+
+pub fn info(m: Mat) -> &'static Info {
+    &INFO[m as usize]
+}
+
+/// Solids an actor walks through and up into, but can stand on.
+pub fn is_platform(m: Mat) -> bool {
+    matches!(m, BEAM | CHAIN | GRATE)
+}
+
+// Facts the rules need in the inner loop, packed into one table lookup.
+const F_SOLID: u8 = 1;
+const F_OPEN: u8 = 2; // empty or gas
+const F_LIQUID: u8 = 4;
+const F_POWDER: u8 = 8;
+const F_ACTIVE: u8 = 16; // has a rule at all
+const F_GAS: u8 = 32;
+
+const FACTS: [u8; 256] = {
+    let mut t = [0u8; 256];
+    let mut i = 0;
+    while i < INFO.len() {
+        t[i] = match INFO[i].kind {
+            Kind::Empty => F_OPEN,
+            Kind::Solid => F_SOLID,
+            Kind::Powder => F_POWDER | F_ACTIVE,
+            Kind::Liquid => F_LIQUID | F_ACTIVE,
+            Kind::Gas => F_OPEN | F_GAS | F_ACTIVE,
+            Kind::Body => 0,
+        };
+        i += 1;
+    }
+    t[EMBER as usize] |= F_ACTIVE;
+    t
+};
+
+const GLOW: [u8; 256] = {
+    let mut t = [0u8; 256];
+    let mut i = 0;
+    while i < INFO.len() {
+        t[i] = INFO[i].glow;
+        i += 1;
+    }
+    t
+};
+
+/// Index into `Grid::glow`: 1 for materials that shine cold.
+fn is_cold(m: Mat) -> usize {
+    (m == CRYSTAL || m == ACID) as usize
+}
+
+/// Alpha of each material's pixels.
+const fn alpha(m: usize) -> u32 {
+    match m as Mat {
+        EMPTY | BODY => 0,
+        WATER => 150,
+        SMOKE => 110,
+        STEAM => 90,
+        ACID | BLOOD => 215,
+        _ => 255,
+    }
+}
+
+/// Pixels as the console wants them in memory (R, G, B, A bytes), by material and shade.
+static COLORS: [u32; 256 * 16] = {
+    let mut t = [0u32; 256 * 16];
+    let mut m = 0;
+    while m < INFO.len() {
+        let mut s = 0;
+        while s < 16 {
+            let (d, l) = (INFO[m].dark, INFO[m].light);
+            let mut out = alpha(m) << 24;
+            let mut ch = 0;
+            while ch < 3 {
+                let shift = 16 - ch * 8;
+                let (a, b) = ((d >> shift) & 255, (l >> shift) & 255);
+                out |= ((a * (15 - s) + b * s) / 15) << (ch * 8);
+                ch += 1;
+            }
+            t[m * 16 + s as usize] = out;
+            s += 1;
+        }
+        m += 1;
+    }
+    t
+};
+
+/// A material's pixel for a shade in 0..16.
+pub fn color(m: Mat, shade: u8) -> u32 {
+    COLORS[m as usize * 16 + (shade & 15) as usize]
+}
+
+/// A cell: material in the high byte; shade (and whether it last moved on an
+/// even or an odd tick) in the low one.
+pub const fn cell(m: Mat, shade: u8) -> u16 {
+    (m as u16) << 8 | shade as u16
+}
+
+/// Marks of a cell that moved, on an even tick and on an odd one.
+const EVEN: u16 = 0x40;
+const ODD: u16 = 0x80;
+const MOVED: u16 = EVEN | ODD;
+
+/// Things the rules can't settle on their own.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Event {
+    /// A solid cell burned away or dissolved: what it held up may fall.
+    Lost(i32, i32),
+    /// Fire touches this body here.
+    Heat(u8, i32, i32),
+    /// Acid touches this body here.
+    Corrode(u8, i32, i32),
+}
+
+/// A rectangle inside a chunk, inclusive. Empty when `x1 < x0`.
+#[derive(Clone, Copy)]
+struct Span {
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+}
+
+const NONE: Span = Span { x0: CHUNK, y0: CHUNK, x1: -1, y1: -1 };
+
+pub struct Grid {
+    cells: Box<[u16; AREA]>,
+    px: Box<[u32; AREA]>,
+    /// Cells due an update, per chunk: this tick's and the next's.
+    now: [Span; (SLOTS * SLOTS) as usize],
+    next: [Span; (SLOTS * SLOTS) as usize],
+    /// Chunks changed since they were loaded.
+    pub touched: [bool; (SLOTS * SLOTS) as usize],
+    /// Tiles whose solid cells changed since their collider was built.
+    pub stale: [bool; (TILES * TILES) as usize],
+    /// Light given off per block, by hot things and by cold ones, and solid
+    /// cells per block.
+    pub glow: [Box<[u16; (BLOCKS * BLOCKS) as usize]>; 2],
+    pub dens: Box<[u8; (BLOCKS * BLOCKS) as usize]>,
+    /// The window's top-left corner.
+    pub x0: i32,
+    pub y0: i32,
+    pub tick: u32,
+    pub rng: u32,
+    pub events: Vec<Event>,
+    /// Cells visited last tick, and the most that a tick may visit.
+    pub visited: u32,
+    pub budget: u32,
+    seen: Box<[u16; AREA]>,
+    stamp: u16,
+}
+
+fn zeroed<T: Copy + Default, const K: usize>() -> Box<[T; K]> {
+    vec![T::default(); K].into_boxed_slice().try_into().ok().unwrap()
+}
+
+#[inline(always)]
+pub fn index(x: i32, y: i32) -> usize {
+    ((y & (N - 1)) * N + (x & (N - 1))) as usize
+}
+
+#[inline(always)]
+fn slot(x: i32, y: i32) -> usize {
+    ((y & (N - 1)) / CHUNK * SLOTS + (x & (N - 1)) / CHUNK) as usize
+}
+
+pub fn tile(x: i32, y: i32) -> usize {
+    ((y & (N - 1)) / TILE * TILES + (x & (N - 1)) / TILE) as usize
+}
+
+impl Default for Grid {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Grid {
+    pub fn new() -> Grid {
+        Grid {
+            cells: zeroed(),
+            px: zeroed(),
+            now: [NONE; (SLOTS * SLOTS) as usize],
+            next: [NONE; (SLOTS * SLOTS) as usize],
+            touched: [false; (SLOTS * SLOTS) as usize],
+            stale: [true; (TILES * TILES) as usize],
+            glow: [zeroed(), zeroed()],
+            dens: zeroed(),
+            x0: 0,
+            y0: 0,
+            tick: 0,
+            rng: 0x9E37_79B9,
+            events: Vec::new(),
+            visited: 0,
+            budget: 60_000,
+            seen: zeroed(),
+            stamp: 0,
+        }
+    }
+
+    #[inline(always)]
+    pub fn rand(&mut self) -> u32 {
+        let mut x = self.rng;
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        self.rng = x;
+        x >> 4
+    }
+
+    #[inline(always)]
+    fn chance(&mut self, one_in: u32) -> bool {
+        self.rand().is_multiple_of(one_in)
+    }
+
+    pub fn inside(&self, x: i32, y: i32) -> bool {
+        x >= self.x0 && y >= self.y0 && x < self.x0 + N && y < self.y0 + N
+    }
+
+    /// Like `inside`, for a box with `m` cells to spare.
+    pub fn holds(&self, x0: i32, y0: i32, x1: i32, y1: i32, m: i32) -> bool {
+        self.inside(x0 - m, y0 - m) && self.inside(x1 + m, y1 + m)
+    }
+
+    /// The cell's bits; bedrock outside the window.
+    #[inline(always)]
+    pub fn raw(&self, x: i32, y: i32) -> u16 {
+        if self.inside(x, y) {
+            self.cells[index(x, y)]
+        } else {
+            cell(BEDROCK, 0)
+        }
+    }
+
+    #[inline(always)]
+    pub fn mat(&self, x: i32, y: i32) -> Mat {
+        (self.raw(x, y) >> 8) as Mat
+    }
+
+    pub fn kind(&self, x: i32, y: i32) -> Kind {
+        info(self.mat(x, y)).kind
+    }
+
+    /// The body covering this cell.
+    #[inline(always)]
+    pub fn body(&self, x: i32, y: i32) -> Option<u8> {
+        let c = self.raw(x, y);
+        ((c >> 8) as Mat == BODY).then_some(c as u8)
+    }
+
+    /// The window's pixels, `N` wide, at world position modulo `N`.
+    pub fn pixels(&self) -> &[u32] {
+        &self.px[..]
+    }
+
+    /// Writes a cell and everything kept in step with it.
+    #[inline(always)]
+    fn put(&mut self, x: i32, y: i32, c: u16) {
+        let i = index(x, y);
+        let old = self.cells[i];
+        self.cells[i] = c;
+        let (om, nm) = ((old >> 8) as usize, (c >> 8) as usize);
+        self.px[i] = COLORS[(nm & 0xFF) * 16 + (c & 15) as usize];
+        if om != nm {
+            let solid = (FACTS[om & 255] ^ FACTS[nm & 255]) & F_SOLID != 0;
+            if solid || GLOW[om & 255] != GLOW[nm & 255] {
+                let b = ((y & (N - 1)) / BLOCK * BLOCKS + (x & (N - 1)) / BLOCK) as usize;
+                let (was, is) = (&mut self.glow[is_cold(om as Mat)][b], GLOW[om & 255] as u16);
+                *was = was.wrapping_sub(is);
+                let (was, is) = (&mut self.glow[is_cold(nm as Mat)][b], GLOW[nm & 255] as u16);
+                *was = was.wrapping_add(is);
+                if solid {
+                    self.stale[tile(x, y)] = true;
+                    let d = if FACTS[nm & 255] & F_SOLID != 0 { 1 } else { u8::MAX };
+                    self.dens[b] = self.dens[b].wrapping_add(d);
+                }
+            }
+        }
+        self.wake(x, y);
+    }
+
+    /// Schedules a cell and its neighbours for the next tick.
+    #[inline(always)]
+    pub fn wake(&mut self, x: i32, y: i32) {
+        let s = slot(x, y);
+        let (cx, cy) = (x & (CHUNK - 1), y & (CHUNK - 1));
+        let n = &mut self.next[s];
+        n.x0 = n.x0.min((cx - 1).max(0));
+        n.y0 = n.y0.min((cy - 1).max(0));
+        n.x1 = n.x1.max((cx + 1).min(CHUNK - 1));
+        n.y1 = n.y1.max((cy + 1).min(CHUNK - 1));
+        self.touched[s] = true;
+        if cx == 0 || cy == 0 || cx == CHUNK - 1 || cy == CHUNK - 1 {
+            self.wake_across(x, y);
+        }
+    }
+
+    #[inline(never)]
+    fn wake_across(&mut self, x: i32, y: i32) {
+        let home = slot(x, y);
+        for (dx, dy) in [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)] {
+            let (x, y) = (x + dx, y + dy);
+            let s = slot(x, y);
+            if s != home {
+                let (cx, cy) = (x & (CHUNK - 1), y & (CHUNK - 1));
+                let n = &mut self.next[s];
+                *n = Span { x0: n.x0.min(cx), y0: n.y0.min(cy), x1: n.x1.max(cx), y1: n.y1.max(cy) };
+            }
+        }
+    }
+
+    /// Sets a cell inside the window; ignored outside it.
+    pub fn set(&mut self, x: i32, y: i32, c: u16) {
+        if self.inside(x, y) {
+            self.put(x, y, c);
+        }
+    }
+
+    pub fn set_mat(&mut self, x: i32, y: i32, m: Mat) {
+        let s = (self.rand() & 15) as u8;
+        self.set(x, y, cell(m, s));
+    }
+
+    /// Marks the body in `slot` as covering this cell.
+    pub fn stamp_body(&mut self, x: i32, y: i32, slot: u8) {
+        self.put(x, y, cell(BODY, slot));
+    }
+
+    /// Whether the chunk has cells due an update.
+    pub fn busy(&self) -> usize {
+        self.next.iter().filter(|s| s.x1 >= s.x0).count()
+    }
+
+    // ------------------------------------------------------------- streaming
+
+    /// Fills a chunk without waking it, except its loose cells.
+    pub fn load_chunk(&mut self, cx: i32, cy: i32, src: &[u16; (CHUNK * CHUNK) as usize]) {
+        let (x0, y0) = (cx * CHUNK, cy * CHUNK);
+        let s = slot(x0, y0);
+        for y in 0..CHUNK {
+            for x in 0..CHUNK {
+                self.cells[index(x0 + x, y0 + y)] = src[(y * CHUNK + x) as usize];
+                self.px[index(x0 + x, y0 + y)] = COLORS[(src[(y * CHUNK + x) as usize] >> 8) as usize * 16 + (src[(y * CHUNK + x) as usize] & 15) as usize];
+            }
+        }
+        for by in (0..CHUNK).step_by(BLOCK as usize) {
+            for bx in (0..CHUNK).step_by(BLOCK as usize) {
+                let (mut glow, mut dens) = ([0, 0], 0);
+                for y in by..by + BLOCK {
+                    for x in bx..bx + BLOCK {
+                        let m = (src[(y * CHUNK + x) as usize] >> 8) as usize & 255;
+                        glow[is_cold(m as Mat)] += GLOW[m] as u16;
+                        dens += FACTS[m] & F_SOLID;
+                    }
+                }
+                let b = (((y0 + by) & (N - 1)) / BLOCK * BLOCKS + ((x0 + bx) & (N - 1)) / BLOCK) as usize;
+                (self.glow[0][b], self.glow[1][b]) = (glow[0], glow[1]);
+                self.dens[b] = dens;
+            }
+        }
+        for ty in 0..CHUNK / TILE {
+            for tx in 0..CHUNK / TILE {
+                self.stale[tile(x0 + tx * TILE, y0 + ty * TILE)] = true;
+            }
+        }
+        self.touched[s] = false;
+        // One pass over the whole chunk settles whatever was mid-air.
+        self.next[s] = Span { x0: 0, y0: 0, x1: CHUNK - 1, y1: CHUNK - 1 };
+        self.now[s] = NONE;
+    }
+
+    /// The materials of a loaded chunk, run-length encoded as (count, material).
+    /// Bodies are kept elsewhere, so the cells they cover are saved empty.
+    pub fn pack_chunk(&self, cx: i32, cy: i32) -> Vec<u8> {
+        let mut out: Vec<u8> = Vec::new();
+        for i in 0..CHUNK * CHUNK {
+            let c = self.cells[index(cx * CHUNK + i % CHUNK, cy * CHUNK + i / CHUNK)];
+            let mut m = (c >> 8) as u8;
+            if m == BODY {
+                m = EMPTY;
+            }
+            match out.len() {
+                n if n > 0 && out[n - 1] == m && out[n - 2] < 255 => out[n - 2] += 1,
+                _ => out.extend([1, m]),
+            }
+        }
+        out
+    }
+
+    pub fn is_touched(&self, cx: i32, cy: i32) -> bool {
+        self.touched[slot(cx * CHUNK, cy * CHUNK)]
+    }
+
+    // ------------------------------------------------------------ simulation
+
+    pub fn step(&mut self) {
+        self.tick = self.tick.wrapping_add(1);
+        self.now = self.next;
+        self.next = [NONE; (SLOTS * SLOTS) as usize];
+        self.visited = 0;
+        let flip = self.tick & 1 == 0;
+        let (lo_x, hi_x) = (self.x0 + EDGE, self.x0 + N - 1 - EDGE);
+        let (lo_y, hi_y) = (self.y0 + EDGE, self.y0 + N - 1 - EDGE);
+        // Start from a different column each tick, so a tick that runs out of
+        // budget doesn't always starve the same side.
+        let shift = self.tick as i32 % SLOTS;
+        for row in (0..SLOTS).rev() {
+            for k in 0..SLOTS {
+                let col = (k + shift) % SLOTS;
+                let (ox, oy) = (self.x0 + col * CHUNK, self.y0 + row * CHUNK);
+                let s = slot(ox, oy);
+                let r = self.now[s];
+                if r.x1 < r.x0 {
+                    continue;
+                }
+                if self.visited > self.budget {
+                    let n = &mut self.next[s];
+                    *n = Span { x0: n.x0.min(r.x0), y0: n.y0.min(r.y0), x1: n.x1.max(r.x1), y1: n.y1.max(r.y1) };
+                    continue;
+                }
+                let (ax, bx) = ((ox + r.x0).max(lo_x), (ox + r.x1).min(hi_x));
+                let (ay, by) = ((oy + r.y0).max(lo_y), (oy + r.y1).min(hi_y));
+                if ax > bx {
+                    continue;
+                }
+                self.visited += ((bx - ax + 1) * (by - ay + 1).max(0)) as u32;
+                for y in (ay..=by).rev() {
+                    if flip {
+                        for x in ax..=bx {
+                            self.update(x, y);
+                        }
+                    } else {
+                        for x in (ax..=bx).rev() {
+                            self.update(x, y);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn facts(&self, x: i32, y: i32) -> u8 {
+        FACTS[(self.cells[index(x, y)] >> 8) as usize & 255]
+    }
+
+    #[inline(always)]
+    fn update(&mut self, x: i32, y: i32) {
+        let c = self.cells[index(x, y)];
+        let f = FACTS[(c >> 8) as usize & 255];
+        if f & F_ACTIVE == 0 {
+            return;
+        }
+        // Already moved this tick; or the mark is an old one, so wipe it and
+        // look again next tick.
+        if c & self.mark() != 0 {
+            self.cells[index(x, y)] = c & !MOVED;
+            return self.wake(x, y);
+        }
+        if f & F_POWDER != 0 {
+            self.powder(x, y, c);
+        } else if f & F_LIQUID != 0 {
+            self.liquid(x, y, c);
+        } else if f & F_GAS != 0 {
+            self.gas(x, y, c);
+        } else {
+            self.ember(x, y, c);
+        }
+    }
+
+    /// Moves cell `c` from one place to another, swapping what was there.
+    #[inline(always)]
+    fn go(&mut self, x: i32, y: i32, nx: i32, ny: i32, c: u16) {
+        let there = self.cells[index(nx, ny)];
+        let mark = self.mark();
+        self.put(nx, ny, (c & !MOVED) | mark);
+        self.put(x, y, if there >> 8 == 0 { 0 } else { (there & !MOVED) | mark });
+    }
+
+    /// What a cell that moves this tick is marked with.
+    #[inline(always)]
+    fn mark(&self) -> u16 {
+        if self.tick & 1 == 0 { EVEN } else { ODD }
+    }
+
+    /// Falls up to three cells. Returns whether it moved.
+    #[inline(always)]
+    fn fall(&mut self, x: i32, y: i32, c: u16) -> bool {
+        let mut ny = y;
+        while ny < y + 3 && self.facts(x, ny + 1) & F_OPEN != 0 {
+            ny += 1;
+        }
+        // Loose stuff drops through gratings, all but coins.
+        if ny == y && (self.cells[index(x, y + 1)] >> 8) as Mat == GRATE && (c >> 8) as Mat != COIN {
+            let under = (2..6).find(|i| (self.cells[index(x, y + i)] >> 8) as Mat != GRATE).unwrap_or(6);
+            if self.facts(x, y + under) & F_OPEN != 0 {
+                ny = y + under;
+            }
+        }
+        if ny > y {
+            self.go(x, y, x, ny, c);
+        }
+        ny > y
+    }
+
+    fn powder(&mut self, x: i32, y: i32, c: u16) {
+        if self.fall(x, y, c) {
+            return;
+        }
+        let r = self.rand();
+        let below = self.facts(x, y + 1);
+        if below & F_LIQUID != 0 {
+            if (c >> 8) as Mat == SPLINT {
+                return; // floats
+            }
+            if r & 3 == 0 {
+                return self.go(x, y, x, y + 1, c);
+            }
+            return self.wake(x, y);
+        }
+        let d = if r & 16 == 0 { 1 } else { -1 };
+        for d in [d, -d] {
+            let side = self.facts(x + d, y);
+            let diag = self.facts(x + d, y + 1);
+            if side & (F_OPEN | F_LIQUID) != 0 && diag & (F_OPEN | F_LIQUID) != 0 {
+                return self.go(x, y, x + d, y + 1, c);
+            }
+        }
+    }
+
+    fn liquid(&mut self, x: i32, y: i32, c: u16) {
+        let m = (c >> 8) as Mat;
+        match m {
+            LAVA => {
+                if self.react_lava(x, y) {
+                    return;
+                }
+                if !self.tick.is_multiple_of(3) {
+                    return self.wake(x, y);
+                }
+            }
+            ACID => {
+                if self.react_acid(x, y) {
+                    return;
+                }
+            }
+            _ => {}
+        }
+        if self.fall(x, y, c) {
+            return;
+        }
+        let r = self.rand();
+        // Sink through anything lighter.
+        let under = (self.cells[index(x, y + 1)] >> 8) as Mat;
+        if FACTS[under as usize] & F_LIQUID != 0 && info(under).density < info(m).density {
+            if r & 1 == 0 {
+                return self.go(x, y, x, y + 1, c);
+            }
+            return self.wake(x, y);
+        }
+        let d = if r & 16 == 0 { 1 } else { -1 };
+        // Look along the surface for somewhere lower.
+        let far = if self.facts(x, y - 1) & F_OPEN != 0 { 40 } else { 6 };
+        for d in [d, -d] {
+            for i in 1..=far {
+                if self.facts(x + d * i, y) & F_OPEN == 0 {
+                    break;
+                }
+                if self.facts(x + d * i, y + 1) & F_OPEN != 0 {
+                    return self.go(x, y, x + d * i, y + 1, c);
+                }
+            }
+        }
+        // Under pressure, spread out; otherwise it has settled.
+        if self.facts(x, y - 1) & F_LIQUID != 0 {
+            for d in [d, -d] {
+                let mut n = 0;
+                while n < 5 && self.facts(x + d * (n + 1), y) & F_OPEN != 0 {
+                    n += 1;
+                }
+                if n > 0 {
+                    return self.go(x, y, x + d * n, y, c);
+                }
+            }
+        }
+    }
+
+    /// Lava meets water, wood and bodies. Returns whether the cell changed.
+    fn react_lava(&mut self, x: i32, y: i32) -> bool {
+        for (dx, dy) in [(0, -1), (1, 0), (-1, 0), (0, 1)] {
+            let (nx, ny) = (x + dx, y + dy);
+            let n = self.cells[index(nx, ny)];
+            match (n >> 8) as Mat {
+                WATER => {
+                    self.set_mat(nx, ny, STEAM);
+                    if self.chance(3) {
+                        self.set_mat(x, y, ROCK);
+                        return true;
+                    }
+                }
+                BODY => {
+                    self.wake(x, y);
+                    if self.chance(40) {
+                        self.events.push(Event::Heat(n as u8, nx, ny));
+                    }
+                }
+                m if info(m).burn > 0 => {
+                    self.wake(x, y);
+                    if self.chance(12) {
+                        self.ignite(nx, ny, m);
+                    }
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
+    /// Acid eats what it touches and is used up. Returns whether it was.
+    fn react_acid(&mut self, x: i32, y: i32) -> bool {
+        for (dx, dy) in [(0, 1), (1, 0), (-1, 0), (0, -1)] {
+            let (nx, ny) = (x + dx, y + dy);
+            let n = self.cells[index(nx, ny)];
+            let m = (n >> 8) as Mat;
+            if m == BODY {
+                self.wake(x, y);
+                if self.chance(60) {
+                    self.events.push(Event::Corrode(n as u8, nx, ny));
+                    self.put(x, y, 0);
+                    return true;
+                }
+            } else if FACTS[m as usize] & (F_SOLID | F_POWDER) != 0 && info(m).hard < 4 && m != COIN {
+                self.wake(x, y);
+                if self.chance(50) {
+                    self.put(nx, ny, 0);
+                    self.set_mat(x, y, if self.tick & 1 == 0 { STEAM } else { EMPTY });
+                    self.events.push(Event::Lost(nx, ny));
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// Sets fire to a cell of material `m`.
+    fn ignite(&mut self, x: i32, y: i32, m: Mat) {
+        let to = if info(m).kind == Kind::Solid { EMBER } else { FIRE };
+        self.set_mat(x, y, to);
+    }
+
+    fn gas(&mut self, x: i32, y: i32, c: u16) {
+        let m = (c >> 8) as Mat;
+        let r = self.rand();
+        if m == FIRE {
+            for (i, (dx, dy)) in [(0, 1), (1, 0), (-1, 0), (0, -1)].into_iter().enumerate() {
+                let (nx, ny) = (x + dx, y + dy);
+                let n = self.cells[index(nx, ny)];
+                let nm = (n >> 8) as Mat;
+                let roll = (r >> (i * 5)) & 255;
+                if nm == WATER || nm == BLOOD {
+                    return self.set_mat(x, y, STEAM);
+                }
+                if nm == BODY && roll < 12 {
+                    self.events.push(Event::Heat(n as u8, nx, ny));
+                } else if info(nm).burn as u32 > roll {
+                    self.ignite(nx, ny, nm);
+                }
+            }
+            if r >> 8 & 15 == 0 {
+                let to = if r & 0x3000 == 0 { SMOKE } else { EMPTY };
+                return self.set_mat(x, y, to);
+            }
+        } else {
+            let life = if m == SMOKE { 90 } else { 120 };
+            if r.is_multiple_of(life) {
+                return self.put(x, y, 0);
+            }
+            if r & 1 == 0 {
+                return self.wake(x, y);
+            }
+        }
+        let d = ((r >> 16) % 3) as i32 - 1;
+        for (nx, ny) in [(x + d, y - 1), (x, y - 1), (x + d, y)] {
+            if (nx, ny) != (x, y) && self.cells[index(nx, ny)] >> 8 == 0 {
+                // Flames flicker: a fresh shade as they climb.
+                let c = if m == FIRE { cell(m, (r >> 20) as u8 & 15) } else { c };
+                return self.go(x, y, nx, ny, c);
+            }
+        }
+        self.wake(x, y);
+    }
+
+    fn ember(&mut self, x: i32, y: i32, c: u16) {
+        self.wake(x, y);
+        let r = self.rand();
+        let (dx, dy) = [(0, -1), (1, 0), (-1, 0), (0, 1)][(r & 3) as usize];
+        let (nx, ny) = (x + dx, y + dy);
+        let n = (self.cells[index(nx, ny)] >> 8) as Mat;
+        if n == WATER || (r >> 8).is_multiple_of(260) {
+            let to = if n == WATER || r & 0x30 == 0 { ASH } else { EMPTY };
+            self.set_mat(x, y, to);
+            self.events.push(Event::Lost(x, y));
+        } else if n == EMPTY {
+            if (r >> 4) & 7 == 0 {
+                self.set_mat(nx, ny, FIRE);
+            }
+        } else if info(n).burn as u32 > (r >> 4) & 255 {
+            self.ignite(nx, ny, n);
+        } else if r & 0x700 == 0 {
+            self.put(x, y, cell((c >> 8) as Mat, (r >> 12) as u8 & 15));
+        }
+    }
+
+    // ---------------------------------------------------------- connectivity
+
+    /// Starts a group of `island` searches that share what they learn.
+    pub fn begin_search(&mut self) {
+        if self.stamp > u16::MAX - 4 {
+            self.seen.fill(0);
+            self.stamp = 0;
+        }
+        self.stamp += 2;
+    }
+
+    /// The solid cells joined to (`x`, `y`), if there are at most `max` of
+    /// them and they fit in a box of side `span`: a piece nothing holds up.
+    /// `None` if the cell isn't solid, was already searched, or is anchored.
+    pub fn island(&mut self, x: i32, y: i32, max: usize, span: i32) -> Option<Vec<(i32, i32)>> {
+        let (found, anchored) = (self.stamp, self.stamp + 1);
+        let solid = |g: &Grid, x, y| FACTS[g.mat(x, y) as usize] & F_SOLID != 0;
+        if !solid(self, x, y) || self.seen[index(x, y)] >= found {
+            return None;
+        }
+        let mut cells = vec![(x, y)];
+        self.seen[index(x, y)] = found;
+        let (mut bx, mut by) = ((x, x), (y, y));
+        let mut i = 0;
+        let mut held = false;
+        'search: while i < cells.len() {
+            let (cx, cy) = cells[i];
+            i += 1;
+            for (nx, ny) in [(cx, cy + 1), (cx + 1, cy), (cx - 1, cy), (cx, cy - 1)] {
+                if !solid(self, nx, ny) {
+                    continue;
+                }
+                if self.mat(nx, ny) == BEDROCK || self.seen[index(nx, ny)] == anchored {
+                    held = true;
+                    break 'search;
+                }
+                if self.seen[index(nx, ny)] == found {
+                    continue;
+                }
+                self.seen[index(nx, ny)] = found;
+                cells.push((nx, ny));
+                bx = (bx.0.min(nx), bx.1.max(nx));
+                by = (by.0.min(ny), by.1.max(ny));
+                if cells.len() > max || bx.1 - bx.0 >= span || by.1 - by.0 >= span {
+                    held = true;
+                    break 'search;
+                }
+            }
+        }
+        if held {
+            for &(x, y) in &cells {
+                self.seen[index(x, y)] = anchored;
+            }
+            return None;
+        }
+        Some(cells)
+    }
+
+    /// The solid cells of a collider tile, one bit per cell, a word per row.
+    pub fn tile_mask(&self, tx: i32, ty: i32) -> [u32; TILE as usize] {
+        std::array::from_fn(|y| {
+            let start = index(tx * TILE, ty * TILE + y as i32);
+            let row = &self.cells[start..start + TILE as usize];
+            row.iter().rev().fold(0, |m, c| m << 1 | (FACTS[(c >> 8) as usize & 255] & F_SOLID) as u32)
+        })
+    }
+}
+
+/// Covers the set bits of a mask with rectangles `(x, y, w, h)`, greedily.
+pub fn rectangles(rows: &mut [u128]) -> Vec<(i32, i32, i32, i32)> {
+    let mut out = Vec::new();
+    for y in 0..rows.len() {
+        while rows[y] != 0 {
+            let x = rows[y].trailing_zeros();
+            let w = (rows[y] >> x).trailing_ones();
+            let run = if w == 128 { u128::MAX } else { ((1 << w) - 1) << x };
+            let mut h = 0;
+            while y + h < rows.len() && rows[y + h] & run == run {
+                rows[y + h] &= !run;
+                h += 1;
+            }
+            out.push((x as i32, y as i32, w as i32, h as i32));
+        }
+    }
+    out
+}
