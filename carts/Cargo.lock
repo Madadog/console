@@ -10,6 +10,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "dreamlog"
+version = "0.1.0"
+dependencies = [
+ "lumen-sdk",
+]
+
+[[package]]
 name = "glean"
 version = "0.1.0"
 dependencies = [

@@ -12,6 +12,7 @@ single file) that builds to a WebAssembly module.
 | [`sixfold/`](#sixfold-the-example-platformer) | A platformer with six characters and nine stages |
 | [`relay/`](#relay-the-example-shooter) | A first-person shooter |
 | [`glean/`](#glean-the-example-roguelike) | An action roguelike about stacking skills and runes |
+| [`dreamlog/`](#dreamlog-the-example-adventure) | A top-down adventure through six dreams that open onto each other |
 | `c/hello.c` | The same ABI from C, through `sdk/lumen.h` |
 | `wat/bounce.wat` | The raw ABI in WebAssembly text; Lumen loads `.wat` files as they are |
 
@@ -403,3 +404,82 @@ The tests:
 Everything on screen is drawn with the console's primitives: the room is
 painted once into an RGBA image and blitted, and the glows, rings and beams
 are additive fills on top. A busy frame costs about 0.4 ms of host time.
+
+## DREAMLOG: the example adventure
+
+`dreamlog/` is a top-down action adventure. Someone in flat 4C will not
+open their front door. They go to bed instead, and bring six things back
+from six dreams that open onto each other. What is behind the door when it
+does open is for you to find.
+
+| | |
+|---|---|
+| ![](../docs/dreamlog-title.png) | ![](../docs/dreamlog-flat.png) |
+| ![](../docs/dreamlog-stairwell.png) | ![](../docs/dreamlog-allotment.png) |
+| ![](../docs/dreamlog-terminus.png) | ![](../docs/dreamlog-stacks.png) |
+| ![](../docs/dreamlog-hill.png) | ![](../docs/dreamlog-log.png) |
+
+| Keys | |
+|---|---|
+| Arrows | Walk |
+| Z | Look at or use what is in front of you; with the shears, cut |
+| X | STRIDE |
+| A | EMBER |
+| S | HUSH |
+| Enter | The log: what you have, and a chart of the places. From it, X wakes you up |
+
+The bed sets you down in THE STAIRWELL, which has a door to each dream. Only
+the allotment's is open. Each of the others opens once you have reached its
+dream on foot, from the dream before: the six join in a ring, and every
+join is shut by something that one ability gets past.
+
+| Ability | From | What it does | What it gets past |
+|---|---|---|---|
+| **SHEARS** | THE ALLOTMENT | A swing in front of you | Brambles |
+| **STRIDE** | THE TERMINUS | A dash that nothing can hurt | Gaps; fall short and you are back where you began |
+| **LAMP** | THE STACKS | A wider light, always | The dark |
+| **FLOAT** | THE BATHS | You can cross water, slowly | Water |
+| **EMBER** | THE FOUNDRY | A thrown spark, twice a swing's damage | Ice, all of a block at once; it burns brambles too |
+| **HUSH** | THE HILL | For two seconds you are wind: unseen, unhurt | Grates |
+
+Walk into something you can't pass yet and the game says what it is. Each
+shrine past the first has a guardian, and each dream hides a keepsake (one
+more heart) behind something that a later ability opens, so there is a
+reason to go back. Moths drift after you, lungers wind up and charge,
+spitters stand and shoot; what they leave behind mends a heart.
+
+Running out of hearts in a dream wakes you up in the flat with everything
+you had. The flat changes as you bring things back: look at the door, the
+window, the plant and the log on the desk. Progress is saved whenever you
+take something or change place.
+
+Each dream is drawn up from a small chart in `world.rs`: rooms on a 4x3
+grid and the links between them, each link open or shut by one kind of
+tile. The corners of the rooms are filled in by the place (pools in the
+baths, shelves in the stacks), always clear of the cross the passages meet
+on, so the chart alone decides what joins to what.
+
+The maps (`world.rs`) and the rules (`sim.rs`) make no console calls, so
+they build natively and are tested:
+
+```sh
+cargo test -p dreamlog --release --target x86_64-unknown-linux-gnu
+```
+
+The tests:
+* flood-fill the seven maps through every door that will open, and check
+  that with the abilities so far exactly one new shrine can be reached, six
+  times over; that every keepsake is out of reach until a later ability;
+  that every doorway has its way back;
+* walk the player at each kind of gate, in a real map, without its ability
+  (stopped, and told why) and with it (through);
+* check that a stride that falls short puts you back unhurt, that hush
+  hides you, that losing your last heart wakes you with everything kept,
+  and that the stairwell's doors stay shut until walked to;
+* play the whole game with a bot, from the first night to the street:
+  it follows a shortest path over the tiles and cuts, strides, burns and
+  hushes its way through whatever is next on it. Nothing can hurt it, so
+  it shows that the game can be finished, not that it is fair.
+
+Building with `--features debug` adds a few keys for looking around
+(`Game::debug` in `game.rs`).

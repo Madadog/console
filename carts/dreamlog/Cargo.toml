@@ -1,0 +1,15 @@
+[package]
+name = "dreamlog"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+lumen-sdk.workspace = true
+
+[features]
+# Keys for looking around while working on it: see `Game::debug`.
+debug = []
