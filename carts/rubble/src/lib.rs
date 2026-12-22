@@ -6,22 +6,66 @@
 //!
 //! `cells.rs` is the falling-sand grid, `gen.rs` lays out and paints floors,
 //! `world.rs` ties the grid to the rigid bodies and streams chunks, and
-//! `sim.rs` has the player, the foes and the rules. None of them call the
+//! `sim.rs` has the player, the foes and the rules; `nav.rs` finds the foes'
+//! way, and `wits.rs` and `bosses.rs` say what they do. None of them call the
 //! console, so they build natively and are tested. `game.rs` draws and plays.
 
+pub mod actor;
+pub mod arms;
 pub mod art;
+pub mod art_foes;
+pub mod bosses;
+pub mod bot;
 pub mod cells;
+pub mod chains;
+pub mod foe_shots;
+pub mod foes;
 pub mod gen;
+pub mod hang;
+pub mod nav;
+pub mod icons;
+pub mod mods;
+mod ops;
+mod people;
+pub mod player;
+pub mod props;
+mod rooms;
+pub mod shots;
 pub mod sim;
+pub mod sites;
+pub mod status;
+pub mod wits;
+pub mod tools;
+pub mod volley;
 pub mod world;
 
 #[cfg(target_arch = "wasm32")]
+mod chain_view;
+#[cfg(target_arch = "wasm32")]
+mod foe_view;
+#[cfg(target_arch = "wasm32")]
 mod game;
+#[cfg(target_arch = "wasm32")]
+mod hud;
+#[cfg(target_arch = "wasm32")]
+mod player_view;
+#[cfg(target_arch = "wasm32")]
+mod room_art;
+#[cfg(target_arch = "wasm32")]
+mod room_view;
 #[cfg(target_arch = "wasm32")]
 mod sfx;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_arms;
+#[cfg(test)]
+mod tests_foes;
+#[cfg(test)]
+mod tests_world;
+#[cfg(test)]
+mod tests_rooms;
 
 #[cfg(target_arch = "wasm32")]
 mod cart {

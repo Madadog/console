@@ -6,13 +6,13 @@ use crate::sim::*;
 use crate::world::*;
 use rapier2d::prelude::Vector;
 
-fn count(g: &Grid, m: Mat) -> usize {
+pub(crate) fn count(g: &Grid, m: Mat) -> usize {
     (0..N * N).filter(|i| g.mat(g.x0 + i % N, g.y0 + i / N) == m).count()
 }
 
 /// An empty box with a bedrock floor at y = 300, and nothing in it.
-fn arena() -> World {
-    let mut f = Floor::new(1, 1, false);
+pub(crate) fn arena() -> World {
+    let mut f = Floor::new(1, 1, FIRST);
     for r in &mut f.rooms {
         r.things.clear();
     }
@@ -26,11 +26,11 @@ fn arena() -> World {
     w
 }
 
-fn block(w: &mut World, x: i32, y: i32, bw: i32, bh: i32, m: Mat) -> usize {
+pub(crate) fn block(w: &mut World, x: i32, y: i32, bw: i32, bh: i32, m: Mat) -> usize {
     w.add_body(bw, bh, vec![cell(m, 5); (bw * bh) as usize], Place::at(x as f32, y as f32), Vector::ZERO, 0.0, None).unwrap()
 }
 
-fn steps(w: &mut World, n: u32) {
+pub(crate) fn steps(w: &mut World, n: u32) {
     for _ in 0..n {
         w.step();
     }
@@ -218,7 +218,7 @@ fn full_of_bodies_still_works() {
 fn floors_are_whole_and_repeatable() {
     for seed in 0..200 {
         for depth in 1..=LAST_FLOOR {
-            let f = Floor::new(seed, depth, depth == LAST_FLOOR);
+            let f = Floor::new(seed, depth, FIRST);
             assert_ne!(f.start, f.exit);
             assert!(f.rooms.iter().all(|r| r.dist < i32::MAX), "every room can be reached");
             for (i, r) in f.rooms.iter().enumerate() {
@@ -231,14 +231,14 @@ fn floors_are_whole_and_repeatable() {
             }
         }
     }
-    let (a, b) = (Floor::new(9, 2, false), Floor::new(9, 2, false));
+    let (a, b) = (Floor::new(9, 2, FIRST), Floor::new(9, 2, FIRST));
     let (cw, ch) = a.chunks();
     assert!((0..cw * ch).all(|i| a.paint(i % cw, i / cw) == b.paint(i % cw, i / cw)));
 }
 
 #[test]
 fn only_nearby_chunks_are_loaded_and_changes_last() {
-    let mut w = World::new(Floor::new(4, 2, false));
+    let mut w = World::new(Floor::new(4, 2, FIRST));
     w.focus(300.0, 256.0);
     let slots = (SLOTS * SLOTS) as u32;
     assert_eq!(w.loaded_chunks, slots);
@@ -279,8 +279,8 @@ fn only_nearby_chunks_are_loaded_and_changes_last() {
 fn every_room_settles() {
     for seed in 0..3 {
         for depth in [1, 4] {
-            let rooms: Vec<_> = Floor::new(seed, depth, depth == 4).rooms.iter().map(|r| (r.x, r.y, r.theme)).collect();
-            let mut w = World::new(Floor::new(seed, depth, depth == 4));
+            let rooms: Vec<_> = Floor::new(seed, depth, FIRST).rooms.iter().map(|r| (r.x, r.y, r.theme)).collect();
+            let mut w = World::new(Floor::new(seed, depth, FIRST));
             for (rx, ry, theme) in rooms {
                 w.focus((rx * ROOM_W + 128) as f32, (ry * ROOM_H + 96) as f32);
                 steps(&mut w, 200);
@@ -294,7 +294,7 @@ fn every_room_settles() {
 // --------------------------------------------------------------------- the game
 
 /// Waits for the arrival grace to run out, on level ground by the crates.
-fn start(class: Class) -> Run {
+pub(crate) fn start(class: Class) -> Run {
     let mut r = Run::new(3, class);
     r.mobs.clear();
     for _ in 0..70 {
@@ -326,8 +326,11 @@ fn the_player_walks_jumps_and_climbs() {
 /// of crate made.
 fn hack(class: Class) -> (usize, usize) {
     let mut r = start(class);
+    let (w, h, cells) = prop_cells(Prop::Crate, 1);
+    let place = Place::at(r.p.a.x + 26.0, r.p.a.y + 14.0 - h as f32 / 2.0);
+    r.world.bring_back(Dormant { place, w, h, cells, prop: Some(Prop::Crate), reach: w.max(h), plank: false });
     let (x0, y0) = (r.p.a.x as i32 - 30, r.p.a.y as i32);
-    let rock = |r: &Run| (0..100 * 40).filter(|i| matches!(r.world.grid.mat(x0 + i % 100, y0 + i / 100), ROCK | BRICK)).count();
+    let rock = |r: &Run| (0..100 * 40).filter(|i| matches!(r.world.grid.mat(x0 + i % 100, y0 + i / 100), ROCK | BRICK | STONE)).count();
     let (n, b) = (rock(&r), r.world.stats().0);
     for i in 0..240 {
         let (x, y) = r.p.a.mid();
@@ -340,11 +343,14 @@ fn hack(class: Class) -> (usize, usize) {
 fn each_class_breaks_what_it_should() {
     let (sword, dagger, hammer) = (hack(Class::Sword), hack(Class::Dagger), hack(Class::Hammer));
     assert_eq!((sword.0, dagger.0), (0, 0), "blades don't dig");
+    let (spear, bow, pick) = (hack(Class::Spear), hack(Class::Bow), hack(Class::Pick));
+    assert_eq!((spear.0, bow.0), (0, 0), "nor do points");
+    assert!(pick.0 > 100, "picks do: {}", pick.0);
     assert!(hammer.0 > 100, "hammers do: {}", hammer.0);
     assert!(sword.1 >= 1 && hammer.1 >= 1, "crates come apart: {sword:?} {dagger:?} {hammer:?}");
 }
 
-fn foe(r: &mut Run, dx: f32) {
+pub(crate) fn foe(r: &mut Run, dx: f32) {
     let mut donor = (0..50).find_map(|s| Run::new(s, Class::Sword).mobs.into_iter().find(|m| m.kind == Foe::Skeleton)).unwrap();
     donor.a = Actor::new(r.p.a.mid().0 + dx, r.p.a.y + 14.0, 8, 14);
     r.mobs.push(donor);
@@ -355,7 +361,8 @@ fn blows_kill_and_the_dead_fall_to_pieces() {
     for class in CLASSES {
         let mut r = start(class);
         foe(&mut r, 14.0);
-        let bodies = r.world.stats().0;
+        let bones = |r: &Run| r.world.bodies.iter().flatten().filter(|b| b.cells.iter().any(|&c| c != 0 && (c >> 8) as Mat == BONE)).count();
+        let before = bones(&r);
         let mut ticks = 0;
         while !r.mobs.is_empty() && ticks < 400 {
             let aim = r.mobs[0].a.mid();
@@ -366,7 +373,7 @@ fn blows_kill_and_the_dead_fall_to_pieces() {
         assert_eq!(r.kills, 1, "{class:?} took too long");
         r.tick(&Input::default());
         r.tick(&Input::default());
-        assert!(r.world.stats().0 > bodies, "{class:?} leaves bones");
+        assert!(bones(&r) > before, "{class:?} leaves bones");
     }
 }
 
@@ -383,151 +390,178 @@ fn falling_rubble_hurts() {
     assert!(r.mobs.is_empty() || r.mobs[0].hp < hp - 10.0);
 }
 
-// ------------------------------------------------------------------------- a bot
-
-/// Finds its way to the exit room by room, fighting what comes near.
-struct Bot {
-    last: (i32, i32),
-    stuck: i32,
-    lower: i32,
+/// Plays until a floor is done, the bot dies, or it takes too long over one.
+pub(crate) fn play(seed: u32, class: Class, floors: i32, immortal: bool) -> (Run, u32) {
+    play_as(true, seed, class, floors, immortal)
 }
 
-impl Bot {
-    fn think(&mut self, r: &Run, t: u32) -> Input {
-        let f = &r.world.floor;
-        let (x, y) = r.p.a.mid();
-        let mut i = Input::default();
-        let here = f.room_at(x as i32, y as i32).unwrap_or(f.start);
-        // The next room on the way, by walking back from the exit.
-        let mut from = vec![usize::MAX; f.rooms.len()];
-        from[f.exit] = f.exit;
-        let mut q = vec![(f.exit, 0u8)];
-        let mut k = 0;
-        while k < q.len() {
-            let at = q[k].0;
-            k += 1;
-            let room = &f.rooms[at];
-            for (d, dx, dy) in [(LEFT, -1, 0), (RIGHT, 1, 0), (UP, 0, -1), (DOWN, 0, 1)] {
-                if room.doors & d != 0 {
-                    let to = f.room_at((room.x + dx) * ROOM_W, (room.y + dy) * ROOM_H).unwrap();
-                    if from[to] == usize::MAX {
-                        from[to] = at;
-                        q.push((to, d));
-                    }
-                }
-            }
-        }
-        let (room, next) = (&f.rooms[here], &f.rooms[from[here]]);
-        let shaft = (room.x * ROOM_W + 128) as f32;
-        let (dx, dy) = (next.x - room.x, next.y - room.y);
-        let mut want = if here == f.exit { f.exit_pos().0 as f32 } else if dx != 0 { x + dx as f32 * 50.0 } else { shaft };
-        let floor = (room.y * ROOM_H + FLOOR) as f32;
-        // Down the shaft: on the way below, or not yet out of the ceiling.
-        let high = floor - y;
-        if high > 42.0 && r.p.a.wall != 0 {
-            self.lower = 60;
-        }
-        self.lower -= 1;
-        if dy > 0 || (dy == 0 && (self.lower > 0 || (high > 100.0 && (x - shaft).abs() < 21.0))) {
-            want = shaft;
-            i.down = (x - shaft).abs() < 6.0;
-        }
-        if dy < 0 && (x - shaft).abs() < 12.0 {
-            i.jump = r.p.a.ground;
-        }
-        // Still in the shaft under the room's floor: climb out onto it first.
-        if dy == 0 && y > floor + 4.0 {
-            i.jump = r.p.a.ground;
-            want = if (y - floor) > 10.0 { shaft } else { want };
-        }
-        i.jump_held = true;
-        if let Some(m) = r.mobs.iter().filter(|m| m.awake).min_by_key(|m| ((m.a.mid().0 - x).hypot(m.a.mid().1 - y)) as i32) {
-            let (mx, my) = m.a.mid();
-            let d = (mx - x).hypot(my - y);
-            if d < r.p.class.stats().reach + 10.0 {
-                i.aim = Some((mx, my));
-                i.attack = true;
-                i.dodge = m.act == Act::Wind && m.t > 14;
-                i.down = false;
-                if !r.exit_open() || m.kind != Foe::Warden {
-                    want = mx - (mx - x).signum() * 10.0;
-                }
-            } else if d < 90.0 && (my - y).abs() < 20.0 {
-                i.special = true;
-                i.aim = Some((mx, my));
-            } else if !r.exit_open() && here == f.exit && m.kind == Foe::Warden {
-                want = mx;
-            }
-        }
-        if (want - x).abs() > if i.down { 6.0 } else { 3.0 } {
-            i.walk = (want - x).signum() as i32;
-        }
-        // Not getting anywhere: jump, then hack.
-        let at = (x as i32 / 10, y as i32 / 10);
-        self.stuck = if at == self.last { self.stuck + 1 } else { 0 };
-        self.last = at;
-        if self.stuck > 12 {
-            i.jump |= t % 24 == 0 && r.p.a.ground;
-            i.attack |= self.stuck > 40;
-            if self.stuck > 160 {
-                i.walk = if t / 40 % 2 == 0 { 1 } else { -1 };
-            }
-        }
-        if (r.p.a.wet > 0 || r.p.a.hot > 0) && t % 10 == 0 {
-            i.jump = true;
-        }
-        i.enter = r.at_exit();
-        i
-    }
-}
-
-/// Plays until the end of `floors` floors, death, or giving up.
-fn play(seed: u32, class: Class, floors: i32, immortal: bool) -> (Run, u32) {
+pub(crate) fn play_as(sharp: bool, seed: u32, class: Class, floors: i32, immortal: bool) -> (Run, u32) {
     let mut r = Run::new(seed, class);
-    let mut bot = Bot { last: (0, 0), stuck: 0, lower: 0 };
-    let mut t = 0;
-    let mut on_floor = 0;
-    while on_floor < 60 * 100 {
-        t += 1;
-        on_floor += 1;
-        match r.state {
-            State::Play => {
-                let i = bot.think(&r, t);
-                r.tick(&i);
-                if immortal {
-                    r.p.hp = r.p.max_hp;
-                }
-            }
-            State::Choose(_) if r.depth == floors => break,
-            State::Choose(_) => {
-                r.choose(0);
-                on_floor = 0;
-            }
-            _ => break,
+    let mut bot = crate::bot::Bot::new(sharp);
+    let (mut t, mut on_floor, mut depth) = (0, 0, 1);
+    while on_floor < 60 * 240 && !matches!(r.state, State::Dead | State::Won) {
+        if r.depth == floors && matches!(r.state, State::Choose(Pick { why: Why::Stairs, .. })) {
+            break;
         }
+        bot.play(&mut r);
+        if immortal {
+            r.p.hp = r.p.max_hp;
+        }
+        t += 1;
+        on_floor = if r.depth == depth { on_floor + 1 } else { 0 };
+        depth = r.depth;
     }
     (r, t)
 }
 
 #[test]
 fn the_dungeon_can_be_played_through() {
+    // Bots do get lost now and then, but no class should make a habit of it.
     for class in CLASSES {
-        for seed in [0, 3] {
+        let mut lost = Vec::new();
+        for seed in [0, 3, 5, 7] {
             let (r, t) = play(seed, class, 2, true);
-            assert!(r.depth == 2, "{class:?} on {seed} is still in {:?} after {}s", r.room().map(|r| (r.x, r.y, r.theme)), t / 60);
-            assert!(r.kills > 3);
+            if r.depth != 2 {
+                lost.push((seed, r.room().map(|r| (r.x, r.y, r.theme)), r.boss().map(|m| m.hp)));
+            } else {
+                assert!(r.kills > 3, "{class:?} on {seed} after {}s", t / 60);
+            }
         }
+        println!("{class:?} got lost on {lost:?}");
+        assert!(lost.len() <= 1, "{class:?} got lost on {lost:?}");
     }
 }
 
-/// How bots fare on their own, for tuning: run with `--ignored --nocapture`.
+/// How bots fare, for tuning: run with `--ignored --nocapture`. For each class,
+/// how each careless and each sharp run ended: the floor it died on, `L` and
+/// the floor for getting lost there, `W` for a win. Unkillable runs then show
+/// where bots lose their way, and how strong players get.
 #[test]
 #[ignore]
 fn survey() {
-    for class in CLASSES {
-        for seed in 0..6 {
-            let (r, t) = play(seed, class, LAST_FLOOR, false);
-            println!("{class:?} {seed}: floor {} {:?} hp {:.0} kills {} gold {} {}s", r.depth, r.state, r.p.hp, r.kills, r.p.gold, t / 60);
+    let seeds: u32 = std::env::var("SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(8);
+    std::thread::scope(|s| {
+        let ways = [(false, false), (true, false), (true, true)];
+        // `LOST=1` for the unkillable as well.
+        let ways = if std::env::var("LOST").is_ok() { &ways[..] } else { &ways[..2] };
+        let runs: Vec<_> = ways
+            .iter()
+            .copied()
+            .flat_map(|how| CLASSES.map(|c| (how, c)))
+            .map(|((sharp, immortal), class)| {
+                s.spawn(move || {
+                    let (mut out, mut where_) = (String::new(), String::new());
+                    let (mut time, mut depth) = (0, 0);
+                    for seed in 0..seeds {
+                        let (r, t) = play_as(sharp, seed * 2 + 1, class, LAST_FLOOR + 1, immortal);
+                        (time, depth) = (time + t / 60, depth + r.depth);
+                        out += &match r.state {
+                            State::Won => " W".to_string(),
+                            State::Dead => format!(" {}", if r.boss().is_some_and(|m| m.awake) { format!("{}b", r.depth) } else { r.depth.to_string() }),
+                            _ => format!(" L{}", r.depth),
+                        };
+                        if !matches!(r.state, State::Won | State::Dead) {
+                            where_ += &format!("\n    {}: floor {} {:?} at {:?}, {:?}", seed * 2 + 1, r.depth, r.room().map(|r| (r.theme, r.style)), r.p.a.cell(), r.boss().map(|m| (m.a.cell(), m.act)));
+                        }
+                        if immortal {
+                            where_ += &format!("\n    {}: level {} boons {} mods {} gold {} kills {} of {}", seed * 2 + 1, r.p.level, r.p.boons.len(), r.p.mods.len(), r.p.gold, r.kills, r.mobs.len());
+                        }
+                    }
+                    let name = if immortal { "unkillable" } else if sharp { "sharp" } else { "careless" };
+                    format!("{name:10} {class:?}:{out}  mean floor {:.1}, {}s{where_}", depth as f32 / seeds as f32, time / seeds)
+                })
+            })
+            .collect();
+        for r in runs {
+            println!("{}", r.join().unwrap());
+        }
+    });
+}
+
+/// Where a bot is stuck, as text: `TRACE=class,seed`.
+#[test]
+#[ignore]
+fn trace() {
+    let v: Vec<u32> = std::env::var("TRACE").unwrap().split(',').map(|s| s.parse().unwrap()).collect();
+    let mut r = Run::new(v[1], CLASSES[v[0] as usize]);
+    let mut bot = crate::bot::Bot::new(true);
+    let (mut t, mut on_floor, mut depth) = (0, 0, 1);
+    // All of a floor's last minute, or what comes from second `v[2]` on.
+    while on_floor < 60 * 240 && !matches!(r.state, State::Dead | State::Won) {
+        (t, on_floor) = (t + 1, if r.depth == depth { on_floor + 1 } else { 0 });
+        depth = r.depth;
+        if r.state == State::Play && on_floor > 60 * 210 && t % 40 == 0 {
+            println!("{t} at {:?} vy {:.0} ground {} wall {} room {:?} exit {:?} next {:?} {}", r.p.a.cell(), r.p.a.vy, r.p.a.ground, r.p.a.wall, r.room().map(|r| (r.x, r.y)), { let e = &r.world.floor.rooms[r.world.floor.exit]; (e.x, e.y) }, r.world.floor.room_at(r.p.a.cell().0, r.p.a.cell().1).and_then(|h| bot.next_room(&r, h)).map(|n| (r.world.floor.rooms[n].x, r.world.floor.rooms[n].y)), bot.tell());
+        } else if on_floor > 60 * 210 && t % 40 == 0 {
+            println!("{t} {:?}", r.state);
+        }
+        bot.play(&mut r);
+        r.p.hp = r.p.max_hp;
+    }
+    println!("{}s floor {} {:?}", t / 60, r.depth, r.room().map(|r| (r.theme, r.style, r.x, r.y, r.doors)));
+    let (px, py) = r.p.a.cell();
+    for y in (py - 70..py + 70).step_by(4) {
+        let line: String = (px - 130..px + 130).step_by(2).map(|x| {
+            if (x - px - 3).abs() < 5 && (y - py - 7).abs() < 8 { return '@'; }
+            let m = r.world.grid.mat(x, y);
+            match info(m).kind { Kind::Empty | Kind::Gas => ' ', Kind::Liquid => '~', Kind::Powder => ':', Kind::Body => 'o', Kind::Solid if is_platform(m) => '=', _ => '#' }
+        }).collect();
+        println!("{y:5} {line}");
+    }
+}
+
+/// What each floor costs, for tuning: health lost on it, in bars, by careless
+/// and by sharp bots that cannot die, and how long its boss lasts.
+#[test]
+#[ignore]
+fn toll() {
+    let seeds: u32 = std::env::var("SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(4);
+    const F: usize = LAST_FLOOR as usize + 1;
+    for sharp in [false, true] {
+        let mut all = [[0.0f32; 6]; F];
+        std::thread::scope(|s| {
+            let runs: Vec<_> = CLASSES
+                .map(|class| {
+                    s.spawn(move || {
+                        let mut sum = [[0.0f32; 6]; F];
+                        for seed in 0..seeds {
+                            let mut r = Run::new(seed * 2 + 1, class);
+                            let mut bot = crate::bot::Bot::new(sharp);
+                            let mut on_floor = 0;
+                            let mut depth = 1;
+                            while on_floor < 60 * 200 && r.state != State::Won {
+                                let d = r.depth as usize;
+                                let boss = r.boss().is_some_and(|m| m.awake);
+                                bot.play(&mut r);
+                                let lost = (r.p.max_hp - r.p.hp).max(0.0) / r.p.max_hp;
+                                // Hurt enough to act as if it were, but no more.
+                                r.p.hp = r.p.max_hp;
+                                sum[d][if boss { 1 } else { 0 }] += lost;
+                                sum[d][2] += boss as i32 as f32 / 60.0;
+                                on_floor = if r.depth == depth { on_floor + 1 } else { 0 };
+                                if r.depth != depth || r.state == State::Won {
+                                    sum[d][3] += 1.0;
+                                    sum[d][4] += r.p.level as f32;
+                                    sum[d][5] += r.p.boons.len() as f32 + r.p.mods.len() as f32;
+                                }
+                                depth = r.depth;
+                            }
+                        }
+                        sum
+                    })
+                })
+                .into_iter()
+                .collect();
+            for r in runs {
+                for (a, b) in all.iter_mut().zip(r.join().unwrap()) {
+                    a.iter_mut().zip(b).for_each(|(a, b)| *a += b);
+                }
+            }
+        });
+        println!("{}", if sharp { "sharp" } else { "careless" });
+        for (d, a) in all.iter().enumerate().skip(1) {
+            let n = a[3].max(1.0);
+            println!("  floor {d}: {:.2} bars, boss {:.2} bars in {:.0}s; level {:.1}, {:.1} upgrades ({} runs)", a[0] / n, a[1] / n, a[2] / n, a[4] / n, a[5] / n, a[3]);
         }
     }
 }

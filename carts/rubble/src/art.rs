@@ -13,7 +13,7 @@ pub struct Pic {
 }
 
 /// 0xRRGGBB for a character; `.` is clear. `c`/`d` are the wearer's colours.
-fn ink(ch: u8, cloth: (u32, u32)) -> Option<u32> {
+pub(crate) fn ink(ch: u8, cloth: (u32, u32)) -> Option<u32> {
     Some(match ch {
         b'c' => cloth.0,
         b'd' => cloth.1,
@@ -51,10 +51,15 @@ pub fn pic(rows: &[&str], cloth: (u32, u32)) -> Pic {
     Pic { w, h: rows.len() as i32, px }
 }
 
-const HEADS: [[&str; 5]; 3] = [
+const HEADS: [[&str; 5]; 7] = [
     ["....hhhh....", "...hhhhhhr..", "...hHHkkkr..", "...hhsssk...", "....hsss...."],
     ["....dddd....", "...dddddd...", "...ddksks...", "...ddssss...", "....dccc...."],
     ["..n.HHHH.n..", "..nHHHHHHn..", "...HHkskH...", "...oossoo...", "...oooooo..."],
+    // A crested helm, a feathered hood, a tall hat and a lamp on a hard one.
+    ["..rrrrrr....", ".rryyyyyy...", ".r.yyykkk...", ".r.yysskk...", "....ysss...."],
+    [".rr.cccc....", "..rcccccc...", "...ccsksk...", "...ccssss...", "....cdss...."],
+    ["......cc....", ".....ccc....", "....cyyc....", "..dddddddd..", "....sksk...."],
+    ["....oooo.w..", "...oooooyyw.", "..ooooooo...", "...sskskS...", "....mmmm...."],
 ];
 
 const TORSO: [&str; 5] = ["...cccccc...", "..cccccccc..", "..sdccccds..", "..sdyyyyds..", "....dddd...."];
@@ -72,6 +77,10 @@ pub fn cloth(c: Class) -> (u32, u32) {
         Class::Sword => (0x3F74D6, 0x27458C),
         Class::Dagger => (0x3E9A62, 0x1F4A3A),
         Class::Hammer => (0xC24A3A, 0x7A2A2A),
+        Class::Spear => (0xD0A040, 0x86602A),
+        Class::Bow => (0x7A8A3E, 0x4A5428),
+        Class::Staff => (0x8A54D0, 0x4E2E84),
+        Class::Pick => (0x3E8A9A, 0x24505E),
     }
 }
 
@@ -95,6 +104,19 @@ pub fn weapon(c: Class) -> Pic {
             ".hhhhhhhhh.", "hhhhhhhhhhH", "hHhhhhhhhHH", "hHhhhhhhhHH", "hhhhhhhhhhH", ".HHHHHHHHH.", "....yyy....", ".....m.....", ".....m.....",
             ".....m.....", ".....m.....", ".....M.....", ".....m.....", ".....m.....", ".....M.....", ".....y.....",
         ],
+        Class::Spear => &[
+            "..w..", "..w..", ".whH.", ".whH.", "wwhHH", ".whH.", "..y..", ".rrr.", "..m..", "..m..", "..M..", "..m..", "..m..", "..m..", "..M..", "..m..", "..m..",
+            "..m..", "..M..", "..m..", "..m..", "..m..", "..M..", "..m..",
+        ],
+        // The limbs, seen from behind the string; the string is drawn apart.
+        Class::Bow => &["......mmm......", "...mmmMMMmmm...", ".mmM..yyy..Mmm.", "mM.....b.....Mm"],
+        Class::Staff => &[
+            "..y..", ".y.y.", "y...y", "y...y", ".y.y.", "..m..", "..m..", "..M..", "..m..", "..m..", "..M..", "..m..", "..m..", "..M..", "..m..", "..m..", "..M..",
+        ],
+        Class::Pick => &[
+            "...hhhhh...", ".hhhhhhhhh.", "hhHHyyyHHhh", "hH..ymy..Hh", "H....m....H", ".....m.....", ".....M.....", ".....m.....", ".....m.....", ".....M.....",
+            ".....m.....", ".....m.....", ".....b.....",
+        ],
     };
     pic(rows, (0, 0))
 }
@@ -106,18 +128,6 @@ pub fn foe(f: Foe) -> Vec<Pic> {
             pic(&["............", "...llgg.....", "..lggggggg..", ".lggkggkggg.", ".gggkggkgggG", "ggggggggggGG", "gggGGGGGgGGG", ".GGGGGGGGGG."], none),
             pic(&["....llg.....", "...lgggg....", "..lggggggg..", "..ggkggkgg..", "..ggkggkggG.", "..gggggggGG.", "...gggGGGG..", "....GGGGG..."], none),
         ],
-        Foe::Skeleton => {
-            let top = [
-                "....nnnn....", "...nnnnnn...", "...nnkkrk...", "...nnnnnn...", "....nkNk....", "......N.....", "...nnnnnn...", "..n.NnNnN.n.", "..n.nnnnn.n.",
-                "..N..NnN..N.",
-            ];
-            let legs = [
-                ["....nnnn....", "....n..n....", "....N..N....", "....nn.nn..."],
-                ["....nnnn....", "...nn..nn...", "...N....N...", "..nn....nn.."],
-                ["....nnnn....", ".....nn.....", "....NNN.....", "....nn.nn..."],
-            ];
-            legs.iter().map(|l| pic(&top.iter().chain(l).copied().collect::<Vec<_>>(), none)).collect()
-        }
         Foe::Bat => vec![
             pic(&["pp........pp", "ppp.P..P.ppp", "Pppppppppppp", ".PppkpkppPP.", "..PppppppP..", "....pnpn....", "............"], none),
             pic(&["............", "....P..P....", "....pppp....", "..pppkpkpp..", ".ppppppppppp", "ppP.pnpn.Ppp", "pP........Pp"], none),
@@ -138,8 +148,8 @@ pub fn foe(f: Foe) -> Vec<Pic> {
                 none,
             ),
         ],
-        Foe::Brute | Foe::Warden => {
-            let c = if f == Foe::Warden { (0x4A3B6E, 0x2A2145) } else { (0x6E7A5A, 0x434C3A) };
+        Foe::Brute => {
+            let c = (0x6E7A5A, 0x434C3A);
             let top = [
                 "......cccc........", ".....cccccc.......", ".....cckccky......", ".....cccccc.......", "...HHcccwcwHH.....", "..HHHHHHHHHHHH....", ".HhhHccccccHhhH...",
                 ".HhHccccccccHhH...", ".ccccccccccccccc..", ".cccdccccccdcccc..", ".ccddccccccddcc...", ".cc.dyyyyyyd.cc...", ".cc.dddddddd.cc...", ".ss.dddddddd.ss...",
@@ -150,6 +160,19 @@ pub fn foe(f: Foe) -> Vec<Pic> {
             ];
             legs.iter().map(|l| pic(&top.iter().chain(l).copied().collect::<Vec<_>>(), c)).collect()
         }
+        Foe::Skeleton => {
+            let top = [
+                "....nnnn....", "...nnnnnn...", "...nnkkrk...", "...nnnnnn...", "....nkNk....", "......N.....", "...nnnnnn...", "..n.NnNnN.n.", "..n.nnnnn.n.",
+                "..N..NnN..N.",
+            ];
+            let legs = [
+                ["....nnnn....", "....n..n....", "....N..N....", "....nn.nn..."],
+                ["....nnnn....", "...nn..nn...", "...N....N...", "..nn....nn.."],
+                ["....nnnn....", ".....nn.....", "....NNN.....", "....nn.nn..."],
+            ];
+            legs.iter().map(|l| pic(&top.iter().chain(l).copied().collect::<Vec<_>>(), none)).collect()
+        }
+        _ => crate::art_foes::foe(f),
     }
 }
 
@@ -157,7 +180,13 @@ pub fn foe(f: Foe) -> Vec<Pic> {
 pub fn stuff(f: Foe) -> Mat {
     match f {
         Foe::Slime => SLIME,
-        Foe::Skeleton => BONE,
+        Foe::Skeleton | Foe::Archer | Foe::Guard | Foe::King => BONE,
+        Foe::Golem => STONE,
+        Foe::Smelter => IRON,
+        Foe::Mimic => WOOD,
+        Foe::Frost => ICE,
+        Foe::Sporeling => FUNGUS,
+        Foe::Wraith => WEB,
         _ => FLESH,
     }
 }

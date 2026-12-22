@@ -1,0 +1,564 @@
+//! Menus, cards and what is written over the picture.
+
+use crate::game::*;
+use crate::gen::*;
+use crate::gen::{DOWN, LEFT, RIGHT, UP};
+use crate::icons::{rarity_color, Icon};
+use crate::sim::*;
+use core::fmt::Write;
+use lumen_sdk::*;
+
+/// Cards: their size, and how high up they start.
+const CW: i32 = 116;
+const CH: i32 = 98;
+const CY: i32 = 52;
+/// The title's row of classes.
+const TILE: (i32, i32, i32) = (50, 44, 100);
+const INK: u32 = 0x140E1CFF;
+const SKY: u32 = 0x7AC8FFFF;
+
+/// Writes with a format string, centred.
+macro_rules! centered {
+    ($x:expr, $y:expr, $c:expr, $($t:tt)*) => {{
+        let mut s = StrBuf::<128>::new();
+        let _ = write!(s, $($t)*);
+        text_centered(s.as_str(), $x, $y, $c);
+    }};
+}
+
+impl Game {
+    pub(crate) fn icon(&self, i: Icon, x: i32, y: i32, scale: f32, tint: u32) {
+        image(&self.icons[i.at()]).draw_xf(&Xform::translate(0.0, 0.0).scale(scale, scale).then_translate(x as f32, y as f32), tint, 0);
+    }
+
+    /// Something to pick up, bobbing over a glow of its own colour.
+    pub(crate) fn draw_loot(&self, what: &Loot, a: &Actor) {
+        let y = a.y as i32 + (self.t / 20 % 2) as i32 - 1;
+        let icon = match what {
+            Loot::Potion => return image(&self.potion).draw(a.x as i32, y, 0),
+            Loot::Tool(t) => Icon::Tool(*t),
+            Loot::Mod(m) => Icon::Mod(*m),
+        };
+        blend(Blend::Add);
+        self.halo(a.x + 4.0, y as f32 + 3.0, 13.0, (icon.color() & !255) | if matches!(what, Loot::Mod(_)) { 150 } else { 80 });
+        blend(Blend::Alpha);
+        self.icon(icon, a.x as i32, y, 1.0, WHITE_TINT);
+    }
+
+    // ----------------------------------------------------------------- title
+
+    pub(crate) fn draw_title(&self) {
+        gradient(0, 0, W, H, rgb(24, 18, 34), rgb(52, 32, 42), true);
+        blit_window(&self.sand, TX, TY, 0, 0, W, 92);
+        font(FONT_MICRO, 1);
+        text_centered("A DUNGEON MADE OF SAND, WATER, FIRE AND THINGS THAT FALL", W / 2, 88, DIM);
+        for (i, c) in CLASSES.iter().enumerate() {
+            let on = i == self.pick;
+            let (x, y) = tile(i);
+            let (w, h, _) = TILE;
+            rrectfill(x, y, w, h, 4, if on { 0x3A2C4CFF } else { 0x211A2EFF });
+            rrect(x, y, w, h, 4, if on { GOLD } else { 0x4A4060FF });
+            let bob = if on { math::sin(self.t as f32 * 0.12).abs() * 3.0 } else { 0.0 };
+            let dull = if on { WHITE_TINT } else { 0x9090A0FF };
+            let pic = &self.weapons[i];
+            let turn = if on { 0.6 + math::sin(self.t as f32 * 0.07) * 0.35 } else { 0.6 };
+            let m = Xform::translate(-pic.w as f32 / 2.0, -pic.h as f32 / 2.0).rotate(turn).then_translate(x as f32 + 35.0, y as f32 + 18.0);
+            image(pic).draw_xf(&m, dull, 0);
+            let m = Xform::translate(-6.0, -14.0).scale(2.0, 2.0).then_translate(x as f32 + 17.0, y as f32 + 33.0 - bob);
+            image(&self.players[i][0]).draw_xf(&m, dull, 0);
+            text_centered(c.stats().name, x + w / 2, y + 36, if on { GOLD } else { DIM });
+        }
+        // The one in hand, in detail.
+        let s = CLASSES[self.pick].stats();
+        rrectfill(14, 148, W - 28, 47, 4, 0x1A1424FF);
+        for (k, (name, v)) in [("HEALTH", s.hp / 90.0), ("DAMAGE", s.damage / 21.0), ("SPEED", (s.speed - 60.0) / 56.0), ("REACH", s.reach.sqrt() / 11.0), ("RATE", 12.0 / (s.windup + s.swing + s.recover) as f32)]
+            .into_iter()
+            .enumerate()
+        {
+            let y = 153 + k as i32 * 8;
+            text(name, 20, y, DIM);
+            rectfill(48, y + 1, 52, 3, INK);
+            rectfill(48, y + 1, (v.clamp(0.06, 1.0) * 52.0) as i32, 3, GOLD);
+        }
+        let y = 153 + 8 * text_wrapped(s.blurb, 110, 153, 64, PAPER);
+        text_wrapped(s.special, 110, y + 3, 64, SKY);
+        text(HELP, W / 2 - (HELP.len() + WATCH.len()) as i32 * 2, 199, DIM);
+        text(WATCH, watch_x(), 199, if on_watch(mouse()) { GOLD } else { SKY });
+        if self.best.depth > 0 {
+            centered!(W / 2, 207, GOLD, "DEEPEST: FLOOR {}   MOST GOLD: {}   ESCAPES: {}", self.best.depth, self.best.gold, self.best.wins);
+        }
+    }
+
+    /// Hides the game while a floor is made.
+    pub(crate) fn draw_stairs(&self) {
+        let depth = match &self.screen {
+            _ if self.works.is_some() => 1,
+            Screen::Run(run) if run.state == State::Down => run.depth,
+            _ => return,
+        };
+        cls(0x0A0612FF);
+        font(FONT_8X8, 1);
+        centered!(W / 2, 98, PAPER, "FLOOR {depth}");
+        font(FONT_MICRO, 1);
+        text_centered("GOING DOWN...", W / 2, 112, DIM);
+    }
+
+    /// Says that a bot is playing.
+    pub(crate) fn draw_demo(&self) {
+        if self.demo.is_none() {
+            return;
+        }
+        font(FONT_MICRO, 1);
+        let s = "DEMO: CLICK TO LEAVE";
+        // Clear of the bosses' health, and of the cards.
+        let y = if matches!(&self.screen, Screen::Run(r) if r.state == State::Play) { 14 } else { 6 };
+        let w = s.len() as i32 * 4 + 7;
+        rectfill((W - w) / 2, y - 2, w, 9, 0x140E1CC0);
+        text_centered(s, W / 2, y, if self.t / 40 % 2 == 0 { GOLD } else { PAPER });
+    }
+
+    // ------------------------------------------------------------- in a run
+
+    pub(crate) fn draw_hud(&self) {
+        camera(0, 0);
+        let Screen::Run(run) = &self.screen else { return };
+        let p = &run.p;
+        font(FONT_MICRO, 1);
+        match run.state {
+            State::Play if self.paused => {
+                rectfill(0, 0, W, H, 0x08040CD0);
+                text_centered("PAUSED - P TO GO ON", W / 2, 24, PAPER);
+                return self.draw_list(p, 44);
+            }
+            State::Down => return,
+            State::Play => {}
+            State::Choose(pick) => return self.draw_pick(run, &pick),
+            State::Dead | State::Won => return self.draw_end(run),
+        }
+        // Health, and what ails the player.
+        let w = (p.max_hp * 0.9).clamp(50.0, 150.0) as i32;
+        rectfill(6, 6, w + 2, 9, INK);
+        rectfill(7, 7, w, 7, 0x4A1C28FF);
+        let low = p.hp < p.max_hp * 0.3 && self.t / 12 % 2 == 0;
+        rectfill(7, 7, (p.hp / p.max_hp * w as f32).ceil() as i32, 7, if low { PAPER } else { BLOOD_RED });
+        text!(10, 8, if low { INK } else { PAPER }, "{}/{}", p.hp.ceil() as i32, p.max_hp as i32);
+        let s = &p.status;
+        let ails = [(s.burn, Effect::Burn), (s.chill.max(s.frozen), Effect::Chill), (s.poison, Effect::Poison), (s.shock, Effect::Shock), (s.bleed, Effect::Bleed)];
+        for (k, (_, e)) in ails.into_iter().filter(|a| a.0 > 0).enumerate() {
+            self.badge(Icon::Effect(e), w + 11 + k as i32 * 10, 6, WHITE_TINT);
+        }
+        // How far off the special is, and the next level.
+        let full = p.special_cooldown().max(1);
+        rectfill(6, 16, 62, 4, INK);
+        rectfill(7, 17, 60 - 60 * p.special_wait.min(full) / full, 2, if p.special_wait == 0 { SKY } else { 0x3C5A80FF });
+        rectfill(6, 20, 62, 3, INK);
+        rectfill(7, 20, (60 * p.xp / need(p.level)) as i32, 2, 0xB890F0FF);
+        if p.class == Class::Staff {
+            let c = crate::player_view::element_color(p.element);
+            text(p.element.name(), 72, 16, c);
+        }
+        shaded("LV", 6, 25, DIM);
+        text!(16, 25, if p.shine > 0 { GOLD } else { PAPER }, "{}", p.level);
+        text!(28, 25, GOLD, "{} GOLD", p.gold);
+        text!(6, 33, DIM, "FLOOR {}/{}", run.depth, LAST_FLOOR);
+        // The tool in hand, and the one behind it.
+        let mut y = 42;
+        if let Some(&(t, n)) = p.tools.first() {
+            let ready = p.tool_wait == 0;
+            rrectfill(6, y, 13, 13, 2, INK);
+            rrect(6, y, 13, 13, 2, if ready { 0x6A6280FF } else { 0x3A3448FF });
+            self.icon(Icon::Tool(t), 9, y + 3, 1.0, if ready { WHITE_TINT } else { 0x808080FF });
+            if t != Tool::Grapple {
+                text!(21, y + 1, PAPER, "X{}", n);
+            }
+            text(t.text().0, if t == Tool::Grapple { 21 } else { 33 }, y + 1, DIM);
+            for (k, &(t, _)) in p.tools.iter().skip(1).take(8).enumerate() {
+                self.icon(Icon::Tool(t), 21 + k as i32 * 9, y + 7, 1.0, 0x909090FF);
+            }
+            y += 16;
+        }
+        self.draw_build(p, 6, y, 8);
+        if self.map {
+            self.draw_map(run);
+        }
+        if let Some(m) = run.boss() {
+            text_centered(m.kind.name(), W / 2, 196, PAPER);
+            rectfill(92, 203, 200, 6, INK);
+            rectfill(93, 204, (m.hp.max(0.0) / m.max_hp * 198.0) as i32, 4, BLOOD_RED);
+        } else if run.depth == 1 && run.theme() == Theme::Start && self.demo.is_none() {
+            for (k, l) in [
+                "A D: WALK   SPACE: JUMP, AGAIN OFF WALLS   S: DROP   W: CLIMB   SHIFT: DODGE",
+                "LEFT MOUSE: STRIKE   RIGHT MOUSE OR Q: SPECIAL   F: USE TOOL   R: NEXT TOOL",
+                "E: USE STAIRS AND PLACES   M: MAP   P: PAUSE",
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                text_centered(l, W / 2, 190 + k as i32 * 8, PAPER);
+            }
+        }
+        if let Some((name, t)) = self.toast {
+            let a = if t < 70 { 255 } else { 255 - (t - 70) * 12 };
+            text_centered(name, W / 2, 60 - (t / 8).min(6), with_alpha(GOLD, a.max(0) as u8));
+        }
+    }
+
+    /// An icon on a dark tile.
+    fn badge(&self, i: Icon, x: i32, y: i32, tint: u32) {
+        rectfill(x, y, 9, 9, 0x140E1CC0);
+        self.icon(i, x + 1, y + 1, 1.0, tint);
+    }
+
+    /// Mods, with a pip for each level, and boons, with how many: `cols` to a
+    /// row. Returns where it ends.
+    fn draw_build(&self, p: &Player, x: i32, mut y: i32, cols: usize) -> i32 {
+        let mut n = 0;
+        for m in MODS.iter().filter(|m| p.fit(**m) > 0) {
+            let (ix, iy) = (x + (n % cols) as i32 * 11, y + (n / cols) as i32 * 13);
+            self.badge(Icon::Mod(*m), ix, iy, WHITE_TINT);
+            for k in 0..p.fit(*m) {
+                rectfill(ix + 1 + k * 3, iy + 9, 2, 2, Icon::Mod(*m).color());
+            }
+            n += 1;
+        }
+        y += n.div_ceil(cols) as i32 * 13;
+        n = 0;
+        for b in BOONS.iter().filter(|b| p.has(**b) > 0) {
+            let (ix, iy) = (x + (n % cols) as i32 * 11, y + (n / cols) as i32 * 11);
+            self.badge(Icon::Boon(*b), ix, iy, WHITE_TINT);
+            let k = p.has(*b);
+            if k > 1 {
+                rectfill(ix + 6, iy + 4, 5, 6, INK);
+                text!(ix + 7, iy + 5, PAPER, "{}", k);
+            }
+            n += 1;
+        }
+        y + n.div_ceil(cols) as i32 * 11
+    }
+
+    /// The build by name, in columns: for the pause and the end.
+    fn draw_list(&self, p: &Player, y0: i32) {
+        let mods = MODS.iter().filter(|m| p.fit(**m) > 0).map(|m| (Icon::Mod(*m), m.text().0, p.fit(*m)));
+        let boons = BOONS.iter().filter(|b| p.has(**b) > 0).map(|b| (Icon::Boon(*b), b.text().0, p.has(*b)));
+        let n = mods.clone().count() + boons.clone().count();
+        let rows = n.div_ceil(4).max(10) as i32;
+        let cols = n.div_ceil(rows as usize).max(1) as i32;
+        let x0 = W / 2 - cols * 43;
+        for (k, (i, name, times)) in mods.chain(boons).enumerate() {
+            let (x, y) = (x0 + k as i32 / rows * 86, y0 + k as i32 % rows * 11);
+            self.icon(i, x, y, 1.0, WHITE_TINT);
+            if times > 1 {
+                text!(x + 10, y + 1, PAPER, "{} X{}", name, times);
+            } else {
+                text(name, x + 10, y + 1, PAPER);
+            }
+        }
+        if n == 0 {
+            text_centered("NOTHING BUT A WEAPON", W / 2, y0, DIM);
+        }
+    }
+
+    fn draw_end(&self, run: &Run) {
+        let p = &run.p;
+        let won = run.state == State::Won;
+        rectfill(0, 0, W, H, rgba(8, 4, 12, (self.over * 3).min(200) as u8));
+        if self.over <= 40 {
+            return;
+        }
+        font(FONT_8X8, 2);
+        text_centered(if won { "YOU GOT OUT" } else { "BURIED" }, W / 2, 18, if won { GOLD } else { BLOOD_RED });
+        font(FONT_MICRO, 1);
+        let secs = run.ticks / 60;
+        centered!(W / 2, 42, PAPER, "{}, LEVEL {}, ON FLOOR {} OF {}", p.class.stats().name, p.level, run.depth, LAST_FLOOR);
+        centered!(W / 2, 51, DIM, "{} KILLS   {} GOLD   {}:{:02}", run.kills, p.gold, secs / 60, secs % 60);
+        self.draw_list(p, 68);
+        if self.over > 70 {
+            text_centered("CLICK OR ENTER", W / 2, 203, if self.t / 20 % 3 > 0 { PAPER } else { DIM });
+        }
+    }
+
+    // ----------------------------------------------------------------- cards
+
+    pub(crate) fn draw_pick(&self, run: &Run, pick: &Pick) {
+        rectfill(0, 0, W, H, 0x0A0612E0);
+        let site = if let Why::Site(s) = pick.why { Some(run.sites[s].kind) } else { None };
+        let (head, sub) = match (pick.why, site) {
+            (Why::Route, _) => ("WHERE TO?", "EACH WAY DOWN IS A PLACE, AND A TWIST ON IT"),
+            (_, Some(SiteKind::Armory)) => ("ARMORY", "FIT ONE TO YOUR WEAPON"),
+            (_, Some(SiteKind::Shrine)) => ("SHRINE", "IT GIVES, AND IT TAKES"),
+            (_, Some(SiteKind::Shop)) => ("SHOP", "ALL SALES ARE FINAL"),
+            (_, Some(SiteKind::Cache)) => ("CACHE", "TAKE ONE"),
+            _ => ("A BOON", "YOU HAVE GROWN STRONGER"),
+        };
+        font(FONT_8X8, 1);
+        text_centered(head, W / 2, 26, PAPER);
+        font(FONT_MICRO, 1);
+        if pick.why == Why::Stairs && run.p.picks > 1 {
+            centered!(W / 2, 39, GOLD, "{} TO CHOOSE", run.p.picks);
+        } else {
+            text_centered(sub, W / 2, 39, DIM);
+        }
+        for (i, c) in pick.cards.iter().enumerate().take(slots(pick) as usize) {
+            let (x, y) = card(i, slots(pick));
+            let on = i == self.choice;
+            let Some(c) = c else {
+                rrect(x, y, CW, CH, 4, 0x322A44FF);
+                text_centered("SOLD", x + CW / 2, y + CH / 2 - 3, 0x5A5070FF);
+                continue;
+            };
+            rrectfill(x, y, CW, CH, 4, if on { 0x3A2C4CFF } else { 0x211A2EFF });
+            rrect(x, y, CW, CH, 4, if on { GOLD } else { 0x4A4060FF });
+            self.draw_card(run, c, x, y, on);
+            self.draw_price(run, pick.prices[i], x + CW / 2, y + CH - 11);
+        }
+        // What there is already, to choose by.
+        let y = CY + CH + 7;
+        self.draw_row(&run.p, y);
+        let p = &run.p;
+        centered!(W / 2, 194, DIM, "{} GOLD    {}/{} HEALTH    LEVEL {}", p.gold, p.hp.ceil() as i32, p.max_hp as i32, p.level);
+        if site.is_some() {
+            text_centered("ENTER OR CLICK: TAKE    E OR RIGHT MOUSE: LEAVE", W / 2, 204, PAPER);
+        } else {
+            let price = run.cost(DRAUGHT.0);
+            let can = p.gold >= price && p.hp < p.max_hp;
+            centered!(W / 2, 204, if can { GOLD } else { DIM }, "H: DRINK A DRAUGHT, +{} HEALTH FOR {} GOLD", DRAUGHT.1 as i32, price);
+        }
+    }
+
+    /// The build in one or two centred rows.
+    fn draw_row(&self, p: &Player, y: i32) {
+        let n = MODS.iter().filter(|m| p.fit(**m) > 0).count().max(BOONS.iter().filter(|b| p.has(**b) > 0).count());
+        self.draw_build(p, W / 2 - n.min(30) as i32 * 11 / 2, y, 30);
+    }
+
+    fn draw_card(&self, run: &Run, c: &Card, x: i32, y: i32, on: bool) {
+        let p = &run.p;
+        let mid = x + CW / 2;
+        if let Card::Route(r) = c {
+            return self.draw_route(run, r, x, y, on);
+        }
+        let (icon, (name, what), rarity) = match c {
+            Card::Boon(b) => (Icon::Boon(*b), b.text(), Some(b.rank().0)),
+            Card::Mod(m) => (Icon::Mod(*m), m.text(), Some(m.rarity())),
+            Card::Tool(t) => (Icon::Tool(*t), t.text(), None),
+            Card::Draught => (Icon::Potion, ("DRAUGHT", "HEALS 40"), None),
+            Card::Route(_) => return,
+        };
+        let edge = rarity.map_or(icon.color(), rarity_color);
+        rectfill(x + 10, y + 1, CW - 20, 1, edge);
+        blend(Blend::Add);
+        self.halo(mid as f32, y as f32 + 21.0, if on { 25.0 } else { 19.0 }, (icon.color() & !255) | 110);
+        blend(Blend::Alpha);
+        self.icon(icon, mid - 10, y + 10, 3.0, WHITE_TINT);
+        text_centered(name, mid, y + 40, if on { GOLD } else { PAPER });
+        // What kind of thing, and what it adds to.
+        let mut s = StrBuf::<64>::new();
+        let _ = match c {
+            Card::Mod(m) if p.fit(*m) > 0 => write!(s, "{} MOD, LEVEL {} > {}", rarity.unwrap().name(), p.fit(*m), p.fit(*m) + 1),
+            Card::Mod(_) => write!(s, "{} MOD", rarity.unwrap().name()),
+            Card::Boon(b) if p.has(*b) > 0 => write!(s, "{}, {} OF {}", rarity.unwrap().name(), p.has(*b) + 1, b.rank().1),
+            Card::Boon(_) => write!(s, "{}", rarity.unwrap().name()),
+            Card::Tool(Tool::Grapple) => write!(s, "TOOL"),
+            Card::Tool(t) => {
+                let n = t.bundle() + p.has(Boon::Pockets);
+                write!(s, "TOOL, {} USE{}", n, if n > 1 { "S" } else { "" })
+            }
+            _ => Ok(()),
+        };
+        text_centered(s.as_str(), mid, y + 49, edge);
+        for (k, l) in what.split('\n').enumerate() {
+            text_centered(l, mid, y + 62 + k as i32 * 8, DIM);
+        }
+    }
+
+    /// A way down: the place, the twist, and how dangerous they are.
+    fn draw_route(&self, run: &Run, r: &Route, x: i32, y: i32, on: bool) {
+        let mid = x + CW / 2;
+        let tint = biome_color(r.biome);
+        rrectfill(x + 4, y + 4, CW - 8, 13, 3, (tint & !255) | 0x50);
+        text_centered(r.biome.text().0, mid, y + 8, if on { GOLD } else { PAPER });
+        let y1 = text_block(r.biome.text().1, mid, y + 21, 27, DIM);
+        rectfill(x + 20, y1 + 1, CW - 40, 1, 0x4A4060FF);
+        text_centered(r.twist.text().0, mid, y1 + 6, tint);
+        text_block(r.twist.text().1, mid, y1 + 15, 27, DIM);
+        let n = danger(r, run.depth + 1);
+        text("DANGER", x + 24, y + CH - 11, DIM);
+        for i in 0..6 {
+            rectfill(x + 52 + i * 7, y + CH - 11, 5, 5, if i < n { BLOOD_RED } else { 0x3A3048FF });
+        }
+    }
+
+    fn draw_price(&self, run: &Run, p: Price, x: i32, y: i32) {
+        let c = |c: u32| if run.can_pay(p) { c } else { 0x7A5058FF };
+        match p {
+            Price::Free => {}
+            Price::Gold(n) => centered!(x, y, c(GOLD), "{} GOLD", n),
+            Price::Blood(n) => centered!(x, y, c(BLOOD_RED), "COSTS {} HEALTH", n),
+            Price::Vigor(n) => centered!(x, y, c(BLOOD_RED), "-{} HEALTH FOR GOOD", n),
+            Price::Curse => centered!(x, y, 0xD890FFFF, "FOES HIT 15% HARDER"),
+        }
+    }
+
+    /// What E would do here, if anything.
+    pub(crate) fn draw_prompt(&self, run: &Run) {
+        if run.state != State::Play {
+            return;
+        }
+        if let Some(s) = run.near_site().map(|i| &run.sites[i]) {
+            let what = match s.kind {
+                SiteKind::Armory => "E: FIT A WEAPON MOD",
+                SiteKind::Shrine => "E: KNEEL",
+                SiteKind::Shop => "E: TRADE",
+                SiteKind::Fountain if run.p.hp >= run.p.max_hp => "YOU ARE NOT HURT",
+                SiteKind::Fountain => "E: DRINK",
+                SiteKind::Cache => "E: TAKE A TOOL",
+            };
+            shaded_centered(what, s.x, s.y - 44);
+        } else if run.at_exit() {
+            let (x, y) = run.world.floor.exit_pos();
+            let s = if !run.exit_open() { "SEALED WHILE ITS KEEPER STANDS" } else if run.depth == LAST_FLOOR { "E: ESCAPE" } else { "E: GO DOWN" };
+            shaded_centered(s, x, y - 46);
+        } else if let Some((x, y)) = run.world.floor.well.filter(|_| run.at_well()) {
+            shaded_centered("E: CLIMB DOWN THE WELL", x, y - 48);
+            shaded_centered("NO BOON, BUT RICHES BELOW", x, y - 40);
+        }
+    }
+
+    pub(crate) fn draw_map(&self, run: &Run) {
+        let f = &run.world.floor;
+        let (cw, ch) = (9, 6);
+        let (x0, y0) = (W - 6 - f.w * (cw + 2), 6);
+        let here = run.room().map(|r| (r.x, r.y));
+        for (r, seen) in f.rooms.iter().zip(&run.seen) {
+            if !seen {
+                continue;
+            }
+            let (x, y) = (x0 + r.x * (cw + 2), y0 + r.y * (ch + 2));
+            let c = match r.theme {
+                Theme::Exit => 0x7A9AFFFF,
+                Theme::Vault => GOLD,
+                Theme::Start => 0xA8A0B8FF,
+                _ => 0x6A6280FF,
+            };
+            rectfill(x, y, cw, ch, c);
+            for (d, dx, dy, w, h) in [(LEFT, -1, 2, 1, 2), (RIGHT, cw, 2, 1, 2), (UP, 4, -1, 2, 1), (DOWN, 4, ch, 2, 1)] {
+                if r.doors & d != 0 {
+                    rectfill(x + dx, y + dy, w, h, c);
+                }
+            }
+            if here == Some((r.x, r.y)) && self.t / 16 % 3 > 0 {
+                rectfill(x + 3, y + 2, 3, 2, PAPER);
+            }
+        }
+        // Places seen and not yet used.
+        for s in run.sites.iter().filter(|s| !s.used) {
+            let Some(i) = f.room_at(s.x, s.y - 8).filter(|i| run.seen[*i]) else { continue };
+            let r = &f.rooms[i];
+            rectfill(x0 + r.x * (cw + 2) + 6, y0 + r.y * (ch + 2) + 1, 2, 2, 0x80FFB0FF);
+        }
+    }
+}
+
+fn biome_color(b: Biome) -> u32 {
+    match b {
+        Biome::Keep => 0xB8A8D0FF,
+        Biome::Caverns => 0xC8A070FF,
+        Biome::Sunken => 0x60A8F0FF,
+        Biome::Foundry => 0xFF8848FF,
+        Biome::Ossuary => 0xE0D8B8FF,
+        Biome::Glacial => 0x9CE0FFFF,
+        Biome::Fungal => 0xD080D8FF,
+    }
+}
+
+/// How dangerous a way looks, out of 6.
+fn danger(r: &Route, depth: i32) -> i32 {
+    let place = matches!(r.biome, Biome::Foundry | Biome::Glacial | Biome::Ossuary) as i32;
+    let twist = match r.twist {
+        Twist::Plain | Twist::Feather => 0,
+        Twist::Dark | Twist::Rich => 1,
+        Twist::Swarm | Twist::Volatile | Twist::Proud => 2,
+    };
+    (depth / 3 + 1 + place + twist).min(6)
+}
+
+/// How many cards wide a choice is laid out.
+pub fn slots(p: &Pick) -> i32 {
+    if p.why == Why::Route { 2 } else { 3 }
+}
+
+/// Top-left corner of card `i` of `n`.
+pub fn card(i: usize, n: i32) -> (i32, i32) {
+    (W / 2 - (n * (CW + 6) - 6) / 2 + i as i32 * (CW + 6), CY)
+}
+
+pub fn card_at((x, y): (i32, i32), n: i32) -> Option<usize> {
+    (0..n as usize).find(|&i| {
+        let (cx, cy) = card(i, n);
+        x >= cx && y >= cy && x < cx + CW && y < cy + CH
+    })
+}
+
+/// Top-left corner of a class on the title screen.
+fn tile(i: usize) -> (i32, i32) {
+    let n = CLASSES.len() as i32;
+    (W / 2 - (n * (TILE.0 + 3) - 3) / 2 + i as i32 * (TILE.0 + 3), TILE.2)
+}
+
+const HELP: &str = "A D OR MOUSE: CHOOSE    CLICK OR ENTER: GO DOWN    ";
+const WATCH: &str = "B: WATCH A BOT PLAY";
+
+fn watch_x() -> i32 {
+    W / 2 - (HELP.len() + WATCH.len()) as i32 * 2 + HELP.len() as i32 * 4
+}
+
+/// Whether the pointer is on the title's offer of a demo.
+pub fn on_watch((x, y): (i32, i32)) -> bool {
+    x >= watch_x() - 3 && x < watch_x() + WATCH.len() as i32 * 4 + 3 && (196..207).contains(&y)
+}
+
+pub fn tile_at((x, y): (i32, i32)) -> Option<usize> {
+    (0..CLASSES.len()).find(|&i| {
+        let (cx, cy) = tile(i);
+        x >= cx && y >= cy && x < cx + TILE.0 && y < cy + TILE.1
+    })
+}
+
+/// Text with a dark edge, readable over anything.
+fn shaded(s: &str, x: i32, y: i32, c: u32) {
+    text(s, x + 1, y + 1, INK);
+    text(s, x, y, c);
+}
+
+fn shaded_centered(s: &str, x: i32, y: i32) {
+    shaded(s, x - text_width(s) / 2, y, PAPER);
+}
+
+/// Splits text into lines of at most `cols` letters, and at line breaks.
+fn wrap(s: &str, cols: usize, mut f: impl FnMut(&str, i32)) -> i32 {
+    let mut n = 0;
+    for part in s.split('\n') {
+        let mut rest = part;
+        while !rest.is_empty() {
+            let cut = if rest.len() <= cols { rest.len() } else { rest[..=cols].rfind(' ').unwrap_or(cols) };
+            f(&rest[..cut], n);
+            rest = rest[cut..].trim_start();
+            n += 1;
+        }
+    }
+    n
+}
+
+/// Returns how many lines it took.
+pub fn text_wrapped(s: &str, x: i32, y: i32, cols: usize, c: u32) -> i32 {
+    wrap(s, cols, |l, n| {
+        text(l, x, y + n * 8, c);
+    })
+}
+
+/// The same, centred. Returns where it ends.
+fn text_block(s: &str, x: i32, y: i32, cols: usize, c: u32) -> i32 {
+    y + 8 * wrap(s, cols, |l, n| {
+        text_centered(l, x, y + n * 8, c);
+    })
+}

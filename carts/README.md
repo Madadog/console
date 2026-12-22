@@ -496,35 +496,49 @@ burned in turn. [Rapier](https://rapier.rs) moves the bodies, inside the cart.
 | | |
 |---|---|
 | ![](../docs/rubble-title.png) | ![](../docs/rubble.png) |
-| ![](../docs/rubble-flooded.png) | ![](../docs/rubble-dunes.png) |
+| ![](../docs/rubble-flooded.png) | ![](../docs/rubble-ossuary.png) |
 | ![](../docs/rubble-forge.png) | ![](../docs/rubble-boss.png) |
 
-Pick a class, then find the stairs down on each of four floors. A Warden bars
-the way out of the last.
+Pick a class, then find the stairs down on each of seven floors. The Warden
+bars the way out of the first, the Brood Queen the third, the Smelter the fifth
+and the Hollow King the last. `B` on the title screen has a bot play instead.
 
 | Class | Health | Blow | Special |
 |---|---|---|---|
-| **SWORD** | 100 | Slices crates, beams and chains along a clean line | CRESCENT: a flying cut |
-| **DAGGER** | 75 | Quick; triple damage from behind or unseen. Has a second jump | SHADOWSTEP: dash through foes. A kill readies it again |
-| **HAMMER** | 135 | Slow; cracks stone, digs, and sends boulders flying | QUAKE: shatter the ground and throw what lies on it |
+| **SWORD** | 65 | Slices crates, beams and chains along a clean line | CRESCENT: a flying cut |
+| **DAGGER** | 56 | Quick; triple damage from behind. Has a second jump | SHADOWSTEP: dash through foes. A kill readies it again |
+| **HAMMER** | 95 | Slow; cracks stone, digs, and sends boulders flying | QUAKE: shatter the ground and throw what lies on it |
+| **SPEAR** | 62 | Long and narrow | THROW: pins foes to walls, and is a step to stand on |
+| **BOW** | 54 | Hold to draw. Arrows drop, cut chains and catch fire | RAIN: arrows fall where you aim |
+| **STAFF** | 50 | Bolts of fire, frost, acid or sand, which stay behind | POUR: a stream of it, then on to the next element |
+| **PICK** | 76 | Weak, but eats through rock. Starts with bombs | DRILL: dash through rock and foes |
 
 | Action | Keys |
 |---|---|
 | Walk | A D or the arrows |
 | Jump, and again off a wall | Space, W or up |
+| Climb chains, vines and rails | W or up, held |
 | Drop through a platform or grating | S or down |
-| Strike / special | left / right mouse button, or J (X) / K (C) |
+| Strike / special | left / right mouse button, or J / K |
 | Dodge | Shift or L |
-| Use the stairs | E |
+| Use a tool / take out the next | F or middle mouse button / R |
+| Use the stairs, shops and shrines | E |
 | Map, pause | M, P |
 
 Blows go towards the pointer, or straight ahead when the mouse isn't used.
 
 The world is a weapon. Falling and thrown rubble hurts whoever it hits: cut the
 chain of a hanging weight, break the board under a hopper of sand, or knock a
-boulder down a slope. Kegs explode, barrels spill oil that burns, and water
-puts fires out. Foes drop coins, and between floors you choose one of three
-boons and can buy a draught of health.
+boulder down a slope. Kegs explode, barrels spill oil that burns, water puts
+fires out and carries shocks. Trading blows loses; every foe has a way to be
+beaten. A guard's shield can be got round or beaten down, golems mind rubble
+more than blades, and the Warden's charge can be led into a wall.
+
+There are many ways through a floor. Chains can be climbed and cut, thin walls
+broken, and ten kinds of tool (a grapple, planks, a drill, a decoy and so on)
+get you past the rest. Weapons take 20 kinds of mod, up to three of each, from
+shops, armories and elites; levels bring boons. Between floors you choose where
+to go: each way down is one of seven biomes with a twist on it.
 
 How it works:
 
@@ -542,14 +556,24 @@ How it works:
   it loses some it is split into the pieces that still hold together. After a
   wall is hit, a flood fill looks for pieces that came loose.
 * **Colliders** for the walls are built per 32x32 tile, only near bodies.
+* **Chains** (`chains.rs`) are real ones: iron links joined end to end, fixed
+  to a cell of the ceiling and to a body. Cutting a link, or breaking what it
+  hangs from, drops the rest. Bridges are planks between two of them.
+* **Foes** (`nav.rs`) find their way over a coarse map of where one can stand,
+  with walks, jumps and drops between, platforms included. The bot
+  (`bot.rs`) uses the same map.
+* **Floors** are made a couple of rooms per frame, behind a short curtain, as
+  a whole one takes more than a frame's budget of CPU time.
 * **Drawing** (`game.rs`): bodies, weapons and foes are `Image::draw_xf`, the
   back walls are repeating textured polygons, the streak behind a blade is a
-  triangle mesh, and the darkness is a small light map stretched over the
-  screen with `TEX_LINEAR` and multiply blending.
+  triangle mesh, and the darkness is a small `lightmap` stretched over the
+  screen with `TEX_LINEAR` and multiply blending. Dust and sparks go out in
+  batches with `points`.
 
 The rules make no console calls. The tests cover the materials, bodies,
-breaking, streaming and floor plans, and a bot that has to find its way down
-with each class:
+breaking, streaming, floor plans, foes and chains, and a bot that has to find
+its way down with each class. The ignored test `survey` tells how far the bot
+gets, played carelessly and played well, for balancing:
 
 ```sh
 cargo test -p rubble --lib --release --target x86_64-unknown-linux-gnu
