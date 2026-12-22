@@ -1,7 +1,7 @@
 //! Cart loading and the host API exposed to WASM under the import module `lumen`.
 
 use crate::audio::{Chip, FilterMode, Source};
-use crate::gfx::{ColorMode, Gfx, Sheet, Src};
+use crate::gfx::{Affine, ColorMode, Gfx, Sheet, Src, Tex};
 use crate::input::Input;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -377,6 +377,17 @@ fn read_points(mem: &[u8], ptr: i32, n: i32) -> Result<Vec<(i32, i32)>, Error> {
         .collect())
 }
 
+/// Reads `n` records of `N` little-endian floats.
+fn read_floats<const N: usize>(mem: &[u8], ptr: i32, n: i32) -> Result<Vec<[f32; N]>, Error> {
+    let bytes = &mem[range(mem.len(), ptr, n * N as i32 * 4)?];
+    let float = |c: &[u8], i: usize| f32::from_le_bytes([c[i * 4], c[i * 4 + 1], c[i * 4 + 2], c[i * 4 + 3]]);
+    Ok(bytes.chunks_exact(N * 4).map(|c| std::array::from_fn(|i| float(c, i))).collect())
+}
+
+fn read_affine(mem: &[u8], ptr: i32) -> Result<Affine, Error> {
+    Ok(Affine(read_floats::<6>(mem, ptr, 1)?[0]))
+}
+
 fn finite(x: f32) -> f32 {
     if x.is_finite() { x } else { 0.0 }
 }
@@ -570,6 +581,57 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
             }
             let src = Src::new(mem, ptr as u32, bpp as u32, stride, sy + sh).map_err(host_err)?;
             c.gfx.blit(&src, sx, sy, sw, sh, dx, dy, dw, dh, flags as u32);
+            Ok(())
+        },
+    )?;
+    l.func_wrap(
+        "lumen",
+        "blit_xf",
+        |mut caller: C<'_>,
+         ptr: i32,
+         bpp: i32,
+         stride: i32,
+         sx: i32,
+         sy: i32,
+         sw: i32,
+         sh: i32,
+         m: i32,
+         tint: i32,
+         flags: i32|
+         -> Result<(), Error> {
+            let (mem, c) = split(&mut caller)?;
+            let [stride, x, y, w, h] = [stride, sx, sy, sw, sh].map(|v| v.max(0) as u32);
+            if x + w > stride {
+                return Err(Error::new("blit_xf: source rect wider than stride"));
+            }
+            let src = Src::new(mem, ptr as u32, bpp as u32, stride, y + h).map_err(host_err)?;
+            let tex = Tex { src: &src, x, y, w, h, flags: flags as u32, tint: tint as u32 };
+            c.gfx.blit_xf(&tex, &read_affine(mem, m)?);
+            Ok(())
+        },
+    )?;
+    l.func_wrap(
+        "lumen",
+        "tex_poly",
+        |mut caller: C<'_>, ptr: i32, bpp: i32, w: i32, h: i32, pts: i32, n: i32, m: i32, tint: i32, flags: i32| -> Result<(), Error> {
+            let (mem, c) = split(&mut caller)?;
+            let (w, h) = (w.max(0) as u32, h.max(0) as u32);
+            let src = Src::new(mem, ptr as u32, bpp as u32, w, h).map_err(host_err)?;
+            let tex = Tex { src: &src, x: 0, y: 0, w, h, flags: flags as u32, tint: tint as u32 };
+            let pts: Vec<_> = read_floats::<2>(mem, pts, n.clamp(0, 4096))?.iter().map(|p| (p[0], p[1])).collect();
+            c.gfx.tex_poly(&tex, &pts, &read_affine(mem, m)?);
+            Ok(())
+        },
+    )?;
+    l.func_wrap(
+        "lumen",
+        "tex_tris",
+        |mut caller: C<'_>, ptr: i32, bpp: i32, w: i32, h: i32, verts: i32, n: i32, tint: i32, flags: i32| -> Result<(), Error> {
+            let (mem, c) = split(&mut caller)?;
+            let (w, h) = (w.max(0) as u32, h.max(0) as u32);
+            let src = Src::new(mem, ptr as u32, bpp as u32, w, h).map_err(host_err)?;
+            let tex = Tex { src: &src, x: 0, y: 0, w, h, flags: flags as u32, tint: tint as u32 };
+            c.gfx.tex_tris(&tex, &read_floats::<4>(mem, verts, n.clamp(0, 4096 * 3))?);
             Ok(())
         },
     )?;
@@ -836,6 +898,38 @@ pub(crate) mod tests {
         assert!(rt.error.as_deref().unwrap().contains("out of bounds"));
         // The error screen replaced the cart's display.
         assert_eq!(rt.console().gfx.w, DEFAULT_W);
+    }
+
+    #[test]
+    fn textured_shapes_read_cart_memory() {
+        // A 1x1 RGBA texture at 0, an identity-ish matrix (scale 4) at 16, a
+        // triangle's three x,y,u,v corners at 64.
+        let cart = |call: &str| {
+            format!(
+                r#"(module
+                (import "lumen" "set_mode" (func $set_mode (param i32 i32 i32) (result i32)))
+                (import "lumen" "blit_xf" (func $blit_xf (param i32 i32 i32 i32 i32 i32 i32 i32 i32 i32)))
+                (import "lumen" "tex_tris" (func $tex_tris (param i32 i32 i32 i32 i32 i32 i32 i32)))
+                (memory (export "memory") 1)
+                (data (i32.const 0) "\11\22\33\ff")
+                (func (export "init") (drop (call $set_mode (i32.const 32) (i32.const 32) (i32.const 1)))
+                    (f32.store (i32.const 16) (f32.const 4)) (f32.store (i32.const 28) (f32.const 4))
+                    (f32.store (i32.const 80) (f32.const 8)) (f32.store (i32.const 100) (f32.const 8)))
+                (func (export "draw") {call}))"#
+            )
+        };
+        let xf = |m: i32| format!("(call $blit_xf (i32.const 0) (i32.const 32) (i32.const 1) (i32.const 0) (i32.const 0) (i32.const 1) (i32.const 1) (i32.const {m}) (i32.const -1) (i32.const 0))");
+        let tris = |n: i32| format!("(call $tex_tris (i32.const 0) (i32.const 32) (i32.const 1) (i32.const 1) (i32.const 64) (i32.const {n}) (i32.const -1) (i32.const 0))");
+        for (name, call, hit, miss) in [("xf", xf(16), (3, 3), (4, 4)), ("tris", tris(3), (1, 1), (7, 7))] {
+            let rt = run_wat(name, &cart(&call), 1);
+            assert!(rt.error.is_none(), "{:?}", rt.error);
+            let g = &rt.console().gfx;
+            assert_eq!(g.pget(hit.0, hit.1), 0x112233FF, "{name}");
+            assert_eq!(g.pget(miss.0, miss.1), 0x000000FF, "{name}");
+        }
+        for (name, call) in [("xf_oob", xf(65530)), ("tris_oob", tris(6000))] {
+            assert!(run_wat(name, &cart(&call), 1).error.unwrap().contains("out of bounds"), "{name}");
+        }
     }
 
     #[test]

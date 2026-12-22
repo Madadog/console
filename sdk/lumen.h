@@ -77,6 +77,17 @@ LUMEN_IMPORT(blit)     void blit(const void *px, int32_t bpp, int32_t w, int32_t
 LUMEN_IMPORT(blit_ex)  void blit_ex(const void *px, int32_t bpp, int32_t stride,
                                     int32_t sx, int32_t sy, int32_t sw, int32_t sh,
                                     int32_t dx, int32_t dy, int32_t dw, int32_t dh, int32_t flags);
+/* textured shapes: `m` is an affine matrix {a, b, c, d, tx, ty} (x' = a*x + c*y + tx,
+   y' = b*x + d*y + ty); `tint` is 0xRRGGBBAA multiplied into the texture.
+   flags: LUMEN_FLIP_X, LUMEN_FLIP_Y, plus these two. */
+enum { LUMEN_TEX_LINEAR = 8, LUMEN_TEX_REPEAT = 16 };
+LUMEN_IMPORT(blit_xf)  void blit_xf(const void *px, int32_t bpp, int32_t stride,
+                                    int32_t sx, int32_t sy, int32_t sw, int32_t sh,
+                                    const float m[6], uint32_t tint, int32_t flags);
+LUMEN_IMPORT(tex_poly) void tex_poly(const void *px, int32_t bpp, int32_t w, int32_t h,
+                                     const float *uv, int32_t n, const float m[6], uint32_t tint, int32_t flags);
+LUMEN_IMPORT(tex_tris) void tex_tris(const void *px, int32_t bpp, int32_t w, int32_t h,
+                                     const float *xyuv, int32_t n, uint32_t tint, int32_t flags);
 LUMEN_IMPORT(sheet)    void sheet(const void *px, int32_t bpp, int32_t w, int32_t h, int32_t cw, int32_t ch);
 LUMEN_IMPORT(spr)      void spr(int32_t n, int32_t x, int32_t y, int32_t flags);
 LUMEN_IMPORT(spr_ex)   void spr_ex(int32_t n, int32_t x, int32_t y, int32_t cw, int32_t ch, int32_t scale, int32_t flags);

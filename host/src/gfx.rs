@@ -7,6 +7,9 @@
 
 use crate::font;
 
+mod tex;
+pub use tex::{Affine, Tex};
+
 pub const MIN_DIM: i32 = 16;
 pub const MAX_W: i32 = 1280;
 pub const MAX_H: i32 = 720;

@@ -90,6 +90,13 @@ pub mod sys {
             sx: i32, sy: i32, sw: i32, sh: i32,
             dx: i32, dy: i32, dw: i32, dh: i32, flags: i32,
         );
+        pub fn blit_xf(
+            ptr: *const u8, bpp: i32, stride: i32,
+            sx: i32, sy: i32, sw: i32, sh: i32,
+            m: *const f32, tint: u32, flags: i32,
+        );
+        pub fn tex_poly(ptr: *const u8, bpp: i32, w: i32, h: i32, uv: *const f32, n: i32, m: *const f32, tint: u32, flags: i32);
+        pub fn tex_tris(ptr: *const u8, bpp: i32, w: i32, h: i32, xyuv: *const f32, n: i32, tint: u32, flags: i32);
         pub fn sheet(ptr: *const u8, bpp: i32, w: i32, h: i32, cw: i32, ch: i32);
         pub fn spr(n: i32, x: i32, y: i32, flags: i32);
         pub fn spr_ex(n: i32, x: i32, y: i32, cw: i32, ch: i32, scale: i32, flags: i32);
@@ -194,6 +201,10 @@ pub const MOUSE_MIDDLE: u32 = 4;
 pub const FLIP_X: u32 = 1;
 pub const FLIP_Y: u32 = 2;
 pub const ROT_90: u32 = 4;
+/// Textured shapes only: bilinear filtering instead of nearest-neighbour.
+pub const TEX_LINEAR: u32 = 8;
+/// Textured shapes only: tile the texture instead of stretching its edge.
+pub const TEX_REPEAT: u32 = 16;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Blend {
@@ -371,6 +382,130 @@ impl<'a> Image<'a> {
     /// The data must stay alive (use a `static`).
     pub fn use_as_sheet(&self, cw: i32, ch: i32) {
         unsafe { sys::sheet(self.data.as_ptr(), self.bpp, self.w, self.h, cw, ch) }
+    }
+}
+
+/// An affine transform for textured shapes. Build one with the constructors
+/// and chain the methods; each step applies after the ones before it.
+///
+/// ```ignore
+/// // Spin a 16x16 image about its middle, twice its size, at (x, y):
+/// let m = Xform::translate(-8.0, -8.0).scale(2.0, 2.0).rotate(angle).then_translate(x, y);
+/// image.draw_xf(&m, WHITE_TINT, 0);
+/// ```
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Xform {
+    pub a: f32,
+    pub b: f32,
+    pub c: f32,
+    pub d: f32,
+    pub tx: f32,
+    pub ty: f32,
+}
+
+/// The tint that leaves a texture's colours alone.
+pub const WHITE_TINT: u32 = 0xFFFF_FFFF;
+
+impl Xform {
+    pub const IDENTITY: Xform = Xform { a: 1.0, b: 0.0, c: 0.0, d: 1.0, tx: 0.0, ty: 0.0 };
+
+    pub const fn translate(x: f32, y: f32) -> Xform {
+        Xform { tx: x, ty: y, ..Xform::IDENTITY }
+    }
+    pub fn then_translate(mut self, x: f32, y: f32) -> Xform {
+        self.tx += x;
+        self.ty += y;
+        self
+    }
+    pub fn scale(self, x: f32, y: f32) -> Xform {
+        self.then(&Xform { a: x, d: y, ..Xform::IDENTITY })
+    }
+    /// Turn by `angle` radians (clockwise on screen, since y points down).
+    pub fn rotate(self, angle: f32) -> Xform {
+        self.rotate_by(math::cos(angle), math::sin(angle))
+    }
+    /// Turn by an angle whose cosine and sine you already have.
+    pub fn rotate_by(self, cos: f32, sin: f32) -> Xform {
+        self.then(&Xform { a: cos, b: sin, c: -sin, d: cos, tx: 0.0, ty: 0.0 })
+    }
+    /// Slide x by `kx` per unit of y, and y by `ky` per unit of x.
+    pub fn skew(self, kx: f32, ky: f32) -> Xform {
+        self.then(&Xform { b: ky, c: kx, ..Xform::IDENTITY })
+    }
+    /// This transform followed by `next`.
+    pub fn then(&self, next: &Xform) -> Xform {
+        let (a, b) = next.apply_vec(self.a, self.b);
+        let (c, d) = next.apply_vec(self.c, self.d);
+        let (tx, ty) = next.apply(self.tx, self.ty);
+        Xform { a, b, c, d, tx, ty }
+    }
+    pub fn apply(&self, x: f32, y: f32) -> (f32, f32) {
+        let (vx, vy) = self.apply_vec(x, y);
+        (vx + self.tx, vy + self.ty)
+    }
+    /// Like [`Xform::apply`] for a direction: the translation is left out.
+    pub fn apply_vec(&self, x: f32, y: f32) -> (f32, f32) {
+        (self.a * x + self.c * y, self.b * x + self.d * y)
+    }
+    /// The transform that undoes this one. Not finite if it can't be undone.
+    pub fn inverse(&self) -> Xform {
+        let k = 1.0 / (self.a * self.d - self.b * self.c);
+        let m = Xform { a: self.d * k, b: -self.b * k, c: -self.c * k, d: self.a * k, tx: 0.0, ty: 0.0 };
+        let (x, y) = m.apply_vec(self.tx, self.ty);
+        Xform { tx: -x, ty: -y, ..m }
+    }
+}
+
+/// A corner of a textured triangle: where it is, and which texel lands there.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub struct Vertex {
+    pub x: f32,
+    pub y: f32,
+    pub u: f32,
+    pub v: f32,
+}
+
+impl Image<'_> {
+    /// Panics if `data` is too short, as the host would read past it.
+    fn check(&self) {
+        let bits = self.w as usize * self.h as usize * self.bpp as usize;
+        assert!(self.data.len() * 8 >= bits, "image data is shorter than its size says");
+    }
+    /// Draw the whole image through `m`. Its top-left corner is the local
+    /// origin, one unit per texel. `tint` (`0xRRGGBBAA`) multiplies the
+    /// texture; it has no effect on palette images on an indexed screen.
+    pub fn draw_xf(&self, m: &Xform, tint: u32, flags: u32) {
+        self.draw_part_xf(0, 0, self.w, self.h, m, tint, flags)
+    }
+    /// Draw the sub-rect `(sx,sy,sw,sh)` through `m`, its corner at the origin.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_part_xf(&self, sx: i32, sy: i32, sw: i32, sh: i32, m: &Xform, tint: u32, flags: u32) {
+        self.check();
+        unsafe { sys::blit_xf(self.data.as_ptr(), self.bpp, self.w, sx, sy, sw, sh, (m as *const Xform).cast(), tint, flags as i32) }
+    }
+    /// Cut the polygon `uv` (texel coordinates, even-odd fill) out of the
+    /// image and draw it through `m`. With [`TEX_REPEAT`] the image tiles, so
+    /// the polygon can be any size.
+    pub fn draw_poly(&self, uv: &[[f32; 2]], m: &Xform, tint: u32, flags: u32) {
+        self.check();
+        unsafe {
+            sys::tex_poly(
+                self.data.as_ptr(), self.bpp, self.w, self.h,
+                uv.as_ptr() as *const f32, uv.len() as i32, (m as *const Xform).cast(), tint, flags as i32,
+            )
+        }
+    }
+    /// Draw a mesh: every three vertices are a triangle.
+    pub fn draw_tris(&self, verts: &[Vertex], tint: u32, flags: u32) {
+        self.check();
+        unsafe {
+            sys::tex_tris(
+                self.data.as_ptr(), self.bpp, self.w, self.h,
+                verts.as_ptr() as *const f32, verts.len() as i32, tint, flags as i32,
+            )
+        }
     }
 }
 
@@ -703,4 +838,19 @@ macro_rules! cart {
             $crate::Cart::draw(__lumen_cart());
         }
     };
+}
+
+#[cfg(test)]
+mod xform_tests {
+    use super::*;
+
+    #[test]
+    fn steps_apply_in_order_and_undo() {
+        let m = Xform::translate(-8.0, -8.0).scale(2.0, 2.0).rotate_by(0.0, 1.0).then_translate(100.0, 50.0);
+        assert_eq!(m.apply(8.0, 8.0), (100.0, 50.0));
+        // One texel right of the middle: two pixels, turned to point down.
+        assert_eq!(m.apply(9.0, 8.0), (100.0, 52.0));
+        let (x, y) = m.skew(0.3, 0.1).then(&m.skew(0.3, 0.1).inverse()).apply(3.0, 4.0);
+        assert!((x - 3.0).abs() < 1e-3 && (y - 4.0).abs() < 1e-3);
+    }
 }

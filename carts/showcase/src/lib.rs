@@ -7,7 +7,7 @@ use lumen_sdk::*;
 
 const RESOLUTIONS: [(i32, i32); 7] =
     [res::TINY, res::POCKET, res::CLASSIC, res::WIDE, res::VGA_LO, res::WIDE_HI, res::HD_LO];
-const PAGES: [&str; 3] = ["SHAPES", "IMAGES", "COLOUR"];
+const PAGES: [&str; 4] = ["SHAPES", "IMAGES", "TEXTURE", "COLOUR"];
 
 static ROBOT: [u8; 64] = art("
     ..7777..
@@ -167,6 +167,58 @@ impl Showcase {
         spr_ex(0, ox - 4 * s, oy - 4 * s, 1, 1, s, 0);
     }
 
+    /// Textured shapes: a 2x2 grid of an affine sprite, a polygon cut from a
+    /// tiled texture, a mesh, and nearest against linear sampling.
+    fn texture(&self, top: i32, w: i32, h: i32) {
+        let t = time() as f32;
+        let robot = Image::new(&ROBOT, 8, 8, 8);
+        let (cw, ch) = (w / 2, (h - top) / 2);
+        let r = (cw.min(ch) / 2 - 8).max(8) as f32;
+        let mid = |i: i32| ((cw * (i % 2) + cw / 2) as f32, (top + ch * (i / 2) + ch / 2 - 4) as f32);
+
+        let (x, y) = mid(0);
+        let s = r / 6.0 * (1.0 + 0.25 * sin(t * 2.0));
+        let spin = Xform::translate(-4.0, -4.0).scale(s, s).rotate(t).then_translate(x, y);
+        robot.draw_xf(&spin, WHITE_TINT, 0);
+
+        let (x, y) = mid(1);
+        let mut star = [[0.0; 2]; 10];
+        for (i, p) in star.iter_mut().enumerate() {
+            let a = i as f32 * core::f32::consts::PI / 5.0;
+            let k = if i % 2 == 0 { r } else { r * 0.5 };
+            // The texture scrolls under the shape: cut it elsewhere, shift it back.
+            *p = [sin(a) * k + t * 10.0, -cos(a) * k + t * 10.0];
+        }
+        let back = Xform::translate(-t * 10.0, -t * 10.0).rotate(-t * 0.4).then_translate(x, y);
+        robot.draw_poly(&star, &back, WHITE_TINT, TEX_REPEAT);
+
+        let (x, y) = mid(2);
+        const N: usize = 8;
+        let mut mesh = [Vertex::default(); N * 6];
+        for i in 0..N {
+            let v = |k: usize, v: f32| {
+                let u = k as f32 / N as f32;
+                let wave = sin(t * 4.0 - u * 6.0) * r * 0.25 * u;
+                Vertex { x: x + (u * 2.0 - 1.0) * r, y: y + (v - 0.5) * r * 1.4 + wave, u: u * 16.0, v: v * 8.0 }
+            };
+            let (a, b, c, d) = (v(i, 0.0), v(i + 1, 0.0), v(i + 1, 1.0), v(i, 1.0));
+            mesh[i * 6..i * 6 + 6].copy_from_slice(&[a, b, c, a, c, d]);
+        }
+        robot.draw_tris(&mesh, WHITE_TINT, TEX_REPEAT);
+
+        let (x, y) = mid(3);
+        let glow = Image::new(&self.glow, 32, 16, 16);
+        for (dx, flags) in [(-0.55, 0), (0.55, TEX_LINEAR)] {
+            let k = r / 14.0;
+            let m = Xform::translate(-8.0, -8.0).scale(k, k).rotate(t * 0.5).then_translate(x + dx * r, y);
+            glow.draw_xf(&m, rgba(255, 220, 120, 255), flags);
+        }
+        for (i, name) in ["XFORM", "POLY + REPEAT", "MESH", "NEAREST / LINEAR"].iter().enumerate() {
+            let (x, y) = mid(i as i32);
+            self.label(name, x as i32, y as i32 + r as i32 + 2);
+        }
+    }
+
     fn colour(&self, top: i32, w: i32, h: i32) {
         let avail = h - top - 4;
         let sw = (avail / 16).min(w / 2 / 16).max(1);
@@ -262,6 +314,7 @@ impl Cart for Showcase {
         match self.page {
             0 => self.shapes(top, w, h),
             1 => self.images(top, w, h),
+            2 => self.texture(top, w, h),
             _ => self.colour(top, w, h),
         }
     }
