@@ -89,6 +89,11 @@ impl Shell {
         self.cart.as_ref().map_or(0, |c| c.rt.fuel_used())
     }
 
+    /// Seconds the cart has spent in `update` and in `draw`.
+    pub fn spent(&self) -> [f64; 2] {
+        self.cart.as_ref().map_or([0.0; 2], |c| c.rt.spent)
+    }
+
     /// Sound rendered since the last call (interleaved stereo, 48 kHz).
     pub fn take_audio(&mut self) -> Vec<f32> {
         self.cart.as_mut().map_or_else(Vec::new, |c| c.rt.console_mut().audio.take())

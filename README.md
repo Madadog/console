@@ -317,6 +317,7 @@ current blend mode.
 ### Primitives
 `pset`, `pget` (screen coordinates), `line`, `rect`, `rectfill`, `rrect`,
 `rrectfill` (with radius), `circ`, `circfill`, `ellipse`, `ellipsefill`,
+`points(ptr, n)` (many `x y c` triples of `i32` in one call, for particles),
 `tri`, `trifill`, `poly(ptr, n, c)`, `polyfill(ptr, n, c)` (points are
 `[i32; 2]` pairs), and `gradient(x, y, w, h, c0, c1, vertical)`. In RGBA mode
 `gradient` interpolates; in indexed mode it uses a Bayer dither.
@@ -339,12 +340,13 @@ overlap.
 | `sheet(ptr, bpp, w, h, cw, ch)` | Sets the sprite sheet, cut into `cw`x`ch` cells. Its memory must stay valid |
 | `spr(n, x, y, flags)`, `spr_ex(n, x, y, cells_w, cells_h, scale, flags)` | |
 | `map(ptr, map_w, mx, my, mw, mh, dx, dy, empty)` | Byte tilemap drawn with the sheet. Tiles equal to `empty` are skipped |
+| `lightmap(rgb, fade, out, w, h, ambient)` | Spreads light through a coarse grid; see below |
 | `fb_write(ptr)`, `fb_read(ptr)` | Raw screen copy: `w*h` indices, or `w*h*4` R,G,B,A bytes |
 
 `bpp` can be 1, 2, 4, or 8 (palette indices, packed MSB-first) or 32 (R,G,B,A
 bytes). The flags are `FLIP_X = 1`, `FLIP_Y = 2`, and `ROT_90 = 4` (clockwise).
 
-The last three draw **textured shapes**. `m` points to six `f32`s
+`blit_xf`, `tex_poly` and `tex_tris` draw **textured shapes**. `m` points to six `f32`s
 `a b c d tx ty`, which send an image position `(u, v)` to the screen position
 `(a*u + c*v + tx, b*u + d*v + ty)`. For `tex_poly`, `pts` is `n` points
 (pairs of `f32`) in image pixels; for `tex_tris`, `verts` is `n` vertices
@@ -353,6 +355,13 @@ The last three draw **textured shapes**. `m` points to six `f32`s
 `TEX_LINEAR = 8` smooths between pixels, and `TEX_REPEAT = 16` tiles the
 image instead of ending it at its edges. Shapes follow the camera, clip and
 blend mode, and ones that share an edge neither overlap nor leave a gap.
+
+`lightmap` does the slow part of **lighting** a scene. `rgb` is a `w`x`h` grid
+of three `f32`s, the light each cell gives off, and `fade` one `f32` per cell,
+the share of light that a step into it leaves: about 0.9 for air, less for
+walls. The light that reaches each cell is added to `ambient` (0xRRGGBB) and
+written to `out` as RGBA pixels, to be stretched over the screen with `blit_xf`,
+`TEX_LINEAR` and multiply blending. RUBBLE lights its dungeon this way.
 
 How images combine with the two screen modes:
 * Indexed images on an RGBA screen are drawn through the palette.
@@ -459,6 +468,13 @@ What changed:
 * Horizontal and vertical lines are runs, not Bresenham steps. Fill patterns
   and dithered gradients are worked out once per row, not per pixel.
 
+* Textured shapes that are only moved and scaled are drawn a row at a time.
+  Smoothed ones mix the two texel rows once per texel column, and rows blend
+  eight pixels at once when they are all opaque or all clear.
+
+With those rows and `lightmap`, drawing a frame of RUBBLE went from 4.3 ms to
+1.25 ms. `--headless` prints the time a cart spends in `update` and `draw`.
+
 A full SIXFOLD gameplay frame went from 527 µs to 389 µs. Most of what remains
 is the wasm interpreter running the game's own code.
 
@@ -489,6 +505,8 @@ carts/    example carts: showcase, plasma, dodge, sixfold, loopbox, relay, glean
   relay/src/game.rs      player, enemies, weapons, renderer, HUD (wasm only)
   rubble/src/cells.rs    materials and the falling-sand grid (native-testable)
   rubble/src/world.rs    chunk streaming, rigid bodies, breaking (native-testable)
+  rubble/src/chains.rs   chains and bridges made of joined links
+  rubble/src/bot.rs      the bot of the title's demo and the balance tests
 ```
 
 Run the tests with `cargo test`. They cover:

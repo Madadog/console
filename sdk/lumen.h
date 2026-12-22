@@ -52,6 +52,7 @@ LUMEN_IMPORT(font)          void font(int32_t id, int32_t scale);
 
 /* primitives */
 LUMEN_IMPORT(pset)        void pset(int32_t x, int32_t y, uint32_t c);
+LUMEN_IMPORT(points)      void points(const int32_t *xyc, int32_t n); /* n of {x, y, colour} */
 LUMEN_IMPORT(pget)        uint32_t pget(int32_t x, int32_t y);
 LUMEN_IMPORT(line)        void line(int32_t x0, int32_t y0, int32_t x1, int32_t y1, uint32_t c);
 LUMEN_IMPORT(rect)        void rect(int32_t x, int32_t y, int32_t w, int32_t h, uint32_t c);
@@ -93,6 +94,11 @@ LUMEN_IMPORT(spr)      void spr(int32_t n, int32_t x, int32_t y, int32_t flags);
 LUMEN_IMPORT(spr_ex)   void spr_ex(int32_t n, int32_t x, int32_t y, int32_t cw, int32_t ch, int32_t scale, int32_t flags);
 LUMEN_IMPORT(map)      void map(const uint8_t *tiles, int32_t map_w, int32_t mx, int32_t my, int32_t mw, int32_t mh,
                                 int32_t dx, int32_t dy, int32_t empty);
+/* light maps: spreads the light each cell of a w by h grid gives off (r, g, b floats; 1 is
+   full) to its neighbours, times each cell's own `fade` per step, and writes RGBA pixels on
+   top of `ambient` (0xRRGGBB). Stretch them over the screen with blit_xf, LUMEN_TEX_LINEAR
+   and multiply blending. */
+LUMEN_IMPORT(lightmap) void lightmap(const float *rgb, const float *fade, uint32_t *out, int32_t w, int32_t h, uint32_t ambient);
 LUMEN_IMPORT(fb_write) void fb_write(const void *buf);
 LUMEN_IMPORT(fb_read)  void fb_read(void *buf);
 

@@ -265,7 +265,13 @@ fn run_headless(a: &Args) -> Result<(), String> {
         b.wait_for_previews();
     }
     let mut sound = Vec::new();
+    let mut warm = [0.0; 2];
+    // Seconds in the cart, and which frame; the first has setting up to do.
+    let mut slowest = (0.0, 0);
     for f in 0..a.frames {
+        if f == a.frames / 2 {
+            warm = sh.spent();
+        }
         if sh.error().is_some() || sh.quit {
             break;
         }
@@ -289,7 +295,12 @@ fn run_headless(a: &Args) -> Result<(), String> {
             inp.motion.0 += dx;
             inp.motion.1 += dy;
         }
+        let before = sh.spent();
         sh.frame();
+        let took: f64 = sh.spent().iter().zip(before).map(|(a, b)| a - b).sum();
+        if f > 0 && took > slowest.0 {
+            slowest = (took, f);
+        }
         let s = sh.take_audio();
         if a.wav.is_some() {
             sound.extend(s);
@@ -299,6 +310,8 @@ fn run_headless(a: &Args) -> Result<(), String> {
         wav::write(path, &sound)?;
         eprintln!("lumen: wrote {} ({:.2} s of sound)", path.display(), sound.len() as f32 / 2.0 / audio::RATE as f32);
     }
+    let half = (a.frames - a.frames / 2).max(1) as f64 / 1000.0;
+    let [update, draw] = std::array::from_fn(|i| (sh.spent()[i] - warm[i]) / half);
     let g = sh.gfx();
     if let Some(path) = &a.screenshot {
         shot::save_png(g, path, a.shot_scale.unwrap_or(1))?;
@@ -306,6 +319,7 @@ fn run_headless(a: &Args) -> Result<(), String> {
     }
     let what = sh.cart_path().map_or("browser".to_string(), |p| p.display().to_string());
     eprintln!("lumen: {what}, {}x{} {:?}, last callback used {} fuel", g.w, g.h, g.mode, sh.fuel_used());
+    eprintln!("lumen: update {update:.2} ms, draw {draw:.2} ms per frame, over the last half; slowest frame {:.1} ms (number {})", slowest.0 * 1000.0, slowest.1);
     match sh.error() {
         Some(e) => Err(e.clone()),
         None => Ok(()),
