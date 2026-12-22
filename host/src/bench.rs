@@ -2,7 +2,7 @@
 //! and optionally for whole carts.
 
 use crate::cart::{Options, Runtime};
-use crate::gfx::{ColorMode, Gfx, Sheet, Src};
+use crate::gfx::{Affine, ColorMode, Gfx, Sheet, Src, Tex};
 use std::hint::black_box;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -55,6 +55,13 @@ fn memory() -> Vec<u8> {
         m[0x10000 + i] = (r.next() % 64) as u8;
     }
     m
+}
+
+/// A random turn and position. The angle comes from exact ratios (Pythagorean
+/// triples), so the golden hashes don't depend on the platform's sine.
+fn turned(r: &mut Rng) -> Affine {
+    let (c, s) = [(0.6, 0.8), (-0.8, 0.6), (0.96, 0.28), (-0.28, -0.96)][r.range(0, 4) as usize];
+    Affine([c, s, -s, c, r.range(-16, W) as f32, r.range(-16, H) as f32])
 }
 
 type Case = (&'static str, u32, fn(&mut Gfx, &[u8], &mut Rng));
@@ -140,6 +147,22 @@ fn cases() -> Vec<Case> {
             let (x, y) = (r.range(-8, W), r.range(-30, H));
             g.line(x, y, x, y + 60, r.color());
             g.line(y, x / 2, y + 60, x / 2, r.color());
+        }),
+        ("blit_xf 32x32 rgba", 20_000, |g, m, r| {
+            let src = Src::new(m, 0x8000, 32, 32, 32).unwrap();
+            let tex = Tex { src: &src, x: 0, y: 0, w: 32, h: 32, flags: 0, tint: u32::MAX };
+            g.blit_xf(&tex, &turned(r))
+        }),
+        ("blit_xf 32x32 linear tint", 5_000, |g, m, r| {
+            let src = Src::new(m, 0x8000, 32, 32, 32).unwrap();
+            let tex = Tex { src: &src, x: 0, y: 0, w: 32, h: 32, flags: 8, tint: r.color() };
+            g.blit_xf(&tex, &turned(r))
+        }),
+        ("tex_poly hexagon 8bpp", 20_000, |g, m, r| {
+            let src = Src::new(m, 0, 8, 128, 128).unwrap();
+            let tex = Tex { src: &src, x: 0, y: 0, w: 128, h: 128, flags: 16, tint: u32::MAX };
+            let hex = [(20.0, 0.0), (10.0, 17.0), (-10.0, 17.0), (-20.0, 0.0), (-10.0, -17.0), (10.0, -17.0)];
+            g.tex_poly(&tex, &hex, &turned(r))
         }),
     ]
 }
@@ -318,5 +341,8 @@ mod tests {
         ("blit 64x64 rotated", 0xb9a01415a3cf6f1c),
         ("map 41x24 tiles (screen)", 0xdea6c820c77b20db),
         ("vline / hline 60px", 0x1ac424a7a42879b3), // checked against Bresenham in gfx::tests
+        ("blit_xf 32x32 rgba", 0x634911a98f2ad087), // these three: checked against blit in gfx::tex::tests
+        ("blit_xf 32x32 linear tint", 0x4d4c791caef05d71),
+        ("tex_poly hexagon 8bpp", 0xe6bc36875a2b842e),
     ];
 }

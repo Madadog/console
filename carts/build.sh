@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p out
 cargo build --release
-cp target/wasm32-unknown-unknown/release/{showcase,plasma,dodge,sixfold,loopbox,relay,glean,dreamlog}.wasm out/
+cp target/wasm32-unknown-unknown/release/{showcase,plasma,dodge,sixfold,loopbox,relay,glean,dreamlog,rubble}.wasm out/
 cp wat/bounce.wat out/
 if command -v clang >/dev/null; then
   clang --target=wasm32 -O2 -nostdlib -I ../sdk -Wl,--no-entry \

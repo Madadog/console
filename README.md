@@ -20,6 +20,10 @@ both at any time:
 |---|---|
 | ![](docs/images.png) | ![](docs/plasma.png) |
 
+| Textured shapes under any transform | `rubble`: falling sand, rigid bodies and light in a cart |
+|---|---|
+| ![](docs/texture.png) | ![](docs/rubble.png) |
+
 ![dodge](docs/dodge.png)
 
 ## Features
@@ -36,6 +40,9 @@ both at any time:
 * **Images:** blit from cart memory at 1/2/4/8 bpp (palette indices) or
   32 bpp (RGBA), with sub-rects, scaling, flip X/Y and 90° rotation. Sprite
   sheets, tilemaps, and direct framebuffer read/write for software renderers.
+* **Textured shapes:** images drawn through any 2D affine transform (rotate,
+  scale, skew), polygons filled with a texture, and textured triangle meshes,
+  each with a tint, optional smoothing, and every blend mode.
 * **Sound:** a four-channel chip. Each channel plays a wavetable (1–64
   samples) or LFSR noise, through an ADSR envelope and a resonant
   low/high/band/notch filter, with stereo pan. The oscillators are
@@ -77,6 +84,7 @@ target/release/lumen carts/out/plasma.wasm
 target/release/lumen carts/out/loopbox.wasm
 target/release/lumen carts/out/relay.wasm
 target/release/lumen carts/out/glean.wasm
+target/release/lumen carts/out/rubble.wasm
 target/release/lumen carts/wat/bounce.wat
 ```
 
@@ -214,6 +222,7 @@ and what their tests cover.
 | [SIXFOLD](carts/README.md#sixfold-the-example-platformer) | A platformer with six characters and nine stages |
 | [RELAY](carts/README.md#relay-the-example-shooter) | A first-person shooter |
 | [GLEAN](carts/README.md#glean-the-example-roguelike) | An action roguelike about stacking skills and runes |
+| [RUBBLE](carts/README.md#rubble-the-falling-sand-dungeon) | A falling-sand dungeon crawler where anything solid can be broken off and becomes a rigid body |
 | `c/hello.c`, `wat/bounce.wat` | The same ABI from C and from raw WebAssembly text |
 
 ## Writing a cart in Rust
@@ -258,7 +267,8 @@ cargo build --release --target wasm32-unknown-unknown
 The SDK also has:
 * `art::<N>("...")`, which turns hex pixel art into palette indices at compile time
 * `text!`/`log!`, which format text without allocating
-* `Image`, a helper for blits and sprite sheets
+* `Image`, a helper for blits, sprite sheets and textured shapes
+* `Xform`, 2D affine transforms: `Xform::translate(-8.0, -8.0).rotate(a).then_translate(x, y)`
 * `rgba`/`hex` colour helpers
 * `math::sin`/`cos`, which work without libm
 * a panic hook that sends panic messages to the error screen
@@ -323,6 +333,9 @@ overlap.
 |---|---|
 | `blit(ptr, bpp, w, h, x, y, flags)` | Whole image |
 | `blit_ex(ptr, bpp, stride, sx, sy, sw, sh, dx, dy, dw, dh, flags)` | Sub-rect, nearest-neighbour scaling |
+| `blit_xf(ptr, bpp, stride, sx, sy, sw, sh, m, tint, flags)` | Sub-rect under an affine transform |
+| `tex_poly(ptr, bpp, w, h, pts, n, m, tint, flags)` | A polygon cut out of an image, then transformed |
+| `tex_tris(ptr, bpp, w, h, verts, n, tint, flags)` | Textured triangles |
 | `sheet(ptr, bpp, w, h, cw, ch)` | Sets the sprite sheet, cut into `cw`x`ch` cells. Its memory must stay valid |
 | `spr(n, x, y, flags)`, `spr_ex(n, x, y, cells_w, cells_h, scale, flags)` | |
 | `map(ptr, map_w, mx, my, mw, mh, dx, dy, empty)` | Byte tilemap drawn with the sheet. Tiles equal to `empty` are skipped |
@@ -330,6 +343,16 @@ overlap.
 
 `bpp` can be 1, 2, 4, or 8 (palette indices, packed MSB-first) or 32 (R,G,B,A
 bytes). The flags are `FLIP_X = 1`, `FLIP_Y = 2`, and `ROT_90 = 4` (clockwise).
+
+The last three draw **textured shapes**. `m` points to six `f32`s
+`a b c d tx ty`, which send an image position `(u, v)` to the screen position
+`(a*u + c*v + tx, b*u + d*v + ty)`. For `tex_poly`, `pts` is `n` points
+(pairs of `f32`) in image pixels; for `tex_tris`, `verts` is `n` vertices
+`x y u v`, three to a triangle. `tint` is 0xRRGGBBAA and multiplies every pixel
+(`0xFFFFFFFF` leaves the image alone). Two more flags apply here:
+`TEX_LINEAR = 8` smooths between pixels, and `TEX_REPEAT = 16` tiles the
+image instead of ending it at its edges. Shapes follow the camera, clip and
+blend mode, and ones that share an edge neither overlap nor leave a gap.
 
 How images combine with the two screen modes:
 * Indexed images on an RGBA screen are drawn through the palette.
@@ -444,6 +467,7 @@ is the wasm interpreter running the game's own code.
 ```
 host/     the console
   src/gfx.rs       framebuffer, primitives, blitting, palette, blending
+  src/gfx/tex.rs   textured shapes: affine blits, polygons, triangles
   src/audio.rs     the sound chip (wavetables, noise, BLEP, filters, envelopes)
   src/cart.rs      cart loading, fuel limits, host API bindings, save states
   src/state.rs     save-state encoding and the wasm global-export patcher
@@ -455,7 +479,7 @@ host/     the console
   src/shell.rs     switches between the browser and a running cart
   src/bench.rs     `--bench`
 sdk/      lumen-sdk crate (Rust bindings) + lumen.h (C bindings)
-carts/    example carts: showcase, plasma, dodge, sixfold, loopbox, relay, glean (Rust), wat/, c/
+carts/    example carts: showcase, plasma, dodge, sixfold, loopbox, relay, glean, rubble (Rust), wat/, c/
   README.md              what each cart is and how it plays
   sixfold/src/sim.rs     platformer rules and physics (native-testable)
   sixfold/src/levels.rs  stage maps (ASCII)
@@ -463,6 +487,8 @@ carts/    example carts: showcase, plasma, dodge, sixfold, loopbox, relay, glean
   relay/src/world.rs     decks, ray casting, collision, flow field (native-testable)
   relay/src/art.rs       procedural textures and sprites, fog baking
   relay/src/game.rs      player, enemies, weapons, renderer, HUD (wasm only)
+  rubble/src/cells.rs    materials and the falling-sand grid (native-testable)
+  rubble/src/world.rs    chunk streaming, rigid bodies, breaking (native-testable)
 ```
 
 Run the tests with `cargo test`. They cover:

@@ -1,0 +1,1130 @@
+//! The world around the player: the sand grid, the rigid bodies in it, and the
+//! traffic between the two.
+//!
+//! A rigid body is a small picture made of materials. Rapier moves it; each
+//! tick its cells are lifted out of the grid and stamped back at the new
+//! place, so sand piles up on it, water flows around it, and fire and blades
+//! reach its pixels. When pixels go missing it is split into the pieces that
+//! still hold together. Solid cells work the other way round: a piece of the
+//! walls that nothing holds up any more is lifted out as a new body.
+
+use crate::cells::*;
+use crate::gen::{prop_cells, shade, Floor, Prop};
+use rapier2d::prelude::*;
+use std::collections::VecDeque;
+
+pub const GRAVITY: f32 = 620.0;
+const DT: f32 = 1.0 / 60.0;
+/// Rapier's mass for one cell of density 1.
+const CELL_MASS: f32 = 0.01;
+/// Bodies loaded at once, at most.
+pub const MAX_BODIES: usize = 120;
+/// Pieces smaller than this crumble into loose cells.
+const MIN_PIECE: usize = 14;
+/// Solid pieces up to this many cells, and this wide, can come loose.
+const MAX_PIECE: usize = 2600;
+const MAX_SPAN: i32 = 120;
+const MAX_PARTS: usize = 500;
+
+pub struct Body {
+    pub w: i32,
+    pub h: i32,
+    pub cells: Vec<u16>,
+    /// The same, as pixels ready to draw.
+    pub px: Vec<u32>,
+    /// Centre of mass, in the picture. The rapier body's origin sits there.
+    pub cx: f32,
+    pub cy: f32,
+    pub prop: Option<Prop>,
+    rb: RigidBodyHandle,
+    collider: ColliderHandle,
+    stamped: Vec<(i32, i32)>,
+    /// Where it was last stamped.
+    pub pose: Place,
+    /// Points just outside the outline that feel for water and sand.
+    feelers: Vec<Vector>,
+    /// Share of feelers that were in something, last time it was looked at.
+    support: f32,
+    density: f32,
+    embers: u32,
+    dirty: bool,
+    cool: u8,
+    before: Vector,
+    /// Ticks for which it counts as thrown by the player.
+    pub thrown: u16,
+}
+
+/// A position and a turn (as cosine and sine).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Place {
+    pub x: f32,
+    pub y: f32,
+    pub cos: f32,
+    pub sin: f32,
+}
+
+impl Place {
+    pub fn at(x: f32, y: f32) -> Place {
+        Place { x, y, cos: 1.0, sin: 0.0 }
+    }
+    fn of(b: &RigidBody) -> Place {
+        let (p, r) = (b.translation(), b.rotation().transform_vector(Vector::new(1.0, 0.0)));
+        Place { x: p.x, y: p.y, cos: r.x, sin: r.y }
+    }
+    /// Local offset to world.
+    pub fn out(&self, dx: f32, dy: f32) -> (f32, f32) {
+        (self.x + self.cos * dx - self.sin * dy, self.y + self.sin * dx + self.cos * dy)
+    }
+    /// World to local offset.
+    pub fn local(&self, x: f32, y: f32) -> (f32, f32) {
+        let (dx, dy) = (x - self.x, y - self.y);
+        (self.cos * dx + self.sin * dy, self.cos * dy - self.sin * dx)
+    }
+}
+
+impl Body {
+    fn solid(&self, x: i32, y: i32) -> bool {
+        x >= 0 && y >= 0 && x < self.w && y < self.h && is_solid(self.cells[(y * self.w + x) as usize])
+    }
+
+    /// Half the size of its bounding box as it lies.
+    fn reach(&self, p: &Place) -> (f32, f32) {
+        let (ex, ey) = (self.cx.max(self.w as f32 - self.cx), self.cy.max(self.h as f32 - self.cy));
+        (p.cos.abs() * ex + p.sin.abs() * ey, p.sin.abs() * ex + p.cos.abs() * ey)
+    }
+
+    /// The picture's pixel at a world cell, by the last stamp.
+    fn pixel_at(&self, x: i32, y: i32) -> Option<usize> {
+        let (lx, ly) = self.pose.local(x as f32 + 0.5, y as f32 + 0.5);
+        let (px, py) = ((lx + self.cx).floor() as i32, (ly + self.cy).floor() as i32);
+        (px >= 0 && py >= 0 && px < self.w && py < self.h).then(|| (py * self.w + px) as usize)
+    }
+
+    fn set(&mut self, i: usize, c: u16) {
+        self.cells[i] = c;
+        self.px[i] = color((c >> 8) as Mat, c as u8);
+    }
+
+    pub fn count(&self) -> usize {
+        self.cells.iter().filter(|c| is_solid(**c)).count()
+    }
+}
+
+fn is_solid(c: u16) -> bool {
+    info((c >> 8) as Mat).kind == Kind::Solid
+}
+
+/// A body outside the loaded window.
+struct Dormant {
+    place: Place,
+    w: i32,
+    h: i32,
+    cells: Vec<u16>,
+    prop: Option<Prop>,
+    /// Half its longest side, for deciding when it fits in the window.
+    reach: i32,
+}
+
+/// A loose cell in flight.
+#[derive(Clone, Copy)]
+pub struct Part {
+    pub x: f32,
+    pub y: f32,
+    vx: f32,
+    vy: f32,
+    pub c: u16,
+    life: u16,
+}
+
+/// Something the player should hear or feel.
+#[derive(Clone, Copy, Debug)]
+pub enum Fx {
+    /// A body landed hard: position and speed.
+    Thud(f32, f32, f32),
+    /// Something broke: position and how many cells.
+    Crack(f32, f32, u32),
+    /// An explosion: position and radius.
+    Boom(f32, f32, f32),
+}
+
+#[derive(Default, Clone, Copy)]
+struct TileState {
+    built: bool,
+    collider: Option<ColliderHandle>,
+}
+
+pub struct World {
+    pub grid: Grid,
+    pub floor: Floor,
+    /// Which chunk each slot of the window holds.
+    held: Vec<Option<(i32, i32)>>,
+    /// Chunks changed and then unloaded.
+    saved: Vec<Option<Vec<u8>>>,
+    pub phys: PhysicsWorld,
+    tiles: Vec<TileState>,
+    pub bodies: Vec<Option<Box<Body>>>,
+    dormant: Vec<Dormant>,
+    pub parts: Vec<Part>,
+    loose: VecDeque<(i32, i32)>,
+    booms: Vec<(f32, f32, f32)>,
+    pub fx: Vec<Fx>,
+    /// A body that follows the player so that things slide off them.
+    pawn: RigidBodyHandle,
+    pub loaded_chunks: u32,
+}
+
+impl World {
+    pub fn new(floor: Floor) -> World {
+        let mut phys = PhysicsWorld::new();
+        phys.gravity = Vector::new(0.0, GRAVITY);
+        phys.integration_parameters.length_unit = 14.0;
+        let pawn = phys.insert_body(RigidBodyBuilder::kinematic_position_based());
+        phys.insert_collider(ColliderBuilder::capsule_y(2.0, 2.5).friction(0.0), Some(pawn));
+        let (cw, ch) = floor.chunks();
+        let mut w = World {
+            grid: Grid::new(),
+            held: vec![None; (SLOTS * SLOTS) as usize],
+            saved: vec![None; (cw * ch) as usize],
+            phys,
+            tiles: vec![TileState::default(); (TILES * TILES) as usize],
+            bodies: (0..MAX_BODIES).map(|_| None).collect(),
+            dormant: Vec::new(),
+            parts: Vec::new(),
+            loose: VecDeque::new(),
+            booms: Vec::new(),
+            fx: Vec::new(),
+            pawn,
+            loaded_chunks: 0,
+            floor,
+        };
+        w.grid.rng = w.floor.seed | 1;
+        for (i, room) in w.floor.rooms.iter().enumerate() {
+            for (k, t) in room.things.iter().enumerate() {
+                if let (crate::gen::Thing::Prop(p), x, y) = *t {
+                    let (pw, ph, cells) = prop_cells(p, (i * 31 + k) as u32);
+                    let place = Place::at(x as f32, y as f32 - ph as f32 / 2.0);
+                    w.dormant.push(Dormant { place, w: pw, h: ph, cells, prop: Some(p), reach: pw.max(ph) });
+                }
+            }
+        }
+        w
+    }
+
+    // ------------------------------------------------------------- streaming
+
+    /// Slides the loaded window so that it surrounds (`x`, `y`).
+    pub fn focus(&mut self, x: f32, y: f32) {
+        let want = |v: f32, at: i32| {
+            // A little slack, so pacing over a border doesn't reload it.
+            let c = v as i32 - N / 2;
+            if (c - at).abs() > CHUNK / 2 + 8 { (c + CHUNK / 2).div_euclid(CHUNK) * CHUNK } else { at }
+        };
+        let (nx, ny) = (want(x, self.grid.x0), want(y, self.grid.y0));
+        let first = self.held[0].is_none();
+        if (nx, ny) == (self.grid.x0, self.grid.y0) && !first {
+            return;
+        }
+        let inside = |x0: i32, y0: i32, x1: i32, y1: i32| x0 >= nx && y0 >= ny && x1 < nx + N && y1 < ny + N;
+        // Bodies leave first, so their cells don't get saved with a chunk.
+        for s in 0..self.bodies.len() {
+            let Some(b) = &self.bodies[s] else { continue };
+            let p = Place::of(&self.phys.bodies[b.rb]);
+            let r = b.w.max(b.h);
+            let (x, y) = (p.x as i32, p.y as i32);
+            if !inside(x - r - 4, y - r - 4, x + r + 4, y + r + 4) {
+                self.unstamp(s);
+                let b = self.bodies[s].take().unwrap();
+                self.phys.remove_body(b.rb);
+                self.dormant.push(Dormant { place: p, w: b.w, h: b.h, cells: b.cells, prop: b.prop, reach: r });
+            }
+        }
+        for cy in 0..SLOTS {
+            for cx in 0..SLOTS {
+                let at = (nx / CHUNK + cx, ny / CHUNK + cy);
+                let slot = (at.1.rem_euclid(SLOTS) * SLOTS + at.0.rem_euclid(SLOTS)) as usize;
+                if self.held[slot] == Some(at) {
+                    continue;
+                }
+                if let Some(old) = self.held[slot] {
+                    self.unload(old);
+                }
+                self.held[slot] = Some(at);
+                let cells = self.fetch(at.0, at.1);
+                self.grid.load_chunk(at.0, at.1, &cells);
+                self.loaded_chunks += 1;
+            }
+        }
+        (self.grid.x0, self.grid.y0) = (nx, ny);
+        self.loose.retain(|&(x, y)| inside(x, y, x, y));
+        self.parts.retain(|p| inside(p.x as i32, p.y as i32, p.x as i32, p.y as i32));
+        let mut i = 0;
+        while i < self.dormant.len() {
+            let d = &self.dormant[i];
+            let (x, y, r) = (d.place.x as i32, d.place.y as i32, d.reach + 12);
+            if inside(x - r, y - r, x + r, y + r) && self.free_slot().is_some() {
+                let d = self.dormant.swap_remove(i);
+                self.add_body(d.w, d.h, d.cells, d.place, Vector::ZERO, 0.0, d.prop);
+            } else {
+                i += 1;
+            }
+        }
+    }
+
+    fn saved_index(&self, cx: i32, cy: i32) -> Option<usize> {
+        let (cw, ch) = self.floor.chunks();
+        (cx >= 0 && cy >= 0 && cx < cw && cy < ch).then(|| (cy * cw + cx) as usize)
+    }
+
+    fn unload(&mut self, (cx, cy): (i32, i32)) {
+        if let Some(i) = self.saved_index(cx, cy) {
+            if self.grid.is_touched(cx, cy) {
+                self.saved[i] = Some(self.grid.pack_chunk(cx, cy));
+            }
+        }
+        for ty in 0..CHUNK / TILE {
+            for tx in 0..CHUNK / TILE {
+                let t = &mut self.tiles[tile(cx * CHUNK + tx * TILE, cy * CHUNK + ty * TILE)];
+                let old = std::mem::take(t);
+                if let Some(c) = old.collider {
+                    self.phys.remove_collider(c);
+                }
+            }
+        }
+    }
+
+    /// A chunk's cells: as they were left, or freshly painted.
+    fn fetch(&self, cx: i32, cy: i32) -> [u16; (CHUNK * CHUNK) as usize] {
+        let mats = match self.saved_index(cx, cy).and_then(|i| self.saved[i].as_ref()) {
+            Some(rle) => {
+                let mut m = [EMPTY; (CHUNK * CHUNK) as usize];
+                let mut at = 0;
+                for run in rle.chunks_exact(2) {
+                    m[at..at + run[0] as usize].fill(run[1]);
+                    at += run[0] as usize;
+                }
+                m
+            }
+            None => self.floor.paint(cx, cy),
+        };
+        std::array::from_fn(|i| match mats[i] {
+            EMPTY => 0,
+            m => cell(m, shade(m, cx * CHUNK + i as i32 % CHUNK, cy * CHUNK + i as i32 / CHUNK)),
+        })
+    }
+
+    /// Bytes held for chunks that were changed and unloaded.
+    pub fn saved_bytes(&self) -> usize {
+        self.saved.iter().flatten().map(|s| s.len()).sum()
+    }
+
+    // ---------------------------------------------------------------- bodies
+
+    fn free_slot(&self) -> Option<usize> {
+        self.bodies.iter().position(|b| b.is_none())
+    }
+
+    /// Adds a body whose centre of mass lies at `place`. Returns its slot.
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_body(&mut self, w: i32, h: i32, cells: Vec<u16>, place: Place, vel: Vector, spin: f32, prop: Option<Prop>) -> Option<usize> {
+        let slot = self.free_slot()?;
+        let (mut mass, mut cx, mut cy) = (0.0, 0.0, 0.0);
+        for (i, &c) in cells.iter().enumerate().filter(|(_, c)| **c != 0) {
+            let d = info((c >> 8) as Mat).density;
+            mass += d;
+            cx += d * (i as i32 % w) as f32;
+            cy += d * (i as i32 / w) as f32;
+        }
+        let n = cells.iter().filter(|c| **c != 0).count();
+        if n == 0 || mass <= 0.0 {
+            return None;
+        }
+        let (cx, cy) = (cx / mass + 0.5, cy / mass + 0.5);
+        let shape = outline(&cells, w, h, cx, cy)?;
+        let rot = Rotation::from_cos_sin_unchecked(place.cos, place.sin);
+        let rb = self.phys.insert_body(
+            RigidBodyBuilder::dynamic()
+                .pose(Pose::from_parts(Vector::new(place.x, place.y), rot))
+                .linvel(vel)
+                .angvel(spin)
+                .angular_damping(0.4)
+                .soft_ccd_prediction(8.0)
+                .user_data(slot as u128),
+        );
+        let area = shape.mass_properties(1.0).mass().max(1.0);
+        let collider = self.phys.insert_collider(
+            ColliderBuilder::new(shape).density(mass * CELL_MASS / area).friction(0.7).restitution(0.05),
+            Some(rb),
+        );
+        let px = cells.iter().map(|&c| color((c >> 8) as Mat, c as u8)).collect();
+        let embers = cells.iter().filter(|&&c| (c >> 8) as Mat == EMBER).count() as u32;
+        let mut b = Body {
+            w,
+            h,
+            cells,
+            px,
+            cx,
+            cy,
+            prop,
+            rb,
+            collider,
+            stamped: Vec::new(),
+            pose: place,
+            feelers: Vec::new(),
+            support: 0.0,
+            density: mass / n as f32,
+            embers,
+            dirty: false,
+            cool: 20,
+            before: vel,
+            thrown: 0,
+        };
+        b.feelers = feelers(&b);
+        self.bodies[slot] = Some(Box::new(b));
+        self.stamp(slot);
+        Some(slot)
+    }
+
+    pub fn velocity(&self, slot: usize) -> (f32, f32) {
+        self.bodies[slot].as_ref().map_or((0.0, 0.0), |b| {
+            let v = self.phys.bodies[b.rb].linvel();
+            (v.x, v.y)
+        })
+    }
+
+    /// Where a body is now, for drawing.
+    pub fn place(&self, b: &Body) -> Place {
+        Place::of(&self.phys.bodies[b.rb])
+    }
+
+    pub fn mass(&self, slot: usize) -> f32 {
+        self.bodies[slot].as_ref().map_or(0.0, |b| self.phys.bodies[b.rb].mass())
+    }
+
+    /// Changes a body's velocity as a blow at (`x`, `y`) would. `dv` is the
+    /// change a body of mass 1 gets; heavy ones move less, light ones no more
+    /// than `dv`.
+    pub fn shove(&mut self, slot: usize, x: f32, y: f32, dvx: f32, dvy: f32) {
+        if let Some(b) = &mut self.bodies[slot] {
+            let rb = &mut self.phys.bodies[b.rb];
+            let j = rb.mass().min(1.0);
+            // Hit near the middle, so blows throw more than they spin.
+            let c = rb.translation();
+            let p = Vector::new(c.x + (x - c.x) * 0.3, c.y + (y - c.y) * 0.3);
+            rb.apply_impulse_at_point(Vector::new(dvx * j, dvy * j), p, true);
+            b.cool = b.cool.max(6);
+        }
+    }
+
+    pub fn set_pawn(&mut self, x: f32, y: f32) {
+        self.phys.bodies[self.pawn].set_next_kinematic_translation(Vector::new(x, y));
+    }
+
+    pub fn warp_pawn(&mut self, x: f32, y: f32) {
+        self.phys.bodies[self.pawn].set_translation(Vector::new(x, y), true);
+    }
+
+    fn unstamp(&mut self, slot: usize) {
+        let Some(b) = &mut self.bodies[slot] else { return };
+        for (x, y) in std::mem::take(&mut b.stamped) {
+            if self.grid.body(x, y) == Some(slot as u8) {
+                self.grid.set(x, y, 0);
+            }
+        }
+    }
+
+    /// Writes a body's cells into the grid where it now is, pushing loose
+    /// cells out of the way.
+    fn stamp(&mut self, slot: usize) {
+        let Some(mut b) = self.bodies[slot].take() else { return };
+        let p = Place::of(&self.phys.bodies[b.rb]);
+        b.pose = p;
+        b.stamped.clear();
+        let (rx, ry) = b.reach(&p);
+        for y in (p.y - ry).floor() as i32..=(p.y + ry).ceil() as i32 {
+            let (mut lx, mut ly) = p.local((p.x - rx).floor() + 0.5, y as f32 + 0.5);
+            lx += b.cx;
+            ly += b.cy;
+            for x in (p.x - rx).floor() as i32..=(p.x + rx).ceil() as i32 {
+                let (ix, iy) = (lx.floor() as i32, ly.floor() as i32);
+                lx += p.cos;
+                ly -= p.sin;
+                if ix < 0 || iy < 0 || ix >= b.w || iy >= b.h || b.cells[(iy * b.w + ix) as usize] == 0 || !self.grid.inside(x, y) {
+                    continue;
+                }
+                let there = self.grid.raw(x, y);
+                match info((there >> 8) as Mat).kind {
+                    Kind::Solid | Kind::Body => continue,
+                    Kind::Powder | Kind::Liquid => self.displace(x, y, there, (p.x - rx).floor() as i32 - 1, (p.x + rx).ceil() as i32 + 1),
+                    _ => {}
+                }
+                self.grid.stamp_body(x, y, slot as u8);
+                b.stamped.push((x, y));
+            }
+        }
+        self.bodies[slot] = Some(b);
+    }
+
+    /// Finds room for a loose cell that a body between columns `left` and
+    /// `right` moved onto: on top of whatever lies beside the body, or else
+    /// anywhere close.
+    fn displace(&mut self, x: i32, y: i32, c: u16, left: i32, right: i32) {
+        let sides = if x - left < right - x { [left, right] } else { [right, left] };
+        for nx in sides {
+            for ny in (y - 60..=y).rev() {
+                match self.grid.kind(nx, ny) {
+                    Kind::Empty | Kind::Gas => return self.grid.set(nx, ny, c),
+                    Kind::Solid | Kind::Body => break,
+                    _ => {}
+                }
+            }
+        }
+        for (dx, dy) in [(0, -1), (1, 0), (-1, 0)] {
+            for i in 1..=44 {
+                let (nx, ny) = (x + dx * i, y + dy * i);
+                match self.grid.kind(nx, ny) {
+                    Kind::Empty | Kind::Gas => return self.grid.set(nx, ny, c),
+                    Kind::Solid => break,
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    /// Water and sand hold bodies up and slow them down.
+    fn buoyancy(&mut self) {
+        let tick = self.grid.tick;
+        for (s, b) in self.bodies.iter_mut().enumerate() {
+            let Some(b) = b else { continue };
+            let rb = &mut self.phys.bodies[b.rb];
+            let asleep = rb.is_sleeping();
+            if b.feelers.is_empty() || (asleep && !(tick + s as u32).is_multiple_of(8)) {
+                continue;
+            }
+            let p = Place::of(rb);
+            let n = b.feelers.len() as f32;
+            let g = rb.mass() * GRAVITY * DT;
+            let (mut touching, mut wet, mut lift) = (0.0, 0.0, 0.0);
+            let mut hot = None;
+            let mut pushes = [(Vector::ZERO, 0.0); 12];
+            for (i, f) in b.feelers.iter().enumerate() {
+                let (x, y) = p.out(f.x, f.y);
+                let m = self.grid.mat(x.floor() as i32, y.floor() as i32);
+                let ratio = match info(m).kind {
+                    Kind::Liquid => {
+                        wet += 1.0;
+                        info(m).density / b.density
+                    }
+                    Kind::Powder => 4.0,
+                    _ => continue,
+                };
+                if m == LAVA {
+                    hot = Some((x as i32, y as i32));
+                }
+                touching += 1.0;
+                lift += ratio / n;
+                pushes[i] = (Vector::new(x, y), ratio / n);
+            }
+            let support = touching / n;
+            if asleep {
+                if support < b.support - 0.15 {
+                    rb.wake_up(true);
+                }
+                continue;
+            }
+            b.support = support;
+            if touching == 0.0 {
+                continue;
+            }
+            // Sand holds a body still; only liquid pushes one up.
+            let sandy = 1.0 - wet / touching;
+            let cap = if wet > 0.0 { f32::MAX } else { 1.0 };
+            let k = g * (cap / lift).min(1.0);
+            for (at, r) in pushes.iter().filter(|p| p.1 > 0.0) {
+                rb.apply_impulse_at_point(Vector::new(0.0, -r * k), *at, false);
+            }
+            let slow = 1.0 - support * (0.05 + 0.3 * sandy);
+            let (v, a) = (rb.linvel(), rb.angvel());
+            rb.set_linvel(v * slow, false);
+            rb.set_angvel(a * slow, false);
+            if let Some((x, y)) = hot {
+                if tick.is_multiple_of(6) {
+                    self.grid.events.push(Event::Heat(s as u8, x, y));
+                }
+            }
+        }
+    }
+
+    // --------------------------------------------------------------- terrain
+
+    /// Makes sure every body has colliders for the walls around it, and that
+    /// they match the walls as they are now.
+    fn terrain(&mut self) {
+        for s in 0..self.bodies.len() {
+            let Some(b) = &self.bodies[s] else { continue };
+            let rb = &self.phys.bodies[b.rb];
+            let asleep = rb.is_sleeping();
+            let p = Place::of(rb);
+            let v = rb.linvel() * DT;
+            let (rx, ry) = b.reach(&p);
+            let (rx, ry) = (rx + v.x.abs() + 4.0, ry + v.y.abs() + 4.0);
+            let t = |v: f32| (v as i32).div_euclid(TILE);
+            for ty in t(p.y - ry)..=t(p.y + ry) {
+                for tx in t(p.x - rx)..=t(p.x + rx) {
+                    let i = tile(tx * TILE, ty * TILE);
+                    let known = self.tiles[i].built;
+                    if (self.grid.stale[i] && known) || (!known && !asleep) {
+                        self.build_tile(tx, ty, i);
+                    }
+                }
+            }
+        }
+    }
+
+    fn build_tile(&mut self, tx: i32, ty: i32, i: usize) {
+        self.grid.stale[i] = false;
+        // Removing the old collider also wakes whatever rested on it.
+        if let Some(old) = std::mem::take(&mut self.tiles[i]).collider {
+            self.phys.remove_collider(old);
+        }
+        self.tiles[i].built = true;
+        if !self.grid.inside(tx * TILE, ty * TILE) {
+            return;
+        }
+        let mut rows = self.grid.tile_mask(tx, ty).map(|r| r as u128);
+        let boxes = rectangles(&mut rows);
+        let Some(shape) = boxes_shape(&boxes, 0.0, 0.0) else { return };
+        let at = Vector::new((tx * TILE) as f32, (ty * TILE) as f32);
+        let c = ColliderBuilder::new(shape).translation(at).friction(0.7);
+        self.tiles[i].collider = Some(self.phys.insert_collider(c, None));
+    }
+
+    // -------------------------------------------------------------- breaking
+
+    /// Breaks one cell if `power` is enough, throwing its debris along
+    /// (`vx`, `vy`). Works on walls and bodies alike.
+    pub fn break_at(&mut self, x: i32, y: i32, power: u8, vx: f32, vy: f32) -> bool {
+        let c = self.grid.raw(x, y);
+        let m = (c >> 8) as Mat;
+        let broken = if m == BODY {
+            let Some(b) = &mut self.bodies[c as u8 as usize] else { return false };
+            let Some(i) = b.pixel_at(x, y) else { return false };
+            let was = (b.cells[i] >> 8) as Mat;
+            if was == EMPTY || info(was).hard > power {
+                return false;
+            }
+            let shade = b.cells[i] as u8;
+            b.set(i, 0);
+            b.dirty = true;
+            b.cool = b.cool.min(1);
+            (was, shade)
+        } else {
+            if info(m).kind != Kind::Solid || info(m).hard > power {
+                return false;
+            }
+            self.loose.push_back((x, y));
+            (m, c as u8)
+        };
+        self.grid.set(x, y, 0);
+        let debris = info(broken.0).debris;
+        let r = self.grid.rand();
+        if debris != EMPTY && r & 1 == 0 {
+            let (jx, jy) = ((r >> 4 & 63) as f32 - 31.5, (r >> 10 & 63) as f32 - 50.0);
+            self.throw(x, y, cell(debris, broken.1 & 15), vx + jx, vy + jy);
+        }
+        true
+    }
+
+    /// Breaks everything within `r` of a point.
+    pub fn carve(&mut self, x: f32, y: f32, r: f32, power: u8, vx: f32, vy: f32) -> u32 {
+        let mut n = 0;
+        self.each_in(x, y, r, |w, cx, cy, _| n += w.break_at(cx, cy, power, vx, vy) as u32);
+        n
+    }
+
+    fn each_in(&mut self, x: f32, y: f32, r: f32, mut f: impl FnMut(&mut World, i32, i32, f32)) {
+        for cy in (y - r).floor() as i32..=(y + r).ceil() as i32 {
+            for cx in (x - r).floor() as i32..=(x + r).ceil() as i32 {
+                let d = (cx as f32 + 0.5 - x).hypot(cy as f32 + 0.5 - y);
+                if d <= r {
+                    f(self, cx, cy, d);
+                }
+            }
+        }
+    }
+
+    /// Cracks what is within `r` of a point into chunks: breaks the borders of
+    /// a Voronoi diagram, and the circle around it, and leaves the rest whole.
+    pub fn shatter(&mut self, x: f32, y: f32, r: f32, power: u8, vx: f32, vy: f32) -> u32 {
+        let n = (3.0 + r * 0.35).min(9.0) as usize;
+        let mut seeds = [(0.0f32, 0.0f32); 9];
+        for s in &mut seeds[..n] {
+            let (a, d) = (self.grid.rand() as f32 * 0.001, (self.grid.rand() % 1000) as f32 / 1000.0);
+            *s = (x + a.cos() * r * d, y + a.sin() * r * d);
+        }
+        let mut broken = 0;
+        self.each_in(x, y, r, |w, cx, cy, d| {
+            let (mut a, mut b) = (f32::MAX, f32::MAX);
+            for s in &seeds[..n] {
+                let d = (cx as f32 + 0.5 - s.0).hypot(cy as f32 + 0.5 - s.1);
+                if d < a {
+                    (a, b) = (d, a);
+                } else if d < b {
+                    b = d;
+                }
+            }
+            if b - a < 1.3 || d > r - 1.2 {
+                broken += w.break_at(cx, cy, power, vx, vy) as u32;
+            }
+        });
+        if broken > 0 {
+            self.fx.push(Fx::Crack(x, y, broken));
+        }
+        broken
+    }
+
+    /// Sets off an explosion at the end of this tick.
+    pub fn explode(&mut self, x: f32, y: f32, r: f32) {
+        if self.booms.len() < 6 {
+            self.booms.push((x, y, r));
+        }
+    }
+
+    fn boom(&mut self, x: f32, y: f32, r: f32) {
+        self.fx.push(Fx::Boom(x, y, r));
+        self.carve(x, y, r * 0.45, 3, 0.0, -60.0);
+        self.shatter(x, y, r * 0.85, 3, 0.0, -60.0);
+        self.each_in(x, y, r * 0.6, |w, cx, cy, _| {
+            if w.grid.mat(cx, cy) == EMPTY && w.grid.rand() & 3 == 0 {
+                w.grid.set_mat(cx, cy, FIRE);
+            }
+        });
+        for s in 0..self.bodies.len() {
+            let Some(b) = &self.bodies[s] else { continue };
+            let p = Place::of(&self.phys.bodies[b.rb]);
+            let (dx, dy) = (p.x - x, p.y - y);
+            let d = dx.hypot(dy).max(1.0);
+            if d < r * 2.2 {
+                let k = 420.0 * (1.0 - d / (r * 2.2));
+                self.shove(s, x, y, dx / d * k, dy / d * k - k * 0.4);
+            }
+        }
+    }
+
+    /// Lets go of wall pieces that nothing holds up any more.
+    fn detach(&mut self) {
+        if self.loose.is_empty() {
+            return;
+        }
+        self.grid.begin_search();
+        // Searches that reach a big piece of wall are the slow ones; after a
+        // few, leave the rest for the next tick.
+        let mut anchored = 0;
+        while let Some((x, y)) = self.loose.pop_front() {
+            for (nx, ny) in [(x, y + 1), (x + 1, y), (x - 1, y), (x, y - 1)] {
+                let solid = self.grid.kind(nx, ny) == Kind::Solid;
+                match self.grid.island(nx, ny, MAX_PIECE, MAX_SPAN) {
+                    Some(cells) => self.uproot(&cells),
+                    None => anchored += solid as u32,
+                }
+            }
+            if anchored > 400 {
+                break;
+            }
+        }
+    }
+
+    /// Turns cells of the grid into a body.
+    fn uproot(&mut self, cells: &[(i32, i32)]) {
+        // Gratings are bolted down, along with whatever they carry.
+        if cells.iter().any(|&(x, y)| self.grid.mat(x, y) == GRATE) {
+            return;
+        }
+        let x0 = cells.iter().map(|c| c.0).min().unwrap();
+        let y0 = cells.iter().map(|c| c.1).min().unwrap();
+        let w = cells.iter().map(|c| c.0).max().unwrap() - x0 + 1;
+        let h = cells.iter().map(|c| c.1).max().unwrap() - y0 + 1;
+        let mut pic = vec![0u16; (w * h) as usize];
+        for &(x, y) in cells {
+            pic[((y - y0) * w + x - x0) as usize] = self.grid.raw(x, y);
+            self.grid.set(x, y, 0);
+        }
+        if cells.len() < MIN_PIECE || self.free_slot().is_none() {
+            return self.crumble(&pic, w, &Place::at(x0 as f32, y0 as f32), 0.0, 0.0, Vector::ZERO);
+        }
+        let (cx, cy) = center(&pic, w);
+        self.add_body(w, h, pic, Place::at(x0 as f32 + cx, y0 as f32 + cy), Vector::ZERO, 0.0, None);
+    }
+
+    /// Scatters a picture's cells as loose debris.
+    fn crumble(&mut self, pic: &[u16], w: i32, p: &Place, cx: f32, cy: f32, v: Vector) {
+        for (i, &c) in pic.iter().enumerate().filter(|(_, c)| **c != 0) {
+            let (x, y) = p.out((i as i32 % w) as f32 + 0.5 - cx, (i as i32 / w) as f32 + 0.5 - cy);
+            let m = (c >> 8) as Mat;
+            let to = if info(m).kind == Kind::Solid { info(m).debris } else { m };
+            let r = self.grid.rand();
+            if to != EMPTY && (to == m || r & 1 == 0) {
+                self.throw(x as i32, y as i32, cell(to, c as u8 & 15), v.x + (r >> 3 & 63) as f32 - 32.0, v.y - (r >> 9 & 63) as f32);
+            }
+        }
+    }
+
+    /// Rebuilds bodies that lost pixels, splitting the ones that came apart.
+    fn mend(&mut self) {
+        for s in 0..self.bodies.len() {
+            let Some(b) = &mut self.bodies[s] else { continue };
+            b.cool = b.cool.saturating_sub(1);
+            b.thrown = b.thrown.saturating_sub(1);
+            if b.dirty && b.cool == 0 {
+                self.split(s);
+            }
+        }
+    }
+
+    fn split(&mut self, s: usize) {
+        self.unstamp(s);
+        let b = self.bodies[s].take().unwrap();
+        let place = b.pose;
+        let old = self.phys.remove_body(b.rb).unwrap();
+        // The body may have moved since its cells were hit; keep up with it.
+        let place = Place::of(&old).or(place);
+        if b.prop == Some(Prop::Keg) {
+            return self.explode(place.x, place.y, 30.0);
+        }
+        let velocity = |x: f32, y: f32| old.velocity_at_point(Vector::new(x, y));
+        // A breached container spills.
+        let mut cells = b.cells;
+        let spilled: Vec<u16> = cells.iter_mut().map(|c| if is_solid(*c) { 0 } else { std::mem::take(c) }).collect();
+        self.crumble(&spilled, b.w, &place, b.cx, b.cy, old.linvel());
+
+        let mut group = vec![0u16; cells.len()];
+        let mut stack = Vec::new();
+        let mut pieces = 0;
+        for start in 0..cells.len() {
+            if cells[start] == 0 || group[start] != 0 {
+                continue;
+            }
+            pieces += 1;
+            group[start] = pieces;
+            stack.push(start as i32);
+            let (mut n, mut x0, mut y0, mut x1, mut y1) = (0, b.w, b.h, 0, 0);
+            while let Some(i) = stack.pop() {
+                n += 1;
+                let (x, y) = (i % b.w, i / b.w);
+                (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+                for (nx, ny) in [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)] {
+                    let j = ny * b.w + nx;
+                    if nx >= 0 && ny >= 0 && nx < b.w && ny < b.h && cells[j as usize] != 0 && group[j as usize] == 0 {
+                        group[j as usize] = pieces;
+                        stack.push(j);
+                    }
+                }
+            }
+            let (w, h) = (x1 - x0 + 1, y1 - y0 + 1);
+            let mut pic = vec![0u16; (w * h) as usize];
+            for y in 0..h {
+                for x in 0..w {
+                    let i = ((y0 + y) * b.w + x0 + x) as usize;
+                    if group[i] == pieces {
+                        pic[(y * w + x) as usize] = cells[i];
+                    }
+                }
+            }
+            let (cx, cy) = center(&pic, w);
+            let (wx, wy) = place.out(x0 as f32 + cx - b.cx, y0 as f32 + cy - b.cy);
+            let at = Place { x: wx, y: wy, ..place };
+            let v = velocity(wx, wy);
+            if n < MIN_PIECE || self.free_slot().is_none() {
+                self.crumble(&pic, w, &at, cx, cy, v);
+            } else if let Some(slot) = self.add_body(w, h, pic, at, v, old.angvel(), None) {
+                self.bodies[slot].as_mut().unwrap().thrown = b.thrown;
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ fire
+
+    fn events(&mut self) {
+        for e in std::mem::take(&mut self.grid.events) {
+            match e {
+                Event::Lost(x, y) => self.loose.push_back((x, y)),
+                Event::Heat(s, x, y) => {
+                    let Some(b) = &mut self.bodies[s as usize] else { continue };
+                    let Some(i) = b.pixel_at(x, y) else { continue };
+                    let m = (b.cells[i] >> 8) as Mat;
+                    if m == KEG {
+                        b.dirty = true;
+                    } else if info(m).burn > 0 && info(m).kind == Kind::Solid {
+                        b.set(i, cell(EMBER, 9));
+                        b.embers += 1;
+                    }
+                }
+                Event::Corrode(s, x, y) => {
+                    self.break_at(x, y, 3, 0.0, 0.0);
+                    if let Some(b) = &mut self.bodies[s as usize] {
+                        b.cool = b.cool.max(15);
+                    }
+                }
+            }
+        }
+    }
+
+    fn burn_bodies(&mut self) {
+        for s in 0..self.bodies.len() {
+            if self.bodies[s].as_ref().is_none_or(|b| b.embers == 0) || !(self.grid.tick + s as u32).is_multiple_of(6) {
+                continue;
+            }
+            let mut b = self.bodies[s].take().unwrap();
+            let doused = b.support > 0.2 && {
+                let f = b.feelers[(self.grid.rand() as usize) % b.feelers.len()];
+                let (x, y) = b.pose.out(f.x, f.y);
+                self.grid.mat(x as i32, y as i32) == WATER
+            };
+            b.embers = 0;
+            for i in 0..b.cells.len() {
+                if (b.cells[i] >> 8) as Mat != EMBER {
+                    continue;
+                }
+                let r = self.grid.rand();
+                if doused || (r >> 4).is_multiple_of(45) {
+                    b.set(i, 0);
+                    b.dirty = true;
+                    b.cool = b.cool.max(18);
+                    continue;
+                }
+                b.embers += 1;
+                let (x, y) = (i as i32 % b.w, i as i32 / b.w);
+                let (dx, dy) = [(0, -1), (1, 0), (-1, 0), (0, 1)][(r & 3) as usize];
+                if b.solid(x + dx, y + dy) {
+                    let j = ((y + dy) * b.w + x + dx) as usize;
+                    if info((b.cells[j] >> 8) as Mat).burn > 0 && (r >> 10) & 3 == 0 {
+                        b.set(j, cell(EMBER, (r >> 14) as u8 & 15));
+                    }
+                } else if (r >> 10) & 3 == 0 {
+                    let (wx, wy) = b.pose.out((x + dx) as f32 + 0.5 - b.cx, (y + dy) as f32 + 0.5 - b.cy);
+                    if self.grid.mat(wx as i32, wy as i32) == EMPTY {
+                        self.grid.set_mat(wx as i32, wy as i32, FIRE);
+                    }
+                }
+                b.set(i, cell(EMBER, (r >> 18) as u8 & 15));
+            }
+            self.bodies[s] = Some(b);
+        }
+    }
+
+    // ------------------------------------------------------------- particles
+
+    pub fn throw(&mut self, x: i32, y: i32, c: u16, vx: f32, vy: f32) {
+        if self.parts.len() < MAX_PARTS {
+            self.parts.push(Part { x: x as f32 + 0.5, y: y as f32 + 0.5, vx, vy, c, life: 300 });
+        } else {
+            self.settle(x, y, c);
+        }
+    }
+
+    /// Throws `n` cells of a material out of a point.
+    pub fn spray(&mut self, x: f32, y: f32, m: Mat, n: u32, speed: f32) {
+        for _ in 0..n {
+            let r = self.grid.rand();
+            let (a, k) = ((r & 1023) as f32 * std::f32::consts::TAU / 1024.0, 0.3 + (r >> 10 & 255) as f32 / 365.0);
+            self.throw(x as i32, y as i32, cell(m, (r >> 18) as u8 & 15), a.cos() * speed * k, a.sin() * speed * k - speed * 0.4);
+        }
+    }
+
+    /// Leaves a loose cell in the grid, if there is room for it.
+    fn settle(&mut self, x: i32, y: i32, c: u16) {
+        let k = info((c >> 8) as Mat).kind;
+        if matches!(k, Kind::Powder | Kind::Liquid | Kind::Gas) && matches!(self.grid.kind(x, y), Kind::Empty | Kind::Gas) {
+            self.grid.set(x, y, c);
+        }
+    }
+
+    fn fly(&mut self) {
+        let mut i = 0;
+        while i < self.parts.len() {
+            let mut p = self.parts[i];
+            p.vy += GRAVITY * 0.8 * DT;
+            p.life -= 1;
+            let (dx, dy) = (p.vx * DT, p.vy * DT);
+            let steps = dx.abs().max(dy.abs()).ceil().clamp(1.0, 12.0);
+            let mut done = p.life == 0;
+            for _ in 0..steps as i32 {
+                let (nx, ny) = (p.x + dx / steps, p.y + dy / steps);
+                if !matches!(self.grid.kind(nx.floor() as i32, ny.floor() as i32), Kind::Empty | Kind::Gas) {
+                    done = true;
+                    break;
+                }
+                (p.x, p.y) = (nx, ny);
+            }
+            if done {
+                self.settle(p.x.floor() as i32, p.y.floor() as i32, p.c);
+                self.parts.swap_remove(i);
+            } else {
+                self.parts[i] = p;
+                i += 1;
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ tick
+
+    pub fn step(&mut self) {
+        self.events();
+        self.burn_bodies();
+        self.mend();
+        self.detach();
+        self.terrain();
+        self.buoyancy();
+        for b in self.bodies.iter_mut().flatten() {
+            b.before = self.phys.bodies[b.rb].linvel();
+        }
+        self.phys.step();
+        self.impacts();
+        for s in 0..self.bodies.len() {
+            let Some(b) = &self.bodies[s] else { continue };
+            let p = Place::of(&self.phys.bodies[b.rb]);
+            let d = (p.x - b.pose.x).abs().max((p.y - b.pose.y).abs()).max((p.sin - b.pose.sin).abs() * 12.0);
+            if d > 0.25 {
+                self.unstamp(s);
+                self.stamp(s);
+            }
+        }
+        self.grid.step();
+        self.fly();
+        for (x, y, r) in std::mem::take(&mut self.booms) {
+            self.boom(x, y, r);
+        }
+    }
+
+    /// Bodies that hit something hard enough break where they hit it.
+    fn impacts(&mut self) {
+        for s in 0..self.bodies.len() {
+            let Some(b) = &mut self.bodies[s] else { continue };
+            let rb = &self.phys.bodies[b.rb];
+            if rb.is_sleeping() || b.cool > 0 {
+                continue;
+            }
+            let (v0, v1) = (b.before, rb.linvel());
+            let jolt = (v1 - v0 - Vector::new(0.0, GRAVITY * DT)).length();
+            if jolt < 110.0 {
+                continue;
+            }
+            b.cool = 10;
+            let speed = v0.length().max(1.0);
+            let p = Place::of(rb);
+            let (rx, ry) = b.reach(&p);
+            // The side that was leading.
+            let (hx, hy) = (p.x + v0.x / speed * rx * 0.8, p.y + v0.y / speed * ry * 0.8);
+            self.fx.push(Fx::Thud(hx, hy, jolt));
+            let hard = b.cells.iter().find(|c| is_solid(**c)).map_or(3, |&c| info((c >> 8) as Mat).hard);
+            let limit = 120.0 + 75.0 * hard as f32;
+            if b.prop == Some(Prop::Keg) && jolt > 300.0 {
+                b.dirty = true;
+                b.cool = 0;
+            } else if jolt > limit {
+                b.cool = 1;
+                self.shatter(hx, hy, (5.0 + (jolt - limit) * 0.05).min(16.0), hard, v1.x * 0.5, v1.y * 0.5);
+            }
+        }
+    }
+
+    pub fn stats(&self) -> (usize, usize) {
+        let live = self.bodies.iter().flatten();
+        (live.clone().count(), live.filter(|b| !self.phys.bodies[b.rb].is_sleeping()).count())
+    }
+
+    /// The colliders of a body, for the tests.
+    pub fn collider_of(&self, slot: usize) -> Option<&Collider> {
+        self.bodies[slot].as_ref().map(|b| &self.phys.colliders[b.collider])
+    }
+}
+
+impl Place {
+    /// `self`, which is where the body really is; the stamp's place is only
+    /// used if physics lost it.
+    fn or(self, stamp: Place) -> Place {
+        if self.x.is_finite() && self.y.is_finite() { self } else { stamp }
+    }
+}
+
+/// Centre of mass of a picture, in its own pixels.
+fn center(pic: &[u16], w: i32) -> (f32, f32) {
+    let (mut m, mut x, mut y) = (0.0, 0.0, 0.0);
+    for (i, &c) in pic.iter().enumerate().filter(|(_, c)| **c != 0) {
+        let d = info((c >> 8) as Mat).density;
+        m += d;
+        x += d * (i as i32 % w) as f32;
+        y += d * (i as i32 / w) as f32;
+    }
+    if m == 0.0 { (0.0, 0.0) } else { (x / m + 0.5, y / m + 0.5) }
+}
+
+fn boxes_shape(boxes: &[(i32, i32, i32, i32)], cx: f32, cy: f32) -> Option<SharedShape> {
+    let part = |&(x, y, w, h): &(i32, i32, i32, i32)| {
+        let (hw, hh) = (w as f32 / 2.0, h as f32 / 2.0);
+        (Pose::translation(x as f32 + hw - cx, y as f32 + hh - cy), SharedShape::cuboid(hw, hh))
+    };
+    (!boxes.is_empty()).then(|| SharedShape::compound(boxes.iter().map(part).collect()))
+}
+
+/// The collision shape of a picture: its convex hull if it nearly fills it
+/// (cheaper, and it rolls), otherwise rectangles that cover it exactly.
+fn outline(cells: &[u16], w: i32, h: i32, cx: f32, cy: f32) -> Option<SharedShape> {
+    let mut rows = vec![0u128; h as usize];
+    let mut n = 0;
+    for (i, _) in cells.iter().enumerate().filter(|(_, c)| **c != 0) {
+        rows[i / w as usize] |= 1 << (i % w as usize);
+        n += 1;
+    }
+    let mut pts = Vec::with_capacity(rows.len() * 4);
+    for (y, r) in rows.iter().enumerate().filter(|(_, r)| **r != 0) {
+        let (a, b) = (r.trailing_zeros() as f32, 128.0 - r.leading_zeros() as f32);
+        for (x, y) in [(a, y), (b, y), (a, y + 1), (b, y + 1)] {
+            pts.push(Vector::new(x - cx, y as f32 - cy));
+        }
+    }
+    let hull = hull(&mut pts);
+    let area = (0..hull.len()).map(|i| hull[i].perp_dot(hull[(i + 1) % hull.len()])).sum::<f32>().abs() / 2.0;
+    if n as f32 > area * 0.84 {
+        if let Some(s) = SharedShape::convex_hull(&hull) {
+            return Some(s);
+        }
+    }
+    boxes_shape(&rectangles(&mut rows), cx, cy)
+}
+
+/// Convex hull by monotone chain, without points on its edges.
+fn hull(pts: &mut Vec<Vector>) -> Vec<Vector> {
+    pts.sort_unstable_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
+    pts.dedup();
+    let mut out: Vec<Vector> = Vec::new();
+    for pass in 0..2 {
+        let base = out.len();
+        for i in 0..pts.len() {
+            let p = if pass == 0 { pts[i] } else { pts[pts.len() - 1 - i] };
+            while out.len() >= base + 2 && (out[out.len() - 1] - out[out.len() - 2]).perp_dot(p - out[out.len() - 1]) <= 0.01 {
+                out.pop();
+            }
+            out.push(p);
+        }
+        out.pop();
+    }
+    out
+}
+
+/// Twelve points around a body, just outside it.
+fn feelers(b: &Body) -> Vec<Vector> {
+    let far = b.w.max(b.h) as f32;
+    (0..12)
+        .filter_map(|i| {
+            let (s, c) = (i as f32 * std::f32::consts::TAU / 12.0).sin_cos();
+            let mut d = far;
+            while d > 0.0 {
+                if b.solid((b.cx + c * d).floor() as i32, (b.cy + s * d).floor() as i32) {
+                    return Some(Vector::new(c * (d + 1.5), s * (d + 1.5)));
+                }
+                d -= 1.0;
+            }
+            None
+        })
+        .collect()
+}

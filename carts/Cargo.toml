@@ -1,7 +1,7 @@
 # Example carts. Built for wasm32 (see .cargo/config.toml): `cargo build --release`
 [workspace]
 resolver = "2"
-members = ["showcase", "plasma", "dodge", "sixfold", "loopbox", "relay", "glean", "dreamlog"]
+members = ["showcase", "plasma", "dodge", "sixfold", "loopbox", "relay", "glean", "dreamlog", "rubble"]
 
 [workspace.dependencies]
 lumen-sdk = { path = "../sdk" }
@@ -12,3 +12,11 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# Simulating every grain of sand wants speed more than a small file.
+[profile.release.package.rubble]
+opt-level = 3
+[profile.release.package.rapier2d]
+opt-level = 3
+[profile.release.package.parry2d]
+opt-level = 3
