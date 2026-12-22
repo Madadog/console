@@ -127,6 +127,24 @@ impl Gfx {
             return;
         }
         let d = tex.src.data;
+        // RGBA images that are only moved and scaled, on an RGBA screen: a row
+        // of the screen reads a single row (or a pair) of the texture.
+        if tex.src.bpp == 32 && self.mode == ColorMode::Rgba && tex.flags & FLIP_X == 0 {
+            let du = fix(inv.0[0] as f64);
+            let linear = tex.flags & TEX_LINEAR != 0;
+            if fix(inv.0[1] as f64) == 0 && if linear { (1..=65536).contains(&du) } else { du == 65536 } {
+                let mut line = std::mem::take(&mut self.line);
+                self.rows(pts, inv, |g, r| {
+                    line.clear();
+                    if linear { tex.smooth_row(&r, &mut line) } else { tex.plain_row(&r, &mut line) }
+                    let at = (r.y * g.w + r.x0) as usize;
+                    // `Replace` copies clear pixels too; see `shade`.
+                    composite(&mut g.rgba[at..at + line.len()], &line, g.blend);
+                });
+                self.line = line;
+                return;
+            }
+        }
         match (tex.src.bpp, self.mode, tex.flags & TEX_LINEAR != 0) {
             // Palette indices straight onto an indexed screen: no colour maths.
             (bpp, ColorMode::Indexed, false) if bpp != 32 => self.scan(pts, inv, |g, i, _, _, u, v| {
@@ -157,17 +175,10 @@ impl Gfx {
     /// Tints and composites the colour `sample` gives for each pixel.
     #[inline(always)]
     fn shade(&mut self, tex: &Tex, pts: &[Pt], inv: &Affine, sample: impl Fn(&Gfx, i64, i64) -> u32) {
-        let tint = tex.tint;
         // Clear pixels leave the screen alone even when replacing, except for
         // RGBA images, which `blit` copies alpha and all.
         let keep_clear = self.blend != Blend::Replace || tex.src.bpp != 32;
-        let tinted = move |c: u32| {
-            if tint == u32::MAX {
-                return c;
-            }
-            let mul = |s| div255_round(super::ch(c, s) * super::ch(tint, s));
-            pack(mul(24), mul(16), mul(8), mul(0))
-        };
+        let tinted = tinter(tex.tint);
         match self.mode {
             ColorMode::Rgba => {
                 let mode = self.blend;
@@ -192,6 +203,20 @@ impl Gfx {
     /// the texel position of the pixel's centre in 16.16 fixed point.
     #[inline(always)]
     fn scan(&mut self, pts: &[Pt], inv: &Affine, mut put: impl FnMut(&mut Gfx, usize, i32, i32, i64, i64)) {
+        self.rows(pts, inv, |g, r| {
+            let base = (r.y * g.w) as usize;
+            let (mut u, mut v) = (r.u, r.v);
+            for x in r.x0..r.x1 {
+                put(g, base + x as usize, x, r.y, u, v);
+                u += r.du;
+                v += r.dv;
+            }
+        });
+    }
+
+    /// Calls `run` for every stretch of covered pixels.
+    #[inline(always)]
+    fn rows(&mut self, pts: &[Pt], inv: &Affine, mut run: impl FnMut(&mut Gfx, Row)) {
         // First pixel whose centre is at or after `v`, kept inside `lo..=hi`.
         let first = |v: f32, lo: i32, hi: i32| (v - 0.5).ceil().clamp(lo as f32, hi as f32) as i32;
         let (cx0, cy0, cx1, cy1) = self.clip;
@@ -224,7 +249,6 @@ impl Gfx {
             }
             let row = if n <= xs.len() { &mut xs[..n] } else { &mut spill[..] };
             row.sort_unstable_by(f32::total_cmp);
-            let base = (y * self.w) as usize;
             for pair in row.chunks_exact(2) {
                 let (x0, x1) = (first(pair[0], cx0, cx1), first(pair[1], cx0, cx1));
                 if x0 >= x1 {
@@ -232,17 +256,97 @@ impl Gfx {
                 }
                 let [a, b, c, d, tx, ty] = inv.0.map(|v| v as f64);
                 let (wx, wy) = ((x0 + self.cam.0) as f64 + 0.5, (y + self.cam.1) as f64 + 0.5);
-                // The nudge keeps texel edges that land exactly on a pixel
-                // centre from flickering with rounding.
-                let fix = |v: f64| (v.clamp(-1e9, 1e9) * 65536.0 + 0.5).floor() as i64;
-                let (mut u, mut v) = (fix(a * wx + c * wy + tx), fix(b * wx + d * wy + ty));
-                let (du, dv) = (fix(a), fix(b));
-                for x in x0..x1 {
-                    put(self, base + x as usize, x, y, u, v);
-                    u += du;
-                    v += dv;
-                }
+                let (u, v) = (fix(a * wx + c * wy + tx), fix(b * wx + d * wy + ty));
+                run(self, Row { y, x0, x1, u, v, du: fix(a), dv: fix(b) });
             }
+        }
+    }
+}
+
+/// Pixels `x0..x1` of screen row `y`: the texel under the first one's centre,
+/// in 16.16 fixed point, and how far the texel moves per pixel.
+struct Row {
+    y: i32,
+    x0: i32,
+    x1: i32,
+    u: i64,
+    v: i64,
+    du: i64,
+    dv: i64,
+}
+
+/// To 16.16. The nudge keeps texel edges that land exactly on a pixel centre
+/// from flickering with rounding.
+#[inline(always)]
+fn fix(v: f64) -> i64 {
+    (v.clamp(-1e9, 1e9) * 65536.0 + 0.5).floor() as i64
+}
+
+/// Multiplies colours by `tint`.
+#[inline(always)]
+fn tinter(tint: u32) -> impl Fn(u32) -> u32 {
+    move |c| {
+        if tint == u32::MAX {
+            return c;
+        }
+        let mul = |s| div255_round(super::ch(c, s) * super::ch(tint, s));
+        pack(mul(24), mul(16), mul(8), mul(0))
+    }
+}
+
+/// Row at a time versions of what `Gfx::shade` samples, for textures that are
+/// upright on the screen. They must give exactly the same pixels.
+impl Tex<'_> {
+    /// Nearest texels at one per pixel: stretches of the image as they are.
+    fn plain_row(&self, r: &Row, out: &mut Vec<u32>) {
+        let tinted = tinter(self.tint);
+        let row = self.index(0, r.v >> 16);
+        let (mut u, mut left) = (r.u >> 16, (r.x1 - r.x0) as i64);
+        while left > 0 {
+            let at = self.wrap(u, self.w) as i64;
+            // Clamped texels past either edge come one by one.
+            let n = if at == u || self.flags & TEX_REPEAT != 0 { left.min(self.w as i64 - at) } else { 1 };
+            let from = row + at as usize;
+            let px = &self.src.data[from * 4..(from + n as usize) * 4];
+            out.extend(px.chunks_exact(4).map(|p| tinted(u32::from_be_bytes([p[0], p[1], p[2], p[3]]))));
+            u += n;
+            left -= n;
+        }
+    }
+
+    /// Bilinear and enlarged: mix the two texel rows once per column, then
+    /// slide along between columns.
+    fn smooth_row(&self, r: &Row, out: &mut Vec<u32>) {
+        let tinted = tinter(self.tint);
+        let fetch = |u, v| fetch_rgba(self.src.data, self.index(u, v));
+        let v = r.v - 0x8000;
+        let (iv, fv) = (v >> 16, (v >> 8) as u32 & 0xFF);
+        let column = |iu: i64| {
+            let (a, b) = (fetch(iu, iv), fetch(iu, iv + 1));
+            let mix = |s| super::ch(a, s) * (256 - fv) + super::ch(b, s) * fv;
+            ([mix(24), mix(16), mix(8)], a & b & 0xFF == 0xFF)
+        };
+        let mut u = r.u - 0x8000;
+        let mut left = (r.x1 - r.x0) as i64;
+        let mut near = column(u >> 16);
+        while left > 0 {
+            let iu = u >> 16;
+            let far = column(iu + 1);
+            // Pixels until the next column.
+            let n = ((((iu + 1) << 16) - u + r.du - 1) / r.du).min(left);
+            if near.1 && far.1 {
+                let (a, b) = (near.0, far.0);
+                out.extend((0..n).map(|i| {
+                    let f = ((u + i * r.du) >> 8) as u32 & 0xFF;
+                    let mix = |k: usize| (a[k] * (256 - f) + b[k] * f + 0x8000) >> 16;
+                    tinted(mix(0) << 24 | mix(1) << 16 | mix(2) << 8 | 0xFF)
+                }));
+            } else {
+                out.extend((0..n).map(|i| tinted(bilinear(u + i * r.du + 0x8000, r.v, fetch))));
+            }
+            u += n * r.du;
+            left -= n;
+            near = far;
         }
     }
 }
@@ -434,6 +538,48 @@ mod tests {
         assert_eq!((row[0], row[15] & 0xFF), (0xFF0000FF, 0));
         assert!(row.windows(2).all(|p| p[1] & 0xFF <= p[0] & 0xFF), "{row:x?}");
         assert!(row.iter().all(|&p| p & 0xFF == 0 || p >> 8 == 0xFF0000), "{row:x?}");
+    }
+
+    /// The row at a time paths give what sampling pixel by pixel gives.
+    #[test]
+    fn upright_rows_match_single_pixels() {
+        let mut mem = noise(24 * 10 * 4);
+        // Mostly opaque, with some translucent texels.
+        for (i, a) in mem.iter_mut().skip(3).step_by(4).enumerate() {
+            if i % 24 < 16 || *a > 80 {
+                *a = 255;
+            }
+        }
+        let src = Src::new(&mem, 0, 32, 24, 10).unwrap();
+        for flags in [0, TEX_REPEAT, TEX_LINEAR, TEX_LINEAR | TEX_REPEAT, TEX_LINEAR | FLIP_Y] {
+            for (blend, tint) in [(0, u32::MAX), (1, u32::MAX), (1, 0xC080FF90), (2, 0xFFFFFFFF), (3, u32::MAX), (3, 0xFFC0A0FF)] {
+                for (k, x, y) in [(1.0, 5.0, 4.0), (1.0, -7.25, 3.5), (2.7, 1.3, -9.0), (8.0, -20.0, 2.0)] {
+                    let tex = Tex { src: &src, x: 3, y: 1, w: 18, h: 7, flags, tint };
+                    let m = Affine([k, 0.0, 0.0, k, x, y]);
+                    let quad = [(-4.0, -3.0), (30.0, -3.0), (25.0, 12.0), (-4.0, 12.0)];
+                    let draw = |fast: bool| {
+                        let mut g = Gfx::new(80, 48, ColorMode::Rgba);
+                        g.gradient(0, 0, 80, 48, 0x204060FF, 0xF0C080FF, false);
+                        g.camera(2, -1);
+                        g.clip(3, 2, 70, 44);
+                        g.set_blend(blend);
+                        if fast {
+                            g.tex_poly(&tex, &quad, &m);
+                        } else {
+                            let screen: Vec<Pt> = quad.iter().map(|&p| g.to_screen(m.apply(p))).collect();
+                            let inv = m.inverse().unwrap();
+                            if flags & TEX_LINEAR != 0 {
+                                g.shade(&tex, &screen, &inv, |_, u, v| bilinear(u, v, |u, v| fetch_rgba(&mem, tex.index(u, v))));
+                            } else {
+                                g.shade(&tex, &screen, &inv, |_, u, v| fetch_rgba(&mem, tex.index(u >> 16, v >> 16)));
+                            }
+                        }
+                        pixels(&g)
+                    };
+                    assert!(draw(true) == draw(false), "flags {flags} blend {blend} tint {tint:x} scale {k}");
+                }
+            }
+        }
     }
 
     #[test]

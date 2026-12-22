@@ -1,85 +1,117 @@
 //! What the player sees and hears: screens, camera, light, sprites and sound.
 
 use crate::art::{self, Pic};
+use crate::bot::{Bot, Choice};
 use crate::cells::*;
-use crate::gen::{Foe, Prop, Theme, DOWN, LEFT, RIGHT, ROOM_H, ROOM_W, UP};
+use crate::gen::{Prop, Works, FOES, ROOM_H, ROOM_W};
 use crate::sfx::{self, Sfx};
-use crate::sim::{Act, Boon, Class, Cue, Input, Run, ShotKind, State, Swing, CLASSES, DRAUGHT, LAST_FLOOR};
+use crate::hud::*;
+use crate::room_art::RoomArt;
+use crate::room_view::ambient;
+use crate::sim::*;
 use crate::world::Fx;
 use lumen_sdk::*;
 
 pub const W: i32 = 384;
 pub const H: i32 = 216;
 
-const PAPER: u32 = 0xF4E9D0FF;
-const DIM: u32 = 0x9A90A8FF;
-const GOLD: u32 = 0xFFD35AFF;
-const BLOOD_RED: u32 = 0xD8434AFF;
+pub const PAPER: u32 = 0xF4E9D0FF;
+pub const DIM: u32 = 0x9A90A8FF;
+pub const GOLD: u32 = 0xFFD35AFF;
+pub const BLOOD_RED: u32 = 0xD8434AFF;
 
 /// Light is worked out per block, a few blocks past the screen's edges.
 const LW: usize = (W / BLOCK) as usize + 8;
 const LH: usize = (H / BLOCK) as usize + 8;
 
 /// The memory of a slice of pixels, for the console to read.
-fn bytes(px: &[u32]) -> &[u8] {
+pub fn bytes(px: &[u32]) -> &[u8] {
     // SAFETY: any u32 is four valid bytes, and u8 has no alignment.
     unsafe { core::slice::from_raw_parts(px.as_ptr() as *const u8, px.len() * 4) }
 }
 
-fn image(p: &Pic) -> Image<'_> {
+pub fn image(p: &Pic) -> Image<'_> {
     Image::new(bytes(&p.px), 32, p.w, p.h)
 }
 
 /// A colour as image pixels hold it.
-const fn texel(c: u32) -> u32 {
+pub const fn texel(c: u32) -> u32 {
     c.swap_bytes()
 }
 
-enum Screen {
+pub enum Screen {
     Title,
     Run(Box<Run>),
 }
 
 pub struct Game {
-    screen: Screen,
-    pick: usize,
-    t: u32,
-    cam: (f32, f32),
-    shake: f32,
-    sfx: Sfx,
+    pub screen: Screen,
+    pub pick: usize,
+    /// Plays instead of the player, for whoever watches.
+    pub demo: Option<Bot>,
+    /// The first floor of a run about to start.
+    pub works: Option<Works>,
+    /// The card it is about to take.
+    want: Choice,
+    pub t: u32,
+    pub cam: (f32, f32),
+    pub shake: f32,
+    pub sfx: Sfx,
     /// The title's sandbox.
-    sand: Box<Grid>,
-    players: Vec<Vec<Pic>>,
-    weapons: Vec<Pic>,
-    foes: Vec<Vec<Pic>>,
-    potion: Pic,
-    torch: Pic,
-    /// Back walls: bricks and bare rock, tiled across a room.
-    walls: [Pic; 2],
+    pub sand: Box<Grid>,
+    pub players: Vec<Vec<Pic>>,
+    pub weapons: Vec<Pic>,
+    pub foes: Vec<Vec<Pic>>,
+    /// What foes hold, and throw.
+    pub gear: [Pic; crate::art_foes::GEAR],
+    pub keg: Pic,
+    pub potion: Pic,
+    pub torch: Pic,
+    /// Back walls, sites and tools.
+    pub rooms: RoomArt,
     /// The white streak behind a blade, and a soft round glow.
-    streak: Pic,
-    glow: Pic,
-    light: Vec<[f32; 3]>,
-    light_px: Vec<u32>,
+    pub streak: Pic,
+    pub glow: Pic,
+    pub light: Vec<[f32; 3]>,
+    pub light_px: Vec<u32>,
     /// The block the light map starts at.
-    light_at: (i32, i32),
-    choice: usize,
-    over: u32,
-    map: bool,
+    pub light_at: (i32, i32),
+    pub choice: usize,
+    pub over: u32,
+    pub map: bool,
     /// Whether the mouse has been used to aim lately.
-    mouse: bool,
-    paused: bool,
-    best: Best,
-    /// Damage numbers: position, amount, age.
-    pops: Vec<(f32, f32, i32, i32)>,
+    pub mouse: bool,
+    pub paused: bool,
+    pub best: Best,
+    /// Damage numbers in the air.
+    pub pops: Vec<Pop>,
+    /// Sparks and blasts still fading.
+    pub flashes: Vec<Flash>,
+    /// Something to tell the player, and for how long it has been up.
+    pub toast: Option<(&'static str, i32)>,
+    pub icons: Vec<Pic>,
+}
+
+pub struct Pop {
+    pub x: f32,
+    pub y: f32,
+    pub n: i32,
+    pub t: i32,
+    pub harm: Harm,
+}
+
+pub struct Flash {
+    pub what: Cue,
+    pub t: i32,
+    pub life: i32,
 }
 
 /// What is kept between sessions.
 #[derive(Clone, Copy, Default)]
-struct Best {
-    depth: u32,
-    gold: u32,
-    wins: u32,
+pub struct Best {
+    pub depth: u32,
+    pub gold: u32,
+    pub wins: u32,
 }
 
 impl Best {
@@ -108,8 +140,8 @@ const LETTERS: [[u8; 5]; 5] = [
     [0b11111, 0b10000, 0b11110, 0b10000, 0b11111], // E
 ];
 /// Where the title's sandbox starts, clear of the grid's resting edge.
-const TX: i32 = 24;
-const TY: i32 = 24;
+pub const TX: i32 = 24;
+pub const TY: i32 = 24;
 
 fn title_sand() -> Box<Grid> {
     let mut g = Box::new(Grid::new());
@@ -130,23 +162,6 @@ fn title_sand() -> Box<Grid> {
 
 impl Game {
     pub fn new() -> Game {
-        let wall = |bricks: bool| {
-            let px = (0..64 * 64)
-                .map(|i| {
-                    let (x, y) = (i % 64, i / 64);
-                    let n = (crate::gen::hash(x / 2, y / 2, 7) & 7) as i32;
-                    let v = if bricks {
-                        let row = y / 8;
-                        let bx = (x + row % 2 * 8) % 64;
-                        if y % 8 == 0 || bx % 16 == 0 { 28 } else { 46 + n + (crate::gen::hash(bx / 16, row, 3) % 9) as i32 }
-                    } else {
-                        36 + n + ((crate::gen::hash(x / 8, y / 6, 5) & 15) as i32)
-                    };
-                    texel(rgb(v as u8, (v * 9 / 10) as u8, (v * 12 / 10) as u8))
-                })
-                .collect();
-            Pic { w: 64, h: 64, px }
-        };
         let streak = (0..64).map(|i| {
             let (u, v) = (i % 16, i / 16);
             texel(rgba(255, 255, 255, (u * u * 255 / 225 * [2, 5, 9, 14][v as usize] / 14) as u8))
@@ -159,6 +174,9 @@ impl Game {
         Game {
             screen: Screen::Title,
             pick: 0,
+            demo: None,
+            works: None,
+            want: Choice::Leave,
             t: 0,
             cam: (0.0, 0.0),
             shake: 0.0,
@@ -166,10 +184,12 @@ impl Game {
             sand: title_sand(),
             players: CLASSES.iter().map(|&c| art::player(c)).collect(),
             weapons: CLASSES.iter().map(|&c| art::weapon(c)).collect(),
-            foes: [Foe::Slime, Foe::Skeleton, Foe::Bat, Foe::Imp, Foe::Brute, Foe::Warden].iter().map(|&f| art::foe(f)).collect(),
+            foes: FOES.iter().map(|&f| art::foe(f)).collect(),
+            gear: crate::art_foes::gear(),
+            keg: crate::art_foes::prop(Prop::Keg),
             potion: art::pic(&art::POTION, (0, 0)),
             torch: art::pic(&art::TORCH, (0, 0)),
-            walls: [wall(true), wall(false)],
+            rooms: RoomArt::new(),
             streak: Pic { w: 16, h: 4, px: streak.collect() },
             glow: Pic { w: 32, h: 32, px: glow.collect() },
             light: vec![[0.0; 3]; LW * LH],
@@ -182,6 +202,9 @@ impl Game {
             paused: false,
             best: Best::load(),
             pops: Vec::new(),
+            flashes: Vec::new(),
+            toast: None,
+            icons: crate::icons::all(),
         }
     }
 
@@ -191,20 +214,36 @@ impl Game {
         self.t += 1;
         self.sfx.tick();
         let click = mouse_pressed() & MOUSE_LEFT != 0;
-        let ok = btnp(BTN_A) || btnp(START) || keyp(b'J' as u32);
+        let ok = btnp(BTN_A) || btnp(START) || keyp(keys::ENTER) || keyp(b'J' as u32);
         let left = btnp(LEFT_PAD) || keyp(b'A' as u32);
         let right = btnp(RIGHT_PAD) || keyp(b'D' as u32);
         let mut next = None;
+        // A run about to start waits for its first floor.
+        if let Some(works) = &mut self.works {
+            if works.go_on() || works.go_on() {
+                let mut run = Run::on(self.works.take().unwrap().finish(), CLASSES[self.pick]);
+                run.patient = true;
+                let (x, y) = run.p.a.mid();
+                self.cam = frame_on(&run, x, y);
+                self.pops.clear();
+                self.flashes.clear();
+                self.toast = None;
+                (self.over, self.paused) = (0, false);
+                self.screen = Screen::Run(Box::new(run));
+            }
+            return;
+        }
         match &mut self.screen {
             Screen::Title => {
                 self.sand_rain();
-                let over = card_at(mouse(), 3);
+                let over = tile_at(mouse());
+                let n = CLASSES.len();
                 let old = self.pick;
                 if left {
-                    self.pick = (self.pick + 2) % 3;
+                    self.pick = (self.pick + n - 1) % n;
                 }
                 if right {
-                    self.pick = (self.pick + 1) % 3;
+                    self.pick = (self.pick + 1) % n;
                 }
                 if let Some(i) = over.filter(|_| mouse_delta() != (0.0, 0.0) || click) {
                     self.pick = i;
@@ -212,15 +251,19 @@ impl Game {
                 if old != self.pick {
                     self.sfx.play(2, sfx::MOVE);
                 }
-                if ok || (click && over.is_some()) {
+                let watch = keyp(b'B' as u32) || btnp(SELECT) || (click && on_watch(mouse()));
+                if watch || ok || (click && over.is_some()) {
+                    self.demo = watch.then(|| Bot::new(true));
                     self.sfx.play(2, sfx::PICK);
-                    let run = Run::new(random(), CLASSES[self.pick]);
-                    let (x, y) = run.p.a.mid();
-                    self.cam = frame_on(&run, x, y);
-                    self.pops.clear();
-                    (self.over, self.paused, self.mouse) = (0, false, mouse_inside());
-                    next = Some(Screen::Run(Box::new(run)));
+                    self.mouse = mouse_inside();
+                    self.works = Some(Run::first(random()));
                 }
+            }
+            // Any key ends a demo.
+            Screen::Run(_) if self.demo.is_some() && (ok || click || keyp(b'B' as u32) || keyp(b'E' as u32) || btnp(BTN_B)) => {
+                self.demo = None;
+                self.sfx.play(2, sfx::MOVE);
+                next = Some(Screen::Title);
             }
             Screen::Run(run) => {
                 if keyp(b'M' as u32) || btnp(SELECT) {
@@ -230,15 +273,35 @@ impl Game {
                     self.paused = !self.paused;
                 }
                 match run.state {
-                    State::Choose(_) => {
+                    State::Choose(_) if self.demo.is_some() => {
                         self.over += 1;
-                        let over = card_at(mouse(), 3);
+                        let bot = self.demo.as_mut().unwrap();
+                        // Time to read the cards, then to see which it takes.
+                        if self.over == 60 {
+                            self.want = bot.choose(run);
+                            if let Choice::Take(i) = self.want {
+                                self.choice = i;
+                            }
+                        } else if self.over > 130 {
+                            let floor = run.depth;
+                            let took = matches!(self.want, Choice::Take(i) if run.choose(i));
+                            if !took && !run.leave() {
+                                run.choose(0);
+                            }
+                            self.sfx.play(2, if run.depth != floor { sfx::DESCEND } else { sfx::PICK });
+                            (self.over, self.choice) = (0, 0);
+                        }
+                    }
+                    State::Choose(pick) => {
+                        self.over += 1;
+                        let n = slots(&pick) as usize;
+                        let over = card_at(mouse(), n as i32);
                         let old = self.choice;
                         if left {
-                            self.choice = (self.choice + 2) % 3;
+                            self.choice = (self.choice + n - 1) % n;
                         }
                         if right {
-                            self.choice = (self.choice + 1) % 3;
+                            self.choice = (self.choice + 1) % n;
                         }
                         if let Some(i) = over.filter(|_| mouse_delta() != (0.0, 0.0) || click) {
                             self.choice = i;
@@ -251,17 +314,36 @@ impl Game {
                             self.sfx.play(2, if bought { sfx::HEAL } else { sfx::NO });
                         }
                         // A moment's pause, so a held attack doesn't choose.
-                        if self.over > 20 && (ok || (click && over.is_some())) {
-                            run.choose(self.choice);
-                            self.sfx.play(2, sfx::DESCEND);
+                        let out = keyp(b'E' as u32) || mouse_pressed() & MOUSE_RIGHT != 0;
+                        if self.over > 8 && out && run.leave() {
+                            self.sfx.play(2, sfx::MOVE);
+                        } else if self.over > 20 && (ok || (click && over.is_some())) {
+                            let floor = run.depth;
+                            if run.choose(self.choice) {
+                                let down = run.depth != floor;
+                                self.sfx.play(2, if down { sfx::DESCEND } else { sfx::PICK });
+                                if down {
+                                    self.choice = 0;
+                                }
+                                self.over = 0;
+                            } else {
+                                self.sfx.play(2, sfx::NO);
+                            }
+                        }
+                    }
+                    State::Down => {
+                        // Two rooms a frame, and the last of it by itself.
+                        if run.dig() || run.dig() {
                             let (x, y) = run.p.a.mid();
                             self.cam = frame_on(run, x, y);
+                            self.pops.clear();
+                            self.flashes.clear();
                             self.over = 0;
                         }
                     }
                     State::Dead | State::Won => {
                         self.over += 1;
-                        if self.over == 1 {
+                        if self.over == 1 && self.demo.is_none() {
                             let b = &mut self.best;
                             b.depth = b.depth.max(run.depth as u32);
                             b.gold = b.gold.max(run.p.gold);
@@ -269,7 +351,12 @@ impl Game {
                             b.save();
                         }
                         run.tick(&Input::default());
-                        if self.over > 70 && (ok || click) {
+                        if self.over > 300 && self.demo.is_some() {
+                            // On with the next class.
+                            self.pick = (self.pick + 1) % CLASSES.len();
+                            self.demo = Some(Bot::new(true));
+                            self.works = Some(Run::first(random()));
+                        } else if self.over > 70 && (ok || click) {
                             next = Some(Screen::Title);
                         }
                     }
@@ -278,7 +365,19 @@ impl Game {
                         if mouse_delta() != (0.0, 0.0) || click {
                             self.mouse = mouse_inside();
                         }
-                        let inp = read_input(self.cam, self.mouse);
+                        if self.demo.is_some() {
+                            // Nobody wants to watch a bot that has lost its way.
+                            self.over += 1;
+                            if self.over > 60 * 180 {
+                                self.demo = Some(Bot::new(true));
+                                self.works = Some(Run::first(random()));
+                                return;
+                            }
+                        }
+                        let inp = match &mut self.demo {
+                            Some(bot) => bot.think(run),
+                            None => read_input(self.cam, self.mouse),
+                        };
                         run.view = Some((self.cam.0 + W as f32 / 2.0, self.cam.1 + H as f32 / 2.0));
                         run.tick(&inp);
                         if matches!(run.state, State::Choose(_)) {
@@ -296,6 +395,11 @@ impl Game {
                     }
                 }
                 self.react();
+                // Said once: nothing clears these while the game waits.
+                if let Screen::Run(run) = &mut self.screen {
+                    run.cues.clear();
+                    run.fx.clear();
+                }
             }
         }
         if let Some(s) = next {
@@ -331,13 +435,24 @@ impl Game {
         let mid = self.cam.0 + W as f32 / 2.0;
         let pan = |x: f32| ((x - mid) / 220.0).clamp(-0.8, 0.8);
         let class = run.p.class as usize;
+        let mut harm = Harm::Plain;
         for c in &run.cues {
             match *c {
                 Cue::Swing => self.sfx.play(0, sfx::SWINGS[class]),
+                Cue::As(h) => harm = h,
                 Cue::Special => self.sfx.play(0, sfx::SPECIALS[class]),
                 Cue::Hit(x, y, d) => {
-                    self.sfx.play_bent(1, sfx::HIT, -d * 0.1, pan(x));
-                    self.pops.push((x, y - 8.0, d.round().max(1.0) as i32, 0));
+                    let hit = if harm == Harm::Crit { sfx::CRIT } else { sfx::HIT };
+                    self.sfx.play_bent(1, hit, (-d * 0.1).max(-6.0), pan(x));
+                    let whole = d.round().max(1.0) as i32;
+                    // Several of a kind at one spot add up; others step aside.
+                    let near = |p: &Pop| p.t < 12 && (p.x - x).abs() < 16.0 && (p.y - y).abs() < 24.0;
+                    let n = self.pops.iter().filter(|p| near(p)).count() as f32;
+                    match self.pops.iter_mut().find(|p| near(p) && p.harm == harm) {
+                        Some(p) => (p.n, p.t) = (p.n + whole, p.t.min(4)),
+                        None => self.pops.push(Pop { x: x + n * 9.0 - 3.0, y: y - 8.0 - n * 3.0, n: whole, t: 0, harm }),
+                    }
+                    harm = Harm::Plain;
                     self.shake = self.shake.max((d * 0.08).min(3.0));
                 }
                 Cue::Kill(x, _) => self.sfx.play_bent(1, sfx::KILL, 0.0, pan(x)),
@@ -357,8 +472,45 @@ impl Game {
                     self.sfx.play(3, sfx::BOOM);
                     self.shake = 7.0;
                 }
+                Cue::Block(x, _) => self.sfx.play_bent(1, sfx::CRACK, 14.0, pan(x)),
                 Cue::Descend => {}
                 Cue::Won => self.sfx.play(2, sfx::WIN),
+                Cue::Drip(x, y, d, harm) => self.pops.push(Pop { x: x + 4.0, y: y - 4.0, n: d.round().max(1.0) as i32, t: 10, harm }),
+                Cue::Arc(x, ..) => {
+                    self.sfx.play_bent(3, sfx::ZAP, (self.t % 5) as f32, pan(x));
+                    self.flashes.push(Flash { what: *c, t: 0, life: 9 });
+                }
+                Cue::Burst(x, _, r, h) => {
+                    let which = match h {
+                        Harm::Fire => 0,
+                        Harm::Frost => 1,
+                        Harm::Shock => 2,
+                        _ => 3,
+                    };
+                    let big = r > 13.0;
+                    let p = sfx::BURSTS[which];
+                    self.sfx.play_bent(if big { 3 } else { 1 }, p, if big { -r * 0.08 } else { 3.0 }, pan(x));
+                    self.shake = self.shake.max((r - 13.0).max(0.0) * 0.1);
+                    self.flashes.push(Flash { what: *c, t: 0, life: if big { 14 } else { 8 } });
+                }
+                Cue::Echo(_) => {
+                    self.sfx.play_bent(0, sfx::SWINGS[class], 5.0, 0.0);
+                    self.flashes.push(Flash { what: *c, t: 0, life: 8 });
+                }
+                Cue::Cast(e) => self.sfx.play(0, sfx::CASTS[e as usize]),
+                Cue::Stick(x, _) => self.sfx.play_bent(1, sfx::STICK, 0.0, pan(x)),
+                Cue::Clink | Cue::Swap => self.sfx.play(0, sfx::CLINK),
+                Cue::Level => {
+                    self.sfx.play(2, sfx::LEVEL);
+                    self.toast = Some(("LEVEL UP: ONE MORE BOON AT THE STAIRS", 0));
+                }
+                Cue::Found(name) => {
+                    self.sfx.play(2, sfx::FOUND);
+                    self.toast = Some((name, 0));
+                }
+                Cue::Tool(Tool::Blink) => self.sfx.play(0, sfx::WARP),
+                Cue::Tool(_) => self.sfx.play(0, sfx::TOSS),
+                Cue::Empty => self.sfx.play(2, sfx::NO),
             }
         }
         for f in &run.fx {
@@ -380,9 +532,14 @@ impl Game {
             }
         }
         for p in &mut self.pops {
-            p.3 += 1;
+            p.t += 1;
         }
-        self.pops.retain(|p| p.3 < 36);
+        self.pops.retain(|p| p.t < 36);
+        for f in &mut self.flashes {
+            f.t += 1;
+        }
+        self.flashes.retain(|f| f.t < f.life);
+        self.toast = self.toast.and_then(|(s, t)| (t < 90).then_some((s, t + 1)));
     }
 
     // ------------------------------------------------------------------ draw
@@ -394,8 +551,10 @@ impl Game {
             Screen::Run(_) => {
                 self.draw_world();
                 self.draw_hud();
+                self.draw_demo();
             }
         }
+        self.draw_stairs();
         // The pointer: a small cross.
         if mouse_inside() {
             cursor(false);
@@ -406,38 +565,6 @@ impl Game {
         }
     }
 
-    fn draw_title(&self) {
-        gradient(0, 0, W, H, rgb(24, 18, 34), rgb(52, 32, 42), true);
-        blit_window(&self.sand, TX, TY, 0, 0, W, 92);
-        font(FONT_MICRO, 1);
-        text_centered("A DUNGEON MADE OF SAND, WATER, FIRE AND THINGS THAT FALL", W / 2, 90, DIM);
-        for (i, c) in CLASSES.iter().enumerate() {
-            let s = c.stats();
-            let on = i == self.pick;
-            let (x, y) = card(i, 3);
-            draw_card(x, y, on);
-            let (cx, cy) = (x as f32 + 26.0, y as f32 + 44.0);
-            let bob = if on { math::sin(self.t as f32 * 0.12).abs() * 3.0 } else { 0.0 };
-            let body = &self.players[i][0];
-            let m = Xform::translate(-6.0, -14.0).scale(2.0, 2.0).then_translate(cx, cy - bob);
-            image(body).draw_xf(&m, if on { WHITE_TINT } else { 0x9090A0FF }, 0);
-            let w = &self.weapons[i];
-            let turn = if on { self.t as f32 * 0.05 } else { 0.6 };
-            let m = Xform::translate(-w.w as f32 / 2.0, -w.h as f32 / 2.0).scale(2.0, 2.0).rotate(turn).then_translate(x as f32 + 82.0, cy - 18.0);
-            image(w).draw_xf(&m, if on { WHITE_TINT } else { 0x9090A0FF }, 0);
-            text(s.name, x + 5, y + 51, if on { GOLD } else { PAPER });
-            text!(x + 50, y + 51, DIM, "{} HP", s.hp as i32);
-            text_wrapped(s.blurb, x + 5, y + 60, 26, DIM);
-            text_wrapped(s.special, x + 5, y + 76, 26, if on { PAPER } else { DIM });
-        }
-        text_centered("A D OR MOUSE: CHOOSE    CLICK OR ENTER: GO DOWN", W / 2, 199, DIM);
-        if self.best.depth > 0 {
-            let mut s = StrBuf::<64>::new();
-            let _ = core::fmt::Write::write_fmt(&mut s, format_args!("DEEPEST: FLOOR {}   MOST GOLD: {}   ESCAPES: {}", self.best.depth, self.best.gold, self.best.wins));
-            text_centered(s.as_str(), W / 2, 208, GOLD);
-        }
-    }
-
     fn draw_world(&mut self) {
         let jolt = |s: u32| ((crate::gen::hash(self.t as i32, 0, s) & 255) as f32 / 127.5 - 1.0) * self.shake;
         let (cx, cy) = ((self.cam.0 + jolt(1)).round() as i32, (self.cam.1 + jolt(2)).round() as i32);
@@ -445,25 +572,7 @@ impl Game {
         let Screen::Run(run) = &self.screen else { return };
         cls(0x0A0810FF);
 
-        // The back wall of every room in sight, one tiled polygon each.
-        let to_screen = Xform::translate(-cx as f32, -cy as f32);
-        for r in &run.world.floor.rooms {
-            let (x, y) = (r.x * ROOM_W, r.y * ROOM_H);
-            if x > cx + W || x + ROOM_W < cx || y > cy + H || y + ROOM_H < cy {
-                continue;
-            }
-            let (x0, y0, x1, y1) = (x as f32, y as f32, (x + ROOM_W) as f32, (y + ROOM_H) as f32);
-            let (wall, tint) = match r.theme {
-                Theme::Cave => (1, 0xB8D0C8FF),
-                Theme::Dunes => (1, 0xFFE0A8FF),
-                Theme::Flooded => (0, 0x9CC0F0FF),
-                Theme::Forge => (0, 0xFFB090FF),
-                Theme::Crypt => (0, 0xC8B8E8FF),
-                Theme::Vault => (0, 0xFFE8B0FF),
-                _ => (0, WHITE_TINT),
-            };
-            image(&self.walls[wall]).draw_poly(&[[x0, y0], [x1, y0], [x1, y1], [x0, y1]], &to_screen, tint, TEX_REPEAT);
-        }
+        self.draw_walls(run, cx, cy);
         camera(cx, cy);
         let on_screen = |x: f32, y: f32, m: f32| x > cx as f32 - m && x < (cx + W) as f32 + m && y > cy as f32 - m && y < (cy + H) as f32 + m;
 
@@ -495,176 +604,26 @@ impl Game {
                 }
             }
         }
-        for a in &run.potions {
-            image(&self.potion).draw(a.x as i32, a.y as i32 + (t / 20 % 2) as i32 - 1, 0);
-        }
+        self.draw_sites(run);
+        self.draw_chains(run);
         for m in &run.mobs {
             if on_screen(m.a.x, m.a.y, 50.0) {
                 self.draw_mob(m, t);
             }
         }
+        self.draw_tricks(run);
         if run.state != State::Dead {
             self.draw_player(run);
         }
-        for p in &run.world.parts {
-            pset(p.x as i32, p.y as i32, color((p.c >> 8) as Mat, p.c as u8).swap_bytes() | 0xFF);
+        let mut dots = [Point::default(); 128];
+        for some in run.world.parts.chunks(dots.len()) {
+            for (d, p) in dots.iter_mut().zip(some) {
+                *d = Point { x: p.x as i32, y: p.y as i32, c: color((p.c >> 8) as Mat, p.c as u8).swap_bytes() | 0xFF };
+            }
+            points(&dots[..some.len()]);
         }
         self.shine(cx, cy);
         self.draw_lights(cx, cy);
-    }
-
-    fn draw_mob(&self, m: &crate::sim::Mob, t: u32) {
-        let pics = &self.foes[m.kind as usize];
-        let stride = if m.a.vx.abs() > 8.0 { 1 + (m.walk_t / 9.0) as usize % (pics.len().max(2) - 1).max(1) } else { 0 };
-        let (frame, sx, sy, tilt) = match m.kind {
-            Foe::Slime => {
-                let squash = if m.a.ground { 1.0 + math::sin(t as f32 * 0.15) * 0.08 } else { 0.85 };
-                (!m.a.ground as usize, squash, 2.0 - squash, 0.0)
-            }
-            Foe::Bat => ((t / 6 % 2) as usize, 1.0, 1.0, m.a.vx * 0.003),
-            Foe::Imp => ((m.act == Act::Wind) as usize, 1.0, 1.0, 0.0),
-            _ => (stride.min(pics.len() - 1), 1.0, 1.0, 0.0),
-        };
-        let k = if m.kind == Foe::Warden { 1.5 } else { 1.0 };
-        // Lean back to wind up, forward to strike.
-        let lean = match m.act {
-            Act::Wind => -0.22,
-            Act::Strike if m.t < 14 => 0.35,
-            Act::Charge => 0.3,
-            _ => 0.0,
-        } * m.a.face;
-        let p = &pics[frame];
-        let (fx, fy) = (m.a.x + m.a.w as f32 / 2.0, m.a.y + m.a.h as f32);
-        let at = Xform::translate(-p.w as f32 / 2.0, -p.h as f32).scale(m.a.face * k * sx, k * sy).rotate(tilt + lean).then_translate(fx, fy);
-        image(p).draw_xf(&at, WHITE_TINT, 0);
-        if m.kind == Foe::Skeleton {
-            let a = match m.act {
-                Act::Wind => -2.2,
-                Act::Strike => (m.t as f32 * 0.5 - 1.6).min(0.7),
-                _ => -0.5,
-            };
-            let a = if m.a.face < 0.0 { core::f32::consts::PI - a } else { a };
-            self.held(&self.weapons[0], fx + m.a.face * 3.0, fy - 7.0, a, 0xC8B8A0FF);
-        }
-        if m.kind == Foe::Brute || m.kind == Foe::Warden {
-            let a = match m.act {
-                Act::Wind => -2.0,
-                Act::Strike => (m.t as f32 * 0.4 - 1.6).min(0.6),
-                Act::Hurl => -1.6,
-                _ => -0.9,
-            };
-            let a = if m.a.face < 0.0 { core::f32::consts::PI - a } else { a };
-            let w = &self.weapons[2];
-            let (hx, hy) = (fx + m.a.face * 7.0 * k, fy - 8.0 * k);
-            let at = Xform::translate(-w.w as f32 / 2.0, 1.0 - w.h as f32).scale(k, k).rotate(a + core::f32::consts::FRAC_PI_2).then_translate(hx, hy);
-            image(w).draw_xf(&at, 0xB0B0C8FF, 0);
-        }
-        if m.flash > 0 || (m.act == Act::Wind && m.t / 4 % 2 == 0) {
-            blend(Blend::Add);
-            image(p).draw_xf(&at, if m.flash > 0 { WHITE_TINT } else { 0xFF805060 }, 0);
-            blend(Blend::Alpha);
-        }
-        if m.hp < m.max_hp && m.kind != Foe::Warden {
-            let (x, y, w) = (fx as i32 - 7, m.a.y as i32 - 6, 14);
-            rectfill(x, y, w, 2, 0x201020FF);
-            rectfill(x, y, (m.hp / m.max_hp * w as f32).ceil() as i32, 2, BLOOD_RED);
-        }
-    }
-
-    /// Draws a weapon gripped at a point, pointing along `a`.
-    fn held(&self, w: &Pic, x: f32, y: f32, a: f32, tint: u32) {
-        let m = Xform::translate(-w.w as f32 / 2.0, 1.0 - w.h as f32).rotate(a + core::f32::consts::FRAC_PI_2).then_translate(x, y);
-        image(w).draw_xf(&m, tint, 0);
-    }
-
-    fn draw_player(&self, run: &Run) {
-        let p = &run.p;
-        if p.safe > 0 && p.dodge == 0 && p.step == 0 && self.t / 3 % 2 == 0 {
-            return;
-        }
-        let pics = &self.players[p.class as usize];
-        let frame = if !p.a.ground {
-            3
-        } else if p.a.vx.abs() > 12.0 {
-            1 + (p.walk_t / 9.0) as usize % 2
-        } else {
-            0
-        };
-        let (fx, fy) = (p.a.x + 4.0, p.a.y + 14.0);
-        // Squash on landing, stretch in the air.
-        let sq = if p.landed > 0 { p.landed as f32 * 0.03 } else if !p.a.ground { -(p.a.vy.abs() * 0.0005).min(0.15) } else { 0.0 };
-        let mut m = Xform::translate(-6.0, -14.0).scale(p.a.face * (1.0 + sq), 1.0 - sq);
-        if p.dodge > 0 {
-            let turn = (13 - p.dodge) as f32 / 13.0 * core::f32::consts::TAU * p.a.face;
-            m = m.then_translate(0.0, 7.0).rotate(turn).then_translate(0.0, -7.0);
-        } else {
-            m = m.rotate(p.a.vx * 0.0012);
-        }
-        let img = image(&pics[frame]);
-        if p.step > 0 {
-            // Afterimages trail a shadowstep.
-            for i in 1..5 {
-                let k = i as f32 * 6.0;
-                let d = p.a.vx.hypot(p.a.vy).max(1.0);
-                img.draw_xf(&m.then_translate(fx - p.a.vx / d * k, fy - p.a.vy / d * k), rgba(90, 255, 180, 140 - i * 28), 0);
-            }
-        }
-        let at = m.then_translate(fx, fy);
-        img.draw_xf(&at, WHITE_TINT, 0);
-        if p.flash > 0 {
-            blend(Blend::Add);
-            img.draw_xf(&at, 0xFF6060FF, 0);
-            blend(Blend::Alpha);
-        }
-        if p.dodge > 0 {
-            return;
-        }
-        let w = &self.weapons[p.class as usize];
-        let (mx, my) = p.a.mid();
-        let arc = p.class.stats().arc;
-        let a = match p.swing {
-            _ if p.quake => core::f32::consts::FRAC_PI_2,
-            Some(s) => {
-                let (wind, swing, rec) = p.timing();
-                let k = if s.t < wind {
-                    -1.0 - 0.25 * s.t as f32 / wind as f32
-                } else if s.t < wind + swing {
-                    -1.0 + 2.0 * (s.t - wind + 1) as f32 / swing as f32
-                } else {
-                    1.0 - 0.6 * (s.t - wind - swing) as f32 / rec as f32
-                };
-                if s.t >= wind && s.t < wind + swing + 3 {
-                    self.trail(p.class, &s, mx, my, k.min(1.0));
-                }
-                s.angle + s.side * arc * k
-            }
-            None => {
-                let rest = if p.class == Class::Hammer { -2.3 } else { 0.5 };
-                if p.a.face < 0.0 { core::f32::consts::PI - rest } else { rest }
-            }
-        };
-        self.held(w, mx + math::cos(a) * 3.0 + p.a.face, my + 1.0 + math::sin(a) * 3.0, a, WHITE_TINT);
-    }
-
-    /// The ribbon a weapon leaves behind it: a bent, textured strip.
-    fn trail(&self, c: Class, s: &Swing, x: f32, y: f32, k: f32) {
-        const N: usize = 8;
-        let st = c.stats();
-        let (near, far) = (st.reach * 0.45, st.reach + 3.0);
-        let mut mesh = [Vertex::default(); N * 6];
-        let at = |i: usize, r: f32, v: f32| {
-            let u = i as f32 / N as f32;
-            let a = s.angle + s.side * st.arc * (-1.0 + (k + 1.0) * u);
-            Vertex { x: x + math::cos(a) * r, y: y + math::sin(a) * r, u: u * 16.0, v }
-        };
-        for i in 0..N {
-            let (a, b, c, d) = (at(i, near, 0.0), at(i + 1, near, 0.0), at(i + 1, far, 4.0), at(i, far, 4.0));
-            mesh[i * 6..i * 6 + 6].copy_from_slice(&[a, b, c, a, c, d]);
-        }
-        blend(Blend::Add);
-        let tint = [0xA0C8FFD0, 0x90FFC0D0, 0xFFC890E0][c as usize];
-        image(&self.streak).draw_tris(&mesh, tint, TEX_LINEAR);
-        blend(Blend::Alpha);
     }
 
     /// Darkens the picture by the light map, which is worked out afresh every
@@ -724,53 +683,32 @@ impl Game {
         let (ex, ey) = run.world.floor.exit_pos();
         add(ex as f32, ey as f32 - 16.0, if run.exit_open() { [0.45, 0.55, 1.1] } else { [0.8, 0.2, 0.25] });
         for s in &run.shots {
-            add(s.x, s.y, if s.kind == ShotKind::Fire { [1.2, 0.7, 0.3] } else { [0.6, 0.8, 1.2] });
+            add(s.x, s.y, match s.kind {
+                _ if s.foe => crate::foe_view::shot_light(s),
+                ShotKind::FireArrow | ShotKind::Bolt(Element::Fire) => [1.2, 0.7, 0.3],
+                ShotKind::Bolt(Element::Acid) => [0.6, 0.95, 0.3],
+                ShotKind::Bolt(Element::Frost) | ShotKind::Crescent => [0.6, 0.8, 1.2],
+                ShotKind::Arrow | ShotKind::Flask(_) => [0.35, 0.35, 0.35],
+                _ => [0.7, 0.65, 0.5],
+            });
         }
-        // Two sweeps, one from each corner, carry light everywhere.
-        let mut spread = |i: usize, from: [usize; 4]| {
-            let mut l = light[i];
-            for (n, j) in from.into_iter().enumerate() {
-                let k = if n < 2 { fade[i] } else { fade[i] * (0.65 + 0.35 * fade[i]) };
-                for ch in 0..3 {
-                    l[ch] = l[ch].max(light[j][ch] * k);
-                }
-            }
-            light[i] = l;
-        };
-        for y in 1..LH - 1 {
-            for x in 1..LW - 1 {
-                let i = y * LW + x;
-                spread(i, [i - 1, i - LW, i - LW - 1, i - LW + 1]);
-            }
-            for x in (1..LW - 1).rev() {
-                let i = y * LW + x;
-                spread(i, [i + 1, i - LW, i - LW - 1, i - LW + 1]);
-            }
-        }
-        for y in (1..LH - 1).rev() {
-            for x in (1..LW - 1).rev() {
-                let i = y * LW + x;
-                spread(i, [i + 1, i + LW, i + LW + 1, i + LW - 1]);
-            }
-            for x in 1..LW - 1 {
-                let i = y * LW + x;
-                spread(i, [i - 1, i + LW, i + LW + 1, i + LW - 1]);
-            }
-        }
-        for (o, l) in self.light_px.iter_mut().zip(&self.light) {
-            let c = |v: f32, base: f32| ((base + v) * 255.0).min(255.0) as u32;
-            *o = c(l[0], 0.24) | c(l[1], 0.22) << 8 | c(l[2], 0.31) << 16 | 0xFF00_0000;
-        }
+        Self::lit_sites(run, &mut add);
+        let [r, g, b] = ambient(run.route).map(|v| (v * 255.0) as u32);
+        lightmap(light, &fade, &mut self.light_px, LW, r << 16 | g << 8 | b);
+    }
+
+    /// A soft round glow. Meant for additive blending.
+    pub(crate) fn halo(&self, x: f32, y: f32, r: f32, c: u32) {
+        let m = Xform::translate(-16.0, -16.0).scale(r / 16.0, r / 16.0).then_translate(x, y);
+        image(&self.glow).draw_xf(&m, c, TEX_LINEAR);
     }
 
     /// Flames, flying cuts and numbers, drawn over the darkness.
     fn draw_lights(&self, cx: i32, cy: i32) {
         let Screen::Run(run) = &self.screen else { return };
-        let glow = image(&self.glow);
         let halo = |x: f32, y: f32, r: f32, c: u32| {
             if x > cx as f32 - r && x < (cx + W) as f32 + r && y > cy as f32 - r && y < (cy + H) as f32 + r {
-                let m = Xform::translate(-16.0, -16.0).scale(r / 16.0, r / 16.0).then_translate(x, y);
-                glow.draw_xf(&m, c, TEX_LINEAR);
+                self.halo(x, y, r, c);
             }
         };
         blend(Blend::Add);
@@ -779,172 +717,64 @@ impl Game {
             halo(x as f32, y as f32 - 3.0, 22.0 + k, 0xFF902838);
             halo(x as f32 + k * 0.5, y as f32 - 4.0, 4.0, 0xFFD070FF);
         }
+        self.draw_portents(run);
+        self.glow_sites(run, &halo);
         for s in &run.shots {
-            match s.kind {
-                ShotKind::Fire => {
-                    halo(s.x, s.y, 14.0, 0xFF702860);
-                    halo(s.x, s.y, 5.0, 0xFFE080FF);
-                }
-                ShotKind::Crescent => {
-                    let a = s.vy.atan2(s.vx);
-                    let swing = Swing { t: 0, angle: a, side: 1.0, combo: 0 };
-                    let back = 14.0;
-                    self.trail(Class::Sword, &swing, s.x - math::cos(a) * back, s.y - math::sin(a) * back, 1.0);
-                    blend(Blend::Add);
-                    let up = Swing { side: -1.0, ..swing };
-                    self.trail(Class::Sword, &up, s.x - math::cos(a) * back, s.y - math::sin(a) * back, 1.0);
-                    blend(Blend::Add);
-                }
+            if s.foe {
+                self.draw_foe_shot(s);
+            } else {
+                self.draw_player_shot(s);
             }
         }
         if run.p.quake {
             let (x, y) = run.p.a.mid();
             halo(x, y, 18.0, 0xFFA04080);
         }
+        self.draw_sparks(run);
         blend(Blend::Alpha);
         font(FONT_MICRO, 1);
-        for &(x, y, n, t) in &self.pops {
+        for &Pop { x, y, n, t, harm } in &self.pops {
             let a = if t < 24 { 255 } else { 255 - (t - 24) * 20 };
-            text!(x as i32 - 3, (y - t as f32 * 0.4) as i32, with_alpha(if n >= 25 { GOLD } else { PAPER }, a as u8), "{n}");
-        }
-        if run.at_exit() && run.state == State::Play {
-            let (x, y) = run.world.floor.exit_pos();
-            let s = if !run.exit_open() { "SEALED WHILE THE WARDEN STANDS" } else if run.depth == LAST_FLOOR { "E: ESCAPE" } else { "E: GO DOWN" };
-            text_centered(s, x, y - 46, PAPER);
-        }
-    }
-
-    fn draw_hud(&self) {
-        camera(0, 0);
-        let Screen::Run(run) = &self.screen else { return };
-        let p = &run.p;
-        font(FONT_MICRO, 1);
-        // Health, and how far off the special is.
-        let w = (p.max_hp * 0.7) as i32;
-        rectfill(6, 6, w + 2, 9, 0x140E1CFF);
-        rectfill(7, 7, w, 7, 0x4A1C28FF);
-        rectfill(7, 7, (p.hp / p.max_hp * w as f32).ceil() as i32, 7, if p.hp < p.max_hp * 0.3 && self.t / 12 % 2 == 0 { PAPER } else { BLOOD_RED });
-        text!(10, 8, PAPER, "{}/{}", p.hp.ceil() as i32, p.max_hp as i32);
-        let full = p.special_cooldown().max(1);
-        let ready = p.special_wait == 0;
-        rectfill(6, 16, 42, 4, 0x140E1CFF);
-        rectfill(7, 17, 40 - 40 * p.special_wait / full, 2, if ready { 0x7AC8FFFF } else { 0x3C5A80FF });
-        text!(6, 23, GOLD, "{} GOLD", p.gold);
-        text!(6, 31, DIM, "FLOOR {}/{}", run.depth, LAST_FLOOR);
-        for (i, b) in p.boons.iter().enumerate() {
-            text(b.text().0, 6, 40 + i as i32 * 7, DIM);
-        }
-        if self.map {
-            self.draw_map(run);
-        }
-        if let Some(m) = run.boss() {
-            text_centered("THE WARDEN", W / 2, 196, PAPER);
-            rectfill(92, 203, 200, 6, 0x140E1CFF);
-            rectfill(93, 204, (m.hp.max(0.0) / m.max_hp * 198.0) as i32, 4, BLOOD_RED);
-        }
-        if run.depth == 1 && run.theme() == Theme::Start && run.state == State::Play {
-            text_centered("A D: WALK   SPACE: JUMP, AGAIN OFF WALLS   S: DROP   SHIFT: DODGE", W / 2, 198, PAPER);
-            text_centered("LEFT MOUSE: STRIKE   RIGHT MOUSE: SPECIAL   E: USE THE STAIRS   M: MAP", W / 2, 206, PAPER);
-        }
-        match run.state {
-            State::Play if self.paused => {
-                rectfill(0, 0, W, H, 0x00000090);
-                text_centered("PAUSED - P TO GO ON", W / 2, H / 2, PAPER);
-            }
-            State::Play => {}
-            State::Choose(boons) => self.draw_boons(run, &boons),
-            State::Dead | State::Won => {
-                let won = run.state == State::Won;
-                let a = (self.over * 3).min(170) as u8;
-                rectfill(0, 0, W, H, rgba(8, 4, 12, a));
-                if self.over > 40 {
-                    font(FONT_8X8, 2);
-                    text_centered(if won { "YOU GOT OUT" } else { "BURIED" }, W / 2, 70, if won { GOLD } else { BLOOD_RED });
-                    font(FONT_MICRO, 1);
-                    let mut s = StrBuf::<96>::new();
-                    let secs = run.ticks / 60;
-                    let _ = core::fmt::Write::write_fmt(&mut s, format_args!("FLOOR {}   {} KILLS   {} GOLD   {}:{:02}", run.depth, run.kills, p.gold, secs / 60, secs % 60));
-                    text_centered(s.as_str(), W / 2, 98, PAPER);
-                    if self.over > 70 {
-                        text_centered("CLICK OR ENTER", W / 2, 116, DIM);
-                    }
-                }
+            let (x, y) = (x as i32, (y - t as f32 * 0.4) as i32);
+            text!(x + 1, y + 1, with_alpha(0x140E1CFF, a as u8), "{n}");
+            text!(x, y, with_alpha(crate::player_view::harm_color(harm), a as u8), "{n}");
+            if harm == Harm::Crit {
+                text!(x + if n > 99 { 12 } else if n > 9 { 8 } else { 4 }, y, with_alpha(GOLD, a as u8), "!");
             }
         }
-    }
-
-    fn draw_boons(&self, run: &Run, boons: &[Boon; 3]) {
-        rectfill(0, 0, W, H, 0x0A0612D0);
-        font(FONT_8X8, 1);
-        text_centered("THE STAIRS GO DOWN", W / 2, 56, PAPER);
-        font(FONT_MICRO, 1);
-        text_centered("TAKE ONE THING WITH YOU", W / 2, 72, DIM);
-        for (i, b) in boons.iter().enumerate() {
-            let (x, y) = card(i, 3);
-            draw_card(x, y, i == self.choice);
-            let (name, what) = b.text();
-            let m = Xform::translate(-16.0, -16.0).scale(1.1, 1.1).then_translate(x as f32 + 56.0, y as f32 + 24.0);
-            blend(Blend::Add);
-            image(&self.glow).draw_xf(&m, [0xFF6060FF, 0xFFE080FF, 0x80FFC0FF, 0xFF80C0FF, 0xE0A070FF, 0xC0E0FFFF, 0x80A0FFFF, 0xFF9040FF][*b as usize], TEX_LINEAR);
-            blend(Blend::Alpha);
-            text_centered(name, x + 56, y + 46, if i == self.choice { GOLD } else { PAPER });
-            for (k, l) in what.split('\n').enumerate() {
-                text_centered(l, x + 56, y + 58 + k as i32 * 8, DIM);
-            }
-        }
-        let mut s = StrBuf::<96>::new();
-        let _ = core::fmt::Write::write_fmt(&mut s, format_args!("H: DRINK A DRAUGHT, +{} HEALTH FOR {} GOLD  ({} GOLD, {}/{} HEALTH)", DRAUGHT.1 as i32, DRAUGHT.0, run.p.gold, run.p.hp.ceil() as i32, run.p.max_hp as i32));
-        text_centered(s.as_str(), W / 2, 200, if run.p.gold >= DRAUGHT.0 { GOLD } else { DIM });
-    }
-
-    fn draw_map(&self, run: &Run) {
-        let f = &run.world.floor;
-        let (cw, ch) = (9, 6);
-        let (x0, y0) = (W - 6 - f.w * (cw + 2), 6);
-        let here = run.room().map(|r| (r.x, r.y));
-        for (r, seen) in f.rooms.iter().zip(&run.seen) {
-            if !seen {
-                continue;
-            }
-            let (x, y) = (x0 + r.x * (cw + 2), y0 + r.y * (ch + 2));
-            let c = match r.theme {
-                Theme::Exit => 0x7A9AFFFF,
-                Theme::Vault => GOLD,
-                Theme::Start => 0xA8A0B8FF,
-                _ => 0x6A6280FF,
-            };
-            rectfill(x, y, cw, ch, c);
-            for (d, dx, dy, w, h) in [(LEFT, -1, 2, 1, 2), (RIGHT, cw, 2, 1, 2), (UP, 4, -1, 2, 1), (DOWN, 4, ch, 2, 1)] {
-                if r.doors & d != 0 {
-                    rectfill(x + dx, y + dy, w, h, c);
-                }
-            }
-            if here == Some((r.x, r.y)) && self.t / 16 % 3 > 0 {
-                rectfill(x + 3, y + 2, 3, 2, PAPER);
-            }
-        }
+        self.draw_prompt(run);
     }
 }
 
 const LEFT_PAD: u32 = lumen_sdk::LEFT;
 const RIGHT_PAD: u32 = lumen_sdk::RIGHT;
 
-/// Reads the controls: WASD and the mouse, or arrows and J K L, or the pad.
+/// Reads the controls: WASD and the mouse, or arrows and J K L, or the pad:
+/// A jumps, B strikes, X is the special and Y dodges; with down held, X uses
+/// a tool and Y takes out the next. The keys that stand in for X and Y on the
+/// pad mean something else here, so those only count without them.
 fn read_input(cam: (f32, f32), with_mouse: bool) -> Input {
     let k = |c: u8| key(c as u32);
     let p = |c: u8| keyp(c as u32);
     let left = k(b'A') || btn(LEFT_PAD);
     let right = k(b'D') || btn(RIGHT_PAD);
+    let down = k(b'S') || btn(lumen_sdk::DOWN);
+    let pad_x = btnp(BTN_X) && !k(b'A');
+    let pad_y = btnp(BTN_Y) && !k(b'S');
+    let click = |b: u32| mouse_pressed() & b != 0;
     let (mx, my) = mouse();
     Input {
         walk: right as i32 - left as i32,
-        down: k(b'S') || btn(lumen_sdk::DOWN),
-        jump: p(b'W') || keyp(keys::SPACE) || btnp(lumen_sdk::UP),
-        jump_held: k(b'W') || key(keys::SPACE) || btn(lumen_sdk::UP),
-        attack: mouse_buttons() & MOUSE_LEFT != 0 || k(b'J') || k(b'X'),
-        special: mouse_pressed() & MOUSE_RIGHT != 0 || p(b'K') || p(b'C') || p(b'Q'),
-        dodge: keyp(keys::SHIFT) || p(b'L') || p(b'V'),
-        enter: p(b'E') || keyp(keys::ENTER),
+        down,
+        jump: p(b'W') || btnp(BTN_A) || keyp(keys::SPACE) || btnp(lumen_sdk::UP),
+        jump_held: k(b'W') || btn(BTN_A) || key(keys::SPACE) || btn(lumen_sdk::UP),
+        attack: mouse_buttons() & MOUSE_LEFT != 0 || k(b'J') || btn(BTN_B),
+        special: click(MOUSE_RIGHT) || p(b'K') || p(b'C') || p(b'Q') || (pad_x && !down),
+        dodge: keyp(keys::SHIFT) || p(b'L') || p(b'V') || (pad_y && !down),
+        enter: p(b'E') || keyp(keys::ENTER) || btnp(START),
+        up: k(b'W') || btn(lumen_sdk::UP),
+        tool: p(b'F') || p(b'I') || click(MOUSE_MIDDLE) || (pad_x && down),
+        swap: p(b'R') || p(b'O') || (pad_y && down),
         aim: with_mouse.then(|| (cam.0 + mx as f32, cam.1 + my as f32)),
     }
 }
@@ -958,7 +788,7 @@ fn frame_on(run: &Run, x: f32, y: f32) -> (f32, f32) {
 
 /// Copies part of the grid's window to the screen. The window wraps, so this
 /// can take up to four blits.
-fn blit_window(g: &Grid, wx: i32, wy: i32, dx: i32, dy: i32, w: i32, h: i32) {
+pub fn blit_window(g: &Grid, wx: i32, wy: i32, dx: i32, dy: i32, w: i32, h: i32) {
     let img = Image::new(bytes(g.pixels()), 32, N, N);
     let (sx, sy) = (wx & (N - 1), wy & (N - 1));
     let (w0, h0) = (w.min(N - sx), h.min(N - sy));
@@ -968,33 +798,5 @@ fn blit_window(g: &Grid, wx: i32, wy: i32, dx: i32, dy: i32, w: i32, h: i32) {
                 img.draw_ex(x, y, pw, ph, dx + ox, dy + oy, pw, ph, 0);
             }
         }
-    }
-}
-
-/// Top-left corner of card `i` of `n`.
-fn card(i: usize, n: i32) -> (i32, i32) {
-    (W / 2 - n * 58 + i as i32 * 116 + 2, 102)
-}
-
-fn card_at((x, y): (i32, i32), n: i32) -> Option<usize> {
-    (0..n as usize).find(|&i| {
-        let (cx, cy) = card(i, n);
-        x >= cx && y >= cy && x < cx + 112 && y < cy + 92
-    })
-}
-
-fn draw_card(x: i32, y: i32, on: bool) {
-    rrectfill(x, y, 112, 92, 4, if on { 0x3A2C4CFF } else { 0x211A2EFF });
-    rrect(x, y, 112, 92, 4, if on { GOLD } else { 0x4A4060FF });
-}
-
-fn text_wrapped(s: &str, x: i32, y: i32, cols: usize, c: u32) {
-    let (mut line, mut col) = (0, 0);
-    for word in s.split(' ') {
-        if col > 0 && col + word.len() > cols {
-            (line, col) = (line + 1, 0);
-        }
-        text(word, x + col as i32 * 4, y + line * 7, c);
-        col += word.len() + 1;
     }
 }

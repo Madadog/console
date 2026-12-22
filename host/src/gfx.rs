@@ -7,6 +7,7 @@
 
 use crate::font;
 
+pub mod light;
 mod tex;
 pub use tex::{Affine, Tex};
 
@@ -90,6 +91,7 @@ pub struct Gfx {
     /// Reused buffers, so drawing never allocates in steady state.
     scratch_a: Vec<u32>,
     scratch_b: Vec<u32>,
+    line: Vec<u32>,
     rows: Vec<(i32, i32)>,
 }
 
@@ -117,6 +119,7 @@ impl Gfx {
             nearest: Vec::new(),
             scratch_a: Vec::new(),
             scratch_b: Vec::new(),
+            line: Vec::new(),
             rows: Vec::new(),
         };
         g.set_mode(w, h, mode).expect("valid default mode");
@@ -915,13 +918,14 @@ impl Gfx {
         let w = self.w as usize;
         match self.mode {
             ColorMode::Rgba => {
-                let mode = self.blend;
+                let mut line = std::mem::take(&mut self.line);
                 for (r, &base) in rows.iter().enumerate() {
                     let out = &mut self.rgba[(y as usize + r) * w + x as usize..][..cols.len()];
-                    for (o, &c) in out.iter_mut().zip(cols) {
-                        *o = blend(mode, *o, fetch((base + c) as usize));
-                    }
+                    line.clear();
+                    line.extend(cols.iter().map(|&c| fetch((base + c) as usize)));
+                    composite(out, &line, self.blend);
                 }
+                self.line = line;
             }
             ColorMode::Indexed => {
                 for (r, &base) in rows.iter().enumerate() {
@@ -1077,6 +1081,35 @@ fn div255_round(x: u32) -> u32 {
 #[inline(always)]
 fn div255_floor(x: u32) -> u32 {
     (x + 1 + (x >> 8)) >> 8
+}
+
+/// Composites a row of colours over a row of the screen, as `blend` would one
+/// by one.
+fn composite(out: &mut [u32], src: &[u32], mode: Blend) {
+    if mode == Blend::Replace {
+        return out.copy_from_slice(src);
+    }
+    // Eight at a time: mostly they are all opaque or all clear.
+    for (o, s) in out.chunks_mut(8).zip(src.chunks(8)) {
+        let (all, any) = s.iter().fold((0xFF, 0), |(a, b), c| (a & c, b | (c & 0xFF)));
+        if any == 0 {
+            continue;
+        }
+        match mode {
+            Blend::Alpha if all == 0xFF => o.copy_from_slice(s),
+            Blend::Multiply if all == 0xFF => {
+                for (o, &s) in o.iter_mut().zip(s) {
+                    let mul = |k| div255_floor(ch(*o, k) * ch(s, k)) << k;
+                    *o = mul(24) | mul(16) | mul(8) | (*o & 0xFF);
+                }
+            }
+            _ => {
+                for (o, &s) in o.iter_mut().zip(s) {
+                    *o = blend(mode, *o, s);
+                }
+            }
+        }
+    }
 }
 
 /// Composite `c` over every pixel of `out`.

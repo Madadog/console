@@ -33,6 +33,7 @@ extern crate std;
 
 /// Raw imports. Prefer the safe wrappers at the crate root.
 pub mod sys {
+    use crate::Point;
     #[link(wasm_import_module = "lumen")]
     extern "C" {
         pub fn set_mode(w: i32, h: i32, mode: i32) -> i32;
@@ -65,6 +66,7 @@ pub mod sys {
         pub fn font(id: i32, scale: i32);
 
         pub fn pset(x: i32, y: i32, c: u32);
+        pub fn points(xyc: *const Point, n: i32);
         pub fn pget(x: i32, y: i32) -> u32;
         pub fn line(x0: i32, y0: i32, x1: i32, y1: i32, c: u32);
         pub fn rect(x: i32, y: i32, w: i32, h: i32, c: u32);
@@ -101,6 +103,7 @@ pub mod sys {
         pub fn spr(n: i32, x: i32, y: i32, flags: i32);
         pub fn spr_ex(n: i32, x: i32, y: i32, cw: i32, ch: i32, scale: i32, flags: i32);
         pub fn map(ptr: *const u8, map_w: i32, mx: i32, my: i32, mw: i32, mh: i32, dx: i32, dy: i32, empty: i32);
+        pub fn lightmap(rgb: *const f32, fade: *const f32, out: *mut u32, w: i32, h: i32, ambient: u32);
         pub fn fb_write(ptr: *const u8);
         pub fn fb_read(ptr: *mut u8);
 
@@ -328,6 +331,19 @@ pub fn palette_load(colors: &[u32]) { unsafe { sys::palette_load(colors.as_ptr()
 pub fn font(id: i32, scale: i32) { unsafe { sys::font(id, scale) } }
 
 pub fn pset(x: i32, y: i32, c: u32) { unsafe { sys::pset(x, y, c) } }
+
+/// A pixel for [`points`].
+#[repr(C)]
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct Point {
+    pub x: i32,
+    pub y: i32,
+    pub c: u32,
+}
+
+/// Plots many pixels at once, as [`pset`] would one by one: much quicker for
+/// particles than a call for each.
+pub fn points(p: &[Point]) { unsafe { sys::points(p.as_ptr(), p.len() as i32) } }
 /// Read a screen pixel (screen coordinates; camera is ignored).
 pub fn pget(x: i32, y: i32) -> u32 { unsafe { sys::pget(x, y) } }
 pub fn line(x0: i32, y0: i32, x1: i32, y1: i32, c: u32) { unsafe { sys::line(x0, y0, x1, y1, c) } }
@@ -507,6 +523,17 @@ impl Image<'_> {
             )
         }
     }
+}
+
+/// Works out a light map, `w` cells wide. `light` is the colour each cell gives
+/// off (1.0 is full), `fade` how much of it a step into that cell leaves: near
+/// 1 for air, lower for walls. What reaches each cell is added to `ambient`
+/// (`0xRRGGBB`) and written to `out` as RGBA pixels. Stretch those over the
+/// screen with [`Image::draw_xf`], [`TEX_LINEAR`] and [`Blend::Multiply`].
+pub fn lightmap(light: &[[f32; 3]], fade: &[f32], out: &mut [u32], w: usize, ambient: u32) {
+    let h = out.len() / w.max(1);
+    assert!(light.len() >= w * h && fade.len() >= w * h);
+    unsafe { sys::lightmap(light.as_ptr() as *const f32, fade.as_ptr(), out.as_mut_ptr(), w as i32, h as i32, ambient) }
 }
 
 /// Draw sheet cell `n`.

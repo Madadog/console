@@ -84,6 +84,8 @@ pub struct Runtime {
     update: Option<TypedFunc<(), ()>>,
     draw: Option<TypedFunc<(), ()>>,
     fuel: u64,
+    /// Seconds spent in `update` and in `draw` since the start.
+    pub spent: [f64; 2],
     pub error: Option<String>,
 }
 
@@ -104,6 +106,7 @@ impl Runtime {
             update: None,
             draw: None,
             fuel: opts.fuel,
+            spent: [0.0; 2],
             error: None,
         };
         if let Err(e) = rt.boot(&engine, path) {
@@ -151,10 +154,13 @@ impl Runtime {
         if self.error.is_some() {
             return;
         }
-        for (name, f) in [("update", self.update), ("draw", self.draw)] {
+        for (i, (name, f)) in [("update", self.update), ("draw", self.draw)].into_iter().enumerate() {
             if let Some(f) = f {
                 self.store.set_fuel(self.fuel).ok();
-                if let Err(e) = f.call(&mut self.store, ()) {
+                let t = std::time::Instant::now();
+                let r = f.call(&mut self.store, ());
+                self.spent[i] += t.elapsed().as_secs_f64();
+                if let Err(e) = r {
                     self.fail(describe(&e, name));
                     return;
                 }
@@ -502,6 +508,15 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
 
     // ---------------------------------------------------------- primitives
     gfx!(l, "pset", |g, x: i32, y: i32, c: i32| g.pset(x, y, c as u32));
+    l.func_wrap("lumen", "points", |mut caller: C<'_>, ptr: i32, n: i32| -> Result<(), Error> {
+        let (mem, c) = split(&mut caller)?;
+        let n = n.clamp(0, 1 << 20);
+        for p in mem[range(mem.len(), ptr, n * 12)?].chunks_exact(12) {
+            let at = |i: usize| i32::from_le_bytes([p[i], p[i + 1], p[i + 2], p[i + 3]]);
+            c.gfx.pset(at(0), at(4), at(8) as u32);
+        }
+        Ok(())
+    })?;
     gfx!(l, "pget", |g, x: i32, y: i32| g.pget(x, y) as i32);
     gfx!(l, "line", |g, x0: i32, y0: i32, x1: i32, y1: i32, c: i32| g.line(x0, y0, x1, y1, c as u32));
     gfx!(l, "rect", |g, x: i32, y: i32, w: i32, h: i32, c: i32| g.rect(x, y, w, h, c as u32));
@@ -686,6 +701,25 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
             }
             let r = range(mem.len(), ptr, (my + mh) * map_w)?;
             c.gfx.map(mem, &mem[r], map_w, mx, my, mw, mh, dx, dy, empty).map_err(host_err)
+        },
+    )?;
+    l.func_wrap(
+        "lumen",
+        "lightmap",
+        |mut caller: C<'_>, light: i32, fade: i32, out: i32, w: i32, h: i32, ambient: i32| -> Result<(), Error> {
+            let (mem, _) = split(&mut caller)?;
+            if !(0..=1024).contains(&w) || !(0..=1024).contains(&h) {
+                return Err(Error::new(format!("lightmap: bad size {w}x{h}")));
+            }
+            let n = w * h;
+            let mut map = read_floats::<3>(mem, light, n)?;
+            let fade: Vec<f32> = read_floats::<1>(mem, fade, n)?.into_iter().map(|f| f[0]).collect();
+            crate::gfx::light::spread(&mut map, &fade, w as usize, h as usize);
+            let out = range(mem.len(), out, n * 4)?;
+            for (o, l) in mem[out].chunks_exact_mut(4).zip(map) {
+                o.copy_from_slice(&crate::gfx::light::pixel(l, ambient as u32));
+            }
+            Ok(())
         },
     )?;
     l.func_wrap("lumen", "fb_write", |mut caller: C<'_>, ptr: i32| -> Result<(), Error> {
@@ -930,6 +964,35 @@ pub(crate) mod tests {
         for (name, call) in [("xf_oob", xf(65530)), ("tris_oob", tris(6000))] {
             assert!(run_wat(name, &cart(&call), 1).error.unwrap().contains("out of bounds"), "{name}");
         }
+    }
+
+    #[test]
+    fn points_and_lightmaps_read_and_write_cart_memory() {
+        // One point (3, 4, colour) at 0; a 3x3 light map at 64 lit at its left
+        // edge, fades at 256, pixels at 512, whose middle is then drawn.
+        let cart = |n: i32, w: i32| {
+            format!(
+                r#"(module
+                (import "lumen" "set_mode" (func $set_mode (param i32 i32 i32) (result i32)))
+                (import "lumen" "points" (func $points (param i32 i32)))
+                (import "lumen" "lightmap" (func $lightmap (param i32 i32 i32 i32 i32 i32)))
+                (import "lumen" "pset" (func $pset (param i32 i32 i32)))
+                (memory (export "memory") 1)
+                (data (i32.const 0) "\03\00\00\00\04\00\00\00\ff\33\22\11")
+                (func (export "init") (drop (call $set_mode (i32.const 32) (i32.const 32) (i32.const 1)))
+                    (f32.store (i32.const 100) (f32.const 1)) (f32.store (i32.const 272) (f32.const 0.4)))
+                (func (export "draw") (call $points (i32.const 0) (i32.const {n}))
+                    (call $lightmap (i32.const 64) (i32.const 256) (i32.const 512) (i32.const {w}) (i32.const 3) (i32.const 0x000102))
+                    (call $pset (i32.const 9) (i32.const 9) (i32.or (i32.const 255) (i32.shl (i32.load (i32.const 528)) (i32.const 8))))))"#
+            )
+        };
+        let rt = run_wat("lights", &cart(1, 3), 1);
+        assert!(rt.error.is_none(), "{:?}", rt.error);
+        assert_eq!(rt.console().gfx.pget(3, 4), 0x112233FF);
+        // R, G, B = 102, 1, 2, read back as a little-endian word.
+        assert_eq!(rt.console().gfx.pget(9, 9), 0x020166FF);
+        assert!(run_wat("points_oob", &cart(6000, 3), 1).error.unwrap().contains("out of bounds"));
+        assert!(run_wat("light_bad", &cart(1, 5000), 1).error.unwrap().contains("bad size"));
     }
 
     #[test]

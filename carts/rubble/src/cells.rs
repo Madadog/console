@@ -101,6 +101,17 @@ mats! {
     FIRE:     Gas,    0.0,   0,   0,   7,  EMPTY,  0xF0561A, 0xFFE27A;
     SMOKE:    Gas,    0.0,   0,   0,   0,  EMPTY,  0x2A272C, 0x4A464C;
     STEAM:    Gas,    0.0,   0,   0,   0,  EMPTY,  0x8C98A8, 0xC2CCD8;
+    ICE:      Solid,  0.72,  2,   0,   0,  SNOW,   0x5E93C4, 0xD8F4FF;
+    WEB:      Solid,  0.1,   0,  160,  0,  EMPTY,  0x8C8C9C, 0xE4E4F0;
+    VINE:     Solid,  0.4,   1,  40,   0,  EMPTY,  0x1F4A26, 0x5FA83E;
+    FUNGUS:   Solid,  0.8,   1,  14,   0,  SPORE,  0x5A2F63, 0xC27BB8;
+    GLASS:    Solid,  2.0,   1,   0,   0,  SAND,   0x6FA8A8, 0xD8FFFA;
+    ORE:      Solid,  3.0,   3,   0,   1,  COIN,   0x4A3A2A, 0xF2C24A;
+    OBSIDIAN: Solid,  3.2,   4,   0,   0,  GRAVEL, 0x140F1E, 0x4A3D66;
+    SNOW:     Powder, 0.5,   0,   0,   0,  SNOW,   0xA8C4DC, 0xF6FCFF;
+    NITRE:    Powder, 1.4,   0,  110,  0,  NITRE,  0x2A2A2E, 0x76767C;
+    SPORE:    Gas,    0.0,   0,   0,   0,  EMPTY,  0x7A4A86, 0xC58AD0;
+    METHANE:  Gas,    0.0,   0,  250,  0,  EMPTY,  0x4E6A3A, 0x86A85A;
     BODY:     Body,   0.0,   9,   0,   0,  EMPTY,  0x000000, 0x000000;
 }
 
@@ -108,9 +119,15 @@ pub fn info(m: Mat) -> &'static Info {
     &INFO[m as usize]
 }
 
-/// Solids an actor walks through and up into, but can stand on.
+/// Solids an actor walks through and up into. Most can be stood on, but see
+/// `Grid::carries`.
 pub fn is_platform(m: Mat) -> bool {
-    matches!(m, BEAM | CHAIN | GRATE)
+    matches!(m, BEAM | CHAIN | GRATE | WEB | VINE)
+}
+
+/// Whether a shock runs through it.
+pub fn conducts(m: Mat) -> bool {
+    matches!(m, WATER | BLOOD | ACID)
 }
 
 // Facts the rules need in the inner loop, packed into one table lookup.
@@ -120,6 +137,7 @@ const F_LIQUID: u8 = 4;
 const F_POWDER: u8 = 8;
 const F_ACTIVE: u8 = 16; // has a rule at all
 const F_GAS: u8 = 32;
+const F_FIRM: u8 = 64; // stops rigid bodies
 
 const FACTS: [u8; 256] = {
     let mut t = [0u8; 256];
@@ -127,7 +145,9 @@ const FACTS: [u8; 256] = {
     while i < INFO.len() {
         t[i] = match INFO[i].kind {
             Kind::Empty => F_OPEN,
-            Kind::Solid => F_SOLID,
+            // Webs and vines give way to whatever falls on them.
+            Kind::Solid if matches!(i as Mat, WEB | VINE) => F_SOLID,
+            Kind::Solid => F_SOLID | F_FIRM,
             Kind::Powder => F_POWDER | F_ACTIVE,
             Kind::Liquid => F_LIQUID | F_ACTIVE,
             Kind::Gas => F_OPEN | F_GAS | F_ACTIVE,
@@ -161,6 +181,9 @@ const fn alpha(m: usize) -> u32 {
         WATER => 150,
         SMOKE => 110,
         STEAM => 90,
+        SPORE | METHANE => 70,
+        GLASS => 120,
+        ICE => 220,
         ACID | BLOOD => 215,
         _ => 255,
     }
@@ -215,6 +238,8 @@ pub enum Event {
     Heat(u8, i32, i32),
     /// Acid touches this body here.
     Corrode(u8, i32, i32),
+    /// A heap of nitre goes off.
+    Blast(i32, i32),
 }
 
 /// A rectangle inside a chunk, inclusive. Empty when `x1 < x0`.
@@ -251,6 +276,8 @@ pub struct Grid {
     /// Cells visited last tick, and the most that a tick may visit.
     pub visited: u32,
     pub budget: u32,
+    /// Slots of bodies that are walked on but not into: a bridge's planks.
+    pub lax: [bool; 256],
     seen: Box<[u16; AREA]>,
     stamp: u16,
 }
@@ -297,6 +324,7 @@ impl Grid {
             events: Vec::new(),
             visited: 0,
             budget: 60_000,
+            lax: [false; 256],
             seen: zeroed(),
             stamp: 0,
         }
@@ -350,6 +378,18 @@ impl Grid {
     pub fn body(&self, x: i32, y: i32) -> Option<u8> {
         let c = self.raw(x, y);
         ((c >> 8) as Mat == BODY).then_some(c as u8)
+    }
+
+    /// Whether a cell is something to stand on that doesn't stop anyone from
+    /// passing up, down or through: a platform, or the plank of a bridge.
+    #[inline(always)]
+    pub fn carries(&self, x: i32, y: i32) -> bool {
+        let c = self.raw(x, y);
+        match (c >> 8) as Mat {
+            BEAM | CHAIN | GRATE => true,
+            BODY => self.lax[c as u8 as usize],
+            _ => false,
+        }
     }
 
     /// The window's pixels, `N` wide, at world position modulo `N`.
@@ -442,9 +482,12 @@ impl Grid {
         let (x0, y0) = (cx * CHUNK, cy * CHUNK);
         let s = slot(x0, y0);
         for y in 0..CHUNK {
-            for x in 0..CHUNK {
-                self.cells[index(x0 + x, y0 + y)] = src[(y * CHUNK + x) as usize];
-                self.px[index(x0 + x, y0 + y)] = COLORS[(src[(y * CHUNK + x) as usize] >> 8) as usize * 16 + (src[(y * CHUNK + x) as usize] & 15) as usize];
+            // A chunk's rows never wrap round the window's edge.
+            let (to, from) = (index(x0, y0 + y), (y * CHUNK) as usize);
+            let row = &src[from..from + CHUNK as usize];
+            self.cells[to..to + CHUNK as usize].copy_from_slice(row);
+            for (p, &c) in self.px[to..to + CHUNK as usize].iter_mut().zip(row) {
+                *p = COLORS[(c >> 8) as usize * 16 + (c & 15) as usize];
             }
         }
         for by in (0..CHUNK).step_by(BLOCK as usize) {
@@ -614,6 +657,10 @@ impl Grid {
         let r = self.rand();
         let below = self.facts(x, y + 1);
         if below & F_LIQUID != 0 {
+            // Snow floats until it melts.
+            if (c >> 8) as Mat == SNOW {
+                return if (r >> 5) & 31 == 0 { self.set_mat(x, y, WATER) } else { self.wake(x, y) };
+            }
             if (c >> 8) as Mat == SPLINT {
                 return; // floats
             }
@@ -708,6 +755,7 @@ impl Grid {
                         self.events.push(Event::Heat(n as u8, nx, ny));
                     }
                 }
+                ICE | SNOW => self.melt(nx, ny),
                 m if info(m).burn > 0 => {
                     self.wake(x, y);
                     if self.chance(12) {
@@ -748,12 +796,61 @@ impl Grid {
 
     /// Sets fire to a cell of material `m`.
     fn ignite(&mut self, x: i32, y: i32, m: Mat) {
-        let to = if info(m).kind == Kind::Solid { EMBER } else { FIRE };
+        let to = if info(m).kind == Kind::Solid && m != WEB { EMBER } else { FIRE };
         self.set_mat(x, y, to);
+        // A grain of nitre flares up; now and then a heap of it goes off.
+        if m == NITRE && self.chance(24) {
+            let heap = (0..49).filter(|i| self.mat(x + i % 7 - 3, y + i / 7 - 3) == NITRE).count();
+            if heap > 16 {
+                self.events.push(Event::Blast(x, y));
+            }
+        }
+        if m == VINE {
+            self.events.push(Event::Lost(x, y));
+        }
+    }
+
+    /// Turns ice or snow to water.
+    fn melt(&mut self, x: i32, y: i32) {
+        let ice = self.mat(x, y) == ICE;
+        self.set_mat(x, y, WATER);
+        if ice {
+            self.events.push(Event::Lost(x, y));
+        }
+    }
+
+    /// Methane rises, spreads out under whatever stops it, and rests there.
+    fn methane(&mut self, x: i32, y: i32, c: u16) {
+        let r = self.rand();
+        let open = |g: &Grid, x: i32, y: i32| g.cells[index(x, y)] >> 8 == 0;
+        let d = if r & 16 == 0 { 1 } else { -1 };
+        let to = if open(self, x, y - 1) {
+            Some((x, y - 1))
+        } else {
+            // Along the ceiling to somewhere higher; or, pressed from below,
+            // out of the way.
+            let pressed = (self.cells[index(x, y + 1)] >> 8) as Mat == METHANE;
+            [d, -d].into_iter().find_map(|d| {
+                let n = (1..=24).take_while(|i| open(self, x + d * i, y)).count() as i32;
+                match (1..=n).find(|i| open(self, x + d * i, y - 1)) {
+                    Some(i) => Some((x + d * i, y - 1)),
+                    None => (pressed && n > 0).then_some((x + d * n.min(6), y)),
+                }
+            })
+        };
+        // Slowly, but it only stays awake while it has somewhere to go.
+        match to {
+            Some((nx, ny)) if r & 1 == 0 => self.go(x, y, nx, ny, c),
+            Some(_) => self.wake(x, y),
+            None => {}
+        }
     }
 
     fn gas(&mut self, x: i32, y: i32, c: u16) {
         let m = (c >> 8) as Mat;
+        if m == METHANE {
+            return self.methane(x, y, c);
+        }
         let r = self.rand();
         if m == FIRE {
             for (i, (dx, dy)) in [(0, 1), (1, 0), (-1, 0), (0, -1)].into_iter().enumerate() {
@@ -762,6 +859,10 @@ impl Grid {
                 let nm = (n >> 8) as Mat;
                 let roll = (r >> (i * 5)) & 255;
                 if nm == WATER || nm == BLOOD {
+                    return self.set_mat(x, y, STEAM);
+                }
+                if (nm == ICE && roll < 26) || (nm == SNOW && roll < 90) {
+                    self.melt(nx, ny);
                     return self.set_mat(x, y, STEAM);
                 }
                 if nm == BODY && roll < 12 {
@@ -775,11 +876,19 @@ impl Grid {
                 return self.set_mat(x, y, to);
             }
         } else {
-            let life = if m == SMOKE { 90 } else { 120 };
+            let life = [120, 90, 420][(m == SMOKE) as usize + (m == SPORE) as usize * 2];
             if r.is_multiple_of(life) {
                 return self.put(x, y, 0);
             }
             if r & 1 == 0 {
+                return self.wake(x, y);
+            }
+            // Spores hang about: they drift any way, a little more down than up.
+            if m == SPORE {
+                let (nx, ny) = [(x, y + 1), (x + 1, y), (x - 1, y), (x, y - 1), (x + 1, y + 1), (x - 1, y + 1), (x, y), (x, y)][(r >> 16) as usize & 7];
+                if self.cells[index(nx, ny)] >> 8 == 0 {
+                    return self.go(x, y, nx, ny, c);
+                }
                 return self.wake(x, y);
             }
         }
@@ -808,11 +917,56 @@ impl Grid {
             if (r >> 4) & 7 == 0 {
                 self.set_mat(nx, ny, FIRE);
             }
+        } else if matches!(n, ICE | SNOW) {
+            self.melt(nx, ny);
         } else if info(n).burn as u32 > (r >> 4) & 255 {
             self.ignite(nx, ny, n);
         } else if r & 0x700 == 0 {
             self.put(x, y, cell((c >> 8) as Mat, (r >> 12) as u8 & 15));
         }
+    }
+
+    /// Slow growth, by a few cells picked at random each tick: vines creep down
+    /// and fungus breathes out spores.
+    pub fn grow(&mut self) {
+        let mut rng = crate::gen::Rng(self.tick.wrapping_mul(0x9E37_79B9) | 1);
+        for _ in 0..12 {
+            let r = rng.next() >> 4;
+            let (x, y) = (self.x0 + 16 + (r & 511) as i32 * (N - 32) / 512, self.y0 + 16 + (r >> 9 & 511) as i32 * (N - 32) / 512);
+            match self.mat(x, y) {
+                VINE if self.mat(x, y + 1) == EMPTY => {
+                    let long = (1..70).all(|i| self.mat(x, y - i) == VINE);
+                    let clear = (2..22).all(|i| self.mat(x, y + i) == EMPTY);
+                    if !long && clear {
+                        self.set_mat(x, y + 1, VINE);
+                    }
+                }
+                FUNGUS if self.mat(x, y - 1) == EMPTY => self.set_mat(x, y - 1, SPORE),
+                _ => {}
+            }
+        }
+    }
+
+    /// The liquid cells a shock would run through from (`x`, `y`), up to `max`
+    /// of them. Empty if there is no liquid close to there.
+    pub fn conduct(&mut self, x: i32, y: i32, max: usize) -> Vec<(i32, i32)> {
+        let start = (0..=10).flat_map(|d| [(0, d), (d, 0), (-d, 0), (0, -d)]).map(|(dx, dy)| (x + dx, y + dy)).find(|&(x, y)| conducts(self.mat(x, y)));
+        let Some(start) = start else { return Vec::new() };
+        self.begin_search();
+        let mut cells = vec![start];
+        self.seen[index(start.0, start.1)] = self.stamp;
+        let mut i = 0;
+        while i < cells.len() && cells.len() < max {
+            let (x, y) = cells[i];
+            i += 1;
+            for (nx, ny) in [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)] {
+                if conducts(self.mat(nx, ny)) && self.seen[index(nx, ny)] != self.stamp {
+                    self.seen[index(nx, ny)] = self.stamp;
+                    cells.push((nx, ny));
+                }
+            }
+        }
+        cells
     }
 
     // ---------------------------------------------------------- connectivity
@@ -878,7 +1032,7 @@ impl Grid {
         std::array::from_fn(|y| {
             let start = index(tx * TILE, ty * TILE + y as i32);
             let row = &self.cells[start..start + TILE as usize];
-            row.iter().rev().fold(0, |m, c| m << 1 | (FACTS[(c >> 8) as usize & 255] & F_SOLID) as u32)
+            row.iter().rev().fold(0, |m, c| m << 1 | (FACTS[(c >> 8) as usize & 255] & F_FIRM != 0) as u32)
         })
     }
 }

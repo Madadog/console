@@ -61,16 +61,46 @@ const SAW: Src = Src::Wave(&waves::SAW);
 const SINE: Src = Src::Wave(&waves::SINE);
 const NOISE: Src = Src::Noise;
 
-pub const SWINGS: [Patch; 3] = [
+pub const SWINGS: [Patch; 7] = [
     Patch { filter: (snd::BANDPASS, 2600.0, 0.3), ..sweep(NOISE, 3000.0, 8000.0, 6, 0.26) },
     Patch { filter: (snd::BANDPASS, 4200.0, 0.3), ..sweep(NOISE, 6000.0, 11000.0, 4, 0.2) },
     Patch { filter: (snd::BANDPASS, 900.0, 0.4), ..sweep(NOISE, 1200.0, 3600.0, 10, 0.4) },
+    Patch { filter: (snd::BANDPASS, 3400.0, 0.4), ..sweep(NOISE, 2200.0, 9000.0, 5, 0.26) },
+    Patch { env: (0.001, 0.09, 0.0, 0.04), ..sweep(TRI, 520.0, 170.0, 7, 0.34) },
+    Patch { ..sweep(SINE, 420.0, 760.0, 7, 0.3) },
+    Patch { filter: (snd::BANDPASS, 1800.0, 0.4), ..sweep(NOISE, 2400.0, 5200.0, 6, 0.28) },
 ];
-pub const SPECIALS: [Patch; 3] = [
+pub const SPECIALS: [Patch; 7] = [
     Patch { filter: (snd::BANDPASS, 3200.0, 0.5), rank: 3, ..sweep(SAW, 1500.0, 500.0, 14, 0.34) },
     Patch { filter: (snd::BANDPASS, 2000.0, 0.5), rank: 3, ..sweep(NOISE, 1200.0, 9000.0, 10, 0.4) },
     Patch { rank: 3, ..sweep(SINE, 160.0, 420.0, 16, 0.5) },
+    Patch { filter: (snd::BANDPASS, 2600.0, 0.4), rank: 3, ..sweep(NOISE, 9000.0, 2000.0, 12, 0.42) },
+    Patch { rank: 3, ..arp(TRI, &[55, 60, 67, 62, 55], 2, 0.34) },
+    Patch { filter: (snd::LOWPASS, 2600.0, 0.4), rank: 3, ..sweep(NOISE, 700.0, 3200.0, 34, 0.34) },
+    Patch { filter: (snd::LOWPASS, 1500.0, 0.6), rank: 3, ..sweep(SAW, 90.0, 160.0, 22, 0.4) },
 ];
+/// A bolt of each element leaving the staff.
+pub const CASTS: [Patch; 4] = [
+    Patch { filter: (snd::LOWPASS, 2400.0, 0.3), ..sweep(NOISE, 1200.0, 4200.0, 9, 0.32) },
+    Patch { env: (0.001, 0.1, 0.0, 0.05), ..sweep(SQ, 1900.0, 1300.0, 7, 0.13) },
+    Patch { filter: (snd::BANDPASS, 900.0, 0.6), ..sweep(SAW, 240.0, 620.0, 8, 0.28) },
+    Patch { filter: (snd::BANDPASS, 1100.0, 0.2), ..sweep(NOISE, 2600.0, 1200.0, 9, 0.32) },
+];
+/// Things bursting, by what they are made of: fire, frost, shock and the rest.
+pub const BURSTS: [Patch; 4] = [
+    Patch { env: (0.001, 0.3, 0.0, 0.1), filter: (snd::LOWPASS, 1200.0, 0.4), rank: 2, ..sweep(NOISE, 3000.0, 200.0, 18, 0.6) },
+    Patch { env: (0.001, 0.12, 0.0, 0.1), rank: 2, ..arp(SQ, &[96, 91, 98], 2, 0.13) },
+    Patch { filter: (snd::BANDPASS, 3000.0, 0.6), rank: 2, ..sweep(SAW, 2400.0, 300.0, 10, 0.3) },
+    Patch { filter: (snd::LOWPASS, 1700.0, 0.3), rank: 1, ..sweep(NOISE, 1600.0, 500.0, 8, 0.36) },
+];
+pub const ZAP: Patch = Patch { filter: (snd::BANDPASS, 4200.0, 0.6), rank: 2, ..sweep(SAW, 3200.0, 700.0, 6, 0.24) };
+pub const CRIT: Patch = Patch { env: (0.001, 0.09, 0.0, 0.03), rank: 2, ..sweep(SQ, 900.0, 240.0, 6, 0.26) };
+pub const STICK: Patch = Patch { env: (0.001, 0.05, 0.0, 0.02), ..sweep(TRI, 340.0, 120.0, 4, 0.4) };
+pub const CLINK: Patch = Patch { env: (0.001, 0.06, 0.0, 0.03), ..sweep(SQ, 1500.0, 2100.0, 4, 0.12) };
+pub const LEVEL: Patch = Patch { rank: 5, ..arp(TRI, &[60, 67, 72, 76, 84], 4, 0.5) };
+pub const FOUND: Patch = Patch { rank: 4, ..arp(P25, &[67, 74, 79], 3, 0.28) };
+pub const TOSS: Patch = Patch { filter: (snd::BANDPASS, 1600.0, 0.2), rank: 2, ..sweep(NOISE, 1200.0, 3000.0, 7, 0.28) };
+pub const WARP: Patch = Patch { rank: 3, ..sweep(SINE, 300.0, 1500.0, 12, 0.36) };
 pub const JUMP: Patch = sweep(TRI, 260.0, 440.0, 6, 0.24);
 pub const LAND: Patch = Patch { env: (0.001, 0.05, 0.0, 0.03), filter: (snd::LOWPASS, 700.0, 0.2), ..sweep(NOISE, 900.0, 300.0, 4, 0.3) };
 pub const DODGE: Patch = Patch { filter: (snd::BANDPASS, 2400.0, 0.2), rank: 2, ..sweep(NOISE, 1200.0, 5000.0, 7, 0.22) };
