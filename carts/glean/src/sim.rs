@@ -16,7 +16,7 @@ pub const MAX_RANK: u8 = 5;
 pub const LAST_FLOOR: u32 = 9;
 /// Floors in an act. The second ends in a guardian, the third in a boss.
 pub const FLOORS_PER_ACT: u32 = 3;
-const PLAYER_R: f32 = 5.0;
+pub const PLAYER_R: f32 = 5.0;
 const NO_SLOT: u8 = 255;
 
 const MAX_SHOTS: usize = 360;
@@ -182,8 +182,8 @@ pub const SKILLS: [Skill; NSKILLS] = [
     Skill::Vortex,
     Skill::Scatter,
 ];
-/// The first skill of a run comes from these: each can carry a run alone.
-const STARTERS: [Skill; 4] = [Skill::Bolt, Skill::Lance, Skill::Chain, Skill::Mine];
+/// The skills that carry a run alone best; a packrat's second comes from these.
+pub const STARTERS: [Skill; 4] = [Skill::Bolt, Skill::Lance, Skill::Chain, Skill::Mine];
 
 impl Skill {
     pub fn name(self) -> &'static str {
@@ -378,7 +378,7 @@ impl Boon {
             "Being hit blasts those near.",
             "Motes fly to you from afar.",
             "+15% from every mote.",
-            "Dodge 20% more often.",
+            "Your ability returns 20% sooner.",
             "Rise once from death.",
         ][self as usize]
     }
@@ -457,6 +457,149 @@ impl Class {
             "12% quicker on foot and on cooldowns. 70 health.",
             "Starts with two skills. Caches hold two cards, not three.",
         ][self as usize]
+    }
+}
+
+/// What the dodge key does. Chosen before a run.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Ability {
+    #[default]
+    Roll,
+    Blink,
+    Ward,
+    Shove,
+    Sprint,
+    Still,
+}
+
+pub const ABILITIES: [Ability; 6] = [Ability::Roll, Ability::Blink, Ability::Ward, Ability::Shove, Ability::Sprint, Ability::Still];
+
+/// A roll: how long, how fast, and how long nothing can hurt.
+pub const ROLL_T: f32 = 0.18;
+pub const ROLL_SPEED: f32 = 300.0;
+pub const ROLL_SAFE: f32 = 0.2;
+/// A blink: how far at most, and how long nothing can hurt after.
+pub const BLINK_RANGE: f32 = 72.0;
+pub const BLINK_SAFE: f32 = 0.12;
+/// A ward: how long it stands, how fast you walk behind it, and how far
+/// out it catches shots.
+pub const WARD_T: f32 = 0.45;
+pub const WARD_SLOW: f32 = 0.4;
+pub const WARD_R: f32 = 12.0;
+/// A shove: how far it reaches, how hard it throws, and how long nothing
+/// can hurt.
+pub const SHOVE_R: f32 = 64.0;
+pub const SHOVE_KNOCK: f32 = 420.0;
+pub const SHOVE_SAFE: f32 = 0.15;
+/// A sprint: how long, and how much faster.
+pub const SPRINT_T: f32 = 1.4;
+pub const SPRINT_SPEED: f32 = 1.6;
+/// How long the room holds still.
+pub const STILL_T: f32 = 1.5;
+
+impl Ability {
+    pub fn name(self) -> &'static str {
+        ["ROLL", "BLINK", "WARD", "SHOVE", "SPRINT", "STILL"][self as usize]
+    }
+    pub fn desc(self) -> &'static str {
+        [
+            "Tumble a short way. Nothing touches you mid-roll.",
+            "Vanish and appear a few steps on, past foes and pillars.",
+            "Stand behind a ward a moment: nothing hurts you, and shots fly back.",
+            "Throw back the foes around you and break their shots.",
+            "Run 60% faster for a second and a half.",
+            "Stop the room: foes and their shots wait while you don't.",
+        ][self as usize]
+    }
+    /// Seconds before it can be used again, as it comes.
+    pub fn cooldown(self) -> f32 {
+        [0.9, 1.5, 2.0, 2.8, 3.5, 8.0][self as usize]
+    }
+}
+
+/// A knob on how hard a run is, set by hand before it starts.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Knob {
+    FoeDamage,
+    FoeHealth,
+    FoeCount,
+    FoeSpeed,
+    ShotSpeed,
+    Elites,
+    Health,
+}
+
+pub const NKNOBS: usize = 7;
+pub const KNOBS: [Knob; NKNOBS] =
+    [Knob::FoeDamage, Knob::FoeHealth, Knob::FoeCount, Knob::FoeSpeed, Knob::ShotSpeed, Knob::Elites, Knob::Health];
+
+impl Knob {
+    pub fn name(self) -> &'static str {
+        ["FOE DAMAGE", "FOE HEALTH", "FOE COUNT", "FOE SPEED", "SHOT SPEED", "ELITES", "YOUR HEALTH"][self as usize]
+    }
+    pub fn desc(self) -> &'static str {
+        [
+            "Everything that hurts you, times this.",
+            "Every foe's health, bosses' too, times this.",
+            "How many foes a wave or a hunt brings, times this.",
+            "How fast foes walk, lunge and charge, times this.",
+            "How fast foes' shots fly, times this.",
+            "How often a foe comes as an elite, times this.",
+            "The health you start with, times this.",
+        ][self as usize]
+    }
+    /// The settings it has, as multipliers; 1 is the game as tuned.
+    pub fn steps(self) -> &'static [f32] {
+        match self {
+            Knob::FoeDamage | Knob::FoeHealth => &[0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0],
+            Knob::FoeCount => &[0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5],
+            Knob::FoeSpeed => &[0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.35, 1.5],
+            Knob::ShotSpeed => &[0.5, 0.75, 1.0, 1.25, 1.5, 2.0],
+            Knob::Elites => &[0.0, 0.5, 1.0, 1.5, 2.0, 3.0],
+            Knob::Health => &[0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0],
+        }
+    }
+    /// Whether turning it up makes a run harder.
+    pub fn harder_up(self) -> bool {
+        self != Knob::Health
+    }
+}
+
+/// Every knob's multiplier, in the order of `KNOBS`.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Tune(pub [f32; NKNOBS]);
+
+impl Default for Tune {
+    fn default() -> Tune {
+        Tune([1.0; NKNOBS])
+    }
+}
+
+impl Tune {
+    pub fn get(&self, k: Knob) -> f32 {
+        self.0[k as usize]
+    }
+    /// Whether any knob makes the run easier than the game as tuned.
+    pub fn easier(&self) -> bool {
+        KNOBS.iter().any(|&k| if k.harder_up() { self.get(k) < 1.0 } else { self.get(k) > 1.0 })
+    }
+}
+
+/// Everything chosen before a run.
+#[derive(Clone, Copy, Debug)]
+pub struct Setup {
+    pub class: Class,
+    /// Difficulty: each tier adds 20% to foes' health and 12% to their damage.
+    pub tier: u32,
+    /// The first skill.
+    pub weapon: Skill,
+    pub ability: Ability,
+    pub tune: Tune,
+}
+
+impl Default for Setup {
+    fn default() -> Setup {
+        Setup { class: Class::Wanderer, tier: 0, weapon: Skill::Bolt, ability: Ability::Roll, tune: Tune::default() }
     }
 }
 
@@ -697,6 +840,10 @@ struct KindDef {
 }
 
 impl Kind {
+    /// What touching one costs, before depth, tier and elite scaling.
+    pub fn touch(self) -> f32 {
+        self.def().touch
+    }
     fn def(self) -> KindDef {
         let d = |hp, speed, r, touch, xp, cost| KindDef { hp, speed, r, touch, xp, cost };
         match self {
@@ -979,9 +1126,15 @@ pub struct Player {
     pub moving: bool,
     /// Seconds of invulnerability left.
     pub inv: f32,
+    /// Seconds of a roll left.
     pub dodge_t: f32,
-    pub dodge_cd: f32,
+    /// Seconds until the ability can be used again.
+    pub ability_cd: f32,
     dodge_dir: V2,
+    /// Seconds of a ward left.
+    pub ward_t: f32,
+    /// Seconds of a sprint left.
+    pub sprint_t: f32,
     pub rush: Option<RushState>,
     /// Seconds until the Aegis relic can turn another hit.
     pub aegis_cd: f32,
@@ -1016,7 +1169,10 @@ pub enum Ev {
     GateOpen,
     Shards(V2),
     Hurt(f32),
-    Dodge,
+    /// The ability was used, from here.
+    Ability(Ability, V2),
+    /// A ward turned a shot back, here.
+    Reflect(V2),
     Xp,
     Heal,
     /// A rune shard was picked up: this slot gained this rune.
@@ -1049,7 +1205,8 @@ pub struct Input {
     /// Without it skills aim at the nearest foe.
     pub aim: Option<V2>,
     pub cast: [bool; MAX_SLOTS],
-    pub dodge: bool,
+    /// Use the ability (the dodge key).
+    pub ability: bool,
     /// Step to this room, if `Sim::can_warp` allows it.
     pub warp: Option<u8>,
 }
@@ -1108,6 +1265,10 @@ pub struct Sim {
     pub class: Class,
     /// Difficulty: each tier adds 20% to foes' health and 12% to their damage.
     pub tier: u32,
+    pub ability: Ability,
+    pub tune: Tune,
+    /// Seconds the room holds still for: no foe moves and no shot flies.
+    pub still_t: f32,
     pub room_kind: RoomKind,
     pub glaives: Vec<Glaive>,
     pub totems: Vec<Totem>,
@@ -1195,6 +1356,28 @@ pub fn exit_kind(depth: u32) -> RoomKind {
 fn level(depth: u32) -> f32 {
     let d = depth.saturating_sub(1) as f32;
     1.0 + 1.45 * d + 0.11 * d * d
+}
+/// How far a foe gives to a knock: not at all for a hive, hardly for a
+/// boss, less for an elite or a brute.
+pub fn heft(e: &Enemy) -> f32 {
+    match e.kind {
+        Kind::Hive => 0.0,
+        Kind::Boss => 0.1,
+        _ if e.elite || e.kind == Kind::Brute => 0.4,
+        _ => 1.0,
+    }
+}
+/// How much frost slows a foe.
+fn chill(e: &Enemy) -> f32 {
+    if e.chill_t > 0.0 {
+        if e.kind == Kind::Boss {
+            0.8
+        } else {
+            0.55
+        }
+    } else {
+        1.0
+    }
 }
 fn hp_scale(depth: u32) -> f32 {
     let d = level(depth) - 1.0;
@@ -1357,10 +1540,15 @@ pub fn gen_room(rng: &mut Rng, kind: RoomKind) -> [u8; RW * RH] {
 
 impl Sim {
     pub fn new(seed: u32) -> Sim {
-        Sim::with(seed, Class::Wanderer, 0)
+        Sim::start(seed, Setup::default())
     }
 
     pub fn with(seed: u32, class: Class, tier: u32) -> Sim {
+        Sim::start(seed, Setup { class, tier, ..Setup::default() })
+    }
+
+    pub fn start(seed: u32, setup: Setup) -> Sim {
+        let Setup { class, tier, weapon, ability, tune } = setup;
         let mut s = Sim {
             rng: Rng::new(seed),
             tiles: [0; RW * RH],
@@ -1384,8 +1572,10 @@ impl Sim {
                 moving: false,
                 inv: 0.0,
                 dodge_t: 0.0,
-                dodge_cd: 0.0,
+                ability_cd: 0.0,
                 dodge_dir: V2::ZERO,
+                ward_t: 0.0,
+                sprint_t: 0.0,
                 rush: None,
                 aegis_cd: 0.0,
                 level: 0,
@@ -1398,6 +1588,9 @@ impl Sim {
             relics: [false; NRELICS],
             class,
             tier,
+            ability,
+            tune,
+            still_t: 0.0,
             room_kind: RoomKind::Start,
             glaives: Vec::new(),
             totems: Vec::new(),
@@ -1423,14 +1616,17 @@ impl Sim {
             tick: 0,
             rush_serial: 0,
         };
-        // Three of the four starters, in a shuffled order.
-        let mut pool = STARTERS.to_vec();
-        let drop = s.rng.range(0, pool.len() as i32) as usize;
-        pool.remove(drop);
-        let k = s.rng.range(0, 3) as usize;
-        pool.rotate_left(k);
-        let more = (class == Class::Packrat) as u32;
-        s.choice = Some(Choice { kind: ChoiceKind::Start, opts: pool.into_iter().map(Opt::Skill).collect(), more });
+        s.apply(Opt::Skill(weapon));
+        s.respec();
+        if class == Class::Packrat {
+            // A second skill: two of the other starters, at random.
+            let mut pool: Vec<Skill> = STARTERS.iter().copied().filter(|&k| k != weapon).collect();
+            while pool.len() > 2 {
+                let drop = s.rng.range(0, pool.len() as i32) as usize;
+                pool.remove(drop);
+            }
+            s.choice = Some(Choice { kind: ChoiceKind::Start, opts: pool.into_iter().map(Opt::Skill).collect(), more: 0 });
+        }
         match class {
             Class::Ox => {
                 s.player.max_hp = 150.0;
@@ -1439,6 +1635,7 @@ impl Sim {
             Class::Flint => s.player.max_hp = 70.0,
             _ => {}
         }
+        s.player.max_hp *= tune.get(Knob::Health);
         s.player.hp = s.player.max_hp;
         s.begin_floor();
         s
@@ -1574,10 +1771,70 @@ impl Sim {
     }
 
     fn hp_mult(&self) -> f32 {
-        hp_scale(self.depth) * (1.0 + 0.2 * self.tier as f32)
+        hp_scale(self.depth) * (1.0 + 0.2 * self.tier as f32) * self.tune.get(Knob::FoeHealth)
     }
-    fn dmg_mult(&self) -> f32 {
+    /// What foes' blows are multiplied by here: the floor and the tier.
+    pub fn dmg_mult(&self) -> f32 {
         dmg_scale(self.depth) * (1.0 + 0.12 * self.tier as f32)
+    }
+
+    /// How fast the player walks now, in pixels a second: behind a ward,
+    /// sprinting, or neither.
+    pub fn walk_speed(&self) -> f32 {
+        let p = &self.player;
+        let now = if p.ward_t > 0.0 {
+            WARD_SLOW
+        } else if p.sprint_t > 0.0 {
+            SPRINT_SPEED
+        } else {
+            1.0
+        };
+        self.base_walk() * now
+    }
+
+    /// How fast the player walks with no ward up and no sprint on.
+    pub fn base_walk(&self) -> f32 {
+        let class = match self.class {
+            Class::Ox => 0.9,
+            Class::Flint => 1.12,
+            _ => 1.0,
+        };
+        let momentum = if self.has_relic(Relic::Momentum) { 1.15 } else { 1.0 };
+        // With nothing to fight you stride out.
+        let stride = if self.phase == Phase::Fight { 1.0 } else { 1.3 };
+        92.0 * (1.0 + 0.08 * self.boons[Boon::Fleet as usize] as f32) * class * momentum * stride
+    }
+
+    /// How fast a foe walks now: its pace, slowed by frost, a little quicker
+    /// for an elite and deeper down.
+    pub fn foe_speed(&self, e: &Enemy) -> f32 {
+        let pace = if e.kind == Kind::Boss { BOSSES[e.variant as usize].speed } else { e.kind.def().speed };
+        pace * chill(e) * if e.elite { 1.1 } else { 1.0 } * (1.0 + 0.015 * level(self.depth).min(20.0)) * self.pace()
+    }
+
+    /// What the foes' walks, lunges and charges are multiplied by: the
+    /// FOE SPEED knob.
+    pub fn pace(&self) -> f32 {
+        self.tune.get(Knob::FoeSpeed)
+    }
+
+    /// How long the ability waits between uses, Tumble counted.
+    pub fn ability_cooldown(&self) -> f32 {
+        self.ability.cooldown() * 0.8f32.powi(self.boons[Boon::Tumble as usize] as i32)
+    }
+
+    /// Where a blink along `dir` from `from` lands: as far as it goes, up to
+    /// its range, on open floor that can be walked to.
+    pub fn blink_to(&self, from: V2, dir: V2) -> V2 {
+        let mut d = BLINK_RANGE;
+        while d > 0.0 {
+            let q = from + dir * d;
+            if !self.blocked(q, PLAYER_R) && self.flow_at(q) != u16::MAX {
+                return q;
+            }
+            d -= 4.0;
+        }
+        from
     }
 
     /// Lay out the floor at `depth` and stand in its first room.
@@ -1606,6 +1863,8 @@ impl Sim {
         self.player.pos = via.map_or(centre(), |d| door_inside((d + 2) % 4));
         self.player.rush = None;
         self.player.dodge_t = 0.0;
+        self.player.ward_t = 0.0;
+        self.still_t = 0.0;
         self.enemies.clear();
         self.shots.clear();
         self.eshots.clear();
@@ -1900,7 +2159,8 @@ impl Sim {
         let pool = if self.depth == 1 { &pool[..pool.len() - 1] } else { pool };
         if self.room_kind == RoomKind::Hunt {
             // A handful of elites and nothing else.
-            for _ in 0..2 + self.depth / 3 {
+            let n = ((2 + self.depth / 3) as f32 * self.tune.get(Knob::FoeCount)).round().max(1.0) as u32;
+            for _ in 0..n {
                 let kind = loop {
                     let k = pool[self.rng.range(0, pool.len() as i32) as usize];
                     if !matches!(k, Kind::Hive | Kind::Bomber) {
@@ -1916,13 +2176,14 @@ impl Sim {
         }
         let horde = self.room_kind == RoomKind::Horde;
         let pool: &[Kind] = if horde { SWARMS[act] } else { pool };
-        let mut budget = (7.0 + 2.6 * level(self.depth)) * if horde { 1.6 } else { 1.0 };
+        let mut budget = (7.0 + 2.6 * level(self.depth)) * if horde { 1.6 } else { 1.0 } * self.tune.get(Knob::FoeCount);
         // The very first fight is gentle: grubs and a dart or two.
         let pool = if self.depth == 1 && self.stats.rooms == 0 { &pool[..3] } else { pool };
         // The last wave before the stairs is led by an elite.
         let mut guard = self.rooms[self.room].exit && self.waves_left == 0;
         let tier = self.tier as f32;
         let elite_p = if horde { 0.0 } else { (0.02 * (level(self.depth) - 1.0) + 0.03 * tier).clamp(0.0, 0.10 + 0.03 * tier) };
+        let elite_p = (elite_p * self.tune.get(Knob::Elites)).min(1.0);
         let mut tries = 0;
         while budget >= 1.0 && self.enemies.len() < MAX_ENEMIES - 4 && tries < 60 {
             tries += 1;
@@ -2135,11 +2396,6 @@ impl Sim {
                     self.choice = Some(Choice { kind: ChoiceKind::Cache, opts, more: ch.more - 1 });
                 }
             }
-            // A packrat's second skill, from the starters left.
-            ChoiceKind::Start if ch.more > 0 => {
-                let opts: Vec<Opt> = ch.opts.iter().copied().filter(|&o| o != opt).collect();
-                self.choice = Some(Choice { kind: ChoiceKind::Start, opts, more: 0 });
-            }
             _ => {}
         }
     }
@@ -2164,6 +2420,8 @@ impl Sim {
         self.tick += 1;
         self.stats.time += DT;
         self.lull += DT;
+        let still = self.still_t > 0.0;
+        self.still_t = (self.still_t - DT).max(0.0);
         self.update_player(inp);
         self.update_pending();
         self.update_shots();
@@ -2172,9 +2430,11 @@ impl Sim {
         self.update_glaives();
         self.update_totems();
         self.update_pools();
-        self.update_blasts();
-        self.update_enemies();
-        self.update_eshots();
+        self.update_blasts(still);
+        if !still {
+            self.update_enemies();
+            self.update_eshots();
+        }
         self.update_motes();
         self.enemies.retain(|e| e.hp > 0.0);
         if self.tick.is_multiple_of(8) {
@@ -2316,7 +2576,9 @@ impl Sim {
     fn update_player(&mut self, inp: &Input) {
         let p = &mut self.player;
         p.inv = (p.inv - DT).max(0.0);
-        p.dodge_cd = (p.dodge_cd - DT).max(0.0);
+        p.ability_cd = (p.ability_cd - DT).max(0.0);
+        p.ward_t = (p.ward_t - DT).max(0.0);
+        p.sprint_t = (p.sprint_t - DT).max(0.0);
         p.aegis_cd = (p.aegis_cd - DT).max(0.0);
         let mv = v2(inp.mx.clamp(-1.0, 1.0), inp.my.clamp(-1.0, 1.0));
         let mv = if mv.len() > 1.0 { mv.norm() } else { mv };
@@ -2358,16 +2620,8 @@ impl Sim {
         let aim = if aim == V2::ZERO { face } else { aim };
         self.player.aim = aim;
 
-        // Movement: a rush or a dodge overrides walking.
-        let class = match self.class {
-            Class::Ox => 0.9,
-            Class::Flint => 1.12,
-            _ => 1.0,
-        };
-        let momentum = if self.has_relic(Relic::Momentum) { 1.15 } else { 1.0 };
-        // With nothing to fight you stride out.
-        let stride = if self.phase == Phase::Fight { 1.0 } else { 1.3 };
-        let speed = 92.0 * (1.0 + 0.08 * self.boons[Boon::Fleet as usize] as f32) * class * momentum * stride;
+        // Movement: a rush or a roll overrides walking.
+        let speed = self.walk_speed();
         if let Some(mut r) = self.player.rush {
             r.t -= DT;
             let np = self.slide(pos, r.dir * (520.0 * DT), PLAYER_R);
@@ -2395,12 +2649,9 @@ impl Sim {
             self.player.inv = self.player.inv.max(0.08);
         } else {
             self.player.pos = self.slide(pos, mv * (speed * DT), PLAYER_R);
-            if inp.dodge && self.player.dodge_cd <= 0.0 {
-                self.player.dodge_t = 0.18;
-                self.player.inv = self.player.inv.max(0.2);
-                self.player.dodge_dir = if self.player.moving { face } else { aim };
-                self.player.dodge_cd = 0.9 * 0.8f32.powi(self.boons[Boon::Tumble as usize] as i32);
-                self.events.push(Ev::Dodge);
+            if inp.ability && self.player.ability_cd <= 0.0 {
+                let dir = if self.player.moving { face } else { aim };
+                self.use_ability(dir);
             }
         }
 
@@ -2423,6 +2674,40 @@ impl Sim {
                 }
             }
         }
+    }
+
+    /// The dodge key, along `dir`.
+    fn use_ability(&mut self, dir: V2) {
+        let from = self.player.pos;
+        match self.ability {
+            Ability::Roll => {
+                self.player.dodge_t = ROLL_T;
+                self.player.inv = self.player.inv.max(ROLL_SAFE);
+                self.player.dodge_dir = dir;
+            }
+            Ability::Blink => {
+                self.player.pos = self.blink_to(from, dir);
+                self.player.inv = self.player.inv.max(BLINK_SAFE);
+            }
+            Ability::Ward => {
+                self.player.ward_t = WARD_T;
+                self.player.inv = self.player.inv.max(WARD_T);
+            }
+            Ability::Shove => {
+                for e in self.enemies.iter_mut() {
+                    if e.hp > 0.0 && e.spawn <= 0.0 && e.pos.dist(from) < SHOVE_R + e.r {
+                        let away = if e.pos.dist(from) > 0.5 { (e.pos - from).norm() } else { dir };
+                        e.vel += away * (SHOVE_KNOCK * heft(e));
+                    }
+                }
+                self.eshots.retain(|s| s.pos.dist(from) >= SHOVE_R);
+                self.player.inv = self.player.inv.max(SHOVE_SAFE);
+            }
+            Ability::Sprint => self.player.sprint_t = SPRINT_T,
+            Ability::Still => self.still_t = STILL_T,
+        }
+        self.player.ability_cd = self.ability_cooldown();
+        self.events.push(Ev::Ability(self.ability, from));
     }
 
     fn update_pending(&mut self) {
@@ -2841,13 +3126,7 @@ impl Sim {
         }
         e.hp -= dmg;
         e.flash = 0.12;
-        let heavy = match e.kind {
-            Kind::Hive => 0.0,
-            Kind::Boss => 0.1,
-            _ if e.elite || e.kind == Kind::Brute => 0.4,
-            _ => 1.0,
-        };
-        e.vel += knock * heavy;
+        e.vel += knock * heft(e);
         let (pos, dead, id) = (e.pos, e.hp <= 0.0, e.id);
         self.stats.damage += dmg;
         self.events.push(Ev::Hit { pos, dmg, crit });
@@ -3126,9 +3405,14 @@ impl Sim {
         }
     }
 
-    fn update_blasts(&mut self) {
+    /// Blasts count down and go off; the foes' wait while the room is `still`.
+    fn update_blasts(&mut self, still: bool) {
         let mut i = 0;
         while i < self.blasts.len() {
+            if still && self.blasts[i].hostile {
+                i += 1;
+                continue;
+            }
             self.blasts[i].delay -= DT;
             let b = self.blasts[i];
             if b.delay > 0.0 {
@@ -3171,7 +3455,7 @@ impl Sim {
             self.events.push(Ev::Block);
             return;
         }
-        let dmg = dmg * 0.9f32.powi(self.boons[Boon::Plate as usize] as i32);
+        let dmg = dmg * 0.9f32.powi(self.boons[Boon::Plate as usize] as i32) * self.tune.get(Knob::FoeDamage);
         self.player.hp -= dmg;
         self.player.inv = 0.6;
         self.stats.hurt += dmg;
@@ -3198,6 +3482,7 @@ impl Sim {
 
     fn fire(&mut self, pos: V2, vel: V2, dmg: f32) {
         if self.eshots.len() < MAX_ESHOTS {
+            let vel = vel * self.tune.get(Knob::ShotSpeed);
             self.eshots.push(EShot { pos, vel, r: 3.0, dmg: dmg * self.dmg_mult(), life: 6.0 });
         }
     }
@@ -3238,10 +3523,9 @@ impl Sim {
                     }
                 }
             }
-            let slow = if e.chill_t > 0.0 { if e.kind == Kind::Boss { 0.8 } else { 0.55 } } else { 1.0 };
+            let slow = chill(&e);
             let def = e.kind.def();
-            let pace = if e.kind == Kind::Boss { BOSSES[e.variant as usize].speed } else { def.speed };
-            let speed = pace * slow * if e.elite { 1.1 } else { 1.0 } * (1.0 + 0.015 * level(self.depth).min(20.0));
+            let speed = self.foe_speed(&e);
             let to = pp - e.pos;
             let dist = to.len();
             let dir = to.norm();
@@ -3326,7 +3610,7 @@ impl Sim {
                         }
                     }
                     2 => {
-                        mv = e.aim * (300.0 * slow);
+                        mv = e.aim * (300.0 * slow * self.pace());
                         if e.t <= 0.0 {
                             e.state = 0;
                             e.t = 0.9;
@@ -3678,7 +3962,7 @@ impl Sim {
                         e.reach = 140.0;
                     }
                 } else {
-                    mv = e.aim * (290.0 * slow);
+                    mv = e.aim * (290.0 * slow * self.pace());
                     if pat == Pattern::Blaze && self.tick.is_multiple_of(4) {
                         self.add_threat(e.pos, 15.0, 10.0 * scale, 0.55, 0);
                     }
@@ -3782,8 +4066,33 @@ impl Sim {
             let s = &mut self.eshots[i];
             s.pos += s.vel * DT;
             s.life -= DT;
-            let (pos, r, dmg) = (s.pos, s.r, s.dmg);
+            let (pos, vel, r, dmg) = (s.pos, s.vel, s.r, s.dmg);
             let mut done = s.life <= 0.0 || self.solid(pos.x, pos.y);
+            if !done && self.player.ward_t > 0.0 && pos.dist(pp) < r + WARD_R {
+                // The ward sends it back, at the nearest foe if there is one.
+                let back = match self.nearest_enemy(pos, 220.0, &[]) {
+                    Some(j) => (self.enemies[j].pos - pos).norm(),
+                    None => vel.norm() * -1.0,
+                };
+                if self.shots.len() < MAX_SHOTS {
+                    self.shots.push(Shot {
+                        pos,
+                        vel: back * (vel.len() * 1.5).max(180.0),
+                        r: 3.0,
+                        dmg: dmg * 3.0,
+                        life: 1.5,
+                        pierce: 0,
+                        seek: 0,
+                        split: 0,
+                        shard: false,
+                        src: Src { slot: NO_SLOT, depth: 9 },
+                        hit: [0; 6],
+                        hits: 0,
+                    });
+                }
+                self.events.push(Ev::Reflect(pos));
+                done = true;
+            }
             if !done && pos.dist(pp) < r + PLAYER_R - 1.5 && self.player.inv <= 0.0 {
                 self.hurt_player(dmg);
                 done = true;

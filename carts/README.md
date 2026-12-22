@@ -216,8 +216,9 @@ one room that holds the stairs. A guardian waits on the second floor of an
 act and a boss on the third. Caches give a new skill, a rune to bolt onto
 one you have, or a rank; every level is a boon. Runes stack without limit,
 and elites drop shards that add one more at random, so a run is the build
-you end up with. Bosses guard relics that bend the whole build, and you
-choose who goes down and how hard it is.
+you end up with. Bosses guard relics that bend the whole build. On the main
+menu you choose who goes down, the skill they start with, what the dodge key
+does, and how hard it is, down to the knob.
 
 | | |
 |---|---|
@@ -231,12 +232,12 @@ choose who goes down and how hard it is.
 | WASD or arrows | Move |
 | Left / right mouse, Q, E | Cast skills 1–4, aimed at the pointer |
 | Z X C V | The same four, aimed for you at the nearest foe |
-| Space or Shift | Dodge: a short dash that nothing can hurt |
+| Space or Shift | Your ability: a roll that nothing can hurt, or one of five others |
 | F | Auto-cast everything |
 | Tab | The build sheet (pauses) |
 | M | The floor's map (pauses); from it, step straight to a shop or stairs you have found |
-| Left / right, up / down on the title | Who goes down, and the tier |
-| B, on the title | Watch a bot play a run |
+| Up / down, left / right on the main menu | Pick a row, change it: class, weapon, ability, tier, tuning |
+| B, on the main menu | Watch a bot play a run as it is set up |
 
 You hold up to four of the twelve skills:
 
@@ -326,8 +327,28 @@ Before a run you choose who goes down:
 | **FLINT** | 12% quicker on foot and on cooldowns, with 70 health |
 | **PACKRAT** | Starts with two skills; caches hold two cards, not three |
 
-Winning opens the next of five tiers (up / down on the title): each gives
+You also choose the skill you start with, any of the twelve. A packrat
+then picks its second from two of the other starters (BOLT, LANCE, CHAIN,
+MINE) at random. And you choose what the dodge key does:
+
+| Ability | | Every |
+|---|---|---|
+| **ROLL** | A short tumble that nothing can hurt | 0.9 s |
+| **BLINK** | Vanish and appear up to 72 pixels on, over foes and pillars | 1.5 s |
+| **WARD** | Stand behind a ward for half a second: nothing hurts you, you walk slowly, and shots that touch it fly back at the nearest foe | 2.0 s |
+| **SHOVE** | Throw back the foes within 64 pixels and break their shots | 2.8 s |
+| **SPRINT** | Run 60% faster for a second and a half | 3.5 s |
+| **STILL** | For a second and a half no foe moves, no shot flies and no marked blast counts down, but you do | 8.0 s |
+
+The TUMBLE boon brings any of them back 20% sooner.
+
+Winning opens the next of five tiers (on the main menu): each gives
 foes 20% more health and 12% more damage, and makes elites more common.
+TUNING, on the main menu, sets seven knobs by hand, on top of the tier:
+foe damage, foe health, how many foes come, how fast they move and lunge,
+how fast their shots fly, how often they are elites, and your own health.
+A run tuned easier than the game as made, on any knob, sets no records and
+opens no tiers.
 
 The rooms are generated: a walled box with mirrored clumps of pillars, the
 middle, the stairs and the way in from each of the four doors kept clear,
@@ -364,11 +385,20 @@ The tests:
 * check each kind of room, the relics, the classes and tiers, and that the newer skills and
   foes do what they say: a glaive hits out and back, a lancer's beam misses
   whoever dodges through it, a hive runs dry;
-* play forty whole runs with a bot (`bot.rs`: back away, sidestep, hold
-  every button, pick cards at random). It has to get well down on
+* check that any skill can start a run and a packrat's second comes from
+  two other starters; that each ability does what it says (a blink clears
+  a pillar and stops short of a wall, a ward sends a shot back into its
+  foe, a shove throws the near foe and not the far one, a sprint covers 1.6
+  times the ground, and while the room is still nothing in it moves or
+  counts down); and that each knob turns what it names by what it says;
+* play forty whole runs with a bot (`bot.rs`: hold every button, pick
+  cards at random, and in a fight weigh sixteen ways to walk, and its
+  ability, over the next 0.6 seconds against every shot, marked blast,
+  beam, lunge and charge, the pack and the corners). It has to get well down on
   most seeds and must not win them all, and the same seed has to give the
-  same run. Shorter batches play each class, and the Wanderer three tiers
-  up. It is the same bot the title screen's demo shows.
+  same run. Shorter batches play each class, the Wanderer three tiers up,
+  and each of the other abilities, which it has to use, all side by side.
+  It is the same bot the main menu's demo shows.
 
 Everything on screen is drawn with the console's primitives: the room is
 painted once into an RGBA image and blitted, and the glows, rings and beams

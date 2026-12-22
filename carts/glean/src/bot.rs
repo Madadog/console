@@ -1,87 +1,27 @@
-//! A plain player made of rules of thumb. The tests use it to play whole
-//! runs, and the title screen's demo (B) lets you watch it.
+//! A player made of rules of thumb and a short look ahead. The tests use it
+//! to play whole runs, and the main menu's demo (B) lets you watch it.
 
 use crate::sim::*;
 
-/// A plain player: holds every skill down, backs away from whatever is
-/// close, sidesteps shots and warnings, takes caches, and between fights
-/// walks the floor: every room, the shop when it can pay, then the stairs.
+/// Holds every skill down, and in a fight weighs a few moments ahead where
+/// each way it could walk (or use its ability) would leave it: clear of
+/// shots, blasts, beams and lunges, out of the pack, out of the corners,
+/// and near enough to hit back. Between fights it takes caches and walks the floor:
+/// every room, the shop when it can pay, then the stairs.
 pub fn input(s: &Sim) -> Input {
-    let p = s.player.pos;
     let mut inp = Input { cast: [true; MAX_SLOTS], ..Default::default() };
-    let mut go = V2::ZERO;
-    match s.phase {
-        Phase::Cleared => go = walk_to(s, centre()),
+    let go = match s.phase {
+        Phase::Cleared => walk_to(s, centre()),
         Phase::Open => {
             inp.warp = warp(s);
-            go = walk_to(s, errand(s));
+            walk_to(s, errand(s))
         }
         _ => {
-            for e in &s.enemies {
-                let d = p - e.pos;
-                let l = d.len().max(1.0);
-                let near = match e.kind {
-                    Kind::Boss if e.mini() => 80.0,
-                    Kind::Boss => 110.0,
-                    Kind::Spitter | Kind::Weaver | Kind::Lancer | Kind::Mortar => 30.0,
-                    // It can't come to you, and mines and novas must reach it.
-                    Kind::Hive => 0.0,
-                    _ => 70.0,
-                };
-                if l < near {
-                    go += d.norm() * ((near - l) / near * 3.0);
-                    // Circle, but turn about now and then: a steady orbit
-                    // would lead the pack round and round its own mines.
-                    let side = if ((s.stats.time / 2.5) as u32).is_multiple_of(3) { -0.6 } else { 0.6 };
-                    go += d.norm().perp() * side;
-                }
-            }
-            for e in &s.enemies {
-                // Out of a marked line (a lancer's, a boss's rays or its
-                // charge), and through the flash if it can't get out.
-                if e.tell <= 0.0 || !matches!(e.kind, Kind::Lancer | Kind::Boss) {
-                    continue;
-                }
-                let n = e.rays.max(1);
-                for k in 0..n {
-                    let aim = e.aim.rot(core::f32::consts::TAU * k as f32 / n as f32);
-                    let reach = if e.rays > 0 { 420.0 } else { e.reach };
-                    if seg_dist(p, e.pos, e.pos + aim * reach) < 16.0 {
-                        let side = aim.perp();
-                        go += side * (if side.dot(p - e.pos) >= 0.0 { 4.0 } else { -4.0 });
-                        inp.dodge |= e.tell < 0.1;
-                    }
-                }
-            }
-            for sh in &s.eshots {
-                let d = p - sh.pos;
-                if d.len() < 46.0 && sh.vel.dot(d) > 0.0 {
-                    let side = sh.vel.norm().perp();
-                    go += side * (if side.dot(d) >= 0.0 { 2.5 } else { -2.5 });
-                }
-            }
-            for b in &s.blasts {
-                if b.hostile && p.dist(b.pos) < b.r + 14.0 {
-                    go += (p - b.pos).norm() * 6.0;
-                    inp.dodge |= b.delay < 0.3;
-                }
-            }
-            // With nothing pressing, go and find the fight; otherwise stay
-            // out of corners by drifting to the middle.
-            let nearest = s.enemies.iter().min_by(|a, b| a.pos.dist(p).total_cmp(&b.pos.dist(p)));
-            let reach = if nearest.is_some_and(|e| e.kind == Kind::Hive) { 14.0 } else { 40.0 };
-            // Nothing it has reaches from here: stop dancing and close in.
-            let press = s.lull > 6.0;
-            if press {
-                go = V2::ZERO;
-            }
-            let reach = if press { 12.0 } else { reach };
-            match nearest.map(|e| e.pos).filter(|at| at.dist(p) > reach && go.len() < 0.5) {
-                Some(at) => go = walk_to(s, at),
-                None => go += (centre() - p) * (1.0 / 180.0),
-            }
+            let (go, ability) = fight(s);
+            inp.ability = ability;
+            go
         }
-    }
+    };
     // Nothing to hit: hands off, or a rush carries it off the shop's shelf.
     if s.enemies.is_empty() {
         inp.cast = [false; MAX_SLOTS];
@@ -90,6 +30,486 @@ pub fn input(s: &Sim) -> Input {
     inp.mx = go.x;
     inp.my = go.y;
     inp
+}
+
+// ------------------------------------------------------------------ fights
+
+/// How far ahead a fight is weighed, in slices of this many seconds.
+const SLICE: f32 = 0.1;
+const SLICES: usize = 6;
+const LOOK: f32 = SLICE * SLICES as f32;
+/// How many ways it might walk, or use its ability.
+const WAYS: usize = 16;
+/// How many foes' bodies it weighs, nearest first.
+const MAX_BODIES: usize = 24;
+/// The berth it likes to give anything that hurts, past touching it.
+const BERTH: f32 = 4.0;
+/// How far a knock carries a foe, for each pixel a second it is knocked at:
+/// its knockback fades by 0.86 a frame.
+const KNOCK_CARRY: f32 = DT / (1.0 - 0.86);
+
+/// Something that hurts if the player is in the wrong place at the wrong time.
+#[derive(Clone, Copy)]
+enum Threat {
+    /// A shot flying straight on, until it breaks on a wall at `till`.
+    Shot { pos: V2, vel: V2, reach: f32, till: f32, dmg: f32 },
+    /// A marked spot that goes off `at` seconds from now.
+    Blast { pos: V2, reach: f32, at: f32, dmg: f32 },
+    /// A foe that hurts to touch. It stands still until `wake`, then walks
+    /// at the player at `speed`, unless it is lunging.
+    Body { pos: V2, reach: f32, wake: f32, speed: f32, lunge: Option<Lunge>, dmg: f32 },
+    /// `rays` beams spread evenly from `aim`, firing `at` seconds from now.
+    /// Until `lock` seconds before they fire, they turn to follow the player.
+    Beam { from: V2, aim: V2, rays: u8, at: f32, lock: f32, dmg: f32 },
+}
+
+/// A straight rush along `dir` at `dash`, from `at` seconds from now until
+/// `till`. Before it the foe holds still.
+#[derive(Clone, Copy)]
+struct Lunge {
+    dir: V2,
+    at: f32,
+    dash: f32,
+    till: f32,
+}
+
+/// The room as it would be if the ability went off now.
+#[derive(Clone, Copy, PartialEq)]
+enum After {
+    Nothing,
+    /// The foes near are thrown back and the shots near are gone.
+    Shove,
+    /// Nothing moves, nothing goes off and nothing hurts, for a while.
+    Still,
+}
+
+/// How much further than walking the ability could take the player while
+/// the bot looks ahead.
+fn escape(s: &Sim) -> f32 {
+    match s.ability {
+        Ability::Roll => ROLL_T * ROLL_SPEED,
+        Ability::Blink => BLINK_RANGE,
+        Ability::Sprint => s.base_walk() * (SPRINT_SPEED - 1.0) * LOOK,
+        Ability::Ward | Ability::Shove | Ability::Still => 0.0,
+    }
+}
+
+/// Everything near enough to matter while the bot looks ahead, `after` the
+/// ability if it is used now. Touching `brave`, a foe it means to walk
+/// right up to, counts for a quarter.
+fn threats(s: &Sim, brave: Option<u32>, after: After) -> Vec<Threat> {
+    let p = s.player.pos;
+    // As far as the player could walk while it looks ahead, and get away.
+    let run = s.walk_speed() * LOOK;
+    let flee = run + escape(s);
+    let scale = s.dmg_mult();
+    let mut out = Vec::new();
+    let mut bodies = Vec::new();
+    for sh in &s.eshots {
+        if sh.pos.dist(p) > sh.vel.len() * LOOK + flee + BERTH + 8.0 {
+            continue;
+        }
+        let mut till = sh.life.min(LOOK);
+        for k in 1..=SLICES {
+            let q = sh.pos + sh.vel * (k as f32 * SLICE);
+            if s.solid(q.x, q.y) {
+                till = till.min(k as f32 * SLICE);
+                break;
+            }
+        }
+        // Only if its line comes near enough to be walked into.
+        let reach = sh.r + PLAYER_R - 1.5;
+        match after {
+            After::Shove if sh.pos.dist(p) < SHOVE_R => {}
+            // It hangs where it is.
+            _ if after == After::Still || s.still_t > 0.0 => {
+                if sh.pos.dist(p) < reach + run + BERTH {
+                    out.push(Threat::Shot { pos: sh.pos, vel: V2::ZERO, reach, till: LOOK, dmg: sh.dmg });
+                }
+            }
+            _ if seg_dist(p, sh.pos, sh.pos + sh.vel * till) < reach + flee + BERTH => {
+                out.push(Threat::Shot { pos: sh.pos, vel: sh.vel, reach, till, dmg: sh.dmg });
+            }
+            _ => {}
+        }
+    }
+    // While the room is still, nothing in it counts down.
+    let wait = if after == After::Still { STILL_T } else { s.still_t };
+    for b in &s.blasts {
+        if b.hostile && b.pos.dist(p) < b.r + run + 20.0 {
+            out.push(Threat::Blast { pos: b.pos, reach: b.r + PLAYER_R - 2.0, at: b.delay.max(0.0) + wait, dmg: b.dmg });
+        }
+    }
+    for e in &s.enemies {
+        let elite = if e.elite { 1.3 } else { 1.0 };
+        let mut touch = e.kind.touch() * scale * elite * if Some(e.id) == brave { 0.25 } else { 1.0 };
+        let mut reach = e.r + PLAYER_R - 1.0;
+        let (mut pos, mut wake, mut speed, mut lunge) = (e.pos, e.spawn.max(0.0), s.foe_speed(e), None);
+        let rush = |at: f32, dash: f32, dur: f32| Some(Lunge { dir: e.aim, at: at + wait, dash, till: at + wait + dur });
+        let charge = if e.chill_t > 0.0 { 232.0 } else { 290.0 } * s.pace();
+        match e.kind {
+            // Lines up a beam, then fires; the line shows before it does.
+            Kind::Lancer if e.tell > 0.0 => {
+                out.push(Threat::Beam { from: e.pos, aim: e.aim, rays: 1, at: e.tell + wait, lock: 0.35, dmg: 15.0 * scale * elite });
+                speed = 0.0;
+            }
+            // Over everything while it leaps; the landing is marked.
+            Kind::Boss if e.lift > 0.0 => continue,
+            Kind::Boss if e.rays > 0 => {
+                out.push(Threat::Beam { from: e.pos, aim: e.aim, rays: e.rays, at: e.tell + wait, lock: 0.4, dmg: 16.0 * scale });
+                speed = 0.0;
+            }
+            // A charge: still while it winds up, then straight along its aim.
+            Kind::Boss if e.tell > 0.0 => lunge = rush(e.tell, charge, 0.45),
+            // Charging now: in the middle of a move, still on the clock, and
+            // heading the way it aimed.
+            Kind::Boss if e.state == 1 && e.t > 0.0 && e.facing.dot(e.aim) > 0.99 => lunge = rush(0.0, charge, e.t),
+            Kind::Dart if e.tell > 0.0 => lunge = rush(e.tell, 300.0 * s.pace(), 0.3),
+            Kind::Dart if e.state == 2 => lunge = rush(0.0, 300.0 * s.pace(), e.t.max(0.0)),
+            Kind::Hopper if e.state == 2 => continue,
+            // Gone from here, and beside the player when the marked spot goes.
+            Kind::Blinker if e.state == 1 => (pos, wake) = (e.goal, e.t.max(0.0) + wait),
+            // It goes off when it is close, and the blast is marked: keep it
+            // off, but not at any price.
+            Kind::Bomber if e.state == 0 => (reach, touch) = (26.0, 6.0 * scale),
+            Kind::Bomber | Kind::Hive => continue,
+            // They keep their distance rather than close in.
+            Kind::Spitter | Kind::Weaver | Kind::Lancer | Kind::Mortar => speed = 0.0,
+            Kind::Hopper | Kind::Brute if e.state == 1 => speed = 0.0,
+            _ => {}
+        }
+        if lunge.is_some() {
+            speed = 0.0;
+        }
+        // Thrown back, and a moment getting over it.
+        if after == After::Shove && pos.dist(p) < SHOVE_R + e.r && e.spawn <= 0.0 {
+            let away = if pos.dist(p) > 0.5 { (pos - p).norm() } else { s.player.face };
+            pos += away * (SHOVE_KNOCK * heft(e) * KNOCK_CARRY);
+            wake = wake.max(0.2);
+        }
+        // Still: where it stands is all it does, and touching it is nothing.
+        if after == After::Still || s.still_t > 0.0 {
+            wake = wake.max(if after == After::Still { STILL_T } else { s.still_t });
+        }
+        let far = lunge.map_or(0.0, |l| l.dash * (l.till - l.at)) + speed * LOOK;
+        if pos.dist(p) < far + run + reach + 40.0 {
+            bodies.push((pos.dist(p), Threat::Body { pos, reach, wake, speed, lunge, dmg: touch }));
+        }
+    }
+    // In a horde, the nearest of them are the ones that matter.
+    if bodies.len() > MAX_BODIES {
+        bodies.sort_by(|a, b| a.0.total_cmp(&b.0));
+        bodies.truncate(MAX_BODIES);
+    }
+    out.extend(bodies.into_iter().map(|b| b.1));
+    out
+}
+
+/// Where the player would be at the end of each slice, setting off from
+/// `from` along `dir` at `speed`, rolling for the first `roll` seconds.
+fn path(s: &Sim, from: V2, dir: V2, speed: f32, roll: f32) -> [V2; SLICES + 1] {
+    let mut at = [from; SLICES + 1];
+    for k in 0..SLICES {
+        let t = k as f32 * SLICE;
+        let dash = (roll - t).clamp(0.0, SLICE);
+        let step = dir * (dash * ROLL_SPEED + (SLICE - dash) * speed);
+        // Near enough to the real slide, at a fraction of the cost: in
+        // short steps, the whole step, else along one wall or the other,
+        // else stuck.
+        let n = (step.len() / 10.0).ceil().max(1.0);
+        let step = step * (1.0 / n);
+        let mut here = at[k];
+        for _ in 0..n as usize {
+            here = [here + step, here + v2(step.x, 0.0), here + v2(0.0, step.y)]
+                .into_iter()
+                .find(|&q| !s.blocked(q, PLAYER_R))
+                .unwrap_or(here);
+        }
+        at[k + 1] = here;
+    }
+    at
+}
+
+/// The player's place at time `t`, between the slices.
+fn place(path: &[V2; SLICES + 1], t: f32) -> V2 {
+    let f = (t / SLICE).clamp(0.0, SLICES as f32);
+    let k = (f as usize).min(SLICES - 1);
+    path[k] + (path[k + 1] - path[k]) * (f - k as f32)
+}
+
+/// Over the slice from `t0`, two things move straight from `a` (relative
+/// to each other) by `d`: how close they come after `safe`, and when.
+fn closest(a: V2, d: V2, t0: f32, safe: f32) -> (f32, f32) {
+    let lo = ((safe - t0) / SLICE).max(0.0);
+    if lo >= 1.0 {
+        return (f32::MAX, t0);
+    }
+    let dd = d.dot(d);
+    let f = if dd > 1e-6 { (-a.dot(d) / dd).clamp(lo, 1.0) } else { lo };
+    ((a + d * f).len(), t0 + f * SLICE)
+}
+
+/// How bad a way out is: the harm it walks into, weighted by how sure that
+/// is, a little for each near miss, and where it leaves the player.
+struct Cost {
+    /// Hurt in the next moment, if it went this way.
+    soon: f32,
+    total: f32,
+    /// Until when nothing can hurt the player.
+    safe: f32,
+}
+
+impl Cost {
+    /// A blow of `dmg` that misses by `gap` (less than 0 is a hit) at `t`.
+    fn harm(&mut self, t: f32, gap: f32, dmg: f32) {
+        // A hit while nothing can hurt us is no hit.
+        if t < self.safe {
+            return;
+        }
+        if gap < 0.0 {
+            let sure = (1.0 - 0.4 * t / LOOK).max(0.4);
+            self.total += dmg * sure;
+            if t < 0.3 {
+                self.soon += dmg;
+            }
+        } else if gap < BERTH {
+            self.total += dmg * 0.2 * (1.0 - gap / BERTH);
+        }
+    }
+}
+
+fn weigh(s: &Sim, threats: &[Threat], path: &[V2; SLICES + 1], safe: f32) -> Cost {
+    let mut c = Cost { soon: 0.0, total: 0.0, safe };
+    let end = path[SLICES];
+    for th in threats {
+        match *th {
+            Threat::Shot { pos, vel, reach, till, dmg } => {
+                let mut best = (f32::MAX, 0.0);
+                for k in 0..SLICES {
+                    let t = k as f32 * SLICE;
+                    if t >= till {
+                        break;
+                    }
+                    let (gap, at) = closest(pos + vel * t - path[k], vel * SLICE - (path[k + 1] - path[k]), t, c.safe);
+                    if gap - reach < best.0 {
+                        best = (gap - reach, at);
+                    }
+                    if best.0 < 0.0 {
+                        break;
+                    }
+                }
+                c.harm(best.1, best.0, dmg);
+            }
+            Threat::Blast { pos, reach, at, dmg } => {
+                if at <= LOOK {
+                    c.harm(at, place(path, at).dist(pos) - reach, dmg);
+                } else {
+                    // It goes off later: would there be time to get out?
+                    let out = reach + BERTH - end.dist(pos);
+                    if out > 0.0 && out > (at - LOOK) * s.walk_speed() * 0.8 {
+                        c.harm(LOOK, -1.0, dmg * 0.6);
+                    }
+                }
+            }
+            Threat::Body { pos, reach, wake, speed, lunge, dmg } => {
+                let mut e = pos;
+                let mut best = (f32::MAX, 0.0);
+                // A lunge can land after the look ahead ends: follow it
+                // through, standing where the path ends.
+                let slices = lunge.map_or(SLICES, |l| ((l.till / SLICE).ceil() as usize).max(SLICES));
+                for k in 0..slices {
+                    let (t0, t1) = (k as f32 * SLICE, (k + 1) as f32 * SLICE);
+                    let (here, there) = (path[k.min(SLICES)], path[(k + 1).min(SLICES)]);
+                    let next = match lunge {
+                        Some(l) => pos + l.dir * (l.dash * (t1.clamp(l.at, l.till) - l.at)),
+                        None if t1 > wake => {
+                            let to = here - e;
+                            let go = speed * (t1 - t0.max(wake));
+                            e + to.norm() * go.min(to.len())
+                        }
+                        None => e,
+                    };
+                    let (gap, at) = closest(e - here, (next - e) - (there - here), t0, c.safe.max(wake));
+                    if gap - reach < best.0 {
+                        best = (gap - reach, at);
+                    }
+                    e = next;
+                }
+                c.harm(best.1, best.0, dmg);
+                // Ending up in the thick of them is how a swarm wears you down.
+                let d = e.dist(end) - reach;
+                if d < 40.0 && dmg > 0.0 {
+                    let f = 1.0 - d.max(0.0) / 40.0;
+                    c.total += dmg * 0.35 * f * f;
+                }
+            }
+            Threat::Beam { from, aim, rays, at, lock, dmg } => {
+                if at > LOOK {
+                    continue;
+                }
+                // It follows the player until it locks.
+                let aim = if at > lock { (place(path, at - lock) - from).norm() } else { aim };
+                let p = place(path, at);
+                let mut gap = f32::MAX;
+                for k in 0..rays.max(1) {
+                    let d = aim.rot(core::f32::consts::TAU * k as f32 / rays.max(1) as f32);
+                    // Only find where a wall cuts it short if it could reach.
+                    let mut g = seg_dist(p, from, from + d * 420.0) - (3.0 + PLAYER_R);
+                    if g < BERTH {
+                        g = seg_dist(p, from, from + d * s.ray(from, d, 420.0)) - (3.0 + PLAYER_R);
+                    }
+                    gap = gap.min(g);
+                }
+                c.harm(at, gap, dmg);
+            }
+        }
+    }
+    // Out of the corners, where there is nowhere left to go, when there is
+    // anything to get away from.
+    if threats.is_empty() {
+        return c;
+    }
+    for k in 0..8 {
+        let d = V2::from_angle(core::f32::consts::TAU * k as f32 / 8.0);
+        for (r, w) in [(16.0, 0.5), (32.0, 0.25)] {
+            let q = end + d * r;
+            if s.solid(q.x, q.y) {
+                c.total += w;
+            }
+        }
+    }
+    c
+}
+
+/// How far from the player its skills hit, as far as the furthest one goes.
+fn reach(s: &Sim) -> f32 {
+    let mut most: f32 = 0.0;
+    for (slot, sp) in s.slots.iter().zip(&s.specs) {
+        most = most.max(match slot.skill {
+            Skill::Bolt | Skill::Lance | Skill::Chain | Skill::Meteor | Skill::Vortex | Skill::Totem => 170.0,
+            Skill::Glaive => 110.0,
+            Skill::Scatter | Skill::Rush => 85.0,
+            Skill::Nova => 46.0 * sp.area,
+            Skill::Orbit => 30.0 * sp.area,
+            // It waits where it is dropped, for a foe to come.
+            Skill::Mine => 0.0,
+        });
+    }
+    most
+}
+
+/// Which way to go in a fight, and whether to use the ability.
+fn fight(s: &Sim) -> (V2, bool) {
+    let p = s.player.pos;
+    let Some(near) = s.enemies.iter().min_by(|a, b| a.pos.dist(p).total_cmp(&b.pos.dist(p))) else {
+        // Between waves: wait in the middle.
+        return ((centre() - p) * (1.0 / 40.0), false);
+    };
+    // Where it would like to stand: near enough to hit back, but not in
+    // reach. When nothing it has has landed for a while, it closes in,
+    // touch or no touch: some foes keep away, and a mine must be walked in.
+    // If that does no good either, it draws the foe after it for a while
+    // (over its mines, say), then closes in again.
+    let press = s.lull > 6.0;
+    let lure = press && near.kind != Kind::Hive && ((s.lull - 6.0) / 5.0) as u32 % 2 == 1;
+    let press = press && !lure;
+    let brave = press.then_some(near.id);
+    let threats = threats(s, brave, After::Nothing);
+    let reach = reach(s);
+    let keep = match near.kind {
+        _ if press => 0.0,
+        _ if lure => 400.0,
+        Kind::Boss if near.mini() => (reach * 0.8).clamp(25.0, 70.0),
+        Kind::Boss => (reach * 0.8).clamp(25.0, 90.0),
+        Kind::Spitter | Kind::Weaver | Kind::Lancer | Kind::Mortar | Kind::Hive => 0.0,
+        _ => (reach * 0.7).clamp(20.0, 50.0),
+    };
+    let gap = near.pos.dist(p);
+    let toward = if gap > keep + 10.0 {
+        walk_to(s, near.pos)
+    } else if gap < keep - 10.0 {
+        (p - near.pos).norm()
+    } else {
+        V2::ZERO
+    };
+    let pull = if press || lure { 6.0 } else { 2.5 };
+    let speed = s.walk_speed();
+    let stride = speed * LOOK;
+    let safe = s.player.inv;
+    let mut best = (f32::MAX, V2::ZERO, 0.0);
+    for k in 0..=WAYS {
+        let dir = way(k);
+        let path = path(s, p, dir, speed, 0.0);
+        let c = weigh(s, &threats, &path, safe);
+        let mut total = c.total;
+        if toward != V2::ZERO {
+            // By the ground it would gain, so walking into a pillar earns nothing.
+            let gain = (path[SLICES] - p).dot(toward) / stride;
+            total += pull * (1.0 - gain) * 0.5;
+        }
+        // A little loyalty to the way it was going, so it doesn't dither.
+        total += 0.3 * (1.0 - dir.dot(s.player.face)) * 0.5;
+        if total < best.0 {
+            best = (total, dir, c.soon);
+        }
+    }
+    let ready = s.player.ability_cd <= 0.0 && s.player.dodge_t <= 0.0 && s.player.rush.is_none();
+    if ready && best.2 > 0.0 {
+        if let Some(dir) = ability_way(s, brave, &threats, best.0) {
+            return (dir, true);
+        }
+    }
+    (best.1, false)
+}
+
+/// The `k`th of the ways it might go; the last is standing still.
+fn way(k: usize) -> V2 {
+    if k == WAYS {
+        V2::ZERO
+    } else {
+        V2::from_angle(core::f32::consts::TAU * k as f32 / WAYS as f32)
+    }
+}
+
+/// Which way to use the ability, if harm is coming and it beats the best
+/// walk (which would cost `walk` against the threats `now`) by enough to be
+/// worth spending.
+fn ability_way(s: &Sim, brave: Option<u32>, now: &[Threat], walk: f32) -> Option<V2> {
+    let p = s.player.pos;
+    let (safe, base) = (s.player.inv, s.base_walk());
+    // How much better it must be, and the ways worth trying: those that
+    // move need somewhere to move to.
+    let (margin, moves) = match s.ability {
+        Ability::Roll | Ability::Blink | Ability::Sprint => (1.0, true),
+        Ability::Ward | Ability::Shove => (1.5, false),
+        Ability::Still => (3.0, false),
+    };
+    let after = match s.ability {
+        Ability::Shove => Some(threats(s, brave, After::Shove)),
+        Ability::Still => Some(threats(s, brave, After::Still)),
+        _ => None,
+    };
+    let threats = after.as_deref().unwrap_or(now);
+    let mut best = (f32::MAX, V2::ZERO);
+    for k in 0..=WAYS {
+        let dir = way(k);
+        if moves && k == WAYS {
+            continue;
+        }
+        let (path, safe) = match s.ability {
+            Ability::Roll => (path(s, p, dir, base, ROLL_T), safe.max(ROLL_SAFE)),
+            Ability::Blink => (path(s, s.blink_to(p, dir), dir, base, 0.0), safe.max(BLINK_SAFE)),
+            Ability::Sprint => (path(s, p, dir, base * SPRINT_SPEED, 0.0), safe),
+            Ability::Ward => (path(s, p, dir, base * WARD_SLOW, 0.0), safe.max(WARD_T)),
+            Ability::Shove => (path(s, p, dir, base, 0.0), safe.max(SHOVE_SAFE)),
+            Ability::Still => (path(s, p, dir, base, 0.0), safe),
+        };
+        let c = weigh(s, threats, &path, safe);
+        if c.total < best.0 {
+            best = (c.total, dir);
+        }
+    }
+    (best.0 + margin < walk).then_some(best.1)
 }
 
 /// Where to go when there is nothing to fight.
@@ -148,32 +568,38 @@ fn route(s: &Sim, want: impl Fn(&Room) -> bool) -> Option<usize> {
     None
 }
 
-/// The way to walk to `to` around the pillars: a flood fill back from it.
+/// The way to walk to `to` around the pillars: a flood fill back from it,
+/// as far as where the player stands.
 fn walk_to(s: &Sim, to: V2) -> V2 {
     let cell = |p: V2| ((p.y / TILE) as usize).min(RH - 1) * RW + ((p.x / TILE) as usize).min(RW - 1);
     let (from, goal) = (cell(s.player.pos), cell(to));
-    if from == goal {
+    if from == goal || s.clear_path(s.player.pos, to, PLAYER_R) {
         return (to - s.player.pos).norm();
     }
     let around = |i: usize| {
         let (x, y) = (i % RW, i / RW);
-        [(x + 1, y), (x.wrapping_sub(1), y), (x, y + 1), (x, y.wrapping_sub(1))]
-            .into_iter()
-            .filter(|&(x, y)| x < RW && y < RH)
-            .map(|(x, y)| y * RW + x)
+        [(x + 1, y), (x.wrapping_sub(1), y), (x, y + 1), (x, y.wrapping_sub(1))].map(|(x, y)| (x < RW && y < RH).then(|| y * RW + x))
     };
     let mut dist = [u16::MAX; RW * RH];
-    let mut queue = std::collections::VecDeque::from([goal]);
+    let mut queue = [0u16; RW * RH];
+    let (mut head, mut tail) = (0, 1);
+    queue[0] = goal as u16;
     dist[goal] = 0;
-    while let Some(i) = queue.pop_front() {
-        for j in around(i) {
+    'fill: while head < tail {
+        let i = queue[head] as usize;
+        head += 1;
+        for j in around(i).into_iter().flatten() {
             if s.tiles[j] == 0 && dist[j] == u16::MAX {
                 dist[j] = dist[i] + 1;
-                queue.push_back(j);
+                queue[tail] = j as u16;
+                tail += 1;
+                if j == from {
+                    break 'fill;
+                }
             }
         }
     }
-    match around(from).min_by_key(|&j| dist[j]) {
+    match around(from).into_iter().flatten().min_by_key(|&j| dist[j]) {
         Some(next) if dist[next] != u16::MAX => (tile_centre(next % RW, next / RW) - s.player.pos).norm(),
         _ => (to - s.player.pos).norm(),
     }

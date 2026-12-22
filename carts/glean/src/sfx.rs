@@ -105,7 +105,17 @@ pub const ESHOT: Patch = Patch { filter: (snd::LOWPASS, 2200.0, 0.4), ..sweep(SQ
 pub const THREAT: Patch =
     Patch { env: (0.001, 0.3, 0.0, 0.1), filter: (snd::LOWPASS, 1100.0, 0.4), rank: 3, ..sweep(NOISE, 1800.0, 150.0, 18, 0.6) };
 pub const HURT: Patch = Patch { filter: (snd::LOWPASS, 1800.0, 0.3), rank: 4, ..sweep(SAW, 330.0, 100.0, 12, 0.5) };
+// The abilities, in the order of `sim::ABILITIES`.
+pub const ABILITIES: [Patch; 6] = [
+    DODGE,
+    Patch { filter: (snd::BANDPASS, 2600.0, 0.4), rank: 2, ..sweep(SINE, 2400.0, 500.0, 8, 0.32) },
+    Patch { rank: 2, ..arp(TRI, &[79, 86, 91], 2, 0.34) },
+    Patch { env: (0.001, 0.2, 0.0, 0.08), filter: (snd::LOWPASS, 1600.0, 0.4), rank: 2, ..sweep(NOISE, 700.0, 120.0, 12, 0.5) },
+    Patch { rank: 2, ..sweep(P25, 300.0, 1100.0, 9, 0.2) },
+    Patch { env: (0.01, 0.6, 0.0, 0.2), filter: (snd::LOWPASS, 2400.0, 0.5), rank: 3, ..sweep(SINE, 1100.0, 110.0, 40, 0.45) },
+];
 pub const DODGE: Patch = Patch { filter: (snd::BANDPASS, 2400.0, 0.2), rank: 2, ..sweep(NOISE, 1200.0, 5000.0, 7, 0.22) };
+pub const REFLECT: Patch = Patch { rank: 2, ..sweep(SQ, 1500.0, 2600.0, 4, 0.2) };
 pub const BOSS: Patch = Patch { filter: (snd::LOWPASS, 900.0, 0.6), rank: 5, ..arp(SAW, &[38, 41, 38, 33], 9, 0.55) };
 pub const DEATH: Patch = Patch { env: (0.001, 0.8, 0.2, 0.4), rank: 6, ..sweep(SQ, 420.0, 40.0, 70, 0.4) };
 pub const EBEAM: Patch = Patch { filter: (snd::BANDPASS, 2000.0, 0.6), rank: 3, ..sweep(SAW, 2400.0, 500.0, 12, 0.4) };

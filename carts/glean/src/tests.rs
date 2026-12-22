@@ -1,9 +1,8 @@
 use crate::sim::*;
 
+/// A run with a bolt in hand, stood in its first room.
 fn started(seed: u32) -> Sim {
-    let mut s = Sim::new(seed);
-    s.choose(0);
-    s
+    Sim::new(seed)
 }
 
 /// The index of the first room of this kind on the floor.
@@ -318,10 +317,10 @@ fn pierce_seek_and_split_reshape_bolts() {
 fn dodging_and_rushing_pass_through_harm() {
     let mut s = with(&[Skill::Rush]);
     let start = s.player.pos;
-    let mut inp = Input { my: -1.0, dodge: true, ..Default::default() };
+    let mut inp = Input { my: -1.0, ability: true, ..Default::default() };
     s.step(&inp);
-    assert!(s.player.inv > 0.0 && s.player.dodge_cd > 0.0);
-    inp.dodge = false;
+    assert!(s.player.inv > 0.0 && s.player.ability_cd > 0.0);
+    inp.ability = false;
     for _ in 0..12 {
         s.step(&inp);
     }
@@ -337,18 +336,207 @@ fn dodging_and_rushing_pass_through_harm() {
     }
 }
 
+/// An empty room, with this ability, the flow field caught up with it.
+fn with_ability(a: Ability) -> Sim {
+    let mut s = with(&[Skill::Bolt]);
+    s.ability = a;
+    for _ in 0..8 {
+        s.step(&Input::default());
+    }
+    s
+}
+
+fn grub_at(s: &mut Sim, dx: f32, dy: f32) -> u32 {
+    let at = s.player.pos + v2(dx, dy);
+    let mut e = s.make_enemy(Kind::Grub, at, false);
+    e.spawn = 0.0;
+    e.hp = 1e6;
+    e.max_hp = 1e6;
+    let id = e.id;
+    s.enemies.push(e);
+    id
+}
+
+fn foe(s: &Sim, id: u32) -> Enemy {
+    *s.enemies.iter().find(|e| e.id == id).unwrap()
+}
+
+#[test]
+fn every_ability_does_what_it_says() {
+    let used = |s: &Sim| s.events.iter().any(|e| matches!(e, Ev::Ability(..)));
+
+    // A blink is there at once, as far as it goes, and over a pillar.
+    let mut s = with_ability(Ability::Blink);
+    let from = s.player.pos;
+    let (tx, ty) = ((from.x / TILE) as usize, (from.y / TILE) as usize);
+    for x in tx - 1..=tx + 1 {
+        s.tiles[(ty - 2) * RW + x] = 1;
+    }
+    for _ in 0..8 {
+        s.step(&Input::default());
+    }
+    s.step(&Input { my: -1.0, ability: true, ..Default::default() });
+    assert!(used(&s) && s.player.inv > 0.0 && s.player.ability_cd > 0.0);
+    let moved = from.y - s.player.pos.y;
+    assert!(moved > BLINK_RANGE - 4.0 && moved <= BLINK_RANGE + 2.0, "blinked {moved}");
+    assert!(!s.blocked(s.player.pos, PLAYER_R));
+    // Against the room's edge it stops short, inside.
+    let mut s = with_ability(Ability::Blink);
+    s.player.pos.y = 2.0 * TILE;
+    s.step(&Input { my: -1.0, ability: true, ..Default::default() });
+    assert!(used(&s) && !s.blocked(s.player.pos, PLAYER_R) && s.player.pos.y <= 2.0 * TILE);
+
+    // A ward turns a shot back into the foe that sent it, and slows you.
+    let mut s = with_ability(Ability::Ward);
+    let id = dummy(&mut s, 0.0, -100.0);
+    let p = s.player.pos;
+    s.eshots.push(EShot { pos: p + v2(0.0, -40.0), vel: v2(0.0, 90.0), r: 3.0, dmg: 10.0, life: 6.0 });
+    let walk = s.walk_speed();
+    s.step(&Input { ability: true, ..Default::default() });
+    assert!(used(&s) && s.player.ward_t > 0.0);
+    assert!((s.walk_speed() - walk * WARD_SLOW).abs() < 0.01);
+    let mut turned = false;
+    for _ in 0..90 {
+        s.events.clear();
+        s.step(&Input::default());
+        turned |= s.events.iter().any(|e| matches!(e, Ev::Reflect(_)));
+    }
+    assert!(turned && s.eshots.is_empty());
+    assert_eq!(s.player.hp, s.player.max_hp);
+    assert!(hp_lost(&s, id) >= 30.0, "the shot came back for {}", hp_lost(&s, id));
+
+    // A shove throws back the foes near you and breaks their shots, but not
+    // the ones further off.
+    let mut s = with_ability(Ability::Shove);
+    let near = grub_at(&mut s, 20.0, 0.0);
+    let far = grub_at(&mut s, -160.0, 0.0);
+    let p = s.player.pos;
+    s.eshots.push(EShot { pos: p + v2(0.0, -40.0), vel: v2(0.0, 60.0), r: 3.0, dmg: 10.0, life: 6.0 });
+    s.eshots.push(EShot { pos: p + v2(150.0, 0.0), vel: v2(-10.0, 0.0), r: 3.0, dmg: 10.0, life: 6.0 });
+    let far_at = foe(&s, far).pos;
+    s.step(&Input { ability: true, ..Default::default() });
+    for _ in 0..20 {
+        s.step(&Input::default());
+    }
+    assert!(foe(&s, near).pos.dist(p) > 50.0, "thrown to {}", foe(&s, near).pos.dist(p));
+    assert!(foe(&s, far).pos.dist(p) < far_at.dist(p), "the far one keeps coming");
+    assert_eq!(s.eshots.len(), 1);
+    assert_eq!(s.player.hp, s.player.max_hp);
+
+    // A sprint covers more ground for a while.
+    let run = |sprint: bool| {
+        let mut s = with_ability(Ability::Sprint);
+        let from = s.player.pos;
+        for k in 0..60 {
+            s.step(&Input { mx: 1.0, ability: sprint && k == 0, ..Default::default() });
+        }
+        s.player.pos.dist(from)
+    };
+    let ratio = run(true) / run(false);
+    assert!((ratio - SPRINT_SPEED).abs() < 0.05, "{ratio}");
+
+    // While the room is still, nothing in it moves or counts down, and then
+    // it all goes on.
+    let mut s = with_ability(Ability::Still);
+    let grub = grub_at(&mut s, 60.0, 0.0);
+    let brute = dummy(&mut s, -20.0, 0.0);
+    let i = s.enemies.iter().position(|e| e.id == brute).unwrap();
+    (s.enemies[i].state, s.enemies[i].t) = (0, 0.0);
+    let p = s.player.pos;
+    s.eshots.push(EShot { pos: p + v2(0.0, -60.0), vel: v2(0.0, 60.0), r: 3.0, dmg: 10.0, life: 6.0 });
+    s.step(&Input::default());
+    assert_eq!(s.blasts.iter().filter(|b| b.hostile).count(), 1, "the brute winds up");
+    s.step(&Input { ability: true, ..Default::default() });
+    assert!(used(&s) && s.still_t > 0.0);
+    let then = (foe(&s, grub).pos, s.eshots[0].pos, s.blasts[0].delay);
+    for _ in 0..80 {
+        s.step(&Input::default());
+        assert_eq!((foe(&s, grub).pos, s.eshots[0].pos, s.blasts[0].delay), then);
+    }
+    for _ in 0..20 {
+        s.step(&Input::default());
+    }
+    assert!(foe(&s, grub).pos != then.0 && s.blasts.first().is_none_or(|b| b.delay < then.2));
+}
+
+#[test]
+fn the_knobs_turn() {
+    let tuned = |k: Knob, v: f32, seed: u32| {
+        let mut t = Tune::default();
+        t.0[k as usize] = v;
+        Sim::start(seed, Setup { tune: t, ..Setup::default() })
+    };
+    for k in KNOBS {
+        assert!(k.steps().contains(&1.0), "{k:?} can be left as tuned");
+        let lo = tuned(k, k.steps()[0], 1).tune;
+        let hi = tuned(k, *k.steps().last().unwrap(), 1).tune;
+        assert!(lo.easier() == k.harder_up() && hi.easier() != k.harder_up(), "{k:?}");
+    }
+    assert!(!Tune::default().easier());
+    assert_eq!(tuned(Knob::Health, 2.0, 1).player.max_hp, 200.0);
+
+    // The same shot hurts twice as much, and flies twice as fast.
+    let hurt = |v: f32| {
+        let mut s = tuned(Knob::FoeDamage, v, 1);
+        let p = s.player.pos;
+        s.eshots.push(EShot { pos: p + v2(0.0, -20.0), vel: v2(0.0, 60.0), r: 3.0, dmg: 10.0, life: 6.0 });
+        for _ in 0..60 {
+            s.step(&Input::default());
+        }
+        s.player.max_hp - s.player.hp
+    };
+    assert!(hurt(1.0) > 0.0 && (hurt(2.0) - 2.0 * hurt(1.0)).abs() < 0.01);
+    let shot = |v: f32| {
+        let mut s = tuned(Knob::ShotSpeed, v, 1);
+        s.tiles = with(&[]).tiles;
+        let at = s.player.pos + v2(100.0, 0.0);
+        let mut e = s.make_enemy(Kind::Spitter, at, false);
+        (e.spawn, e.t) = (0.0, 0.0);
+        s.enemies.push(e);
+        s.step(&Input::default());
+        s.eshots[0].vel.len()
+    };
+    assert!((shot(2.0) / shot(1.0) - 2.0).abs() < 0.01);
+
+    // Foes are tougher, quicker, more of them and more of them elite.
+    let wave = |k: Knob, v: f32| {
+        let (mut n, mut elites, mut hp, mut speed) = (0, 0, 0.0f32, 0.0f32);
+        for seed in 1..=10 {
+            let mut s = tuned(k, v, seed);
+            s.depth = 6;
+            s.begin_floor();
+            // A plain fight: not the way down, which an elite always leads.
+            (s.rooms[1].kind, s.rooms[1].exit, s.rooms[1].cleared) = (RoomKind::Fight, false, false);
+            s.enter_room(1, None);
+            for _ in 0..5 {
+                s.step(&Input::default());
+            }
+            n += s.enemies.len();
+            elites += s.enemies.iter().filter(|e| e.elite).count();
+            for e in &s.enemies {
+                hp = hp.max(e.max_hp / if e.elite { 3.2 } else { 1.0 });
+                speed = speed.max(s.foe_speed(e));
+            }
+        }
+        (n as f32, elites, hp, speed)
+    };
+    let plain = wave(Knob::FoeCount, 1.0);
+    assert!(wave(Knob::FoeCount, 2.0).0 > plain.0 * 1.6 && wave(Knob::FoeCount, 0.5).0 < plain.0 * 0.7);
+    assert!(plain.1 > 0 && wave(Knob::Elites, 0.0).1 == 0 && wave(Knob::Elites, 3.0).1 > plain.1 * 2);
+    assert!((wave(Knob::FoeHealth, 2.0).2 / plain.2 - 2.0).abs() < 0.01);
+    assert!((wave(Knob::FoeSpeed, 1.5).3 / plain.3 - 1.5).abs() < 0.01);
+}
+
 #[test]
 fn choices_build_the_run() {
-    let mut s = Sim::new(3);
-    let ch = s.choice.clone().unwrap();
-    assert_eq!(ch.kind, ChoiceKind::Start);
-    assert_eq!(ch.opts.len(), 3);
-    let before = s.stats.time;
-    s.step(&Input::default());
-    assert_eq!(s.stats.time, before, "the world waits on a choice");
-    s.choose(1);
-    assert_eq!(s.slots.len(), 1);
-    assert!(s.choice.is_none());
+    // Any skill can be the first.
+    for k in SKILLS {
+        let s = Sim::start(3, Setup { weapon: k, ..Setup::default() });
+        assert!(s.choice.is_none());
+        assert_eq!(s.slots.iter().map(|x| x.skill).collect::<Vec<_>>(), [k]);
+        assert_eq!(s.specs.len(), 1);
+    }
+    let mut s = Sim::start(3, Setup { weapon: Skill::Lance, ..Setup::default() });
 
     // The floor starts in an empty room with its doors open.
     assert_eq!((s.room_kind, s.phase), (RoomKind::Start, Phase::Open));
@@ -433,17 +621,36 @@ struct Run {
     time: f32,
     runes: u32,
     level: u32,
+    /// Times the ability was used.
+    uses: u32,
+}
+
+/// A run as `class` at `tier` with `ability`, and one of the starters,
+/// picked by the seed, in hand.
+fn setup(seed: u32, class: Class, tier: u32, ability: Ability) -> Setup {
+    let weapon = STARTERS[Rng::new(seed ^ 0x5EED).range(0, STARTERS.len() as i32) as usize];
+    Setup { class, tier, weapon, ability, tune: Tune::default() }
 }
 
 fn bot_run(seed: u32, max_frames: u32) -> Run {
-    bot_run_as(seed, max_frames, Class::Wanderer, 0)
+    bot_run_as(seed, max_frames, setup(seed, Class::Wanderer, 0, Ability::Roll))
 }
 
-fn bot_run_as(seed: u32, max_frames: u32, class: Class, tier: u32) -> Run {
-    let mut s = Sim::with(seed, class, tier);
+/// Whole runs on these seeds, played side by side: each run is its own.
+fn bot_runs(seeds: impl IntoIterator<Item = u32>, class: Class, tier: u32, ability: Ability) -> Vec<Run> {
+    std::thread::scope(|sc| {
+        let runs: Vec<_> =
+            seeds.into_iter().map(|seed| sc.spawn(move || bot_run_as(seed, 60 * 60 * 25, setup(seed, class, tier, ability)))).collect();
+        runs.into_iter().map(|r| r.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
+    })
+}
+
+fn bot_run_as(seed: u32, max_frames: u32, setup: Setup) -> Run {
+    let mut s = Sim::start(seed, setup);
     let mut pick = Rng::new(seed ^ 0xABCD);
     let mut peak = [0usize; 6];
     let mut stuck = (0u32, 0u32);
+    let mut uses = 0;
     for _ in 0..max_frames {
         if let Some(ch) = &s.choice {
             let n = ch.opts.len() as i32;
@@ -455,6 +662,7 @@ fn bot_run_as(seed: u32, max_frames: u32, class: Class, tier: u32) -> Run {
         }
         let inp = bot_input(&s);
         s.step(&inp);
+        uses += s.events.iter().filter(|e| matches!(e, Ev::Ability(..))).count() as u32;
         s.events.clear();
         for (k, n) in [s.shots.len(), s.blasts.len(), s.enemies.len(), s.eshots.len(), s.orbs.len(), s.mines.len()]
             .into_iter()
@@ -489,12 +697,13 @@ fn bot_run_as(seed: u32, max_frames: u32, class: Class, tier: u32) -> Run {
         time: s.stats.time,
         runes: s.slots.iter().map(|x| x.rune_total()).sum(),
         level: s.player.level,
+        uses,
     }
 }
 
 #[test]
 fn a_bot_gets_somewhere_and_the_run_is_repeatable() {
-    let runs: Vec<Run> = (1..=40).map(|seed| bot_run(seed, 60 * 60 * 25)).collect();
+    let runs = bot_runs(1..=40, Class::Wanderer, 0, Ability::Roll);
     let mut depths: Vec<u32> = runs.iter().map(|r| r.depth).collect();
     depths.sort();
     let wins = runs.iter().filter(|r| r.won).count();
@@ -956,15 +1165,27 @@ fn classes_and_tiers_change_the_start() {
     let quick = spec(&Slot::new(Skill::Bolt), &[0; NBOONS], &[false; NRELICS], Class::Flint);
     assert!(quick.cd < plain.cd);
 
-    let mut rat = Sim::with(1, Class::Packrat, 0);
-    let first = rat.choice.clone().unwrap();
-    rat.choose(0);
-    let second = rat.choice.clone().expect("a second skill");
-    assert_eq!(second.opts.len(), first.opts.len() - 1);
-    assert!(!second.opts.contains(&first.opts[0]));
-    rat.choose(0);
+    // A packrat takes a second skill from two starters at random, never the
+    // one it came with; the world waits while it chooses.
+    let mut seen = Vec::new();
+    for seed in 0..40 {
+        let rat = Sim::start(seed, Setup { class: Class::Packrat, weapon: Skill::Bolt, ..Setup::default() });
+        let ch = rat.choice.clone().expect("a second skill");
+        assert_eq!((ch.kind, ch.opts.len()), (ChoiceKind::Start, 2));
+        assert!(!ch.opts.contains(&Opt::Skill(Skill::Bolt)) && ch.opts[0] != ch.opts[1]);
+        seen.extend(ch.opts);
+    }
+    for k in [Skill::Lance, Skill::Chain, Skill::Mine] {
+        assert!(seen.contains(&Opt::Skill(k)), "{k:?} is never offered");
+    }
+    let mut rat = Sim::start(1, Setup { class: Class::Packrat, weapon: Skill::Nova, ..Setup::default() });
+    let before = rat.stats.time;
+    rat.step(&Input::default());
+    assert_eq!(rat.stats.time, before, "the world waits on a choice");
+    let second = rat.choice.clone().unwrap().opts[1];
+    rat.choose(1);
     assert!(rat.choice.is_none());
-    assert_eq!(rat.slots.len(), 2);
+    assert_eq!(rat.slots.iter().map(|x| Opt::Skill(x.skill)).collect::<Vec<_>>(), [Opt::Skill(Skill::Nova), second]);
     let exit = rat.rooms.iter().position(|r| r.exit).unwrap();
     rat.enter_room(exit, None);
     clear_room(&mut rat);
@@ -975,7 +1196,6 @@ fn classes_and_tiers_change_the_start() {
     // A tier up, the same foe is tougher.
     let hp = |tier: u32| {
         let mut s = Sim::with(4, Class::Wanderer, tier);
-        s.choose(0);
         let fight = find(&s, RoomKind::Fight).unwrap();
         s.enter_room(fight, None);
         for _ in 0..5 {
@@ -1083,7 +1303,7 @@ fn the_new_foes_behave() {
         let mut hurt = 0;
         for _ in 0..200 {
             let tell = s.enemies[0].tell;
-            let inp = Input { dodge: dodge && tell > 0.0 && tell < 0.1, ..Default::default() };
+            let inp = Input { ability: dodge && tell > 0.0 && tell < 0.1, ..Default::default() };
             s.step(&inp);
             beams += s.events.iter().filter(|e| matches!(e, Ev::EnemyBeam { .. })).count();
             hurt += s.events.iter().filter(|e| matches!(e, Ev::Hurt(_))).count();
@@ -1135,10 +1355,25 @@ fn the_new_foes_behave() {
 #[test]
 fn every_class_and_tier_can_be_played_by_the_bot() {
     for (class, tier) in [(Class::Ox, 0), (Class::Flint, 0), (Class::Packrat, 0), (Class::Wanderer, 3)] {
-        let mut depths: Vec<u32> = (1..=12).map(|seed| bot_run_as(seed, 60 * 60 * 25, class, tier).depth).collect();
+        let mut depths: Vec<u32> = bot_runs(1..=12, class, tier, Ability::Roll).iter().map(|r| r.depth).collect();
         depths.sort();
         println!("{class:?} tier {tier}: {depths:?}");
         assert!(depths[6] >= if tier == 0 { 4 } else { 2 }, "{class:?} tier {tier}: {depths:?}");
+    }
+}
+
+#[test]
+fn every_ability_can_be_played_by_the_bot() {
+    // The roll has the long test to itself.
+    for ability in &ABILITIES[1..] {
+        let runs = bot_runs(1..=8, Class::Wanderer, 0, *ability);
+        let mut depths: Vec<u32> = runs.iter().map(|r| r.depth).collect();
+        depths.sort();
+        let wins = runs.iter().filter(|r| r.won).count();
+        let uses: Vec<u32> = runs.iter().map(|r| r.uses).collect();
+        println!("{ability:?}: {depths:?}, wins {wins}, uses {uses:?}");
+        assert!(depths[4] >= 5, "{ability:?}: {depths:?}");
+        assert!(runs.iter().all(|r| r.uses > 0), "the bot never used {ability:?}");
     }
 }
 

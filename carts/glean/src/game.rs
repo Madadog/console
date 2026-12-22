@@ -41,6 +41,10 @@ fn skill_col(s: Skill) -> u32 {
     ][s as usize]
 }
 
+fn ability_col(a: Ability) -> u32 {
+    [CREAM, 0xC58A_FFFF, 0x9AE0_FFFF, 0xFFA8_5AFF, 0x9CFF_6AFF, 0x6FA8_FFFF][a as usize]
+}
+
 fn rune_col(r: Rune) -> u32 {
     [
         0xFF5A_5AFF, 0xFFE6_5AFF, 0x8AE8_6AFF, 0x8AD0_FFFF, 0xF0F0_F0FF, 0xFF8A_2AFF, 0x9AE0_FFFF, 0xC08A_FFFF,
@@ -176,10 +180,32 @@ struct Streak {
 
 #[derive(PartialEq, Clone, Copy)]
 enum Screen {
+    /// The main menu.
     Title,
+    /// The main menu's tuning knobs.
+    Tune,
     Play,
     Over,
 }
+
+/// The main menu's rows, top to bottom.
+#[derive(PartialEq, Clone, Copy)]
+enum Row {
+    Class,
+    Weapon,
+    Ability,
+    Tier,
+    Tune,
+    Begin,
+    Watch,
+}
+
+const ROWS: [Row; 7] = [Row::Class, Row::Weapon, Row::Ability, Row::Tier, Row::Tune, Row::Begin, Row::Watch];
+/// Where the main menu's rows are, and the tuning screen's.
+const MENU: (i32, i32, i32, i32) = (18, 58, 204, 15);
+const TUNE_MENU: (i32, i32, i32, i32) = (54, 46, 276, 14);
+/// How far into a row its value is centred.
+const VALUE_AT: i32 = 136;
 
 #[derive(Default, Clone, Copy)]
 struct Record {
@@ -191,6 +217,24 @@ struct Record {
 }
 
 const TOP_TIER: u32 = 5;
+/// The save's length: the record, the menu's settings and a byte per knob.
+const SAVE_LEN: usize = 13 + NKNOBS;
+
+/// The step of a knob that leaves the game as made.
+fn as_made(k: Knob) -> usize {
+    k.steps().iter().position(|&v| v == 1.0).unwrap_or(0)
+}
+
+/// A knob's setting, as the menu shows it.
+fn knob_label(k: Knob, v: f32) -> String {
+    if v == 0.0 {
+        "NONE".into()
+    } else if k.harder_up() || v != 1.0 {
+        format!("x{v}")
+    } else {
+        "x1".into()
+    }
+}
 /// A room on the big map, and the step from one to the next.
 const MAP_CELL: (i32, i32) = (40, 18);
 const MAP_STEP: (i32, i32) = (48, 26);
@@ -219,7 +263,7 @@ pub struct Game {
     map: bool,
     map_sel: usize,
     auto: bool,
-    /// The bot is playing: the title screen's demo.
+    /// The bot is playing: the main menu's demo.
     demo: bool,
     banner: (String, f32),
     /// Rune shards just picked up: slot, rune, seconds left.
@@ -232,8 +276,16 @@ pub struct Game {
     xp_combo: f32,
     record: Record,
     new_best: bool,
+    /// The main menu's settings: indices into `CLASSES`, `SKILLS`,
+    /// `ABILITIES` and each knob's steps.
     class: usize,
+    weapon: usize,
+    ability: usize,
     tier: u32,
+    knobs: [u8; NKNOBS],
+    /// The row picked on the main menu, and on the tuning screen.
+    row: usize,
+    knob_row: usize,
     /// This run's win opened a new tier.
     unlocked: bool,
 }
@@ -276,23 +328,36 @@ impl Game {
             record: Record::default(),
             new_best: false,
             class: 0,
+            weapon: 0,
+            ability: 0,
             tier: 0,
+            knobs: KNOBS.map(|k| as_made(k) as u8),
+            row: ROWS.iter().position(|&r| r == Row::Begin).unwrap_or(0),
+            knob_row: 0,
             unlocked: false,
         };
         // 'G' is the first version's save: the same, without the last three.
-        // 'G' and 'H' counted rooms, fifteen to a run; 'I' counts floors.
-        let mut buf = [0u8; 12];
+        // 'G' and 'H' counted rooms, fifteen to a run; 'I' counts floors; 'J'
+        // adds the weapon, the ability and the knobs.
+        let mut buf = [0u8; SAVE_LEN];
         let got = load(&mut buf);
-        if (got == Some(8) && buf[0] == b'G') || (got == Some(12) && matches!(buf[0], b'H' | b'I')) {
+        if (got == Some(8) && buf[0] == b'G') || (got == Some(12) && matches!(buf[0], b'H' | b'I')) || (got == Some(SAVE_LEN) && buf[0] == b'J') {
             let deepest = buf[1] as u32 | (buf[2] as u32) << 8;
             g.record = Record {
-                deepest: if buf[0] == b'I' { deepest } else { (deepest * 3).div_ceil(5) },
+                deepest: if matches!(buf[0], b'I' | b'J') { deepest } else { (deepest * 3).div_ceil(5) },
                 wins: buf[3] as u32 | (buf[4] as u32) << 8,
                 runs: buf[5] as u32 | (buf[6] as u32) << 8,
                 tier_max: (buf[8] as u32).min(TOP_TIER),
             };
             g.class = (buf[9] as usize).min(CLASSES.len() - 1);
             g.tier = (buf[10] as u32).min(g.record.tier_max);
+            if buf[0] == b'J' {
+                g.weapon = (buf[11] as usize).min(SKILLS.len() - 1);
+                g.ability = (buf[12] as usize).min(ABILITIES.len() - 1);
+                for (i, k) in KNOBS.iter().enumerate() {
+                    g.knobs[i] = buf[13 + i].min(k.steps().len() as u8 - 1);
+                }
+            }
         }
         g.paint_floor();
         g.cam = g.cam_target();
@@ -304,11 +369,48 @@ impl Game {
         let lo = |v: u32| (v.min(65535) & 255) as u8;
         let hi = |v: u32| (v.min(65535) >> 8) as u8;
         let (d, w, n) = (r.deepest, r.wins, r.runs);
-        save(&[b'I', lo(d), hi(d), lo(w), hi(w), lo(n), hi(n), 0, r.tier_max as u8, self.class as u8, self.tier as u8, 0]);
+        let mut buf = [0u8; SAVE_LEN];
+        buf[..13].copy_from_slice(&[
+            b'J',
+            lo(d),
+            hi(d),
+            lo(w),
+            hi(w),
+            lo(n),
+            hi(n),
+            0,
+            r.tier_max as u8,
+            self.class as u8,
+            self.tier as u8,
+            self.weapon as u8,
+            self.ability as u8,
+        ]);
+        buf[13..].copy_from_slice(&self.knobs);
+        save(&buf);
+    }
+
+    /// The run the main menu is set up for.
+    fn setup(&self) -> Setup {
+        Setup {
+            class: CLASSES[self.class],
+            tier: self.tier,
+            weapon: SKILLS[self.weapon],
+            ability: ABILITIES[self.ability],
+            tune: Tune(core::array::from_fn(|i| KNOBS[i].steps()[self.knobs[i] as usize])),
+        }
+    }
+
+    /// Back to the main menu, from a run or a bot's.
+    fn back_to_menu(&mut self) {
+        self.demo = false;
+        self.screen = Screen::Title;
+        self.parts.clear();
+        self.sfx.hush();
+        self.t = 0.0;
     }
 
     fn start_run(&mut self) {
-        self.sim = Sim::with(random(), CLASSES[self.class], self.tier);
+        self.sim = Sim::start(random(), self.setup());
         // Every run's first room has the same serial, so the check in `update`
         // would keep showing the last run's first room over this one's walls.
         self.paint_floor();
@@ -443,35 +545,16 @@ impl Game {
         self.xp_combo = (self.xp_combo - DT * 4.0).max(0.0);
 
         match self.screen {
-            Screen::Title => {
-                let n = CLASSES.len();
-                let (mut dc, mut dt) = (0, 0i32);
-                if btnp(LEFT) || keyp(b'A' as u32) {
-                    dc = n - 1;
+            Screen::Title | Screen::Tune => {
+                if self.screen == Screen::Title {
+                    self.update_menu();
+                } else {
+                    self.update_tune();
                 }
-                if btnp(RIGHT) || keyp(b'D' as u32) {
-                    dc = 1;
+                // Motes drift up behind the menus, until a run starts.
+                if self.screen == Screen::Play {
+                    return;
                 }
-                if btnp(UP) || keyp(b'W' as u32) {
-                    dt = 1;
-                }
-                if btnp(DOWN) || keyp(b'S' as u32) {
-                    dt = -1;
-                }
-                let tier = (self.tier as i32 + dt).clamp(0, self.record.tier_max as i32) as u32;
-                if dc != 0 || tier != self.tier {
-                    self.class = (self.class + dc) % n;
-                    self.tier = tier;
-                    self.sfx.play(2, sfx::MOVE);
-                }
-                if self.t > 0.4 && Self::confirm_pressed() {
-                    self.start_run();
-                } else if keyp(b'B' as u32) {
-                    self.start_run();
-                    self.demo = true;
-                    self.record.runs -= 1;
-                }
-                // Motes drift up behind the title.
                 if self.parts.len() < 70 {
                     let pos = v2(self.rng.span(0.0, W as f32), H as f32 + 4.0);
                     let col = [XP_COL, GOLD, 0xC58A_FFFF, HEAL_COL][self.rng.range(0, 4) as usize];
@@ -489,31 +572,135 @@ impl Game {
                 self.update_fx();
                 self.over_t += DT;
                 if self.demo && (self.over_t > 6.0 || Self::confirm_pressed()) {
-                    self.demo = false;
-                    self.screen = Screen::Title;
-                    self.parts.clear();
-                    self.t = 0.0;
+                    self.back_to_menu();
                 } else if !self.demo && self.over_t > 0.6 {
                     if self.sim.phase == Phase::Won && (keyp(b'X' as u32) || mouse_pressed() & MOUSE_RIGHT != 0) {
                         self.sim.descend();
                         self.screen = Screen::Play;
                         self.over_t = 0.0;
                     } else if Self::confirm_pressed() {
-                        self.start_run();
+                        self.back_to_menu();
+                        self.sfx.play(2, sfx::PICK);
                     }
                 }
             }
         }
     }
 
+    // ---------------------------------------------------------------- menus
+
+    /// One frame of a menu of `n` rows laid out by `m`, with row `sel`
+    /// picked: the row picked now, the step left or right asked of it, a
+    /// press of Z, and a click on it: -1 or 1 on either side of its value,
+    /// 0 on its label.
+    fn menu_keys(&mut self, n: usize, m: (i32, i32, i32, i32), sel: usize) -> (usize, i32, bool, Option<i32>) {
+        let (mut sel, mut step, mut click) = (sel, 0, None);
+        if btnp(UP) || keyp(b'W' as u32) {
+            sel = (sel + n - 1) % n;
+            self.sfx.play(2, sfx::MOVE);
+        }
+        if btnp(DOWN) || keyp(b'S' as u32) {
+            sel = (sel + 1) % n;
+            self.sfx.play(2, sfx::MOVE);
+        }
+        if btnp(LEFT) || keyp(b'A' as u32) {
+            step = -1;
+        }
+        if btnp(RIGHT) || keyp(b'D' as u32) {
+            step = 1;
+        }
+        let press = self.t > 0.3 && (keyp(b'Z' as u32) || keyp(keys::ENTER) || keyp(keys::SPACE));
+        let (x, y, w, h) = m;
+        let (mx, my) = mouse();
+        if self.mouse_active() && mx >= x && mx < x + w && my >= y && my < y + n as i32 * h {
+            sel = ((my - y) / h) as usize;
+            if mouse_pressed() & MOUSE_LEFT != 0 {
+                let v = mx - (x + VALUE_AT);
+                click = Some(if v < -48 { 0 } else if v < 0 { -1 } else { 1 });
+            }
+        }
+        (sel, step, press, click)
+    }
+
+    /// Step the main menu's `row` by `d`; whether that changed it.
+    fn change(&mut self, row: Row, d: i32) -> bool {
+        let turn = |v: usize, n: usize| (v as i32 + d).rem_euclid(n as i32) as usize;
+        match row {
+            Row::Class => self.class = turn(self.class, CLASSES.len()),
+            Row::Weapon => self.weapon = turn(self.weapon, SKILLS.len()),
+            Row::Ability => self.ability = turn(self.ability, ABILITIES.len()),
+            Row::Tier => {
+                let tier = (self.tier as i32 + d).clamp(0, self.record.tier_max as i32) as u32;
+                if tier == self.tier {
+                    return false;
+                }
+                self.tier = tier;
+            }
+            Row::Tune | Row::Begin | Row::Watch => return false,
+        }
+        true
+    }
+
+    /// The main menu: who goes down, with what, how hard; then go, or watch.
+    fn update_menu(&mut self) {
+        let (row, step, press, click) = self.menu_keys(ROWS.len(), MENU, self.row);
+        self.row = row;
+        let r = ROWS[row];
+        let setting = matches!(r, Row::Class | Row::Weapon | Row::Ability | Row::Tier);
+        let step = match click {
+            Some(side) if setting && side != 0 => side,
+            _ => step,
+        };
+        if step != 0 && self.change(r, step) {
+            self.sfx.play(2, sfx::MOVE);
+        }
+        let go = press || (click.is_some() && !setting);
+        if keyp(b'B' as u32) || (go && r == Row::Watch) {
+            self.start_run();
+            self.demo = true;
+            self.record.runs -= 1;
+            self.save_record();
+        } else if go && r == Row::Tune {
+            self.screen = Screen::Tune;
+            self.knob_row = 0;
+            self.sfx.play(2, sfx::PICK);
+        } else if go {
+            self.start_run();
+        }
+    }
+
+    /// The tuning screen: a knob a row, then RESET and BACK.
+    fn update_tune(&mut self) {
+        let (row, step, press, click) = self.menu_keys(NKNOBS + 2, TUNE_MENU, self.knob_row);
+        self.knob_row = row;
+        if row < NKNOBS {
+            let step = match click {
+                Some(side) if side != 0 => side,
+                _ => step,
+            };
+            let n = KNOBS[row].steps().len() as i32;
+            let v = (self.knobs[row] as i32 + step).clamp(0, n - 1) as u8;
+            if v != self.knobs[row] {
+                self.knobs[row] = v;
+                self.sfx.play(2, sfx::MOVE);
+            }
+        }
+        let go = press || click.is_some();
+        if go && row == NKNOBS {
+            self.knobs = KNOBS.map(|k| as_made(k) as u8);
+            self.sfx.play(2, sfx::PICK);
+        }
+        if keyp(keys::ESCAPE) || keyp(b'X' as u32) || (go && row == NKNOBS + 1) {
+            self.screen = Screen::Title;
+            self.save_record();
+            self.sfx.play(2, sfx::PICK);
+        }
+    }
+
     fn update_play(&mut self) {
         if self.demo && Self::confirm_pressed() {
             // Enough watching.
-            self.demo = false;
-            self.screen = Screen::Title;
-            self.parts.clear();
-            self.sfx.hush();
-            self.t = 0.0;
+            self.back_to_menu();
             return;
         }
         if keyp(keys::TAB) {
@@ -557,7 +744,7 @@ impl Game {
                 a || k(b'Q') || k(b'C') || k(b'L'),
                 a || k(b'E') || k(b'V'),
             ];
-            inp.dodge = key(keys::SPACE) || key(keys::SHIFT);
+            inp.ability = key(keys::SPACE) || key(keys::SHIFT);
             if self.mouse_active() {
                 let (mx, my) = mouse();
                 inp.aim = Some(v2(mx as f32 + self.cam.x, my as f32 + self.cam.y));
@@ -735,8 +922,14 @@ impl Game {
         }
     }
 
+    /// Whether this run can set records and open tiers: one of yours, and no
+    /// easier than the game as made.
+    fn counts(&self) -> bool {
+        !self.demo && !self.sim.tune.easier()
+    }
+
     fn record_depth(&mut self) {
-        if !self.demo && self.sim.depth > self.record.deepest {
+        if self.counts() && self.sim.depth > self.record.deepest {
             self.record.deepest = self.sim.depth;
             self.new_best = true;
             self.save_record();
@@ -836,10 +1029,33 @@ impl Game {
                     let pos = self.sim.player.pos;
                     self.burst(pos, 10, 120.0, RED, 0.4);
                 }
-                Ev::Dodge => {
-                    self.sfx.play(0, sfx::DODGE);
+                Ev::Ability(a, from) => {
+                    self.sfx.play(0, sfx::ABILITIES[a as usize]);
                     let pos = self.sim.player.pos;
-                    self.burst(pos, 6, 50.0, CREAM, 0.3);
+                    let col = ability_col(a);
+                    match a {
+                        Ability::Roll => self.burst(pos, 6, 50.0, col, 0.3),
+                        Ability::Blink => {
+                            self.burst(from, 14, 70.0, col, 0.35);
+                            self.burst(pos, 14, 90.0, col, 0.35);
+                            self.streaks.push(Streak { a: from, b: pos, w: 2.0, life: 0.18, max: 0.18, col, jag: false });
+                        }
+                        Ability::Ward => self.rings.push(Ring { pos, r: WARD_R + 6.0, life: 0.25, max: 0.25, col }),
+                        Ability::Shove => {
+                            self.rings.push(Ring { pos, r: SHOVE_R, life: 0.3, max: 0.3, col });
+                            self.burst(pos, 24, 200.0, col, 0.3);
+                            self.shake = self.shake.max(2.5);
+                        }
+                        Ability::Sprint => self.burst(pos, 10, 60.0, col, 0.3),
+                        Ability::Still => {
+                            self.rings.push(Ring { pos, r: 120.0, life: 0.5, max: 0.5, col });
+                            self.flash_t = 0.15;
+                        }
+                    }
+                }
+                Ev::Reflect(pos) => {
+                    self.sfx.play_bent(1, sfx::REFLECT, 0.0, self.pan_of(pos));
+                    self.burst(pos, 6, 80.0, ability_col(Ability::Ward), 0.25);
                 }
                 Ev::Xp => {
                     self.xp_combo = (self.xp_combo + 1.0).min(12.0);
@@ -941,7 +1157,7 @@ impl Game {
                 Ev::Won => {
                     self.sfx.hush();
                     self.sfx.play(2, sfx::WIN);
-                    if !self.demo {
+                    if self.counts() {
                         self.record.wins += 1;
                         if self.sim.tier >= self.record.tier_max && self.record.tier_max < TOP_TIER {
                             self.record.tier_max += 1;
@@ -1012,6 +1228,12 @@ impl Game {
             let side = self.rng.span(-30.0, 30.0);
             self.spark(pos - r.dir * 4.0, r.dir.perp() * side, 0.3, skill_col(Skill::Rush), 2);
         }
+        let p = &self.sim.player;
+        if p.sprint_t > 0.0 && p.moving {
+            let (pos, back) = (p.pos + v2(0.0, 4.0), p.face * -20.0);
+            let side = self.rng.span(-6.0, 6.0);
+            self.spark(pos, back + p.face.perp() * side, 0.25, ability_col(Ability::Sprint), 1);
+        }
     }
 
     // ----------------------------------------------------------------- draw
@@ -1019,6 +1241,7 @@ impl Game {
     pub fn draw(&mut self) {
         match self.screen {
             Screen::Title => self.draw_title(),
+            Screen::Tune => self.draw_tune(),
             Screen::Play | Screen::Over => {
                 self.draw_world();
                 self.draw_hud();
@@ -1509,7 +1732,7 @@ impl Game {
         let bob = if p.moving { (math::sin(self.t * 16.0) * 1.2) as i32 } else { 0 };
         let accent = 0x4AD6_C8FF;
         ellipsefill(x, y + 5, 5, 2, 0x0000_0070);
-        let blink = p.inv > 0.0 && p.rush.is_none() && p.dodge_t <= 0.0 && (self.t * 20.0) as i32 % 2 == 0;
+        let blink = p.inv > 0.0 && p.rush.is_none() && p.dodge_t <= 0.0 && p.ward_t <= 0.0 && (self.t * 20.0) as i32 % 2 == 0;
         let a = if blink { 0.35 } else { 1.0 };
         // Cloak trailing behind the way we walk.
         let back = p.face * -1.0;
@@ -1525,6 +1748,14 @@ impl Game {
         pset(ex + 1, ey - 2 + bob, INK);
         if self.sim.has_relic(Relic::Aegis) && p.aegis_cd <= 0.0 {
             circ(x, y - 1 + bob, 7, fade(0x9AE0_FFFF, 0.45 + 0.2 * math::sin(self.t * 4.0)));
+        }
+        if p.ward_t > 0.0 {
+            let col = ability_col(Ability::Ward);
+            let a = (p.ward_t / 0.1).min(1.0);
+            let r = WARD_R as i32 - 2 + (math::sin(self.t * 30.0) * 1.0) as i32;
+            Self::glow(x, y - 1, r, col, 0.18 * a);
+            circ(x, y - 1, r, fade(col, 0.9 * a));
+            circ(x, y - 1, r - 1, fade(WHITE, 0.4 * a));
         }
         let (ax, ay) = px(p.pos + p.aim * 11.0);
         let c = self.sim.slots.first().map_or(WHITE, |s| skill_col(s.skill));
@@ -1953,6 +2184,15 @@ impl Game {
             rectfill(0, 10, 10, H - 20, fade(RED, a));
             rectfill(W - 10, 10, 10, H - 20, fade(RED, a));
         }
+        if s.still_t > 0.0 {
+            // The room holds its breath: cold at the edges.
+            let a = (s.still_t / 0.3).min(1.0);
+            let col = ability_col(Ability::Still);
+            rectfill(0, 0, W, H, fade(col, 0.1 * a));
+            for k in 0..4 {
+                rect(k, k, W - 2 * k, H - 2 * k, fade(col, 0.4 * a * (1.0 - k as f32 / 4.0)));
+            }
+        }
         if self.flash_t > 0.0 {
             rectfill(0, 0, W, H, fade(WHITE, self.flash_t));
         }
@@ -1967,8 +2207,8 @@ impl Game {
         text!(9, 7, WHITE, "{}/{}", p.hp.ceil() as i32, p.max_hp as i32);
         Self::bar(6, 16, 96, 2, p.xp / p.xp_need, XP_COL);
         Self::shadow_text(&format!("LV {}", p.level + 1), 106, 14, XP_COL);
-        if p.dodge_cd > 0.0 {
-            Self::bar(6, 22, 24, 1, 1.0 - p.dodge_cd / 0.9, CREAM);
+        if p.ability_cd > 0.0 {
+            Self::bar(6, 22, 24, 1, 1.0 - p.ability_cd / s.ability_cooldown(), ability_col(s.ability));
         }
         circfill(38, 23, 2, GOLD);
         pset(38, 22, WHITE);
@@ -2103,7 +2343,8 @@ impl Game {
         if s.depth == 1 && s.stats.rooms == 0 && s.stats.time < 12.0 && s.choice.is_none() && !self.demo {
             font(FONT_MICRO, 1);
             let a = ((12.0 - s.stats.time) / 1.5).min(1.0);
-            Self::centred("WASD/ARROWS MOVE - SPACE DODGE - TAB BUILD - F AUTO-CAST", W / 2, H - 50, fade(CREAM, a));
+            let help = format!("WASD/ARROWS MOVE - SPACE {} - TAB BUILD - F AUTO-CAST", s.ability.name());
+            Self::centred(&help, W / 2, H - 50, fade(CREAM, a));
             Self::centred("GO THROUGH A DOOR. SOMEWHERE ON EACH FLOOR ARE STAIRS DOWN.", W / 2, H - 58, fade(GOLD, a));
         }
         // What the shelf in front of you holds.
@@ -2273,8 +2514,7 @@ impl Game {
         rectfill(0, 0, W, H, 0x0508_0CC8);
         font(FONT_8X8, 1);
         let title = match ch.kind {
-            ChoiceKind::Start if s.slots.is_empty() => "CHOOSE YOUR FIRST SKILL".to_string(),
-            ChoiceKind::Start => "AND A SECOND".to_string(),
+            ChoiceKind::Start => "THE PACKRAT'S SECOND SKILL".to_string(),
             ChoiceKind::Relic => "THE HOARD - TAKE A RELIC".to_string(),
             ChoiceKind::Spring => "THE SPRING - CHOOSE A BOON".to_string(),
             ChoiceKind::Cache if ch.more > 0 => "THE CACHE - TAKE ONE, THEN ANOTHER".to_string(),
@@ -2358,7 +2598,8 @@ impl Game {
         Self::shadow_text("YOUR BUILD", 24, 20, GOLD);
         font(FONT_MICRO, 1);
         let who = if s.tier > 0 { format!("{} T{}", s.class.name(), s.tier) } else { s.class.name().to_string() };
-        let info = format!("{}  FLOOR {}  LEVEL {}  COINS {}  KILLS {}  TAB: BACK", who, s.depth, s.player.level + 1, s.coins, s.stats.kills);
+        let info =
+            format!("{}  {}  FLOOR {}  LEVEL {}  COINS {}  KILLS {}  TAB: BACK", who, s.ability.name(), s.depth, s.player.level + 1, s.coins, s.stats.kills);
         Self::shadow_text(&info, W - 24 - text_width(&info), 22, DIM);
         let keys = self.slot_keys();
         for (i, slot) in s.slots.iter().enumerate() {
@@ -2452,7 +2693,13 @@ impl Game {
         let sub = if won { "NINE FLOORS, GLEANED CLEAN".to_string() } else { format!("ON FLOOR {}, IN {}", s.depth, if s.depth > LAST_FLOOR { "THE DEEP" } else { ACT_NAMES[act_of(s.depth)] }) };
         Self::centred(&sub, W / 2, 48, CREAM);
         font(FONT_MICRO, 1);
-        let who = if s.tier > 0 { format!("AS THE {}, TIER {}", s.class.name(), s.tier) } else { format!("AS THE {}", s.class.name()) };
+        let mut who = format!("AS THE {}, WITH {}", s.class.name(), s.ability.name());
+        if s.tier > 0 {
+            who += &format!(", TIER {}", s.tier);
+        }
+        if s.tune != Tune::default() {
+            who += if s.tune.easier() { ", TUNED EASIER" } else { ", TUNED" };
+        }
         Self::centred(&who, W / 2, 59, hex(PALS[2].accent));
         let t = s.stats.time as u32;
         let runes: u32 = s.slots.iter().map(|x| x.rune_total()).sum();
@@ -2495,7 +2742,7 @@ impl Game {
         let rec = format!("DEEPEST FLOOR {}    WINS {}", self.record.deepest, self.record.wins);
         Self::centred(&rec, W / 2, 156, if self.new_best { GOLD } else { DIM });
         if self.unlocked {
-            Self::centred(&format!("TIER {} IS OPEN: CHOOSE IT ON THE TITLE", self.record.tier_max), W / 2, 164, RED);
+            Self::centred(&format!("TIER {} IS OPEN: CHOOSE IT ON THE MAIN MENU", self.record.tier_max), W / 2, 164, RED);
         } else if self.new_best {
             Self::centred("A NEW DEPTH", W / 2, 164, GOLD);
         }
@@ -2504,7 +2751,7 @@ impl Game {
         }
         if self.over_t > 0.6 && (self.t * 2.0) as i32 % 2 == 0 {
             font(FONT_8X8, 1);
-            Self::centred("Z: A NEW RUN", W / 2, 180, CREAM);
+            Self::centred("Z: MAIN MENU", W / 2, 180, CREAM);
         }
         if won {
             font(FONT_MICRO, 1);
@@ -2512,7 +2759,7 @@ impl Game {
         }
     }
 
-    fn draw_title(&mut self) {
+    fn draw_backdrop(&self) {
         gradient(0, 0, W, H, 0x0B0D_12FF, 0x1A1830FF, true);
         blend(Blend::Add);
         for p in &self.parts {
@@ -2521,54 +2768,268 @@ impl Game {
             rectfill(x, y, p.size, p.size, fade(p.col, f * 0.8));
         }
         blend(Blend::Alpha);
-        font(FONT_8X8, 6);
+    }
+
+    /// Row `i` of a menu laid out by `m`: a label, and for a setting its
+    /// value, with arrows each way it can still go when the row is picked.
+    #[allow(clippy::too_many_arguments)]
+    fn menu_row(&self, m: (i32, i32, i32, i32), i: usize, on: bool, label: &str, value: Option<(&str, u32)>, back: bool, fore: bool) {
+        let (x, y0, w, h) = m;
+        let y = y0 + i as i32 * h;
+        if on {
+            rrectfill(x, y, w, h - 2, 2, 0x1A20_2CFF);
+            rrect(x, y, w, h - 2, 2, mix(GOLD, INK, 0.5));
+        }
+        match value {
+            Some((v, col)) => {
+                font(FONT_MICRO, 1);
+                Self::shadow_text(label, x + 6, y + 4, if on { CREAM } else { DIM });
+                font(FONT_8X8, 1);
+                let cx = x + VALUE_AT;
+                Self::centred(v, cx, y + 3, if on { col } else { mix(col, INK, 0.35) });
+                if on {
+                    let half = text_width(v) / 2;
+                    let nudge = (math::sin(self.t * 6.0) * 1.5) as i32;
+                    let ay = y + 6;
+                    if back {
+                        let ax = cx - half - 7 - nudge;
+                        trifill(ax - 5, ay, ax, ay - 4, ax, ay + 4, GOLD);
+                    }
+                    if fore {
+                        let ax = cx + half + 6 + nudge;
+                        trifill(ax + 5, ay, ax, ay - 4, ax, ay + 4, GOLD);
+                    }
+                }
+            }
+            None => {
+                font(FONT_8X8, 1);
+                Self::centred(label, x + w / 2, y + 3, if on { GOLD } else { CREAM });
+            }
+        }
+    }
+
+    fn draw_title(&mut self) {
+        self.draw_backdrop();
+        font(FONT_8X8, 4);
         let w = text_width("GLEAN");
         let x = W / 2 - w / 2;
         let wave = (math::sin(self.t * 1.5) * 2.0) as i32;
-        text("GLEAN", x + 3, 13 + wave, 0x2A18_50FF);
-        text("GLEAN", x + 1, 11 + wave, 0x4AD6_C8FF);
-        text("GLEAN", x, 10 + wave, CREAM);
+        text("GLEAN", x + 2, 9 + wave, 0x2A18_50FF);
+        text("GLEAN", x + 1, 8 + wave, 0x4AD6_C8FF);
+        text("GLEAN", x, 7 + wave, CREAM);
         font(FONT_8X8, 1);
-        Self::centred("GATHER. STACK. DESCEND.", W / 2, 66, GOLD);
-        // The skills, in a row.
-        for (i, k) in SKILLS.iter().enumerate() {
-            let cx = W / 2 - 154 + i as i32 * 28;
-            let up = (math::sin(self.t * 2.0 + i as f32 * 0.8) * 2.0) as i32;
-            Self::glow(cx, 90 + up, 11, skill_col(*k), 0.12);
-            icon_skill(*k, cx, 90 + up, 1.0, skill_col(*k));
+        Self::centred("GATHER. STACK. DESCEND.", W / 2, 44, GOLD);
+
+        // The menu down the left.
+        let setup = self.setup();
+        let tune = setup.tune;
+        for (i, &r) in ROWS.iter().enumerate() {
+            let on = i == self.row;
+            match r {
+                Row::Class => self.menu_row(MENU, i, on, "CLASS", Some((setup.class.name(), CREAM)), true, true),
+                Row::Weapon => self.menu_row(MENU, i, on, "WEAPON", Some((setup.weapon.name(), skill_col(setup.weapon))), true, true),
+                Row::Ability => self.menu_row(MENU, i, on, "ABILITY", Some((setup.ability.name(), ability_col(setup.ability))), true, true),
+                Row::Tier => {
+                    let v = format!("{}", self.tier);
+                    let col = if self.record.tier_max == 0 {
+                        DIM
+                    } else if self.tier > 0 {
+                        RED
+                    } else {
+                        CREAM
+                    };
+                    self.menu_row(MENU, i, on, "TIER", Some((&v, col)), self.tier > 0, self.tier < self.record.tier_max);
+                }
+                Row::Tune => {
+                    let (v, col) = if tune == Tune::default() {
+                        ("AS MADE", CREAM)
+                    } else if tune.easier() {
+                        ("EASIER", HEAL_COL)
+                    } else {
+                        ("HARDER", RED)
+                    };
+                    self.menu_row(MENU, i, on, "TUNING", Some((v, col)), false, false);
+                }
+                Row::Begin => self.menu_row(MENU, i, on, "BEGIN THE RUN", None, false, false),
+                Row::Watch => self.menu_row(MENU, i, on, "WATCH A BOT", None, false, false),
+            }
         }
-        // Who goes down, and how hard it is.
-        let class = CLASSES[self.class];
-        let accent = hex(PALS[2].accent);
-        font(FONT_8X8, 1);
-        let cw = text_width(class.name());
-        Self::centred(class.name(), W / 2, 108, CREAM);
-        let nudge = (math::sin(self.t * 6.0) * 1.5) as i32;
-        trifill(W / 2 - cw / 2 - 12 - nudge, 111, W / 2 - cw / 2 - 7 - nudge, 107, W / 2 - cw / 2 - 7 - nudge, 115, GOLD);
-        trifill(W / 2 + cw / 2 + 11 + nudge, 111, W / 2 + cw / 2 + 6 + nudge, 107, W / 2 + cw / 2 + 6 + nudge, 115, GOLD);
+        // Down the right, what the picked row means.
+        self.draw_panel(&setup);
+
         font(FONT_MICRO, 1);
-        Self::centred(class.desc(), W / 2, 120, accent);
-        if self.record.tier_max > 0 {
-            let tier = if self.tier == 0 {
-                "TIER 0 - UP/DOWN: HARDER RUNS".to_string()
-            } else {
-                format!("TIER {} OF {} - FOES +{}% HEALTH, +{}% DAMAGE, MORE ELITES", self.tier, self.record.tier_max, self.tier * 20, self.tier * 12)
-            };
-            Self::centred(&tier, W / 2, 129, if self.tier > 0 { RED } else { DIM });
-        }
-        Self::centred("NINE FLOORS OF ROOMS. FIND THE STAIRS, SPEND COINS IN THE SHOPS. RUNES STACK WITHOUT LIMIT.", W / 2, 142, CREAM);
-        Self::centred("WASD OR ARROWS: MOVE    SPACE: DODGE    TAB: BUILD    M: MAP    F: AUTO-CAST", W / 2, 153, DIM);
-        Self::centred("SKILLS: LEFT / RIGHT MOUSE, Q, E  -  OR Z X C V AND IT AIMS FOR YOU", W / 2, 161, DIM);
-        if self.record.runs > 0 {
+        Self::centred("WASD OR ARROWS: MOVE    SPACE: ABILITY    TAB: BUILD    M: MAP    F: AUTO-CAST", W / 2, 167, DIM);
+        Self::centred("SKILLS: LEFT / RIGHT MOUSE, Q, E  -  OR Z X C V AND IT AIMS FOR YOU", W / 2, 175, DIM);
+        if tune.easier() {
+            Self::centred("TUNED EASIER: THIS RUN SETS NO RECORDS AND OPENS NO TIERS", W / 2, 186, HEAL_COL);
+        } else if self.record.runs > 0 {
             let rec = format!("DEEPEST FLOOR {}    WINS {}    RUNS {}", self.record.deepest, self.record.wins, self.record.runs);
-            Self::centred(&rec, W / 2, 173, accent);
+            Self::centred(&rec, W / 2, 186, hex(PALS[2].accent));
         }
         if (self.t * 2.0) as i32 % 2 == 0 {
             font(FONT_8X8, 1);
-            Self::centred("LEFT/RIGHT: WHO   Z OR CLICK: GO", W / 2, 186, CREAM);
+            let go = match ROWS[self.row] {
+                Row::Tune => "Z: OPEN",
+                Row::Watch => "Z: WATCH",
+                _ => "Z: BEGIN",
+            };
+            Self::centred(&format!("UP/DOWN: PICK   LEFT/RIGHT: CHANGE   {go}"), W / 2, 199, CREAM);
         }
+    }
+
+    /// The main menu's right side: what the picked row is set to, in words.
+    fn draw_panel(&self, setup: &Setup) {
+        let (x, y, w) = (MENU.0 + MENU.2 + 10, MENU.1, W - (MENU.0 + MENU.2 + 10) - 18);
+        let h = ROWS.len() as i32 * MENU.3 - 2;
+        rrectfill(x, y, w, h, 4, 0x1014_1CE0);
+        rrect(x, y, w, h, 4, 0x2A30_3CFF);
+        let (cx, iy) = (x + w / 2, y + 20);
+        let accent = hex(PALS[2].accent);
+        let badge = |s: &str, c: u32| {
+            circfill(cx, iy, 12, mix(c, INK, 0.7));
+            circ(cx, iy, 12, c);
+            font(FONT_8X8, 1);
+            Self::centred(s, cx, iy - 3, c);
+        };
+        let (name, col, body, foot): (String, u32, String, String) = match ROWS[self.row] {
+            Row::Class => {
+                let c = setup.class;
+                badge(&c.name()[..1], accent);
+                (c.name().into(), accent, c.desc().into(), "WHO GOES DOWN".into())
+            }
+            Row::Weapon => {
+                let k = setup.weapon;
+                let c = skill_col(k);
+                Self::glow(cx, iy, 14, c, 0.15);
+                icon_skill(k, cx, iy, 1.6, c);
+                let mut body = k.desc().to_string();
+                if setup.class == Class::Packrat {
+                    body += " The packrat picks a second from two of the others: BOLT, LANCE, CHAIN, MINE.";
+                }
+                (k.name().into(), c, body, format!("{:.0} DAMAGE  EVERY {:.2}S", k.damage(), k.cooldown()))
+            }
+            Row::Ability => {
+                let a = setup.ability;
+                let c = ability_col(a);
+                Self::glow(cx, iy, 14, c, 0.15);
+                icon_ability(a, cx, iy, 1.4, c);
+                (a.name().into(), c, a.desc().into(), format!("SPACE OR SHIFT, EVERY {:.1}S", a.cooldown()))
+            }
+            Row::Tier => {
+                let t = self.tier;
+                let c = if t > 0 { RED } else { CREAM };
+                badge(&format!("{t}"), c);
+                let body = if t == 0 {
+                    "Foes as they come.".to_string()
+                } else {
+                    format!("Foes have {}% more health and do {}% more damage, and elites are more common.", t * 20, t * 12)
+                };
+                let foot = if self.record.tier_max == 0 {
+                    "WIN A RUN TO OPEN TIER 1".to_string()
+                } else if self.record.tier_max < TOP_TIER {
+                    format!("{} OF {} OPEN, BY WINNING", self.record.tier_max, TOP_TIER)
+                } else {
+                    "EVERY TIER IS OPEN".to_string()
+                };
+                (format!("TIER {t}"), c, body, foot)
+            }
+            Row::Tune => {
+                badge("~", GOLD);
+                font(FONT_8X8, 1);
+                Self::centred("TUNING", cx, iy + 20, GOLD);
+                font(FONT_MICRO, 1);
+                let mut ly = iy + 32;
+                let mut any = false;
+                for k in KNOBS {
+                    let v = setup.tune.get(k);
+                    if v != 1.0 {
+                        any = true;
+                        Self::shadow_text(k.name(), x + 8, ly, CREAM);
+                        let label = knob_label(k, v);
+                        Self::shadow_text(&label, x + w - 8 - text_width(&label), ly, if (v < 1.0) == k.harder_up() { HEAL_COL } else { RED });
+                        ly += 7;
+                    }
+                }
+                if !any {
+                    Self::centred("Every knob is as made.", cx, ly, CREAM);
+                }
+                Self::centred("FOE DAMAGE, HEALTH, COUNT, SPEED...", cx, y + h - 10, DIM);
+                return;
+            }
+            Row::Begin => {
+                badge(">", GOLD);
+                let mut body = format!("The {} goes down with {} and {}", setup.class.name(), setup.weapon.name(), setup.ability.name());
+                body += &if setup.tier > 0 { format!(", at tier {}.", setup.tier) } else { ".".to_string() };
+                if setup.tune != Tune::default() {
+                    body += " Tuned.";
+                }
+                ("BEGIN".into(), GOLD, body, "NINE FLOORS, THREE ACTS".into())
+            }
+            Row::Watch => {
+                badge("B", DIM);
+                let body = "A bot plays the run as it is set up here. Z or a click stops it.".to_string();
+                ("WATCH A BOT".into(), CREAM, body, "OR PRESS B ANY TIME".into())
+            }
+        };
+        font(FONT_8X8, 1);
+        Self::centred(&name, cx, iy + 20, col);
         font(FONT_MICRO, 1);
-        Self::centred("B: WATCH A BOT PLAY", W / 2, 204, 0x5A60_70FF);
+        let mut ly = iy + 32;
+        for l in wrap(&body.to_uppercase(), w - 12) {
+            Self::centred(&l, cx, ly, CREAM);
+            ly += 7;
+        }
+        Self::centred(&foot, cx, y + h - 10, DIM);
+    }
+
+    fn draw_tune(&mut self) {
+        self.draw_backdrop();
+        font(FONT_8X8, 2);
+        Self::centred("TUNING", W / 2, 10, CREAM);
+        font(FONT_MICRO, 1);
+        Self::centred("HOW HARD A RUN IS, KNOB BY KNOB. A TIER ADDS ITS OWN ON TOP.", W / 2, 32, DIM);
+        let (x, y0, w, h) = TUNE_MENU;
+        for (i, &k) in KNOBS.iter().enumerate() {
+            let at = self.knobs[i] as usize;
+            let n = k.steps().len();
+            let v = k.steps()[at];
+            let col = if at == as_made(k) {
+                CREAM
+            } else if (v < 1.0) == k.harder_up() {
+                HEAL_COL
+            } else {
+                RED
+            };
+            self.menu_row(TUNE_MENU, i, i == self.knob_row, k.name(), Some((&knob_label(k, v), col)), at > 0, at + 1 < n);
+            // A pip for each setting: this one lit, the one as made marked.
+            for j in 0..n {
+                let (px, py) = (x + w - 8 - (n - j) as i32 * 5, y0 + i as i32 * h + 5);
+                let c = if j == at {
+                    col
+                } else if j == as_made(k) {
+                    DIM
+                } else {
+                    0x2A30_3CFF
+                };
+                rectfill(px, py, 3, 3, c);
+            }
+        }
+        self.menu_row(TUNE_MENU, NKNOBS, self.knob_row == NKNOBS, "RESET ALL", None, false, false);
+        self.menu_row(TUNE_MENU, NKNOBS + 1, self.knob_row == NKNOBS + 1, "BACK", None, false, false);
+        font(FONT_MICRO, 1);
+        let below = y0 + (NKNOBS as i32 + 2) * h + 3;
+        if let Some(k) = KNOBS.get(self.knob_row) {
+            Self::centred(&k.desc().to_uppercase(), W / 2, below, CREAM);
+        }
+        if self.setup().tune.easier() {
+            Self::centred("EASIER THAN AS MADE: THESE RUNS SET NO RECORDS AND OPEN NO TIERS", W / 2, below + 10, HEAL_COL);
+        } else {
+            Self::centred("AS HARD AS MADE, OR HARDER: RECORDS AND TIERS COUNT", W / 2, below + 10, DIM);
+        }
+        if (self.t * 2.0) as i32 % 2 == 0 {
+            font(FONT_8X8, 1);
+            Self::centred("UP/DOWN: PICK   LEFT/RIGHT: CHANGE   X: BACK", W / 2, 201, CREAM);
+        }
     }
 }
 
@@ -2703,6 +3164,55 @@ fn icon_relic(r: Relic, cx: i32, cy: i32, size: i32, c: u32) {
         text(&r.name()[..1], cx - 3, cy - 3, c);
     } else {
         pset(cx, cy, c);
+    }
+}
+
+/// An ability's sign, centred on `cx, cy`; `k` 1 fits a 16-pixel box.
+fn icon_ability(a: Ability, cx: i32, cy: i32, k: f32, c: u32) {
+    let s = |v: f32| (v * k).round() as i32;
+    match a {
+        Ability::Roll => {
+            circ(cx, cy, s(6.0), c);
+            circ(cx, cy, s(6.0) - 1, fade(c, 0.4));
+            trifill(cx + s(1.0), cy - s(9.0), cx + s(7.0), cy - s(6.0), cx + s(1.0), cy - s(3.0), c);
+            circfill(cx, cy, s(2.0), c);
+        }
+        Ability::Blink => {
+            circ(cx - s(5.0), cy + s(3.0), s(3.0), fade(c, 0.5));
+            for i in 0..3 {
+                let f = (i as f32 + 1.0) / 4.0;
+                rectfill(cx - s(5.0) + s(10.0 * f), cy + s(3.0) - s(6.0 * f), 1, 1, fade(c, 0.4 + 0.2 * i as f32));
+            }
+            circfill(cx + s(5.0), cy - s(3.0), s(3.0), c);
+        }
+        Ability::Ward => {
+            let pts = [[cx - s(6.0), cy - s(7.0)], [cx + s(6.0), cy - s(7.0)], [cx + s(6.0), cy], [cx, cy + s(7.0)], [cx - s(6.0), cy]];
+            polyfill(&pts, mix(c, INK, 0.6));
+            poly(&pts, c);
+            line(cx, cy - s(5.0), cx, cy + s(4.0), c);
+        }
+        Ability::Shove => {
+            circfill(cx, cy, s(2.0), c);
+            circ(cx, cy, s(5.0), c);
+            circ(cx, cy, s(8.0), fade(c, 0.5));
+        }
+        Ability::Sprint => {
+            for (dx, a) in [(-6.0, 0.5), (0.0, 1.0)] {
+                let (x0, x1) = (cx + s(dx), cx + s(dx + 5.0));
+                for t in 0..2 {
+                    line(x0 + t, cy - s(6.0), x1 + t, cy, fade(c, a));
+                    line(x1 + t, cy, x0 + t, cy + s(6.0), fade(c, a));
+                }
+            }
+        }
+        Ability::Still => {
+            let (w, h) = (s(5.0), s(7.0));
+            trifill(cx - w, cy - h, cx + w, cy - h, cx, cy, mix(c, INK, 0.5));
+            trifill(cx - w, cy + h, cx + w, cy + h, cx, cy, c);
+            tri(cx - w, cy - h, cx + w, cy - h, cx, cy, c);
+            line(cx - w - 1, cy - h - 1, cx + w + 1, cy - h - 1, c);
+            line(cx - w - 1, cy + h + 1, cx + w + 1, cy + h + 1, c);
+        }
     }
 }
 
