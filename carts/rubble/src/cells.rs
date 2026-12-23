@@ -224,11 +224,11 @@ pub const fn cell(m: Mat, shade: u8) -> u16 {
     (m as u16) << 8 | shade as u16
 }
 
-/// Marks of a cell that moved, on an even tick and on an odd one.
 /// Crumbs of wall up to this many cells are in nobody's way.
 pub const SPECK: usize = 8;
 /// So is loose stuff up to this deep, for those who jump up into it.
 const DUST: i32 = 4;
+/// Marks of a cell that moved, on an even tick and on an odd one.
 const EVEN: u16 = 0x40;
 const ODD: u16 = 0x80;
 const MOVED: u16 = EVEN | ODD;
