@@ -563,3 +563,54 @@ fn forty_awake_foes_are_cheap() {
     println!("{none:.0} us a tick without foes, {forty:.0} with forty");
     assert!(forty < 4000.0, "{forty:.0} us a tick");
 }
+
+/// Plays with a bot that can't die, and looks for people in walls, cells of
+/// bodies that are gone, and bodies in walls.
+#[test]
+fn nobody_ends_up_in_a_wall() {
+    let (mut wedged, mut ghosts, mut sunk) = (Vec::new(), 0, Vec::new());
+    for seed in [2, 9, 17, 30] {
+        let mut r = Run::new(seed, CLASSES[seed as usize % CLASSES.len()]);
+        let mut bot = crate::bot::Bot::new(true);
+        let mut since = std::collections::HashMap::new();
+        for t in 0..60 * 100 {
+            bot.play(&mut r);
+            r.p.hp = r.p.max_hp;
+            if r.state != State::Play || t % 20 != 0 {
+                continue;
+            }
+            let g = &r.world.grid;
+            let mut firm = |who: String, a: &Actor| {
+                let (x, y) = a.cell();
+                let inside = (0..a.w * a.h).filter(|i| {
+                    let (x, y) = (x + i % a.w, y + i / a.w);
+                    g.inside(x, y) && g.kind(x, y) == Kind::Solid && a.blocks(g, x, y)
+                });
+                let n = if inside.count() > 0 { since.get(&who).copied().unwrap_or(0) + 1 } else { 0 };
+                if n == 9 {
+                    wedged.push(format!("seed {seed} tick {t}: {who} at {:?}", a.cell()));
+                }
+                since.insert(who, n);
+            };
+            firm("player".into(), &r.p.a);
+            for m in r.mobs.iter().filter(|m| m.awake && !m.ghost() && !m.hidden() && g.holds(m.a.x as i32, m.a.y as i32, m.a.x as i32, m.a.y as i32, 30)) {
+                firm(format!("{:?} {}", m.kind, m.max_hp), &m.a);
+            }
+            for (x, y) in (0..N * N).map(|i| (g.x0 + i % N, g.y0 + i / N)) {
+                if let Some(s) = g.body(x, y) {
+                    ghosts += r.world.bodies[s as usize].is_none() as u32;
+                }
+            }
+            for b in r.world.bodies.iter().flatten().filter(|b| !b.far) {
+                let p = r.world.place(b);
+                if g.kind(p.x as i32, p.y as i32) == Kind::Solid && g.speck(p.x as i32, p.y as i32).is_none() && !is_platform(g.mat(p.x as i32, p.y as i32)) {
+                    sunk.push(format!("seed {seed} tick {t}: {:?} {}x{} at {:.0},{:.0}", b.prop, b.w, b.h, p.x, p.y));
+                }
+            }
+        }
+    }
+    println!("{} sunk: {:?}", sunk.len(), &sunk[..sunk.len().min(20)]);
+    println!("{} wedged: {wedged:#?}", wedged.len());
+    println!("{ghosts} ghosts");
+    assert!(wedged.is_empty() && ghosts == 0);
+}
