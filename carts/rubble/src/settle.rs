@@ -27,6 +27,8 @@ const ROOM: i32 = 22;
 /// Perches there can be at once, and ticks from one look at them to the next.
 const PERCHES: usize = 48;
 const LOOK: u32 = 4;
+/// Cells of the biggest piece, or heap of them, that can lie on sand alone.
+const MAX_PERCH: usize = MAX_PIECE / 3;
 
 /// What rubble may be made of. Metal grates are never to be cut loose again,
 /// platforms let people through, and what glows would light up the grid.
@@ -99,7 +101,7 @@ impl World {
         let mine = |x: i32, y: i32| g.body(x, y) == Some(s as u8);
         // Where something bears it, and the walls it touches.
         let (mut from, mut to) = (i32::MAX, i32::MIN);
-        let (mut left, mut right, mut ground) = (false, false, false);
+        let (mut left, mut right, mut ground, mut wall) = (false, false, false, false);
         for &(x, y, _) in &cells {
             for (nx, ny) in [(x, y + 1), (x, y - 1), (x - 1, y), (x + 1, y)] {
                 if mine(nx, ny) {
@@ -114,7 +116,10 @@ impl World {
                                 return None;
                             }
                         }
-                        None => ground = true,
+                        None => {
+                            ground = true;
+                            wall |= g.kind(nx, ny) == Kind::Solid;
+                        }
                     }
                 }
                 match g.kind(nx, ny) {
@@ -127,6 +132,11 @@ impl World {
                     _ => {}
                 }
             }
+        }
+        // On sand alone it would have to be a perch, and might only be let go
+        // of again.
+        if !wall && (cells.len() > MAX_PERCH || self.perches.len() >= PERCHES) {
+            return None;
         }
         let mid = b.pose.x;
         if left && right || !ground || from as f32 > mid - 1.0 || (to as f32) < mid {
@@ -159,7 +169,7 @@ impl World {
             // Nothing holds it: it lies on sand, maybe with others.
             self.perches.retain(|p| !all.contains(p));
             self.perches.push((x, y));
-            if all.len() > MAX_PIECE / 3 || self.perches.len() > PERCHES {
+            if all.len() > MAX_PERCH || self.perches.len() > PERCHES {
                 // Better too soon than never.
                 self.let_go_of(&all);
             }

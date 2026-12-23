@@ -188,3 +188,16 @@ fn some_things_never_settle() {
     }
     assert_eq!(w.stats().0, 1);
 }
+
+#[test]
+fn a_slab_too_big_for_a_perch_does_not_come_and_go() {
+    let mut w = arena();
+    fill(&mut w, 200, 270, 4, 30, BEDROCK);
+    fill(&mut w, 300, 270, 4, 30, BEDROCK);
+    fill(&mut w, 204, 270, 96, 30, SAND);
+    piece(&mut w, 250, 255, 44, 22, WOOD, 0.0);
+    for t in 0..1200 {
+        run(&mut w, 1);
+        assert_eq!(count(&w.grid, WOOD), 0, "settled on tick {t}");
+    }
+}
