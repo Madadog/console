@@ -27,6 +27,10 @@ const MIN_PIECE: usize = 14;
 const MAX_PIECE: usize = 2600;
 const MAX_SPAN: i32 = 120;
 const MAX_PARTS: usize = 500;
+/// How deep loose stuff has to be to hold a body as well as it can, and how
+/// well that is.
+const DEEP: i32 = 8;
+const SAND_LIFT: f32 = 8.0;
 
 pub struct Body {
     pub w: i32,
@@ -46,7 +50,7 @@ pub struct Body {
     /// Points just outside the outline that feel for water and sand.
     feelers: Vec<Vector>,
     /// Share of feelers that were in something, last time it was looked at.
-    support: f32,
+    pub(crate) support: f32,
     density: f32,
     embers: u32,
     dirty: bool,
@@ -630,27 +634,46 @@ impl World {
             if b.feelers.is_empty() || (asleep && !(tick + s as u32).is_multiple_of(8)) {
                 continue;
             }
+            rb.reset_forces(false);
+            rb.reset_torques(false);
             let p = Place::of(rb);
             let n = b.feelers.len() as f32;
-            let g = rb.mass() * self.phys.gravity.y * DT;
+            let g = rb.mass() * self.phys.gravity.y;
             let (mut touching, mut wet, mut lift) = (0.0, 0.0, 0.0);
             let mut hot = None;
             let mut pushes = [(Vector::ZERO, 0.0); 12];
             for (i, f) in b.feelers.iter().enumerate() {
                 let (x, y) = p.out(f.x, f.y);
-                let m = self.grid.mat(x.floor() as i32, y.floor() as i32);
+                let (mut cx, mut cy) = (x.floor() as i32, y.floor() as i32);
+                if self.grid.mat(cx, cy) == EMPTY {
+                    // As it settles in, a body leaves a gap that sand has yet
+                    // to run into.
+                    let (x, y) = p.out(f.x + f.x.signum() * 1.5, f.y + f.y.signum() * 1.5);
+                    (cx, cy) = (x.floor() as i32, y.floor() as i32);
+                }
+                let m = self.grid.mat(cx, cy);
+                let mut part = 1.0;
                 let ratio = match info(m).kind {
-                    Kind::Liquid => {
+                    // Drops in the air are not.
+                    Kind::Liquid if !matches!(self.grid.kind(cx, cy + 1), Kind::Empty | Kind::Gas) => {
                         wet += 1.0;
                         info(m).density / b.density
                     }
-                    Kind::Powder => 4.0,
+                    Kind::Powder => {
+                        // The deeper it is, the firmer; the heavier the body,
+                        // the further it sinks in.
+                        part = self.grid.depth(cx, cy, DEEP) as f32 / DEEP as f32;
+                        part * SAND_LIFT / b.density
+                    }
                     _ => continue,
                 };
+                if part == 0.0 {
+                    continue;
+                }
                 if m == LAVA {
                     hot = Some((x as i32, y as i32));
                 }
-                touching += 1.0;
+                touching += part;
                 lift += ratio / n;
                 pushes[i] = (Vector::new(x, y), ratio / n);
             }
@@ -669,11 +692,20 @@ impl World {
             let sandy = 1.0 - wet / touching;
             let cap = if wet > 0.0 { f32::MAX } else { 1.0 };
             let k = g * (cap / lift).min(1.0);
-            for (at, r) in pushes.iter().filter(|p| p.1 > 0.0) {
-                rb.apply_impulse_at_point(Vector::new(0.0, -r * k), *at, false);
+            // Sand under most of a body keeps it level; under one end, tips it.
+            let arm = pushes.iter().map(|(at, r)| r * (at.x - p.x)).sum::<f32>() / lift;
+            let level = wet == 0.0 && arm.abs() < b.reach(&p).0 * 0.35;
+            // What sand can't hold up, but lies still, lies on something else.
+            let resting = wet == 0.0 && lift < 1.0 && rb.linvel().length() < 6.0;
+            for (at, r) in pushes.iter().filter(|p| p.1 > 0.0 && !resting) {
+                // A force, which works against gravity all through the tick: an
+                // impulse would let the body creep.
+                rb.add_force_at_point(Vector::new(0.0, -r * k), if level { Vector::new(p.x, p.y) } else { *at }, false);
             }
-            let slow = 1.0 - support * (0.05 + 0.3 * sandy);
+            // What is heavy ploughs on for longer, until it is all but still.
             let (v, a) = (rb.linvel(), rb.angvel());
+            let grip = if v.length() < 25.0 { (support * 2.0).min(1.0) * 0.6 } else { support * (0.5 / b.density).min(0.3) };
+            let slow = 1.0 - support * 0.05 - grip * sandy;
             rb.set_linvel(v * slow, false);
             rb.set_angvel(a * slow, false);
             if let Some((x, y)) = hot {
@@ -883,6 +915,10 @@ impl World {
         let mut anchored = 0;
         while let Some((x, y)) = self.loose.pop_front() {
             for (nx, ny) in [(x, y + 1), (x + 1, y), (x - 1, y), (x, y - 1)] {
+                // What burns goes in its own time.
+                if self.grid.mat(nx, ny) != EMBER {
+                    self.crumb(nx, ny);
+                }
                 let solid = self.grid.kind(nx, ny) == Kind::Solid;
                 match self.grid.island(nx, ny, MAX_PIECE, MAX_SPAN) {
                     Some(cells) => self.uproot(&cells),
@@ -891,6 +927,20 @@ impl World {
             }
             if anchored > 400 {
                 break;
+            }
+        }
+    }
+
+    /// Knocks a crumb of wall to loose bits, if (`x`, `y`) is part of one.
+    pub(crate) fn crumb(&mut self, x: i32, y: i32) {
+        let Some((cells, n)) = self.grid.speck(x, y) else { return };
+        for &(x, y) in &cells[..n] {
+            let c = self.grid.raw(x, y);
+            self.grid.set(x, y, 0);
+            let to = info((c >> 8) as Mat).debris;
+            let r = self.grid.rand();
+            if to != EMPTY && r & 1 == 0 {
+                self.throw(x, y, cell(to, c as u8 & 15), (r >> 3 & 63) as f32 - 32.0, -((r >> 9 & 63) as f32));
             }
         }
     }

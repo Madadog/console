@@ -170,6 +170,9 @@ impl Nav {
                     Kind::Solid if is_platform(m) => now[k] = true,
                     // The planks of a bridge.
                     Kind::Body if g.carries(x, y) => now[k] = true,
+                    // Neither crumbs nor a dusting are in anyone's way.
+                    Kind::Solid if !was_hard && g.speck(x, y).is_some() => {}
+                    Kind::Powder if !was_hard && g.dusting(x, y) => {}
                     Kind::Solid | Kind::Powder | Kind::Body => hard = true,
                     Kind::Liquid => match m {
                         LAVA => lava += 1,
