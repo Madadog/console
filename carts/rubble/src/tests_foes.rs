@@ -97,6 +97,29 @@ fn a_foe_drops_through_a_platform_to_the_player_below() {
 }
 
 #[test]
+fn foes_pass_platforms_with_specks_on_them() {
+    // Brutes keep their distance: the same storey will do.
+    let level = |r: &Run| r.mobs.first().is_some_and(|m| m.a.ground && (m.a.y + m.a.h as f32 - r.p.a.y - 14.0).abs() < 4.0);
+    for (m, kind) in [(ROCK, Foe::Skeleton), (SAND, Foe::Skeleton), (ROCK, Foe::Brute), (GRAVEL, Foe::Brute)] {
+        let mut r = hall();
+        fill(&mut r, 180, 268, 160, 4, BEAM);
+        fill(&mut r, 176, 200, 4, 72, ROCK);
+        fill(&mut r, 340, 200, 4, 72, ROCK);
+        for x in (182..338).step_by(5) {
+            fill(&mut r, x, 267, 1, 1, m);
+        }
+        put(&mut r, kind, None, 210.0, 267.0);
+        assert!(until(&mut r, 400, level).is_some(), "{kind:?} down through {m}: at {:?}", r.mobs[0].a.mid());
+        // And up again, onto what is left of them and more.
+        for x in (182..338).step_by(5) {
+            fill(&mut r, x, 267, 1, 1, m);
+        }
+        r.p.a = Actor::new(256.0, 266.0, 8, 14);
+        assert!(until(&mut r, 900, level).is_some(), "{kind:?} up through {m}: at {:?}", r.mobs[0].a.mid());
+    }
+}
+
+#[test]
 fn a_foe_jumps_up_to_a_ledge() {
     let mut r = hall();
     fill(&mut r, 300, 262, 120, 38, ROCK);
@@ -243,6 +266,26 @@ fn guards_block_from_the_front_only() {
     let hp = r.mobs[i].hp;
     r.wound(i, 5.0, 100.0, 0.0);
     assert!(r.mobs[i].hp < hp, "with its shield down");
+}
+
+#[test]
+fn shots_batted_back_hurt_their_shooters() {
+    for kind in [ShotKind::Dart, ShotKind::Fire, ShotKind::Orb, ShotKind::Shard] {
+        let mut r = hall();
+        r.p.a.face = 1.0;
+        let i = put(&mut r, Foe::Brute, None, 330.0, 300.0);
+        r.mobs[i].act = Act::Stagger;
+        r.mobs[i].stun = 200;
+        let hp = r.mobs[i].hp;
+        let (x, y) = r.p.a.mid();
+        r.shots.push(Shot { kind, x: x + 24.0, y, vx: -30.0, vy: 0.0, life: 200, id: 0, foe: true, dmg: 8.0 });
+        let mine = r.p.hp;
+        for t in 0..90 {
+            r.tick(&Input { attack: t == 0, aim: Some((x + 100.0, y)), ..Default::default() });
+        }
+        assert!(r.mobs[i].hp < hp - 5.0, "{kind:?} does {}", hp - r.mobs[i].hp);
+        assert_eq!(r.p.hp, mine, "{kind:?}");
+    }
 }
 
 #[test]
