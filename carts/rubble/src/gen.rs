@@ -234,12 +234,12 @@ impl Biome {
     pub fn text(self) -> (&'static str, &'static str) {
         match self {
             Biome::Keep => ("THE KEEP", "BRICK HALLS AND CELLARS.\nCRATES, CHAINS, OLD BONES"),
-            Biome::Caverns => ("CAVERNS", "ORE, CRYSTAL AND LONG DROPS.\nSPIDERS OVERHEAD"),
+            Biome::Caverns => ("CAVERNS", "ORE, CRYSTAL, LONG DROPS.\nSPIDERS OVERHEAD"),
             Biome::Sunken => ("SUNKEN VAULTS", "DAMS AND CISTERNS.\nWATER PUTS OUT EVERYTHING"),
             Biome::Foundry => ("FOUNDRY", "LAVA, POWDER AND KEGS.\nMIND WHERE SPARKS FALL"),
-            Biome::Ossuary => ("OSSUARY", "CRYPTS, BONE WALLS AND\nTHINGS THAT WALK THROUGH THEM"),
+            Biome::Ossuary => ("OSSUARY", "CRYPTS AND BONE WALLS.\nSOME WALK THROUGH THEM"),
             Biome::Glacial => ("GLACIAL HALLS", "ICE BREAKS, SNOW SLIDES.\nTHE COLD SLOWS YOU"),
-            Biome::Fungal => ("FUNGAL DEEP", "SPORES POISON, GAS EXPLODES,\nVINES CAN BE CLIMBED"),
+            Biome::Fungal => ("FUNGAL DEEP", "SPORES POISON, GAS BURNS,\nVINES CAN BE CLIMBED"),
         }
     }
 }
