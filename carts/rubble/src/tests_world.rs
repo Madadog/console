@@ -6,6 +6,7 @@ use crate::gen::*;
 use crate::sim::*;
 use crate::tests::*;
 use crate::world::*;
+use rapier2d::prelude::Vector;
 
 fn load_at(w: &World) -> (f32, f32) {
     let End::Body(s, ..) = w.chains[0].bottom else { panic!("no load") };
@@ -643,6 +644,273 @@ fn chains_survive_rough_treatment() {
             w.step();
             assert!(w.stats().0 <= MAX_BODIES);
             assert!(w.chains.iter().flat_map(|c| &c.links).all(|l| l.pos.x.is_finite() && l.pos.y.is_finite()));
+        }
+    }
+}
+
+// ------------------------------------------------- falling through loose stuff
+
+/// Drops a block of `bw` by `bw` cells from y = 60 and returns how long it
+/// takes to y = 230, and how fast it is there. `sand` is called every tick.
+fn drop_through(bw: i32, m: Mat, mut sand: impl FnMut(&mut World, u32)) -> (u32, f32) {
+    let mut w = arena();
+    let s = block(&mut w, 250, 60, bw, bw, m);
+    for t in 0..400 {
+        sand(&mut w, t);
+        w.step();
+        let Some(b) = w.bodies[s].as_ref() else { panic!("broke") };
+        if w.place(b).y > 230.0 {
+            return (t, w.velocity(s).1);
+        }
+    }
+    (400, 0.0)
+}
+
+#[test]
+fn loose_grains_do_not_slow_a_falling_body() {
+    for (bw, m) in [(16, STONE), (16, WOOD), (6, STONE), (30, IRON)] {
+        let clear = drop_through(bw, m, |_, _| ());
+        // A curtain: every third cell of a band twice as wide, all the way.
+        let curtain = |w: &mut World, t: u32| {
+            for x in 220..280 {
+                if t == 0 {
+                    for y in 80..170 {
+                        if (x * 7 + y * 5) % 3 == 0 && w.grid.mat(x, y) == EMPTY {
+                            w.grid.set(x, y, cell(SAND, 7));
+                        }
+                    }
+                }
+            }
+        };
+        let thick = drop_through(bw, m, curtain);
+        let sprayed = drop_through(bw, m, |w, t| {
+            if t % 4 == 0 {
+                let y = w.place(w.bodies.iter().flatten().next().unwrap()).y;
+                w.spray(250.0, y + 24.0, GRAVEL, 14, 60.0);
+            }
+        });
+        for (how, (t, v)) in [("curtain", thick), ("spray", sprayed)] {
+            assert!(t <= clear.0 + clear.0 / 12 + 1 && v > clear.1 * 0.9, "{bw} of {m} through a {how}: {t} ticks at {v}, not {} at {}", clear.0, clear.1);
+        }
+    }
+}
+
+#[test]
+fn a_thin_layer_does_not_soften_a_landing() {
+    // How hard it lands: the loudest thud.
+    let land = |deep: i32| {
+        let mut w = arena();
+        fill(&mut w, 200, 300 - deep, 100, deep, SAND);
+        block(&mut w, 250, 80, 14, 14, IRON);
+        let mut most = 0.0f32;
+        for _ in 0..120 {
+            w.step();
+            for f in w.fx.drain(..) {
+                if let Fx::Thud(_, _, v) = f {
+                    most = most.max(v);
+                }
+            }
+        }
+        most
+    };
+    let (bare, thin, deep) = (land(0), land(3), land(60));
+    assert!(thin > bare * 0.85, "{thin} on a thin layer, {bare} on none");
+    assert!(deep < bare * 0.6, "{deep} in deep sand");
+}
+
+#[test]
+fn deep_sand_catches_what_falls_and_holds_it() {
+    for (bw, m) in [(16, STONE), (24, STONE), (16, IRON), (16, WOOD), (6, STONE)] {
+        let mut w = arena();
+        fill(&mut w, 20, 220, 472, 80, SAND);
+        let s = block(&mut w, 250, 60, bw, bw, m);
+        steps(&mut w, 240);
+        let at = |w: &World| w.place(w.bodies[s].as_ref().unwrap());
+        let a = at(&w);
+        let half = bw as f32 / 2.0;
+        // Its lower edge is in the sand, but far from the bottom.
+        assert!(a.y + half > 224.0 && a.y + half < 285.0, "{bw} of {m} lies at {}", a.y + half);
+        let mut worst = 0.0f32;
+        for _ in 0..300 {
+            w.step();
+            let b = at(&w);
+            worst = worst.max((b.x - a.x).hypot(b.y - a.y));
+        }
+        assert!(worst < 1.5, "{bw} of {m} moves by {worst}");
+        assert!(w.phys.bodies[w.bodies[s].as_ref().unwrap().rb].is_sleeping(), "{bw} of {m} sleeps");
+    }
+}
+
+#[test]
+fn liquids_still_float_and_slow() {
+    for (m, floats) in [(WOOD, true), (STONE, false)] {
+        let mut w = arena();
+        fill(&mut w, 20, 200, 472, 100, WATER);
+        let s = block(&mut w, 250, 60, 16, 16, m);
+        steps(&mut w, 400);
+        let y = w.place(w.bodies[s].as_ref().unwrap()).y;
+        assert_eq!(y < 215.0, floats, "{m} at {y}");
+    }
+}
+
+#[test]
+fn a_boulder_hurts_through_a_curtain_of_sand() {
+    let hurt = |sand: bool| {
+        let mut r = alone(250.0);
+        (r.p.hp, r.p.max_hp, r.p.safe) = (1000.0, 1000.0, 0);
+        block(&mut r.world, 250, 100, 16, 16, STONE);
+        if sand {
+            for i in 0..60 * 170 {
+                if i % 3 == 0 {
+                    r.world.grid.set(220 + i % 60, 110 + i / 60, cell(SAND, 7));
+                }
+            }
+        }
+        hold(&mut r, Input::default(), 90);
+        1000.0 - r.p.hp
+    };
+    let (clear, through) = (hurt(false), hurt(true));
+    assert!(clear > 5.0 && through > clear * 0.8, "{through} through sand, {clear} without");
+}
+
+// ------------------------------------------------------------ specks in the way
+
+/// The player on the floor under a platform at y = 262, with `on` put on it.
+fn boards(at: Mat, y: f32, on: impl Fn(&mut World)) -> Run {
+    let mut r = alone(250.0);
+    fill(&mut r.world, 200, 262, 100, 3, at);
+    fill(&mut r.world, 200, 200, 1, 62, ROCK);
+    on(&mut r.world);
+    r.p.a = Actor::new(250.0, y, 8, 14);
+    hold(&mut r, Input::default(), 5);
+    r
+}
+
+fn specks(w: &mut World, m: Mat, deep: i32) {
+    for x in (230..270).step_by(5) {
+        fill(w, x, 262 - deep, 1, deep, m);
+    }
+}
+
+#[test]
+fn specks_never_stop_a_jump_up_through_a_platform() {
+    for at in [BEAM, GRATE] {
+        for (m, deep) in [(ROCK, 1), (IRON, 2), (SAND, 1), (COIN, 2), (GRAVEL, 1)] {
+            let mut r = boards(at, 300.0, |w| specks(w, m, deep));
+            hold(&mut r, Input { jump: true, jump_held: true, ..Default::default() }, 1);
+            hold(&mut r, Input { jump_held: true, ..Default::default() }, 60);
+            let feet = r.p.a.y + 14.0;
+            assert!(feet <= 262.5 && r.p.a.ground, "{deep} of {m} on {at}: feet at {feet}");
+        }
+        // Stuck to the underside as well.
+        let mut r = boards(at, 300.0, |w| {
+            for x in (230..270).step_by(3) {
+                w.grid.set(x, 265, cell(ROCK, 7));
+            }
+        });
+        hold(&mut r, Input { jump: true, jump_held: true, ..Default::default() }, 1);
+        hold(&mut r, Input { jump_held: true, ..Default::default() }, 60);
+        assert!(r.p.a.y + 14.0 <= 262.5, "from below: feet at {}", r.p.a.y + 14.0);
+    }
+}
+
+#[test]
+fn specks_never_stop_a_drop_down_through_a_platform() {
+    for at in [BEAM, GRATE] {
+        for (m, deep) in [(ROCK, 1), (IRON, 2), (SAND, 2), (COIN, 1)] {
+            for under in [false, true] {
+                let mut r = boards(at, 258.0, |w| {
+                    if under {
+                        for x in (230..270).step_by(3) {
+                            w.grid.set(x, 265, cell(m, 7));
+                        }
+                    } else {
+                        specks(w, m, deep);
+                    }
+                });
+                hold(&mut r, Input { down: true, ..Default::default() }, 45);
+                let feet = r.p.a.y + 14.0;
+                assert!(feet > 294.0, "{deep} of {m} on {at}, under: {under}: feet at {feet}");
+            }
+        }
+    }
+}
+
+#[test]
+fn specks_do_not_stop_a_walk() {
+    let mut r = alone(200.0);
+    for x in (220..300).step_by(12) {
+        // Floating at the height of the chest, on a thread of web.
+        fill(&mut r.world, x, 288, 1, 2, ROCK);
+    }
+    hold(&mut r, Input { walk: 1, ..Default::default() }, 90);
+    assert!(r.p.a.x > 300.0, "at {}", r.p.a.x);
+}
+
+#[test]
+fn thin_walls_floors_and_bodies_still_stop_everyone() {
+    // A ceiling one cell thick.
+    let mut r = alone(250.0);
+    fill(&mut r.world, 200, 262, 100, 1, ROCK);
+    fill(&mut r.world, 200, 262, 1, 38, ROCK);
+    for _ in 0..4 {
+        hold(&mut r, Input { jump: true, jump_held: true, ..Default::default() }, 1);
+        hold(&mut r, Input { jump_held: true, ..Default::default() }, 50);
+        assert!(r.p.a.y >= 263.0, "at {}", r.p.a.y);
+    }
+    // A wall one cell thick.
+    hold(&mut r, Input { walk: -1, ..Default::default() }, 120);
+    assert!(r.p.a.x >= 201.0, "at {}", r.p.a.x);
+    // A floor one cell thick, with a platform right on top.
+    let mut r = boards(BEAM, 262.0, |w| fill(w, 200, 265, 100, 1, ROCK));
+    hold(&mut r, Input { down: true, jump: true, ..Default::default() }, 60);
+    assert!(r.p.a.y + 14.0 <= 265.5, "at {}", r.p.a.y + 14.0);
+    // Deep sand overhead is no way up.
+    let mut r = boards(BEAM, 300.0, |w| fill(w, 201, 222, 99, 40, SAND));
+    hold(&mut r, Input { jump: true, jump_held: true, ..Default::default() }, 1);
+    hold(&mut r, Input { jump_held: true, ..Default::default() }, 60);
+    assert!(r.p.a.y > 262.0, "at {}", r.p.a.y);
+}
+
+#[test]
+fn breaking_leaves_no_specks_behind() {
+    // Rock bolted to a grating, and to a beam that is held at its ends.
+    for at in [GRATE, BEAM] {
+        let mut w = arena();
+        fill(&mut w, 20, 150, 472, 3, at);
+        fill(&mut w, 200, 140, 100, 10, ROCK);
+        for i in 0..30 {
+            w.shatter(200.0 + i as f32 * 3.6, 144.0, 7.0, 3, 0.0, 0.0);
+            steps(&mut w, 2);
+        }
+        steps(&mut w, 60);
+        let mut left = 0;
+        for y in 120..160 {
+            for x in 190..310 {
+                let lone = w.grid.mat(x, y) == ROCK && [(0, 1), (1, 0), (-1, 0), (0, -1)].iter().all(|(dx, dy)| w.grid.mat(x + dx, y + dy) != ROCK);
+                left += lone as u32;
+            }
+        }
+        assert_eq!(left, 0, "specks on {at}");
+    }
+}
+/// However it lands, on however much sand.
+#[test]
+fn tumbling_bodies_come_to_rest_on_sand() {
+    for (i, m) in [STONE, WOOD, IRON, STONE, BONE, STONE].into_iter().enumerate() {
+        for deep in [4, 12, 40] {
+            let mut w = arena();
+            fill(&mut w, 20, 300 - deep, 472, deep, SAND);
+            let a = 0.4 + i as f32 * 0.35;
+            let place = Place { x: 250.0, y: 200.0, cos: a.cos(), sin: a.sin() };
+            let s = w.add_body(12 + i as i32 * 3, 14, vec![cell(m, 5); (12 + i * 3) * 14], place, Vector::new(40.0, 0.0), 3.0, None).unwrap();
+            steps(&mut w, 400);
+            let at = |w: &World| w.place(w.bodies[s].as_ref().unwrap());
+            let a = at(&w);
+            steps(&mut w, 200);
+            let b = at(&w);
+            assert!((a.x - b.x).hypot(a.y - b.y) < 1.5, "{m} on {deep} deep: {a:?} to {b:?}");
+            assert!(w.phys.bodies[w.bodies[s].as_ref().unwrap().rb].is_sleeping(), "{m} on {deep} deep sleeps");
         }
     }
 }

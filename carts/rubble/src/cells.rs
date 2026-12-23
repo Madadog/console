@@ -224,6 +224,10 @@ pub const fn cell(m: Mat, shade: u8) -> u16 {
     (m as u16) << 8 | shade as u16
 }
 
+/// Crumbs of wall up to this many cells are in nobody's way.
+pub const SPECK: usize = 8;
+/// So is loose stuff up to this deep, for those who jump up into it.
+const DUST: i32 = 4;
 /// Marks of a cell that moved, on an even tick and on an odd one.
 const EVEN: u16 = 0x40;
 const ODD: u16 = 0x80;
@@ -390,6 +394,70 @@ impl Grid {
             BODY => self.lax[c as u8 as usize],
             _ => false,
         }
+    }
+
+    /// Whether a cell stops people whichever way they go.
+    #[inline(always)]
+    fn firm(&self, x: i32, y: i32) -> bool {
+        let m = self.mat(x, y);
+        FACTS[m as usize] & F_SOLID != 0 && !is_platform(m)
+    }
+
+    /// The few cells of a crumb of wall that hangs on to nothing but
+    /// platforms, if (`x`, `y`) is part of one, and how many there are.
+    pub fn speck(&self, x: i32, y: i32) -> Option<([(i32, i32); SPECK], usize)> {
+        if !self.firm(x, y) {
+            return None;
+        }
+        // Most cells asked about are part of a wall, which this finds out fast.
+        for (dx, dy) in [(0, 1), (-1, 0), (1, 0), (0, -1)] {
+            if (1..=SPECK as i32).all(|i| self.firm(x + dx * i, y + dy * i)) {
+                return None;
+            }
+        }
+        let mut cells = [(x, y); SPECK];
+        let (mut n, mut i) = (1, 0);
+        while i < n {
+            let (cx, cy) = cells[i];
+            i += 1;
+            for at in [(cx, cy + 1), (cx + 1, cy), (cx - 1, cy), (cx, cy - 1)] {
+                if self.firm(at.0, at.1) && !cells[..n].contains(&at) {
+                    if n == SPECK {
+                        return None;
+                    }
+                    cells[n] = at;
+                    n += 1;
+                }
+            }
+        }
+        Some((cells, n))
+    }
+
+    /// Whether a cell is loose stuff lying so thinly that anyone can put
+    /// their head through it.
+    pub fn dusting(&self, x: i32, y: i32) -> bool {
+        let loose = |y: i32| FACTS[self.mat(x, y) as usize] & F_POWDER != 0;
+        loose(y) && {
+            let up = (1..=DUST).take_while(|i| loose(y - i)).count() as i32;
+            up < DUST && up + (1..=DUST).take_while(|i| loose(y + i)).count() as i32 <= DUST
+        }
+    }
+
+    /// How deep a cell lies in loose stuff that has come to rest: the number of
+    /// cells of it from here down, at most `max`. None for what is in the air.
+    pub fn depth(&self, x: i32, y: i32, max: i32) -> i32 {
+        let mut last = 0;
+        let mut n = 0;
+        while n < max {
+            let c = self.raw(x, y + n);
+            if FACTS[(c >> 8) as usize & 255] & F_POWDER == 0 {
+                break;
+            }
+            last = c;
+            n += 1;
+        }
+        // Falling cells bear the mark of having just moved.
+        if last & MOVED != 0 && self.kind(x, y + n) != Kind::Solid { 0 } else { n }
     }
 
     /// The window's pixels, `N` wide, at world position modulo `N`.

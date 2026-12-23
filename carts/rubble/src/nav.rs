@@ -217,6 +217,8 @@ impl Nav {
                     Ground::Open => {}
                     Ground::Plat => now[k] = true,
                     Ground::Body if g.carries(xs[k], y) => now[k] = true,
+                    // Neither crumbs nor a dusting are in anyone's way.
+                    Ground::Hard if !was_hard && (g.speck(xs[k], y).is_some() || g.dusting(xs[k], y)) => {}
                     Ground::Hard | Ground::Body => hard = true,
                     Ground::Lava => lava += 1,
                     Ground::Acid => acid += 1,

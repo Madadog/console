@@ -97,6 +97,29 @@ fn a_foe_drops_through_a_platform_to_the_player_below() {
 }
 
 #[test]
+fn foes_pass_platforms_with_specks_on_them() {
+    // Brutes keep their distance: the same storey will do.
+    let level = |r: &Run| r.mobs.first().is_some_and(|m| m.a.ground && (m.a.y + m.a.h as f32 - r.p.a.y - 14.0).abs() < 4.0);
+    for (m, kind) in [(ROCK, Foe::Skeleton), (SAND, Foe::Skeleton), (ROCK, Foe::Brute), (GRAVEL, Foe::Brute)] {
+        let mut r = hall();
+        fill(&mut r, 180, 268, 160, 4, BEAM);
+        fill(&mut r, 176, 200, 4, 72, ROCK);
+        fill(&mut r, 340, 200, 4, 72, ROCK);
+        for x in (182..338).step_by(5) {
+            fill(&mut r, x, 267, 1, 1, m);
+        }
+        put(&mut r, kind, None, 210.0, 267.0);
+        assert!(until(&mut r, 400, level).is_some(), "{kind:?} down through {m}: at {:?}", r.mobs[0].a.mid());
+        // And up again, onto what is left of them and more.
+        for x in (182..338).step_by(5) {
+            fill(&mut r, x, 267, 1, 1, m);
+        }
+        r.p.a = Actor::new(256.0, 266.0, 8, 14);
+        assert!(until(&mut r, 900, level).is_some(), "{kind:?} up through {m}: at {:?}", r.mobs[0].a.mid());
+    }
+}
+
+#[test]
 fn a_foe_jumps_up_to_a_ledge() {
     let mut r = hall();
     fill(&mut r, 300, 262, 120, 38, ROCK);
@@ -243,6 +266,26 @@ fn guards_block_from_the_front_only() {
     let hp = r.mobs[i].hp;
     r.wound(i, 5.0, 100.0, 0.0);
     assert!(r.mobs[i].hp < hp, "with its shield down");
+}
+
+#[test]
+fn shots_batted_back_hurt_their_shooters() {
+    for kind in [ShotKind::Dart, ShotKind::Fire, ShotKind::Orb, ShotKind::Shard] {
+        let mut r = hall();
+        r.p.a.face = 1.0;
+        let i = put(&mut r, Foe::Brute, None, 330.0, 300.0);
+        r.mobs[i].act = Act::Stagger;
+        r.mobs[i].stun = 200;
+        let hp = r.mobs[i].hp;
+        let (x, y) = r.p.a.mid();
+        r.shots.push(Shot { kind, x: x + 24.0, y, vx: -30.0, vy: 0.0, life: 200, id: 0, foe: true, dmg: 8.0 });
+        let mine = r.p.hp;
+        for t in 0..90 {
+            r.tick(&Input { attack: t == 0, aim: Some((x + 100.0, y)), ..Default::default() });
+        }
+        assert!(r.mobs[i].hp < hp - 5.0, "{kind:?} does {}", hp - r.mobs[i].hp);
+        assert_eq!(r.p.hp, mine, "{kind:?}");
+    }
 }
 
 #[test]
@@ -519,4 +562,55 @@ fn forty_awake_foes_are_cheap() {
     let (none, forty) = (run(false), run(true));
     println!("{none:.0} us a tick without foes, {forty:.0} with forty");
     assert!(forty < 4000.0, "{forty:.0} us a tick");
+}
+
+/// Plays with a bot that can't die, and looks for people in walls, cells of
+/// bodies that are gone, and bodies in walls.
+#[test]
+fn nobody_ends_up_in_a_wall() {
+    let (mut wedged, mut ghosts, mut sunk) = (Vec::new(), 0, Vec::new());
+    for seed in [2, 9, 17, 30] {
+        let mut r = Run::new(seed, CLASSES[seed as usize % CLASSES.len()]);
+        let mut bot = crate::bot::Bot::new(true);
+        let mut since = std::collections::HashMap::new();
+        for t in 0..60 * 100 {
+            bot.play(&mut r);
+            r.p.hp = r.p.max_hp;
+            if r.state != State::Play || t % 20 != 0 {
+                continue;
+            }
+            let g = &r.world.grid;
+            let mut firm = |who: String, a: &Actor| {
+                let (x, y) = a.cell();
+                let inside = (0..a.w * a.h).filter(|i| {
+                    let (x, y) = (x + i % a.w, y + i / a.w);
+                    g.inside(x, y) && g.kind(x, y) == Kind::Solid && a.blocks(g, x, y)
+                });
+                let n = if inside.count() > 0 { since.get(&who).copied().unwrap_or(0) + 1 } else { 0 };
+                if n == 9 {
+                    wedged.push(format!("seed {seed} tick {t}: {who} at {:?}", a.cell()));
+                }
+                since.insert(who, n);
+            };
+            firm("player".into(), &r.p.a);
+            for m in r.mobs.iter().filter(|m| m.awake && !m.ghost() && !m.hidden() && g.holds(m.a.x as i32, m.a.y as i32, m.a.x as i32, m.a.y as i32, 30)) {
+                firm(format!("{:?} {}", m.kind, m.max_hp), &m.a);
+            }
+            for (x, y) in (0..N * N).map(|i| (g.x0 + i % N, g.y0 + i / N)) {
+                if let Some(s) = g.body(x, y) {
+                    ghosts += r.world.bodies[s as usize].is_none() as u32;
+                }
+            }
+            for b in r.world.bodies.iter().flatten().filter(|b| !b.far) {
+                let p = r.world.place(b);
+                if g.kind(p.x as i32, p.y as i32) == Kind::Solid && g.speck(p.x as i32, p.y as i32).is_none() && !is_platform(g.mat(p.x as i32, p.y as i32)) {
+                    sunk.push(format!("seed {seed} tick {t}: {:?} {}x{} at {:.0},{:.0}", b.prop, b.w, b.h, p.x, p.y));
+                }
+            }
+        }
+    }
+    println!("{} sunk: {:?}", sunk.len(), &sunk[..sunk.len().min(20)]);
+    println!("{} wedged: {wedged:#?}", wedged.len());
+    println!("{ghosts} ghosts");
+    assert!(wedged.is_empty() && ghosts == 0);
 }

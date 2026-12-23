@@ -80,7 +80,7 @@ impl Actor {
         let c = g.raw(x, y);
         let m = (c >> 8) as Mat;
         match info(m).kind {
-            Kind::Solid => !is_platform(m),
+            Kind::Solid => !is_platform(m) && g.speck(x, y).is_none(),
             Kind::Powder => true,
             Kind::Body => !g.lax[c as u8 as usize] && !self.inside.contains(&Some(c as u8)),
             _ => false,
@@ -92,10 +92,15 @@ impl Actor {
         (y..y + h).any(|y| (x..x + w).any(|x| self.blocks(g, x, y)))
     }
 
+    /// Whether something in row `y` stops this actor's head.
+    fn bumps(&self, g: &Grid, x: i32, y: i32) -> bool {
+        (x..x + self.w).any(|x| self.blocks(g, x, y) && !g.dusting(x, y))
+    }
+
     /// Whether there is something to stand on right below row `y`.
     pub(crate) fn footing(&self, g: &Grid, x: i32, y: i32, drop: bool) -> bool {
         if self.sink {
-            return (x..x + self.w).any(|x| g.kind(x, y + 1) == Kind::Solid && !is_platform(g.mat(x, y + 1)));
+            return (x..x + self.w).any(|x| g.kind(x, y + 1) == Kind::Solid && self.blocks(g, x, y + 1));
         }
         (x..x + self.w).any(|x| {
             self.blocks(g, x, y + 1) || (!drop && g.carries(x, y + 1) && !g.carries(x, y))
@@ -108,7 +113,7 @@ impl Actor {
         let (x0, y0) = self.cell();
         let mut found = false;
         (x0..x0 + self.w).all(|x| {
-            let under = (y0 + self.h..y0 + self.h + 14).find(|&y| g.carries(x, y) || g.kind(x, y) == Kind::Solid);
+            let under = (y0 + self.h..y0 + self.h + 14).find(|&y| g.carries(x, y) || g.kind(x, y) == Kind::Solid && g.speck(x, y).is_none());
             found |= under.is_some_and(|y| g.carries(x, y));
             under.is_none_or(|y| g.carries(x, y) || is_platform(g.mat(x, y)))
         }) && found
@@ -156,6 +161,7 @@ impl Actor {
                         self.hot += (m == FIRE) as i32;
                         self.foul += (m == SPORE) as i32;
                     }
+                    Kind::Solid if !is_platform(m) => w.crumb(x, y),
                     Kind::Solid => self.web += (m == WEB) as i32,
                     _ => {}
                 }
@@ -273,7 +279,7 @@ impl Actor {
             let step = left.clamp(-1.0, 1.0);
             left -= step;
             let ny = self.y + step;
-            if step < 0.0 && ny.floor() as i32 != y0 && self.hits(g, x0, y0 - 1, self.w, 1) {
+            if step < 0.0 && ny.floor() as i32 != y0 && self.bumps(g, x0, y0 - 1) {
                 self.y = y0 as f32;
                 self.vy = 0.0;
                 break;

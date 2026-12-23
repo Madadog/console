@@ -408,7 +408,12 @@ impl Run {
                     if spare_thrown && w.bodies[s as usize].as_ref().is_none_or(|b| b.thrown > 0) {
                         continue;
                     }
-                    let (vx, vy) = w.velocity(s as usize);
+                    let (mut vx, mut vy) = w.velocity(s as usize);
+                    // What lands on the player has been stopped by now: go by
+                    // how fast it came.
+                    if let Some(v) = w.bodies[s as usize].as_ref().map(|b| b.before).filter(|v| spare_thrown && v.length() > vx.hypot(vy)) {
+                        (vx, vy) = (v.x, v.y);
+                    }
                     let (rx, ry) = (vx - a.vx, vy - a.vy);
                     // Only what is moving towards them counts, and not what they run into.
                     let (cx, cy) = a.mid();
