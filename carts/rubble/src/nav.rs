@@ -104,6 +104,46 @@ pub struct Nav {
     heap: BinaryHeap<Reverse<(u16, u16)>>,
 }
 
+/// What a cell is to someone on foot.
+#[derive(Clone, Copy, PartialEq)]
+enum Ground {
+    Open,
+    Hard,
+    Plat,
+    Lava,
+    Acid,
+    Water,
+    /// A piece of rubble, or the plank of a bridge.
+    Body,
+}
+
+const GROUND: [Ground; 256] = {
+    let mut t = [Ground::Open; 256];
+    let mut m = 0;
+    while m < INFO.len() {
+        t[m] = match INFO[m].kind {
+            // Webs and creepers tear, or let go.
+            Kind::Solid if m as Mat == WEB || m as Mat == VINE => Ground::Open,
+            Kind::Solid if is_platform(m as Mat) => Ground::Plat,
+            Kind::Solid | Kind::Powder => Ground::Hard,
+            Kind::Body => Ground::Body,
+            Kind::Liquid => match m as Mat {
+                LAVA => Ground::Lava,
+                ACID => Ground::Acid,
+                _ => Ground::Water,
+            },
+            _ => Ground::Open,
+        };
+        m += 1;
+    }
+    t
+};
+
+/// The least that a step over so many columns costs, whatever it is.
+fn at_least(gap: i32) -> u16 {
+    if gap < 2 { 8 } else { (gap * COL) as u16 + 18 }
+}
+
 fn boxed<T: Copy, const K: usize>(v: T) -> Box<[T; K]> {
     vec![v; K].into_boxed_slice().try_into().ok().unwrap()
 }
@@ -162,21 +202,25 @@ impl Nav {
         let (mut lava, mut acid, mut water) = (0, 0, 0);
         for y in g.y0..=g.y0 + N {
             let (mut hard, mut plat, mut now) = (y == g.y0 + N, false, [false; 3]);
-            for (k, x) in xs.into_iter().enumerate() {
-                let m = g.mat(x, y);
-                match info(m).kind {
-                    // Webs and creepers tear, or let go.
-                    Kind::Solid if m == WEB || m == VINE => {}
-                    Kind::Solid if is_platform(m) => now[k] = true,
-                    // The planks of a bridge.
-                    Kind::Body if g.carries(x, y) => now[k] = true,
-                    Kind::Solid | Kind::Powder | Kind::Body => hard = true,
-                    Kind::Liquid => match m {
-                        LAVA => lava += 1,
-                        ACID => acid += 1,
-                        _ => water += 1,
-                    },
-                    _ => {}
+            let cells = xs.map(|x| GROUND[g.mat(x, y) as usize]);
+            // Most of a column is one or the other.
+            if cells == [Ground::Open; 3] && !hard {
+                (was_plat, was_hard) = (now, false);
+                continue;
+            }
+            if was_hard && cells == [Ground::Hard; 3] {
+                (was_plat, top, lava, acid, water) = (now, y + 1, 0, 0, 0);
+                continue;
+            }
+            for (k, c) in cells.into_iter().enumerate() {
+                match c {
+                    Ground::Open => {}
+                    Ground::Plat => now[k] = true,
+                    Ground::Body if g.carries(xs[k], y) => now[k] = true,
+                    Ground::Hard | Ground::Body => hard = true,
+                    Ground::Lava => lava += 1,
+                    Ground::Acid => acid += 1,
+                    Ground::Water => water += 1,
                 }
                 plat |= now[k] && !was_plat[k];
             }
@@ -248,7 +292,12 @@ impl Nav {
             for dc in -GAP..=GAP {
                 let ax = bx + dc;
                 let (base, n) = (ax.rem_euclid(COLS as i32) as usize * DEEP, self.column(ax).1.len());
+                let least = d + at_least(dc.abs());
                 for from in base..base + n {
+                    // Most have a better way by now.
+                    if self.fields[f].far[from] <= least {
+                        continue;
+                    }
                     let a = self.spots[from];
                     if from == to || a.bad || a.y - a.top < tall {
                         continue;
@@ -362,7 +411,11 @@ impl Nav {
             let (s, ax) = (self.spots[from], self.at[from / DEEP]);
             for bx in ax - GAP - 2..=ax + GAP + 2 {
                 let (base, n) = (bx.rem_euclid(COLS as i32) as usize * DEEP, self.column(bx).1.len());
+                let least = d + at_least((bx - ax).abs());
                 for to in base..base + n {
+                    if r.far[to] <= least {
+                        continue;
+                    }
                     let b = self.spots[to];
                     if to == from || b.bad {
                         continue;
