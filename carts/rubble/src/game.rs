@@ -3,13 +3,13 @@
 use crate::art::{self, Pic};
 use crate::bot::{Bot, Choice};
 use crate::cells::*;
+use crate::feel::Feel;
 use crate::gen::{Prop, Works, FOES, ROOM_H, ROOM_W};
 use crate::sfx::{self, Sfx};
 use crate::hud::*;
 use crate::room_art::RoomArt;
 use crate::room_view::ambient;
 use crate::sim::*;
-use crate::world::Fx;
 use lumen_sdk::*;
 
 pub const W: i32 = 384;
@@ -87,8 +87,14 @@ pub struct Game {
     pub pops: Vec<Pop>,
     /// Sparks and blasts still fading.
     pub flashes: Vec<Flash>,
-    /// Something to tell the player, and for how long it has been up.
-    pub toast: Option<(&'static str, i32)>,
+    /// What went before, to notice what changed, and dust in the air.
+    pub feel: Feel,
+    /// Whether the player was last seen using a pad, for the hints.
+    pub pad: bool,
+    /// The class in hand before a demo went through the others.
+    own: usize,
+    /// Asked to give the run up, and waiting for a second press.
+    pub sure: bool,
     pub icons: Vec<Pic>,
 }
 
@@ -98,6 +104,8 @@ pub struct Pop {
     pub n: i32,
     pub t: i32,
     pub harm: Harm,
+    /// Health the player lost or got back, and not a foe's.
+    pub mine: bool,
 }
 
 pub struct Flash {
@@ -122,6 +130,13 @@ impl Best {
         }
         let n = |i: usize| u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
         Best { depth: n(4), gold: n(8), wins: n(12) }
+    }
+    /// Keeps what a finished run got to.
+    fn count(&mut self, run: &Run) {
+        self.depth = self.depth.max(run.depth as u32);
+        self.gold = self.gold.max(run.p.gold);
+        self.wins += (run.state == State::Won) as u32;
+        self.save();
     }
     fn save(&self) {
         let mut b = *b"RBL1............";
@@ -203,7 +218,10 @@ impl Game {
             best: Best::load(),
             pops: Vec::new(),
             flashes: Vec::new(),
-            toast: None,
+            feel: Feel::default(),
+            pad: false,
+            own: 0,
+            sure: false,
             icons: crate::icons::all(),
         }
     }
@@ -214,6 +232,7 @@ impl Game {
         self.t += 1;
         self.sfx.tick();
         let click = mouse_pressed() & MOUSE_LEFT != 0;
+        self.watch_hands();
         let ok = btnp(BTN_A) || btnp(START) || keyp(keys::ENTER) || keyp(b'J' as u32);
         let left = btnp(LEFT_PAD) || keyp(b'A' as u32);
         let right = btnp(RIGHT_PAD) || keyp(b'D' as u32);
@@ -227,8 +246,8 @@ impl Game {
                 self.cam = frame_on(&run, x, y);
                 self.pops.clear();
                 self.flashes.clear();
-                self.toast = None;
-                (self.over, self.paused) = (0, false);
+                self.feel = Feel::on(&run);
+                (self.over, self.paused, self.sure) = (0, false, false);
                 self.screen = Screen::Run(Box::new(run));
             }
             return;
@@ -254,6 +273,7 @@ impl Game {
                 let watch = keyp(b'B' as u32) || btnp(SELECT) || (click && on_watch(mouse()));
                 if watch || ok || (click && over.is_some()) {
                     self.demo = watch.then(|| Bot::new(true));
+                    self.own = self.pick;
                     self.sfx.play(2, sfx::PICK);
                     self.mouse = mouse_inside();
                     self.works = Some(Run::first(random()));
@@ -262,15 +282,24 @@ impl Game {
             // Any key ends a demo.
             Screen::Run(_) if self.demo.is_some() && (ok || click || keyp(b'B' as u32) || keyp(b'E' as u32) || btnp(BTN_B)) => {
                 self.demo = None;
+                self.pick = self.own;
                 self.sfx.play(2, sfx::MOVE);
                 next = Some(Screen::Title);
             }
             Screen::Run(run) => {
                 if keyp(b'M' as u32) || btnp(SELECT) {
                     self.map = !self.map;
+                    self.sfx.play(2, sfx::MOVE);
                 }
-                if keyp(b'P' as u32) && run.state == State::Play {
-                    self.paused = !self.paused;
+                // START on a pad uses what is there, and otherwise pauses.
+                let idle = run.near_site().is_none() && !run.at_well() && !run.at_exit();
+                let start = self.pad && btnp(START) && (idle || self.paused);
+                if (keyp(b'P' as u32) || start) && run.state == State::Play {
+                    (self.paused, self.sure, self.shake) = (!self.paused, false, 0.0);
+                    self.sfx.play(2, sfx::MOVE);
+                    if start {
+                        return;
+                    }
                 }
                 match run.state {
                     State::Choose(_) if self.demo.is_some() => {
@@ -309,12 +338,13 @@ impl Game {
                         if old != self.choice {
                             self.sfx.play(2, sfx::MOVE);
                         }
-                        if keyp(b'H' as u32) || btnp(BTN_B) {
+                        let site = matches!(pick.why, Why::Site(_));
+                        if keyp(b'H' as u32) || (btnp(BTN_B) && !site) {
                             let bought = run.buy_draught();
                             self.sfx.play(2, if bought { sfx::HEAL } else { sfx::NO });
                         }
                         // A moment's pause, so a held attack doesn't choose.
-                        let out = keyp(b'E' as u32) || mouse_pressed() & MOUSE_RIGHT != 0;
+                        let out = keyp(b'E' as u32) || (btnp(BTN_B) && site) || mouse_pressed() & MOUSE_RIGHT != 0;
                         if self.over > 8 && out && run.leave() {
                             self.sfx.play(2, sfx::MOVE);
                         } else if self.over > 20 && (ok || (click && over.is_some())) {
@@ -338,17 +368,14 @@ impl Game {
                             self.cam = frame_on(run, x, y);
                             self.pops.clear();
                             self.flashes.clear();
+                            self.feel = Feel::on(run);
                             self.over = 0;
                         }
                     }
                     State::Dead | State::Won => {
                         self.over += 1;
                         if self.over == 1 && self.demo.is_none() {
-                            let b = &mut self.best;
-                            b.depth = b.depth.max(run.depth as u32);
-                            b.gold = b.gold.max(run.p.gold);
-                            b.wins += (run.state == State::Won) as u32;
-                            b.save();
+                            self.best.count(run);
                         }
                         run.tick(&Input::default());
                         if self.over > 300 && self.demo.is_some() {
@@ -360,7 +387,24 @@ impl Game {
                             next = Some(Screen::Title);
                         }
                     }
-                    State::Play if self.paused => {}
+                    State::Play if self.paused => {
+                        // Giving up takes two presses.
+                        if keyp(b'G' as u32) || (self.pad && btnp(BTN_B)) {
+                            self.sfx.play(2, sfx::MOVE);
+                            if self.sure {
+                                if self.demo.take().is_none() {
+                                    self.best.count(run);
+                                } else {
+                                    self.pick = self.own;
+                                }
+                                self.screen = Screen::Title;
+                                return;
+                            }
+                            self.sure = true;
+                        }
+                        // The numbers and dust hang still, too.
+                        return;
+                    }
                     State::Play => {
                         if mouse_delta() != (0.0, 0.0) || click {
                             self.mouse = mouse_inside();
@@ -378,6 +422,7 @@ impl Game {
                             Some(bot) => bot.think(run),
                             None => read_input(self.cam, self.mouse),
                         };
+                        self.feel.falling = run.p.a.vy;
                         run.view = Some((self.cam.0 + W as f32 / 2.0, self.cam.1 + H as f32 / 2.0));
                         run.tick(&inp);
                         if matches!(run.state, State::Choose(_)) {
@@ -426,120 +471,6 @@ impl Game {
             }
         }
         g.step();
-    }
-
-    /// Sounds, shakes and numbers for what happened this tick.
-    fn react(&mut self) {
-        let Screen::Run(run) = &self.screen else { return };
-        self.shake *= 0.86;
-        let mid = self.cam.0 + W as f32 / 2.0;
-        let pan = |x: f32| ((x - mid) / 220.0).clamp(-0.8, 0.8);
-        let class = run.p.class as usize;
-        let mut harm = Harm::Plain;
-        for c in &run.cues {
-            match *c {
-                Cue::Swing => self.sfx.play(0, sfx::SWINGS[class]),
-                Cue::As(h) => harm = h,
-                Cue::Special => self.sfx.play(0, sfx::SPECIALS[class]),
-                Cue::Hit(x, y, d) => {
-                    let hit = if harm == Harm::Crit { sfx::CRIT } else { sfx::HIT };
-                    self.sfx.play_bent(1, hit, (-d * 0.1).max(-6.0), pan(x));
-                    let whole = d.round().max(1.0) as i32;
-                    // Several of a kind at one spot add up; others step aside.
-                    let near = |p: &Pop| p.t < 12 && (p.x - x).abs() < 16.0 && (p.y - y).abs() < 24.0;
-                    let n = self.pops.iter().filter(|p| near(p)).count() as f32;
-                    match self.pops.iter_mut().find(|p| near(p) && p.harm == harm) {
-                        Some(p) => (p.n, p.t) = (p.n + whole, p.t.min(4)),
-                        None => self.pops.push(Pop { x: x + n * 9.0 - 3.0, y: y - 8.0 - n * 3.0, n: whole, t: 0, harm }),
-                    }
-                    harm = Harm::Plain;
-                    self.shake = self.shake.max((d * 0.08).min(3.0));
-                }
-                Cue::Kill(x, _) => self.sfx.play_bent(1, sfx::KILL, 0.0, pan(x)),
-                Cue::Hurt => {
-                    self.sfx.play(0, sfx::HURT);
-                    self.shake = self.shake.max(4.0);
-                }
-                Cue::Die => self.sfx.play(0, sfx::DEATH),
-                Cue::Jump => self.sfx.play(0, sfx::JUMP),
-                Cue::Land => self.sfx.play(0, sfx::LAND),
-                Cue::Dodge => self.sfx.play(0, sfx::DODGE),
-                Cue::Coin => self.sfx.play_bent(2, sfx::COIN, (self.t % 5) as f32, 0.0),
-                Cue::Heal => self.sfx.play(2, sfx::HEAL),
-                Cue::Warn(x, _) => self.sfx.play_bent(1, sfx::WARN, 0.0, pan(x)),
-                Cue::Shoot => self.sfx.play(1, sfx::SHOOT),
-                Cue::Quake(..) => {
-                    self.sfx.play(3, sfx::BOOM);
-                    self.shake = 7.0;
-                }
-                Cue::Block(x, _) => self.sfx.play_bent(1, sfx::CRACK, 14.0, pan(x)),
-                Cue::Descend => {}
-                Cue::Won => self.sfx.play(2, sfx::WIN),
-                Cue::Drip(x, y, d, harm) => self.pops.push(Pop { x: x + 4.0, y: y - 4.0, n: d.round().max(1.0) as i32, t: 10, harm }),
-                Cue::Arc(x, ..) => {
-                    self.sfx.play_bent(3, sfx::ZAP, (self.t % 5) as f32, pan(x));
-                    self.flashes.push(Flash { what: *c, t: 0, life: 9 });
-                }
-                Cue::Burst(x, _, r, h) => {
-                    let which = match h {
-                        Harm::Fire => 0,
-                        Harm::Frost => 1,
-                        Harm::Shock => 2,
-                        _ => 3,
-                    };
-                    let big = r > 13.0;
-                    let p = sfx::BURSTS[which];
-                    self.sfx.play_bent(if big { 3 } else { 1 }, p, if big { -r * 0.08 } else { 3.0 }, pan(x));
-                    self.shake = self.shake.max((r - 13.0).max(0.0) * 0.1);
-                    self.flashes.push(Flash { what: *c, t: 0, life: if big { 14 } else { 8 } });
-                }
-                Cue::Echo(_) => {
-                    self.sfx.play_bent(0, sfx::SWINGS[class], 5.0, 0.0);
-                    self.flashes.push(Flash { what: *c, t: 0, life: 8 });
-                }
-                Cue::Cast(e) => self.sfx.play(0, sfx::CASTS[e as usize]),
-                Cue::Stick(x, _) => self.sfx.play_bent(1, sfx::STICK, 0.0, pan(x)),
-                Cue::Clink | Cue::Swap => self.sfx.play(0, sfx::CLINK),
-                Cue::Level => {
-                    self.sfx.play(2, sfx::LEVEL);
-                    self.toast = Some(("LEVEL UP: ONE MORE BOON AT THE STAIRS", 0));
-                }
-                Cue::Found(name) => {
-                    self.sfx.play(2, sfx::FOUND);
-                    self.toast = Some((name, 0));
-                }
-                Cue::Tool(Tool::Blink) => self.sfx.play(0, sfx::WARP),
-                Cue::Tool(_) => self.sfx.play(0, sfx::TOSS),
-                Cue::Empty => self.sfx.play(2, sfx::NO),
-            }
-        }
-        for f in &run.fx {
-            match *f {
-                Fx::Thud(x, y, v) => {
-                    if (x - mid).abs() < 260.0 && (y - self.cam.1 - 108.0).abs() < 170.0 {
-                        self.sfx.play_bent(3, sfx::THUD, -v * 0.01, pan(x));
-                        self.shake = self.shake.max((v - 100.0) * 0.008);
-                    }
-                }
-                Fx::Crack(x, _, n) => {
-                    self.sfx.play_bent(3, sfx::CRACK, -(n as f32) * 0.04, pan(x));
-                    self.shake = self.shake.max((n as f32 * 0.03).min(3.0));
-                }
-                Fx::Boom(x, _, _) => {
-                    self.sfx.play_bent(3, sfx::BOOM, 0.0, pan(x));
-                    self.shake = 8.0;
-                }
-            }
-        }
-        for p in &mut self.pops {
-            p.t += 1;
-        }
-        self.pops.retain(|p| p.t < 36);
-        for f in &mut self.flashes {
-            f.t += 1;
-        }
-        self.flashes.retain(|f| f.t < f.life);
-        self.toast = self.toast.and_then(|(s, t)| (t < 90).then_some((s, t + 1)));
     }
 
     // ------------------------------------------------------------------ draw
@@ -732,16 +663,25 @@ impl Game {
         }
         self.draw_sparks(run);
         blend(Blend::Alpha);
+        self.draw_dust();
         font(FONT_MICRO, 1);
-        for &Pop { x, y, n, t, harm } in &self.pops {
+        for &Pop { x, y, n, t, harm, mine } in &self.pops {
             let a = if t < 24 { 255 } else { 255 - (t - 24) * 20 };
             let (x, y) = (x as i32, (y - t as f32 * 0.4) as i32);
+            if mine {
+                let c = with_alpha(if n < 0 { 0xFF5A5AFF } else { 0x8CF078FF }, a as u8);
+                for (d, c) in [(1, with_alpha(0x140E1CFF, a as u8)), (0, c)] {
+                    if n < 0 { text!(x + d, y + d, c, "{n}") } else { text!(x + d, y + d, c, "+{n}") };
+                }
+                continue;
+            }
             text!(x + 1, y + 1, with_alpha(0x140E1CFF, a as u8), "{n}");
             text!(x, y, with_alpha(crate::player_view::harm_color(harm), a as u8), "{n}");
             if harm == Harm::Crit {
                 text!(x + if n > 99 { 12 } else if n > 9 { 8 } else { 4 }, y, with_alpha(GOLD, a as u8), "!");
             }
         }
+        self.draw_tags(run, cx, cy);
         self.draw_prompt(run);
     }
 }

@@ -112,6 +112,15 @@ pub const KILL: Patch = Patch { env: (0.001, 0.2, 0.0, 0.05), filter: (snd::LOWP
 pub const WARN: Patch = Patch { rank: 2, ..sweep(P25, 220.0, 440.0, 8, 0.2) };
 pub const SHOOT: Patch = Patch { filter: (snd::LOWPASS, 1800.0, 0.4), rank: 2, ..sweep(NOISE, 900.0, 3800.0, 12, 0.3) };
 
+pub const BLOCK: Patch = Patch { env: (0.001, 0.09, 0.0, 0.03), filter: (snd::BANDPASS, 3200.0, 0.6), rank: 2, ..sweep(SQ, 1250.0, 980.0, 6, 0.22) };
+/// A boss wakes, grows worse, and reels; and what it guarded opens.
+pub const BOSS: Patch = Patch { env: (0.002, 0.3, 0.3, 0.2), filter: (snd::LOWPASS, 1400.0, 0.3), rank: 5, ..arp(SAW, &[36, 36, 39, 38, 36], 8, 0.4) };
+pub const ROAR: Patch = Patch { env: (0.01, 0.5, 0.2, 0.2), filter: (snd::LOWPASS, 1100.0, 0.5), rank: 5, ..sweep(SAW, 150.0, 55.0, 34, 0.45) };
+pub const REEL: Patch = Patch { rank: 3, ..arp(TRI, &[79, 76, 72, 67], 3, 0.3) };
+pub const OPEN: Patch = Patch { rank: 5, ..arp(TRI, &[55, 62, 67, 71, 74, 79], 5, 0.45) };
+/// The heart, when there is little health left. Gives way to anything.
+pub const PULSE: Patch = Patch { env: (0.002, 0.12, 0.0, 0.05), filter: (snd::LOWPASS, 400.0, 0.2), rank: 0, ..sweep(SINE, 78.0, 46.0, 9, 0.4) };
+
 pub const COIN: Patch = Patch { env: (0.001, 0.04, 0.0, 0.03), ..sweep(SQ, 1320.0, 1760.0, 3, 0.12) };
 pub const HEAL: Patch = Patch { rank: 2, ..arp(TRI, &[72, 79, 84], 3, 0.4) };
 pub const MOVE: Patch = Patch { rank: 5, ..sweep(TRI, 660.0, 660.0, 3, 0.3) };
@@ -128,7 +137,8 @@ pub const BOOM: Patch = Patch { env: (0.001, 0.7, 0.0, 0.2), filter: (snd::LOWPA
 struct Voice {
     patch: Option<Patch>,
     t: u32,
-    /// Semitones added to an arpeggio, or a pitch factor for sweeps.
+    /// Semitones added to an arpeggio, or a pitch factor for sweeps, which
+    /// stops well above nothing however big the bang.
     bend: f32,
 }
 
@@ -170,7 +180,7 @@ impl Sfx {
         let Some(p) = v.patch else { return };
         let hz = if p.arp.is_empty() {
             let f = (v.t as f32 / p.len.max(1) as f32).min(1.0);
-            (p.f0 + (p.f1 - p.f0) * f) * (1.0 + v.bend * 0.06)
+            (p.f0 + (p.f1 - p.f0) * f) * (1.0 + v.bend * 0.06).max(0.3)
         } else {
             let i = ((v.t / p.rate) as usize).min(p.arp.len() - 1);
             snd::note_hz(p.arp[i] as f32 + v.bend)

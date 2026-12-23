@@ -16,6 +16,8 @@ const CY: i32 = 52;
 const TILE: (i32, i32, i32) = (50, 44, 100);
 const INK: u32 = 0x140E1CFF;
 const SKY: u32 = 0x7AC8FFFF;
+/// Lesser text over the picture, where `DIM` would be lost.
+const PALE: u32 = 0xC4BCD0FF;
 
 /// Writes with a format string, centred.
 macro_rules! centered {
@@ -23,6 +25,15 @@ macro_rules! centered {
         let mut s = StrBuf::<128>::new();
         let _ = write!(s, $($t)*);
         text_centered(s.as_str(), $x, $y, $c);
+    }};
+}
+
+/// The same, with a dark edge.
+macro_rules! shadedf {
+    ($x:expr, $y:expr, $c:expr, $($t:tt)*) => {{
+        let mut s = StrBuf::<64>::new();
+        let _ = write!(s, $($t)*);
+        shaded(s.as_str(), $x, $y, $c);
     }};
 }
 
@@ -82,8 +93,12 @@ impl Game {
         }
         let y = 153 + 8 * text_wrapped(s.blurb, 110, 153, 64, PAPER);
         text_wrapped(s.special, 110, y + 3, 64, SKY);
-        text(HELP, W / 2 - (HELP.len() + WATCH.len()) as i32 * 2, 199, DIM);
-        text(WATCH, watch_x(), 199, if on_watch(mouse()) { GOLD } else { SKY });
+        if self.pad {
+            text_centered("LEFT RIGHT: CHOOSE    A: GO DOWN    SELECT: WATCH A BOT PLAY", W / 2, 199, DIM);
+        } else {
+            text(HELP, W / 2 - (HELP.len() + WATCH.len()) as i32 * 2, 199, DIM);
+            text(WATCH, watch_x(), 199, if on_watch(mouse()) { GOLD } else { SKY });
+        }
         if self.best.depth > 0 {
             centered!(W / 2, 207, GOLD, "DEEPEST: FLOOR {}   MOST GOLD: {}   ESCAPES: {}", self.best.depth, self.best.gold, self.best.wins);
         }
@@ -91,16 +106,16 @@ impl Game {
 
     /// Hides the game while a floor is made.
     pub(crate) fn draw_stairs(&self) {
-        let depth = match &self.screen {
-            _ if self.works.is_some() => 1,
-            Screen::Run(run) if run.state == State::Down => run.depth,
+        let (depth, place) = match &self.screen {
+            _ if self.works.is_some() => (1, FIRST.biome),
+            Screen::Run(run) if run.state == State::Down => (run.depth, run.route.biome),
             _ => return,
         };
         cls(0x0A0612FF);
         font(FONT_8X8, 1);
         centered!(W / 2, 98, PAPER, "FLOOR {depth}");
         font(FONT_MICRO, 1);
-        text_centered("GOING DOWN...", W / 2, 112, DIM);
+        text_centered(place.text().0, W / 2, 112, biome_color(place));
     }
 
     /// Says that a bot is playing.
@@ -109,9 +124,9 @@ impl Game {
             return;
         }
         font(FONT_MICRO, 1);
-        let s = "DEMO: CLICK TO LEAVE";
-        // Clear of the bosses' health, and of the cards.
-        let y = if matches!(&self.screen, Screen::Run(r) if r.state == State::Play) { 14 } else { 6 };
+        let s = if self.pad { "DEMO: B TO LEAVE" } else { "DEMO: CLICK TO LEAVE" };
+        // Clear of the player's health, and of the cards.
+        let y = if matches!(&self.screen, Screen::Run(r) if r.state == State::Play && !self.paused) { 19 } else { 6 };
         let w = s.len() as i32 * 4 + 7;
         rectfill((W - w) / 2, y - 2, w, 9, 0x140E1CC0);
         text_centered(s, W / 2, y, if self.t / 40 % 2 == 0 { GOLD } else { PAPER });
@@ -127,8 +142,7 @@ impl Game {
         match run.state {
             State::Play if self.paused => {
                 rectfill(0, 0, W, H, 0x08040CD0);
-                text_centered("PAUSED - P TO GO ON", W / 2, 24, PAPER);
-                return self.draw_list(p, 44);
+                return self.draw_pause(run);
             }
             State::Down => return,
             State::Play => {}
@@ -139,8 +153,10 @@ impl Game {
         let w = (p.max_hp * 0.9).clamp(50.0, 150.0) as i32;
         rectfill(6, 6, w + 2, 9, INK);
         rectfill(7, 7, w, 7, 0x4A1C28FF);
+        let full = |hp: f32| (hp / p.max_hp * w as f32).ceil().clamp(0.0, w as f32) as i32;
+        rectfill(7, 7, full(self.feel.lag), 7, 0xF0A890FF);
         let low = p.hp < p.max_hp * 0.3 && self.t / 12 % 2 == 0;
-        rectfill(7, 7, (p.hp / p.max_hp * w as f32).ceil() as i32, 7, if low { PAPER } else { BLOOD_RED });
+        rectfill(7, 7, full(p.hp), 7, if low { PAPER } else { BLOOD_RED });
         text!(10, 8, if low { INK } else { PAPER }, "{}/{}", p.hp.ceil() as i32, p.max_hp as i32);
         let s = &p.status;
         let ails = [(s.burn, Effect::Burn), (s.chill.max(s.frozen), Effect::Chill), (s.poison, Effect::Poison), (s.shock, Effect::Shock), (s.bleed, Effect::Bleed)];
@@ -150,17 +166,17 @@ impl Game {
         // How far off the special is, and the next level.
         let full = p.special_cooldown().max(1);
         rectfill(6, 16, 62, 4, INK);
-        rectfill(7, 17, 60 - 60 * p.special_wait.min(full) / full, 2, if p.special_wait == 0 { SKY } else { 0x3C5A80FF });
+        rectfill(7, 17, 60 - 60 * p.special_wait.min(full) / full, 2, if self.feel.ready > 0 { 0xFFFFFFFF } else if p.special_wait == 0 { SKY } else { 0x3C5A80FF });
         rectfill(6, 20, 62, 3, INK);
         rectfill(7, 20, (60 * p.xp / need(p.level)) as i32, 2, 0xB890F0FF);
         if p.class == Class::Staff {
             let c = crate::player_view::element_color(p.element);
-            text(p.element.name(), 72, 16, c);
+            shaded(p.element.name(), 72, 16, c);
         }
-        shaded("LV", 6, 25, DIM);
-        text!(16, 25, if p.shine > 0 { GOLD } else { PAPER }, "{}", p.level);
-        text!(28, 25, GOLD, "{} GOLD", p.gold);
-        text!(6, 33, DIM, "FLOOR {}/{}", run.depth, LAST_FLOOR);
+        shaded("LV", 6, 25, PALE);
+        shadedf!(16, 25, if p.shine > 0 { GOLD } else { PAPER }, "{}", p.level);
+        shadedf!(28, 25, GOLD, "{} GOLD", p.gold);
+        shadedf!(6, 33, PALE, "FLOOR {}/{}", run.depth, LAST_FLOOR);
         // The tool in hand, and the one behind it.
         let mut y = 42;
         if let Some(&(t, n)) = p.tools.first() {
@@ -169,37 +185,71 @@ impl Game {
             rrect(6, y, 13, 13, 2, if ready { 0x6A6280FF } else { 0x3A3448FF });
             self.icon(Icon::Tool(t), 9, y + 3, 1.0, if ready { WHITE_TINT } else { 0x808080FF });
             if t != Tool::Grapple {
-                text!(21, y + 1, PAPER, "X{}", n);
+                shadedf!(21, y, PAPER, "X{}", n);
             }
-            text(t.text().0, if t == Tool::Grapple { 21 } else { 33 }, y + 1, DIM);
+            shaded(t.text().0, if t == Tool::Grapple { 21 } else { 33 }, y, PALE);
+            let more = p.tools.len().min(9) as i32 - 1;
+            rectfill(21, y + 6, more * 9, 9, 0x140E1CC0);
             for (k, &(t, _)) in p.tools.iter().skip(1).take(8).enumerate() {
-                self.icon(Icon::Tool(t), 21 + k as i32 * 9, y + 7, 1.0, 0x909090FF);
+                self.icon(Icon::Tool(t), 22 + k as i32 * 9, y + 7, 1.0, 0xA8A8A8FF);
             }
-            y += 16;
+            y += 17;
         }
         self.draw_build(p, 6, y, 8);
         if self.map {
             self.draw_map(run);
         }
         if let Some(m) = run.boss() {
-            text_centered(m.kind.name(), W / 2, 196, PAPER);
+            let reels = m.act == Act::Stagger && self.t / 6 % 2 == 0;
+            shaded_centered(m.kind.name(), W / 2, 195);
+            let full = |hp: f32| (hp.max(0.0) / m.max_hp * 198.0) as i32;
             rectfill(92, 203, 200, 6, INK);
-            rectfill(93, 204, (m.hp.max(0.0) / m.max_hp * 198.0) as i32, 4, BLOOD_RED);
+            rectfill(93, 204, full(self.feel.boss_lag), 4, 0xF0A890FF);
+            rectfill(93, 204, full(m.hp), 4, if reels { GOLD } else { BLOOD_RED });
+            // Where it gets worse.
+            for k in crate::bosses::PHASES {
+                rectfill(93 + full(k * m.max_hp), 203, 1, 6, INK);
+            }
         } else if run.depth == 1 && run.theme() == Theme::Start && self.demo.is_none() {
-            for (k, l) in [
+            rectfill(0, 185, W, 31, 0x0A0612A0);
+            self.draw_controls(188, PAPER);
+        }
+        self.draw_feel(run);
+    }
+
+    /// Which key does what, on whatever is in hand.
+    fn draw_controls(&self, y: i32, c: u32) {
+        let lines = if self.pad {
+            [
+                "PAD: WALK   A: JUMP, AGAIN OFF WALLS   DOWN: DROP   UP: CLIMB   Y: DODGE",
+                "B: STRIKE   X: SPECIAL   DOWN AND X: USE TOOL   DOWN AND Y: NEXT TOOL",
+                "START: USE STAIRS AND PLACES, ELSEWHERE PAUSE   SELECT: MAP",
+            ]
+        } else {
+            [
                 "A D: WALK   SPACE: JUMP, AGAIN OFF WALLS   S: DROP   W: CLIMB   SHIFT: DODGE",
                 "LEFT MOUSE: STRIKE   RIGHT MOUSE OR Q: SPECIAL   F: USE TOOL   R: NEXT TOOL",
                 "E: USE STAIRS AND PLACES   M: MAP   P: PAUSE",
             ]
-            .into_iter()
-            .enumerate()
-            {
-                text_centered(l, W / 2, 190 + k as i32 * 8, PAPER);
-            }
+        };
+        for (k, l) in lines.into_iter().enumerate() {
+            text_centered(l, W / 2, y + k as i32 * 8, c);
         }
-        if let Some((name, t)) = self.toast {
-            let a = if t < 70 { 255 } else { 255 - (t - 70) * 12 };
-            text_centered(name, W / 2, 60 - (t / 8).min(6), with_alpha(GOLD, a.max(0) as u8));
+    }
+
+    fn draw_pause(&self, run: &Run) {
+        let (p, secs) = (&run.p, run.ticks / 60);
+        font(FONT_8X8, 1);
+        text_centered("PAUSED", W / 2, 16, PAPER);
+        font(FONT_MICRO, 1);
+        centered!(W / 2, 28, DIM, "{}, LEVEL {}   FLOOR {}: {}   {} KILLS   {}:{:02}", p.class.stats().name, p.level, run.depth, run.route.biome.text().0, run.kills, secs / 60, secs % 60);
+        self.draw_list(p, 42);
+        self.draw_controls(174, DIM);
+        let (on, up) = if self.pad { ("START", "B") } else { ("P", "G") };
+        if self.sure {
+            centered!(W / 2, 204, BLOOD_RED, "{up} AGAIN: GIVE THIS RUN UP    {on}: GO ON");
+        } else {
+            centered!(W / 2, 204, PAPER, "{on}: GO ON    {up}: GIVE UP");
         }
     }
 
@@ -273,7 +323,12 @@ impl Game {
         centered!(W / 2, 51, DIM, "{} KILLS   {} GOLD   {}:{:02}", run.kills, p.gold, secs / 60, secs % 60);
         self.draw_list(p, 68);
         if self.over > 70 {
-            text_centered("CLICK OR ENTER", W / 2, 203, if self.t / 20 % 3 > 0 { PAPER } else { DIM });
+            let c = if self.t / 20 % 3 > 0 { PAPER } else { DIM };
+            if self.demo.is_some() {
+                centered!(W / 2, 203, c, "NEXT: {}", CLASSES[(self.pick + 1) % CLASSES.len()].stats().name);
+            } else {
+                text_centered(if self.pad { "A: GO ON" } else { "CLICK OR ENTER: GO ON" }, W / 2, 203, c);
+            }
         }
     }
 
@@ -309,19 +364,28 @@ impl Game {
             rrectfill(x, y, CW, CH, 4, if on { 0x3A2C4CFF } else { 0x211A2EFF });
             rrect(x, y, CW, CH, 4, if on { GOLD } else { 0x4A4060FF });
             self.draw_card(run, c, x, y, on);
-            self.draw_price(run, pick.prices[i], x + CW / 2, y + CH - 11);
+            if *c == Card::Draught && run.p.hp >= run.p.max_hp {
+                text_centered("YOU ARE NOT HURT", x + CW / 2, y + CH - 11, 0x7A5058FF);
+            } else {
+                self.draw_price(run, pick.prices[i], x + CW / 2, y + CH - 11);
+            }
         }
         // What there is already, to choose by.
         let y = CY + CH + 7;
         self.draw_row(&run.p, y);
         let p = &run.p;
-        centered!(W / 2, 194, DIM, "{} GOLD    {}/{} HEALTH    LEVEL {}", p.gold, p.hp.ceil() as i32, p.max_hp as i32, p.level);
-        if site.is_some() {
-            text_centered("ENTER OR CLICK: TAKE    E OR RIGHT MOUSE: LEAVE", W / 2, 204, PAPER);
+        centered!(W / 2, 188, PALE, "{} GOLD    {}/{} HEALTH    LEVEL {}", p.gold, p.hp.ceil() as i32, p.max_hp as i32, p.level);
+        let take = if self.pad { "A" } else { "CLICK OR ENTER" };
+        if self.demo.is_some() {
+            text_centered("THE BOT IS CHOOSING", W / 2, 206, DIM);
+        } else if site.is_some() {
+            centered!(W / 2, 206, PAPER, "{take}: TAKE    {}: LEAVE", if self.pad { "B" } else { "E OR RIGHT MOUSE" });
         } else {
             let price = run.cost(DRAUGHT.0);
             let can = p.gold >= price && p.hp < p.max_hp;
-            centered!(W / 2, 204, if can { GOLD } else { DIM }, "H: DRINK A DRAUGHT, +{} HEALTH FOR {} GOLD", DRAUGHT.1 as i32, price);
+            let drink = if self.pad { "B" } else { "H" };
+            centered!(W / 2, 197, if can { GOLD } else { DIM }, "{drink}: DRINK A DRAUGHT, +{} HEALTH FOR {} GOLD", DRAUGHT.1 as i32, price);
+            centered!(W / 2, 206, PAPER, "{take}: {}", if pick.why == Why::Route { "GO THERE" } else { "TAKE" });
         }
     }
 
@@ -367,7 +431,7 @@ impl Game {
         };
         text_centered(s.as_str(), mid, y + 49, edge);
         for (k, l) in what.split('\n').enumerate() {
-            text_centered(l, mid, y + 62 + k as i32 * 8, DIM);
+            text_centered(l, mid, y + 62 + k as i32 * 8, PALE);
         }
     }
 
@@ -377,14 +441,14 @@ impl Game {
         let tint = biome_color(r.biome);
         rrectfill(x + 4, y + 4, CW - 8, 13, 3, (tint & !255) | 0x50);
         text_centered(r.biome.text().0, mid, y + 8, if on { GOLD } else { PAPER });
-        let y1 = text_block(r.biome.text().1, mid, y + 21, 27, DIM);
+        let y1 = text_block(r.biome.text().1, mid, y + 21, 27, PALE);
         rectfill(x + 20, y1 + 1, CW - 40, 1, 0x4A4060FF);
         text_centered(r.twist.text().0, mid, y1 + 6, tint);
-        text_block(r.twist.text().1, mid, y1 + 15, 27, DIM);
+        text_block(r.twist.text().1, mid, y1 + 15, 27, PALE);
         let n = danger(r, run.depth + 1);
         text("DANGER", x + 24, y + CH - 11, DIM);
         for i in 0..6 {
-            rectfill(x + 52 + i * 7, y + CH - 11, 5, 5, if i < n { BLOOD_RED } else { 0x3A3048FF });
+            rectfill(x + 52 + i * 7, y + CH - 11, 5, 5, if i < n { BLOOD_RED } else { INK });
         }
     }
 
@@ -404,23 +468,34 @@ impl Game {
         if run.state != State::Play {
             return;
         }
+        let key = if self.pad { "START" } else { "E" };
+        // Kept on the screen.
+        let say = |x: i32, y: i32, key: &str, what: &str| {
+            let mut s = StrBuf::<64>::new();
+            let _ = if key.is_empty() { write!(s, "{what}") } else { write!(s, "{key}: {what}") };
+            let half = text_width(s.as_str()) / 2 + 3;
+            let (x0, y0) = (self.cam.0 as i32, self.cam.1 as i32);
+            let (x, y) = (x.clamp(x0 + half, x0 + W - half), y.max(y0 + 60));
+            rectfill(x - half, y - 2, half * 2, 9, 0x140E1CC0);
+            shaded_centered(s.as_str(), x, y);
+        };
         if let Some(s) = run.near_site().map(|i| &run.sites[i]) {
-            let what = match s.kind {
-                SiteKind::Armory => "E: FIT A WEAPON MOD",
-                SiteKind::Shrine => "E: KNEEL",
-                SiteKind::Shop => "E: TRADE",
-                SiteKind::Fountain if run.p.hp >= run.p.max_hp => "YOU ARE NOT HURT",
-                SiteKind::Fountain => "E: DRINK",
-                SiteKind::Cache => "E: TAKE A TOOL",
+            let (key, what) = match s.kind {
+                SiteKind::Armory => (key, "FIT A WEAPON MOD"),
+                SiteKind::Shrine => (key, "KNEEL"),
+                SiteKind::Shop => (key, "TRADE"),
+                SiteKind::Fountain if run.p.hp >= run.p.max_hp => ("", "YOU ARE NOT HURT"),
+                SiteKind::Fountain => (key, "DRINK"),
+                SiteKind::Cache => (key, "TAKE A TOOL"),
             };
-            shaded_centered(what, s.x, s.y - 44);
+            say(s.x, s.y - 44, key, what);
         } else if run.at_exit() {
             let (x, y) = run.world.floor.exit_pos();
-            let s = if !run.exit_open() { "SEALED WHILE ITS KEEPER STANDS" } else if run.depth == LAST_FLOOR { "E: ESCAPE" } else { "E: GO DOWN" };
-            shaded_centered(s, x, y - 46);
+            let (key, what) = if !run.exit_open() { ("", "SEALED WHILE ITS KEEPER STANDS") } else if run.depth == LAST_FLOOR { (key, "ESCAPE") } else { (key, "GO DOWN") };
+            say(x, y - 46, key, what);
         } else if let Some((x, y)) = run.world.floor.well.filter(|_| run.at_well()) {
-            shaded_centered("E: CLIMB DOWN THE WELL", x, y - 48);
-            shaded_centered("NO BOON, BUT RICHES BELOW", x, y - 40);
+            say(x, y - 48, key, "CLIMB DOWN THE WELL");
+            say(x, y - 40, "", "NO BOON, BUT RICHES BELOW");
         }
     }
 
@@ -525,7 +600,7 @@ pub fn tile_at((x, y): (i32, i32)) -> Option<usize> {
 }
 
 /// Text with a dark edge, readable over anything.
-fn shaded(s: &str, x: i32, y: i32, c: u32) {
+pub(crate) fn shaded(s: &str, x: i32, y: i32, c: u32) {
     text(s, x + 1, y + 1, INK);
     text(s, x, y, c);
 }
