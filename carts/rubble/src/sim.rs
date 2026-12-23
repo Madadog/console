@@ -292,6 +292,7 @@ impl Run {
         }
         self.collect();
         self.bury();
+        self.settle();
         if self.p.hp <= 0.0 && !self.second_wind() {
             self.p.hp = 0.0;
             self.state = State::Dead;

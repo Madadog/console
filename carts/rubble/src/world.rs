@@ -24,8 +24,8 @@ pub const MAX_BODIES: usize = 180;
 /// Pieces smaller than this crumble into loose cells.
 const MIN_PIECE: usize = 14;
 /// Solid pieces up to this many cells, and this wide, can come loose.
-const MAX_PIECE: usize = 2600;
-const MAX_SPAN: i32 = 120;
+pub(crate) const MAX_PIECE: usize = 2600;
+pub(crate) const MAX_SPAN: i32 = 120;
 const MAX_PARTS: usize = 500;
 /// How deep loose stuff has to be to hold a body as well as it can, and how
 /// well that is.
@@ -64,6 +64,9 @@ pub struct Body {
     pub tied: bool,
     /// Outside the window, and so held still.
     pub far: bool,
+    /// Ticks it has lain in one place, roughly, and where: see `settle.rs`.
+    pub(crate) lain: u16,
+    pub(crate) bed: Place,
 }
 
 /// A chunk's place, and its cells.
@@ -118,6 +121,17 @@ impl Body {
     fn set(&mut self, i: usize, c: u16) {
         self.cells[i] = c;
         self.px[i] = color((c >> 8) as Mat, c as u8);
+    }
+
+    /// Neither burning nor about to be mended.
+    pub(crate) fn whole(&self) -> bool {
+        self.embers == 0 && !self.dirty
+    }
+
+    /// Every cell it covers, and what lies there.
+    pub(crate) fn lying(&self) -> Vec<(i32, i32, u16)> {
+        let at = |&(x, y): &(i32, i32)| self.pixel_at(x, y).map(|i| (x, y, self.cells[i])).filter(|c| c.2 != 0);
+        self.stamped.iter().filter_map(at).map(|(x, y, c)| (x, y, cell((c >> 8) as Mat, c as u8 & 15))).collect()
     }
 
     pub fn count(&self) -> usize {
@@ -194,7 +208,7 @@ pub struct World {
     pub bodies: Vec<Option<Box<Body>>>,
     dormant: Vec<Dormant>,
     pub parts: Vec<Part>,
-    loose: VecDeque<(i32, i32)>,
+    pub(crate) loose: VecDeque<(i32, i32)>,
     booms: Vec<(f32, f32, f32)>,
     pub fx: Vec<Fx>,
     /// A body that follows the player so that things slide off them.
@@ -225,6 +239,8 @@ pub struct World {
     /// Chunks outside the window that were looked at, or that are about to be
     /// needed: see `look` and `foresee`. Nothing changes them until they load.
     pub(crate) peeked: RefCell<Vec<Peek>>,
+    /// A cell of each piece of rubble that lies on sand alone.
+    pub(crate) perches: Vec<(i32, i32)>,
     /// What the window was last asked to surround.
     eye: (f32, f32),
 }
@@ -267,6 +283,7 @@ impl World {
             unhung: Vec::new(),
             peeked: RefCell::new(ready),
             eye: (0.0, 0.0),
+            perches: Vec::new(),
             floor,
         };
         w.grid.rng = w.floor.seed | 1;
@@ -521,6 +538,8 @@ impl World {
             plank: false,
             tied: false,
             far: false,
+            lain: 0,
+            bed: place,
         };
         self.grid.lax[slot] = false;
         b.feelers = feelers(&b);
