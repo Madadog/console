@@ -73,6 +73,7 @@ impl Game {
             img.draw_xf(&at, if p.flash > 0 { 0xFF6060FF } else { 0xFFE080FF }, 0);
             blend(Blend::Alpha);
         }
+        self.ails(&p.a, &p.status, self.t);
         if p.dodge > 0 {
             return;
         }
@@ -357,6 +358,15 @@ impl Game {
                         let k = -1.0 + 2.0 * (f.t as f32 / f.life as f32);
                         self.trail(p.reach(), p.class.stats().arc.max(0.3), 0xB090FF90, &s, p.a.mid(), k);
                         blend(Blend::Add);
+                    }
+                }
+                Cue::Block(x, y) => {
+                    // Sparks off a shield.
+                    for i in 0..5 {
+                        let a = crate::gen::hash(i, x as i32, 4) as f32;
+                        let (c, s) = (math::cos(a), math::sin(a));
+                        let (r0, r1) = (1.0 + f.t as f32, 4.0 + f.t as f32 * 1.6);
+                        line((x + c * r0) as i32, (y + s * r0) as i32, (x + c * r1) as i32, (y + s * r1) as i32, 0xFFF4C000 | (240 - f.t as u32 * 30));
                     }
                 }
                 _ => {}

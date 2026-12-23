@@ -8,7 +8,7 @@ use crate::world::*;
 use rapier2d::prelude::Vector;
 
 /// Below which share of health each boss's next phase starts.
-const PHASES: [f32; 2] = [0.55, 0.25];
+pub(crate) const PHASES: [f32; 2] = [0.55, 0.25];
 
 // The warden's attacks.
 const SLAM: u32 = 0;

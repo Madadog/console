@@ -16,7 +16,7 @@ const SCYTHE: usize = 4;
 const SHIELD: usize = 5;
 
 /// The glow around an elite.
-fn aura(e: Elite) -> u32 {
+pub(crate) fn aura(e: Elite) -> u32 {
     match e {
         Elite::Swift => 0xF0F060FF,
         Elite::Armored => 0xA0B0C8FF,
@@ -137,16 +137,6 @@ impl Game {
             blend(Blend::Alpha);
         }
         self.marks(m, t);
-        let secret = m.kind == Foe::Mimic && m.act == Act::Hide;
-        if m.hp < m.max_hp && !m.kind.is_boss() && !secret {
-            let (x, y, w) = (fx as i32 - 7, m.a.y as i32 - 6, 14);
-            rectfill(x, y, w, 2, 0x201020FF);
-            rectfill(x, y, (m.hp / m.max_hp * w as f32).ceil() as i32, 2, BLOOD_RED);
-        }
-        if let Some(e) = m.elite.filter(|_| m.awake && !secret) {
-            font(FONT_MICRO, 1);
-            text_centered(e.name(), fx as i32, m.a.y as i32 - 13, aura(e));
-        }
     }
 
     /// What it holds: at rest, drawn back, and on its way.
@@ -268,18 +258,17 @@ impl Game {
         }
     }
 
-    /// Small signs of what ails it.
-    fn marks(&self, m: &Mob, t: u32) {
-        let (x, y, w, h) = (m.a.x, m.a.y, m.a.w as f32, m.a.h as f32);
+    /// Small signs of what ails someone.
+    pub(crate) fn ails(&self, a: &Actor, s: &Status, t: u32) {
+        let (x, y, w, h) = (a.x, a.y, a.w as f32, a.h as f32);
         let spot = |i: u32, slow: u32| {
             let r = hash((t / slow + i * 7) as i32, i as i32, 3);
             (x + (r & 255) as f32 / 255.0 * w, y + (r >> 8 & 255) as f32 / 255.0 * h)
         };
-        let s = &m.status;
         if s.frozen > 0 {
             // A block of ice around it, with a glint.
             blend(Blend::Alpha);
-            let (x0, y0, w, h) = (x as i32 - 2, y as i32 - 2, m.a.w + 4, m.a.h + 3);
+            let (x0, y0, w, h) = (x as i32 - 2, y as i32 - 2, a.w + 4, a.h + 3);
             rectfill(x0, y0, w, h, 0x90D0FF50);
             rect(x0, y0, w, h, 0xD8F4FFB0);
             line(x0 + 2, y0 + h / 2, x0 + w / 2, y0 + 2, 0xFFFFFFA0);
@@ -306,9 +295,14 @@ impl Game {
             let (a, b) = spot(1, 10);
             pset(a as i32, b as i32, 0xF0FCFFFF);
         }
+    }
+
+    fn marks(&self, m: &Mob, t: u32) {
+        self.ails(&m.a, &m.status, t);
+        let (x, y, w, h) = (m.a.x, m.a.y, m.a.w as f32, m.a.h as f32);
         if m.haste > 0 {
             for i in 0..2 {
-                let (a, _) = spot(i, 8);
+                let a = x + (hash((t / 8 + i * 7) as i32, i as i32, 3) & 255) as f32 / 255.0 * w;
                 line(a as i32, (y + h) as i32 - (t % 8) as i32, a as i32, (y + h) as i32 - (t % 8) as i32 - 3, 0x80FF80C0);
             }
         }

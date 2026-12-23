@@ -8,7 +8,8 @@
 //! `world.rs` ties the grid to the rigid bodies and streams chunks, and
 //! `sim.rs` has the player, the foes and the rules; `nav.rs` finds the foes'
 //! way, and `wits.rs` and `bosses.rs` say what they do. None of them call the
-//! console, so they build natively and are tested. `game.rs` draws and plays.
+//! console, so they build natively and are tested. `game.rs` draws and plays,
+//! and `feel.rs` says back what happened.
 
 pub mod actor;
 pub mod arms;
@@ -41,6 +42,8 @@ pub mod world;
 
 #[cfg(target_arch = "wasm32")]
 mod chain_view;
+#[cfg(target_arch = "wasm32")]
+mod feel;
 #[cfg(target_arch = "wasm32")]
 mod foe_view;
 #[cfg(target_arch = "wasm32")]
