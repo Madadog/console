@@ -478,6 +478,52 @@ fn survey() {
     });
 }
 
+/// The state of the game after each of a few minutes with a bot that cannot
+/// die, boiled down to a number, for checking that a change made to be faster
+/// changes nothing else. `SEEDS` and `MINS` set how much of it to do. Also how
+/// many bodies and links there are, and how many are awake.
+#[test]
+#[ignore]
+fn fingerprint() {
+    let env = |k: &str, d: u32| std::env::var(k).ok().and_then(|s| s.parse().ok()).unwrap_or(d);
+    for seed in 0..env("SEEDS", 7) {
+        let mut r = Run::new(seed * 5 + 2, CLASSES[seed as usize % CLASSES.len()]);
+        let mut bot = crate::bot::Bot::new(true);
+        let (mut out, mut busy, mut t) = (String::new(), [0usize; 4], 0);
+        'all: for _ in 0..env("MINS", 4) {
+            for _ in 0..3600 {
+                if matches!(r.state, State::Dead | State::Won) {
+                    break 'all;
+                }
+                bot.play(&mut r);
+                r.p.hp = r.p.max_hp;
+                t += 1;
+                let (n, awake) = r.world.stats();
+                let links = r.world.chains.iter().flat_map(|c| &c.links).filter(|l| l.slot.is_none());
+                let up = links.clone().filter(|l| !r.world.phys.bodies[l.rb].is_sleeping()).count();
+                for (b, n) in busy.iter_mut().zip([n, awake, links.count(), up]) {
+                    *b += n;
+                }
+            }
+            let mut h = 0xCBF2_9CE4_8422_2325u64;
+            let mut eat = |v: u32| h = (h ^ v as u64).wrapping_mul(0x100_0000_01B3);
+            let g = &r.world.grid;
+            (0..N * N).for_each(|i| eat(g.raw(g.x0 + i % N, g.y0 + i / N) as u32));
+            let px = g.pixels().iter().fold(0u32, |a, p| a.rotate_left(5) ^ p);
+            eat(px);
+            for a in r.mobs.iter().map(|m| &m.a).chain([&r.p.a]) {
+                [a.x, a.y, a.vx, a.vy].iter().for_each(|v| eat(v.to_bits()));
+            }
+            for b in r.world.bodies.iter().flatten() {
+                [b.pose.x, b.pose.y, b.pose.sin].iter().for_each(|v| eat(v.to_bits()));
+            }
+            eat(r.kills as u32);
+            out += &format!(" {h:016x}");
+        }
+        println!("{seed}: floor {}{out}  awake bodies {:.1} of {:.1}, links {:.1} of {:.1}", r.depth, busy[1] as f32 / t as f32, busy[0] as f32 / t as f32, busy[3] as f32 / t as f32, busy[2] as f32 / t as f32);
+    }
+}
+
 /// Where a bot is stuck, as text: `TRACE=class,seed`.
 #[test]
 #[ignore]

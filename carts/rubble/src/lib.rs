@@ -31,6 +31,7 @@ mod people;
 pub mod player;
 pub mod props;
 mod rooms;
+mod settle;
 pub mod shots;
 pub mod sim;
 pub mod sites;
@@ -65,6 +66,10 @@ mod tests;
 mod tests_arms;
 #[cfg(test)]
 mod tests_foes;
+#[cfg(test)]
+mod tests_settle;
+#[cfg(test)]
+mod tests_sleep;
 #[cfg(test)]
 mod tests_world;
 #[cfg(test)]

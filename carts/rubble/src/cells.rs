@@ -121,7 +121,7 @@ pub fn info(m: Mat) -> &'static Info {
 
 /// Solids an actor walks through and up into. Most can be stood on, but see
 /// `Grid::carries`.
-pub fn is_platform(m: Mat) -> bool {
+pub const fn is_platform(m: Mat) -> bool {
     matches!(m, BEAM | CHAIN | GRATE | WEB | VINE)
 }
 
