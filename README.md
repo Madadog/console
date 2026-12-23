@@ -43,10 +43,15 @@ both at any time:
 * **Textured shapes:** images drawn through any 2D affine transform (rotate,
   scale, skew), polygons filled with a texture, and textured triangle meshes,
   each with a tint, optional smoothing, and every blend mode.
-* **Sound:** a four-channel chip. Each channel plays a wavetable (1–64
-  samples) or LFSR noise, through an ADSR envelope and a resonant
-  low/high/band/notch filter, with stereo pan. The oscillators are
-  band-limited (BLEP), so high notes don't alias.
+* **Sound:** an eight-channel chip. Each channel plays a wavetable (1–64
+  samples), LFSR noise, or a lo-fi sample (8-bit, or packed to 4), through
+  an ADSR envelope and a resonant low/high/band/notch filter, with stereo
+  pan. The oscillators are band-limited (BLEP), so high notes don't alias.
+* **Modular synthesis:** two LFOs, a second envelope, a step sequencer and a
+  knob on every channel, with patch cords from them, from noise, or from
+  other channels (FM, ring modulation, ducking) to pitch, phase, wave shape,
+  level, pan, filter, overload and bit-crush. A worn tape echo that blurs
+  into a room, for any channel to be sent to.
 * **Input:** a 10-button virtual pad, raw keyboard, and mouse (position,
   buttons, presses and releases, wheel, a hideable pointer, and a pointer grab
   with raw motion for mouse-look).
@@ -60,8 +65,8 @@ both at any time:
   error and the cart's last log lines on screen.
 * **Developer workflow:** hot reload when the cart file changes (or press F5),
   PNG screenshots (F12), a perf overlay (F10), persistent save data, a
-  headless mode for CI (scripted buttons and mouse, WAV capture), and a
-  drawing benchmark.
+  headless mode for CI (scripted buttons and mouse, WAV capture), a
+  benchmark, and a lint for carts' sound.
 
 ## Quick start
 
@@ -142,6 +147,7 @@ chip. Lumen reaches globals the cart doesn't export by adding them to the
 module's export section when it loads the cart. States are files next to the cart
 (`game.state1` … `game.state4`), keyed to a hash of the cart binary, so a
 state from another build of the cart is refused rather than loaded wrong.
+States from when the sound chip had four channels still load.
 While fast-forwarding, sound plays one frame in four, so the pitch stays the
 same.
 
@@ -191,6 +197,32 @@ preview first, so screenshots are repeatable). Pressing A there launches the
 highlighted cart, so one run can go from the browser into a game.
 
 Exit status is non-zero if the cart traps.
+
+### Checking a cart's sound
+
+The sound chip used to have four channels and no modulators. Carts made for
+it sound the same to the bit, with one exception: calls to channels 4–7 did
+nothing then, and are heard now. `--lint` looks for that, for mistakes, and
+for work the chip could take over:
+
+```sh
+lumen --lint carts/out                  # every cart in a folder
+lumen --lint game.wasm --frames 3600 --at 10:START --at 200-900:RIGHT,A
+```
+
+It reads the cart's code for imports the console doesn't have and for channel
+numbers written out in calls. Then it plays the cart for 20 seconds, pressing
+buttons at random, or those `--at` and the other options say, and listens to
+its sound calls. It can only judge the parts of a game it gets to.
+
+| | |
+|---|---|
+| error | The cart doesn't load, imports something that isn't there, or stops |
+| warning | Calls to channels that used to be silent, or that don't exist; calls that were refused; modulators with no cord |
+| hint | Slides, arpeggios, vibrato, fades and filter sweeps made with a call a frame, and which function would do it; effects that cut into a tune when there are channels free |
+
+A hint is not a fault: the cart is fine as it is. Most carts get "nothing to
+do". Exit status is non-zero only for errors.
 
 ### Controls
 
@@ -395,8 +427,8 @@ there the grab only hides it, and motion comes from its movement over the
 window.
 
 ### Sound
-Four channels, 0–3, mixed in stereo at 48 kHz. Each channel plays either a
-wavetable or noise.
+Eight channels, 0–7, mixed in stereo at 48 kHz. Each plays a wavetable, noise
+or a sample. These ten functions are enough for a whole game:
 
 | Function | Notes |
 |---|---|
@@ -409,6 +441,9 @@ wavetable or noise.
 | `snd_on(ch)`, `snd_off(ch)` | Note on (start the envelope), note off (release) |
 | `snd_master(v: f32)` | Master volume 0–1 |
 
+The mix has room for about four channels at full volume; past that it squashes
+them together. With more, turn them down.
+
 Wavetables are played as a staircase, so a 2-sample table is a true square
 wave. Each step is corrected with a band-limited step (a 32-tap
 Kaiser-windowed sinc), which removes the aliasing a naive oscillator makes: a
@@ -416,6 +451,83 @@ Kaiser-windowed sinc), which removes the aliasing a naive oscillator makes: a
 a state-variable filter (Simper's form) that stays stable when swept. The
 Rust SDK adds `snd::note(ch, midi)`, `snd::note_hz` and ready-made waves in
 `snd::waves`.
+
+#### Notes and channels
+
+| Function | Notes |
+|---|---|
+| `snd_on_for(ch, secs: f32)` | Note on that lets go by itself: a sound effect in one call |
+| `snd_glide(ch, secs: f32)` | Pitch takes this long to reach a new `snd_freq`. 0 jumps |
+| `snd_shape(ch, s: f32)` | Bend the wave, -1 to 1: pulse width on a square, triangle to saw |
+| `snd_dirt(ch, drive: f32, crush: f32)` | Overload, and fewer, coarser samples, 0–1 each; both before the filter |
+| `snd_busy(ch) -> i32` | 1 while the channel sounds, its release included: for finding a free one |
+| `snd_meter(ch) -> f32` | The loudest it got last frame, 0 to about 1, for things on screen that move with sound |
+| `snd_reset(ch)` | Back to how it is at boot, without a click. -1 does every channel and the echo |
+
+#### Samples
+
+| Function | Notes |
+|---|---|
+| `snd_sample(slot, ptr, len, format) -> i32` | Copy a mono sample from cart memory into slot 0–63. Format 0 is signed 8-bit; 1 is 4-bit IMA ADPCM (low half first, no header). `len` is in bytes, and 0 empties the slot |
+| `snd_pcm(ch, slot, cycle: f32, flags) -> i32` | Play a slot. Flags: 1 smooth, 2 loop, 4 loop there and back, 8 reversed |
+| `snd_loop(ch, from, to)` | Loop from one sample to just before another, after `snd_pcm` |
+| `snd_offset(ch, at)` | The sample that notes start from, after `snd_pcm` |
+
+All slots share 512 KiB, which is a minute and a half at 11 kHz packed. `cycle`
+is how many samples make one cycle of the sound, so that `snd_freq` means its
+pitch; with 1, `snd_freq` is the speed in samples per second. Without the
+smooth flag samples are held, with the crunch that has.
+
+#### Modulators and cords
+
+`snd_patch(ch, src, dst, amount: f32) -> i32` plugs a cord into a channel:
+what the source does, times `amount`, moves the destination. A channel takes
+eight cords. The same cord again changes its amount, and 0 pulls it out.
+
+| From | | |
+|---|---|---|
+| 0, 1 | LFO A, LFO B | `snd_lfo(ch, which, shape, hz: f32, start: f32)`: shape 0 sine, 1 triangle, 2 rise, 3 fall, 4 square, 5 random steps, 6 random drift. A note starts it at `start` (0–1); negative lets it run |
+| 2, 3 | Envelope, second envelope | `snd_env2(ch, a, d, s, r: f32)`, in step with the first |
+| 4 | Sequencer | `snd_seq(ch, ptr, len, hz: f32, flags) -> i32`: up to 32 signed bytes, in semitones; flags 1 loop, 2 strike the envelopes on each step. -128 is a rest |
+| 5 | Knob | `snd_knob(ch, v: f32)`, -1 to 1, smoothed: one number from the game for all that hangs on it |
+| 6 | Pitch | octaves above middle C |
+| 7, 8 | Random, noise | a new number for each note; white noise |
+| 16–23 | Channel 0–7's sound | for FM and ring modulation; its volume and pan don't count |
+| 24–31 | Channel 0–7's envelope | for ducking |
+
+| To | | To | |
+|---|---|---|---|
+| 0 | Pitch, in octaves | 6 | Cutoff, in octaves |
+| 1 | Phase, in cycles: FM | 7 | Resonance |
+| 2 | Wave shape | 8 | Overload |
+| 3 | Level, multiplied by 1 plus this | 9 | Crush |
+| 4 | Ring: multiplied by the source | 10 | Echo send |
+| 5 | Pan | 11 | LFO A's speed, in octaves |
+
+A source can be two, one times the other: `a | (b + 1) << 8`. In Rust all of
+these have names:
+
+```rust
+snd::lfo(2, 0, snd::SINE, 5.0, 0.0);
+snd::env2(2, 0.8, 0.0, 1.0, 0.2);
+// A vibrato of a third of a semitone that comes in late, as a singer's does.
+snd::patch(2, snd::LFO_A.times(snd::ENV2), snd::TO_PITCH, 0.3 / 12.0);
+// A bell: channel 6, unheard, pushes channel 7 about.
+snd::vol(6, 0.0);
+snd::patch(7, snd::channel(6), snd::TO_PHASE, 0.3);
+```
+
+#### Echo
+
+`snd_echo(time, feedback, tone, wobble, smear: f32)` sets the one tape echo,
+and `snd_send(ch, amount: f32)` how much of a channel goes to it. `time` is
+up to 1.3 s, and slides when it is changed, as a motor would. `feedback` past
+1 howls but stays bounded. `tone` (Hz) is what each repeat loses the sound
+above; `wobble` (0–1) wears out the motor; `smear` (0–1) blurs the repeats
+into a room.
+
+Anything out of range is clamped or refused (`-1`), and never stops the
+console. A pointer outside the cart's memory stops the cart, as everywhere.
 
 ## Default palette
 
@@ -434,6 +546,7 @@ cart file or folder also times whole carts per frame:
 target/release/lumen --bench              # all primitives
 target/release/lumen --bench spr          # only names containing "spr"
 target/release/lumen --bench carts/out    # primitives, then every cart
+target/release/lumen --bench sound        # a frame of the sound chip
 ```
 
 The drawing code was optimised against this benchmark. A golden-hash test
@@ -475,6 +588,11 @@ What changed:
 With those rows and `lightmap`, drawing a frame of RUBBLE went from 4.3 ms to
 1.25 ms. `--headless` prints the time a cart spends in `update` and `draw`.
 
+Sound is made in the same thread. A 60 Hz frame of it takes 30 µs in silence,
+0.13 ms with four plain channels, 0.26 ms with eight, and 0.7 ms with eight
+that all have filters, modulators, cords and echo. Every channel with all of
+its eight cords, FM, overload and crush at once comes to about 1 ms.
+
 A full SIXFOLD gameplay frame went from 527 µs to 389 µs. Most of what remains
 is the wasm interpreter running the game's own code.
 
@@ -484,7 +602,11 @@ is the wasm interpreter running the game's own code.
 host/     the console
   src/gfx.rs       framebuffer, primitives, blitting, palette, blending
   src/gfx/tex.rs   textured shapes: affine blits, polygons, triangles
-  src/audio.rs     the sound chip (wavetables, noise, BLEP, filters, envelopes)
+  src/audio.rs     the sound chip (wavetables, noise, BLEP, filters, the mix)
+  src/audio/modular.rs   envelopes, LFOs, the sequencer, patch cords
+  src/audio/pcm.rs       sample slots and their playback
+  src/audio/echo.rs      the tape echo
+  src/lint.rs      `--lint`
   src/cart.rs      cart loading, fuel limits, host API bindings, save states
   src/state.rs     save-state encoding and the wasm global-export patcher
   src/frontend.rs  backend-independent window logic: pacing, hotkeys, states, OSD
@@ -513,8 +635,12 @@ Run the tests with `cargo test`. They cover:
 * the rasterisation rules, blitting and blending, and pixel-exact output of
   the optimised drawing code;
 * runtime failure modes (fuel exhaustion, out-of-bounds pointers, bad modes);
-* save-state round trips;
-* the sound chip: aliasing, filters, envelopes, and frame pacing;
+* save-state round trips, with the whole sound chip going, and states from
+  when it had four channels;
+* the sound chip: aliasing, filters, envelopes, samples, modulators, cords,
+  the echo, and frame pacing; four-channel carts against hashes of the old
+  chip's output; and carts that call everything with nonsense;
+* what `--lint` finds, and what it leaves alone;
 * the frontend: pause, step, fast forward, save slots, mouse mapping
   through the letterbox, and the pointer grab (motion, Esc, pause).
 

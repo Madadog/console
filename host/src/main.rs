@@ -19,6 +19,7 @@ mod font;
 mod frontend;
 mod gfx;
 mod input;
+mod lint;
 mod post;
 mod shell;
 mod shot;
@@ -66,6 +67,11 @@ OPTIONS:
     --wav FILE          headless: record the sound to a 48 kHz stereo WAV
     --bench [FILTER]    time every drawing primitive in both colour modes; with
                         a CART or FOLDER, also time whole carts per frame
+    --lint              look over a CART, or every cart in FOLDER, for sound the
+                        eight-channel chip has changed or could do better: plays
+                        20 seconds (or --frames N) with buttons pressed at random
+                        (or as --at and the rest say). Fails only if a cart is
+                        broken.
     -h, --help          show this help
 
 KEYS (window):
@@ -123,12 +129,14 @@ pub struct Args {
     pub shader: Option<post::Shader>,
     pub mute: bool,
     pub bench: Option<String>,
+    pub lint: bool,
 }
 
 fn parse_args() -> Result<Args, String> {
     let mut it = std::env::args().skip(1);
     let mut a = Args { scale: 3, fuel: 500_000_000, watch: true, frames: 60, ..Default::default() };
     let mut cart = None;
+    let mut frames = None;
     fn num<T: std::str::FromStr>(flag: &str, v: Option<String>) -> Result<T, String> {
         let v = v.ok_or_else(|| format!("{flag} needs a value"))?;
         v.replace('_', "").parse().map_err(|_| format!("{flag}: invalid number '{v}'"))
@@ -145,7 +153,7 @@ fn parse_args() -> Result<Args, String> {
             "--seed" => a.seed = Some(num(&arg, it.next())?),
             "--no-watch" => a.watch = false,
             "--headless" => a.headless = true,
-            "--frames" => a.frames = num(&arg, it.next())?,
+            "--frames" => frames = Some(num(&arg, it.next())?),
             "--screenshot" => a.screenshot = Some(it.next().ok_or("--screenshot needs a path")?.into()),
             "--shot-scale" => a.shot_scale = Some(num::<u32>(&arg, it.next())?.clamp(1, 16)),
             "--hold" => a.hold = input::parse_buttons(&it.next().ok_or("--hold needs buttons")?)?,
@@ -155,6 +163,7 @@ fn parse_args() -> Result<Args, String> {
             "--mouse-move" => a.motion.push(parse_motion(&it.next().ok_or("--mouse-move needs FRAME:DX,DY")?)?),
             "--wav" => a.wav = Some(it.next().ok_or("--wav needs a path")?.into()),
             "--mute" => a.mute = true,
+            "--lint" => a.lint = true,
             "--bench" => {
                 a.bench = Some(String::new());
                 // An optional filter word follows, unless it is a path.
@@ -191,6 +200,7 @@ fn parse_args() -> Result<Args, String> {
         }
     }
     a.cart = cart;
+    a.frames = frames.unwrap_or(if a.lint { 1200 } else { 60 });
     Ok(a)
 }
 
@@ -258,6 +268,28 @@ fn parse_mouse(s: &str) -> Result<MouseAt, String> {
     Ok(MouseAt { first, last, x: coord(x)?, y: coord(y)?, buttons })
 }
 
+/// The input that `--at`, `--hold`, `--mouse` and the rest ask for on frame `f`.
+fn scripted(a: &Args, f: u32, inp: &mut input::Input) {
+    inp.buttons = a.at.iter().filter(|(lo, hi, _)| (*lo..=*hi).contains(&f)).fold(a.hold, |m, at| m | at.2);
+    inp.mouse_buttons = 0;
+    inp.mouse_inside = false;
+    inp.keys = [false; 256];
+    for (_, _, keys) in a.keys.iter().filter(|k| (k.0..=k.1).contains(&f)) {
+        for &k in keys {
+            inp.keys[k as usize] = true;
+        }
+    }
+    for m in a.mouse.iter().filter(|m| (m.first..=m.last).contains(&f)) {
+        inp.mouse = (m.x, m.y);
+        inp.mouse_inside = true;
+        inp.mouse_buttons |= m.buttons;
+    }
+    for &(_, _, dx, dy) in a.motion.iter().filter(|m| (m.0..=m.1).contains(&f)) {
+        inp.motion.0 += dx;
+        inp.motion.1 += dy;
+    }
+}
+
 fn run_headless(a: &Args) -> Result<(), String> {
     let opts = cart::Options { fuel: a.fuel, seed: a.seed.unwrap_or(1), persist: true };
     let mut sh = shell::Shell::new(a.cart.as_deref(), opts);
@@ -277,24 +309,7 @@ fn run_headless(a: &Args) -> Result<(), String> {
         }
         let inp = sh.input_mut();
         inp.begin_frame();
-        inp.buttons = a.at.iter().filter(|(lo, hi, _)| (*lo..=*hi).contains(&f)).fold(a.hold, |m, at| m | at.2);
-        inp.mouse_buttons = 0;
-        inp.mouse_inside = false;
-        inp.keys = [false; 256];
-        for (_, _, keys) in a.keys.iter().filter(|k| (k.0..=k.1).contains(&f)) {
-            for &k in keys {
-                inp.keys[k as usize] = true;
-            }
-        }
-        for m in a.mouse.iter().filter(|m| (m.first..=m.last).contains(&f)) {
-            inp.mouse = (m.x, m.y);
-            inp.mouse_inside = true;
-            inp.mouse_buttons |= m.buttons;
-        }
-        for &(_, _, dx, dy) in a.motion.iter().filter(|m| (m.0..=m.1).contains(&f)) {
-            inp.motion.0 += dx;
-            inp.motion.1 += dy;
-        }
+        scripted(a, f, inp);
         let before = sh.spent();
         sh.frame();
         let took: f64 = sh.spent().iter().zip(before).map(|(a, b)| a - b).sum();
@@ -345,7 +360,12 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let result = if let Some(f) = &args.bench {
+    let result = if args.lint {
+        let cart = args.cart.as_deref().unwrap_or(std::path::Path::new("."));
+        let own = args.hold != 0 || !(args.at.is_empty() && args.mouse.is_empty() && args.keys.is_empty() && args.motion.is_empty());
+        let script = |f: u32, i: &mut input::Input| scripted(&args, f, i);
+        lint::run(cart, args.fuel, args.frames, if own { Some(&script) } else { None })
+    } else if let Some(f) = &args.bench {
         bench::run((!f.is_empty()).then_some(f.as_str()), args.cart.as_deref(), 1.0)
     } else if args.headless {
         run_headless(&args)
