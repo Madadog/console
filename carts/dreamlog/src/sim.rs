@@ -1,846 +1,779 @@
-//! The rules: walking, the six abilities, foes, and going from place to
-//! place. No console calls, so this builds natively and is tested.
+//! A night: walking about in a dream, breath, plates and doors, lamps, and
+//! writing by them. What the thing in the dream does is in `presence.rs`; how
+//! one gets from tile to tile is in `world.rs`. No console calls, so this
+//! builds natively and is tested.
+//!
+//! The rules the solver has to agree with:
+//!
+//! * You are on the tile your feet are on. You can be anywhere on it, and get
+//!   to any tile that [`Place::steps`] says.
+//! * A plate is down while you or it is on any tile with its number, and its
+//!   doors are open while it is down. A door somebody is standing in stays.
+//! * Words, the keepsake and the form are taken by walking on to them. A lamp
+//!   is lit by standing on its tile or beside it, and is where you come back
+//!   to. Standing there you can write, if you are lucid.
+//! * A word can't be written if it wouldn't hold you where you stand, or it
+//!   where it stands.
+//! * Rewriting undoes whatever became of that blank, and only that one. Then
+//!   the two react.
 
+use crate::presence::*;
+use crate::words::*;
 use crate::world::*;
 
-#[derive(Clone, Copy, Default)]
+/// Half the width of anybody's feet.
+pub const HALF: f32 = 5.0;
+pub const WALK: f32 = 1.15;
+pub const HURRY: f32 = 1.8;
+pub const IN_SNOW: f32 = 0.6;
+const CARRY: f32 = 1.7;
+/// How long a press of Z waits for you to get there, if you were a step short.
+pub const EAGER: i32 = 10;
+/// Frames: three quarters of a minute.
+pub const FRUITLESS: u32 = 45 * 60;
+const FLY: f32 = 2.6;
+
+/// How far light reaches, in tiles.
+const LAMP_LIGHT: f32 = 4.0;
+const EMBER_LIGHT: f32 = 2.6;
+
+/// How far a step is heard, in pixels.
+pub const HEARD_ON_FLOOR: f32 = 13.0;
+pub const HEARD_HURRYING: f32 = 5.0 * TS;
+pub const HEARD_ON_PAPER: f32 = 9.0 * TS;
+const HEARD_GASP: f32 = 5.0 * TS;
+/// The breath that being hunted leaves you.
+const HUNTED: f32 = 0.2;
+
+#[derive(Clone, Copy, Default, Debug)]
 pub struct Input {
     pub dx: f32,
     pub dy: f32,
-    /// Use what is in front of you, or swing the shears.
+    /// Look, talk: just pressed.
     pub act: bool,
-    pub dash: bool,
-    pub shoot: bool,
-    pub hush: bool,
+    /// Hold still and hold your breath.
+    pub still: bool,
+    pub hurry: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Event {
-    Swing,
-    Cut(f32, f32),
-    Dash,
-    Fall,
-    Shoot,
-    Melt(f32, f32),
-    HushOn,
-    HushOff,
-    Hurt,
-    FoeHit(f32, f32),
-    FoeDie(f32, f32, FoeKind),
-    FoeShot,
-    Windup,
-    Ability(u8),
-    Keepsake,
-    Heal,
-    Use(Kind),
-    /// Walked into something an ability you lack would get you past.
-    Blocked(Tile),
-    /// A stairwell door to a place not yet reached on foot.
-    Sealed,
-    Died,
+    /// A foot goes down. `on` is what the ground is made of, if a word made
+    /// it; `reach` how far it is heard, in pixels.
+    Step { x: f32, y: f32, on: Option<Matter>, reach: f32, hurry: bool },
+    /// The wind takes you; it takes you over a drop; it puts you down.
+    Carried,
+    Flown,
+    Landed,
+    /// Lamp `n`, lit for the first time tonight.
+    Lamp(u8),
+    /// `map.things[i]`.
+    Took(usize),
+    /// Sign `n`.
+    Read(u8),
+    /// Plate `n`, and whether it is down.
+    Plate(u8, bool),
+    ItsDoor(i32, i32),
+    ItSteps { x: f32, y: f32, wading: bool },
+    /// It has seen or heard you, and is looking; it comes; it gives up.
+    Noticed,
+    Hunts,
+    Lost,
+    /// It has hold of you.
+    Grabbed,
+    /// You started to hold your breath; let it go; couldn't hold it any more.
+    Held,
+    Breathed,
+    Gasped,
+    /// The night is over: out of breath, or you met it.
+    Caught,
+    Met,
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Travel {
-    Area { to: usize, from: usize },
-    Wake,
-    Sleep,
-    Hall,
-    Morning,
-    Street,
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum End {
+    Caught,
+    Met,
 }
 
-/// What is kept between sessions.
-#[derive(Clone, Copy, Default, PartialEq, Debug)]
-pub struct Progress {
-    pub abil: u8,
-    pub keeps: u8,
-    /// Bit `n`: area `n` has been walked into.
-    pub visited: u8,
-    pub ended: bool,
+/// Why the pencil won't.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Refusal {
+    /// It wouldn't hold you; it wouldn't hold it.
+    Underfoot,
+    UnderIt,
+    /// Not by a lamp, or not lucid.
+    NotHere,
+    /// In ink.
+    Inked,
 }
 
-impl Progress {
-    pub fn to_bytes(self) -> [u8; 5] {
-        [0xD7, self.abil, self.keeps, self.visited, self.ended as u8]
-    }
-    pub fn from_bytes(b: &[u8]) -> Option<Progress> {
-        (b.len() >= 5 && b[0] == 0xD7).then(|| Progress {
-            abil: b[1] & ALL,
-            keeps: b[2] & ALL,
-            visited: b[3],
-            ended: b[4] != 0,
-        })
-    }
-}
-
-#[derive(Clone, Copy, Default)]
-pub struct Player {
+/// Somebody walking about: you, in a dream, in the flat, on the street.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Walker {
     pub x: f32,
     pub y: f32,
+    pub vx: f32,
+    pub vy: f32,
     /// Facing, a unit vector.
     pub fx: f32,
     pub fy: f32,
-    pub hp: i32,
-    pub inv: i32,
-    pub swing: i32,
-    pub dash: i32,
-    pub dash_cd: i32,
-    extra: i32,
-    ddx: f32,
-    ddy: f32,
-    from: (f32, f32),
-    pub shoot_cd: i32,
-    pub hush: i32,
-    pub hush_cd: i32,
-    pub stun: i32,
-    /// Distance walked, for the legs.
-    pub walk: f32,
+    /// How far, ever: for the legs.
+    pub walked: f32,
 }
 
-#[derive(Clone, Copy)]
-pub struct Foe {
-    pub kind: FoeKind,
-    pub x: f32,
-    pub y: f32,
-    pub hp: i32,
-    pub max: i32,
-    pub r: f32,
-    pub state: u8,
-    pub t: i32,
-    pub n: u32,
-    pub vx: f32,
-    pub vy: f32,
-    pub hit: i32,
-}
-
-#[derive(Clone, Copy)]
-pub struct Shot {
-    pub x: f32,
-    pub y: f32,
-    pub vx: f32,
-    pub vy: f32,
-    pub life: i32,
-    pub mine: bool,
-}
-
-pub const HALF: f32 = 5.0;
-pub const HUSH_TIME: i32 = 110;
-
-pub struct Sim {
-    pub area: usize,
-    pub map: Map,
-    pub things: Vec<Thing>,
-    pub foes: Vec<Foe>,
-    pub shots: Vec<Shot>,
-    /// Motes a foe leaves: x, y, frames left. Each mends a heart.
-    pub motes: Vec<(f32, f32, i32)>,
-    pub p: Player,
-    pub prog: Progress,
-    pub events: Vec<Event>,
-    /// A journey waiting on [`Sim::travel`]; nothing moves until it is taken.
-    pub pending: Option<Travel>,
-    /// Nothing can hurt the player (for the test bot).
-    pub god: bool,
-    pub t: u32,
-    lock: bool,
-    rng: Rng,
-}
-
-impl Sim {
-    pub fn new(prog: Progress) -> Sim {
-        let mut s = Sim {
-            area: APT,
-            map: Map::new(1, 1),
-            things: Vec::new(),
-            foes: Vec::new(),
-            shots: Vec::new(),
-            motes: Vec::new(),
-            p: Player { fy: 1.0, ..Player::default() },
-            prog,
-            events: Vec::new(),
-            pending: None,
-            god: false,
-            t: 0,
-            lock: false,
-            rng: Rng(0xC0FF_EE11),
-        };
-        s.enter(APT, None);
-        s
+impl Walker {
+    pub fn at(x: f32, y: f32) -> Walker {
+        Walker { x, y, fy: 1.0, ..Walker::default() }
+    }
+    pub fn speed(&self) -> f32 {
+        self.vx.hypot(self.vy)
+    }
+    fn fits(x: f32, y: f32, free: &dyn Fn(f32, f32) -> bool) -> bool {
+        [(-HALF, -HALF), (HALF, -HALF), (-HALF, HALF), (HALF, HALF)].iter().all(|(a, b)| free(x + a, y + b))
     }
 
-    pub fn has(&self, a: u8) -> bool {
-        self.prog.abil & a != 0
-    }
-    pub fn max_hp(&self) -> i32 {
-        4 + self.prog.keeps.count_ones() as i32
-    }
-    /// The flat by daylight, after the door.
-    pub fn morning(&self) -> bool {
-        self.area == APT && self.prog.ended
-    }
-    pub fn guardian(&self) -> Option<&Foe> {
-        self.foes.iter().find(|f| matches!(f.kind, FoeKind::Guardian | FoeKind::Door))
-    }
-
-    fn enter(&mut self, area: usize, from: Option<usize>) {
-        let b = build(area);
-        self.area = area;
-        self.map = b.map;
-        self.things = b.things;
-        self.shots.clear();
-        self.motes.clear();
-        self.foes.clear();
-        for (kind, x, y) in b.spawns {
-            if kind == FoeKind::Guardian && self.has(1 << (area - 1)) {
-                continue;
-            }
-            let (hp, r) = match kind {
-                FoeKind::Moth => (2, 4.0),
-                FoeKind::Lunger => (3, 6.0),
-                FoeKind::Spitter => (2, 6.0),
-                FoeKind::Guardian => (10 + 3 * area as i32, 11.0),
-                FoeKind::Door => (44, 15.0),
-            };
-            self.foes.push(Foe { kind, x, y, hp, max: hp, r, state: 0, t: 0, n: 0, vx: 0.0, vy: 0.0, hit: 0 });
+    /// Get up to speed in a few frames, and stop in fewer.
+    pub fn walk(&mut self, dx: f32, dy: f32, speed: f32, free: &dyn Fn(f32, f32) -> bool) {
+        let l = dx.hypot(dy);
+        let (tx, ty) = if l > 0.0 { (dx / l * speed, dy / l * speed) } else { (0.0, 0.0) };
+        let k = if l > 0.0 { 0.26 } else { 0.4 };
+        self.vx += (tx - self.vx) * k;
+        self.vy += (ty - self.vy) * k;
+        if self.speed() < 0.05 {
+            (self.vx, self.vy) = (0.0, 0.0);
         }
-        let keeps = self.prog.keeps;
-        self.things.retain(|t| !matches!(t.kind, Kind::Keepsake(i) if keeps & (1 << i) != 0));
-        let at = from.and_then(|f| self.things.iter().find(|t| t.kind == Kind::Portal(f)));
-        let (x, y) = at.map_or(b.start, |t| (t.x, t.y));
-        let keep = self.p;
-        self.p = Player { x, y, fx: 0.0, fy: 1.0, hp: keep.hp, ..Player::default() };
-        self.p.from = (x, y);
-        if area == APT || area == HUB || self.p.hp <= 0 {
-            self.p.hp = self.max_hp();
+        if l > 0.0 {
+            (self.fx, self.fy) = (dx / l, dy / l);
         }
-        if (1..=6).contains(&area) {
-            self.prog.visited |= 1 << area;
-        }
-        self.lock = true;
-    }
-
-    /// Make the pending journey. Returns it, so the caller can mark it.
-    pub fn travel(&mut self) -> Option<Travel> {
-        let t = self.pending.take()?;
-        match t {
-            Travel::Area { to, from } => self.enter(to, Some(from)),
-            Travel::Wake | Travel::Morning => self.enter(APT, None),
-            Travel::Sleep => self.enter(HUB, None),
-            Travel::Hall => self.enter(HALL, None),
-            Travel::Street => {}
-        }
-        Some(t)
-    }
-
-    /// Wake up from anywhere in a dream.
-    pub fn wake(&mut self) {
-        if self.area != APT && self.pending.is_none() {
-            self.pending = Some(Travel::Wake);
+        let from = (self.x, self.y);
+        self.go(self.vx, self.vy, free);
+        let went = (self.x - from.0).hypot(self.y - from.1);
+        self.walked += went;
+        // Pushing at a wall is standing still.
+        if went < 0.05 {
+            (self.vx, self.vy) = (0.0, 0.0);
         }
     }
 
-    fn stand(&self, t: Tile) -> bool {
-        match t {
-            Tile::Floor => true,
-            Tile::Gap => self.p.dash > 0,
-            Tile::Dark => self.has(LAMP),
-            Tile::Water => self.has(FLOAT),
-            Tile::Grate => self.p.hush > 0,
-            _ => false,
-        }
-    }
-    fn corners(x: f32, y: f32, h: f32) -> [(f32, f32); 4] {
-        [(x - h, y - h), (x + h, y - h), (x - h, y + h), (x + h, y + h)]
-    }
-    fn fits(&self, x: f32, y: f32) -> bool {
-        Self::corners(x, y, HALF).iter().all(|&(cx, cy)| self.stand(self.map.at(cx, cy)))
-    }
-    /// Whether the player is standing on any of `t`.
-    pub fn over(&self, t: Tile) -> bool {
-        Self::corners(self.p.x, self.p.y, HALF).iter().any(|&(cx, cy)| self.map.at(cx, cy) == t)
-    }
-    /// Move by an amount, each axis on its own. True if something stopped it.
-    /// Walking straight at the lip of an opening slides you round into it.
-    fn step(&mut self, mx: f32, my: f32) -> bool {
-        let mut blocked = false;
+    /// Move, each axis on its own. Where a corner is in the way but there is
+    /// room just beside it, slide round it: openings are easy to go through
+    /// without lining up.
+    pub fn go(&mut self, mx: f32, my: f32, free: &dyn Fn(f32, f32) -> bool) {
+        const REACH: i32 = 7;
         if mx != 0.0 {
-            if self.fits(self.p.x + mx, self.p.y) {
-                self.p.x += mx;
-            } else if my == 0.0 && self.p.dash == 0 {
-                let slide = [1.0, -1.0].into_iter().find(|s| self.fits(self.p.x + mx, self.p.y + s * 6.0) && self.fits(self.p.x, self.p.y + s));
-                match slide {
-                    Some(s) => self.p.y += s,
-                    None => blocked = true,
+            if Self::fits(self.x + mx, self.y, free) {
+                self.x += mx;
+            } else if my.abs() <= mx.abs() {
+                let ahead = mx.signum();
+                let way = (1..=REACH).flat_map(|r| [r as f32, -r as f32]).find(|&r| {
+                    Self::fits(self.x + ahead, self.y + r, free) && Self::fits(self.x, self.y + r.signum(), free)
+                });
+                if let Some(r) = way.filter(|r| my == 0.0 || r.signum() == my.signum()) {
+                    self.y += r.signum() * mx.abs().min(r.abs()).min(1.0);
                 }
-            } else {
-                blocked = true;
             }
         }
         if my != 0.0 {
-            if self.fits(self.p.x, self.p.y + my) {
-                self.p.y += my;
-            } else if mx == 0.0 && self.p.dash == 0 {
-                let slide = [1.0, -1.0].into_iter().find(|s| self.fits(self.p.x + s * 6.0, self.p.y + my) && self.fits(self.p.x + s, self.p.y));
-                match slide {
-                    Some(s) => self.p.x += s,
-                    None => blocked = true,
+            if Self::fits(self.x, self.y + my, free) {
+                self.y += my;
+            } else if mx.abs() <= my.abs() {
+                let ahead = my.signum();
+                let way = (1..=REACH).flat_map(|r| [r as f32, -r as f32]).find(|&r| {
+                    Self::fits(self.x + r, self.y + ahead, free) && Self::fits(self.x + r.signum(), self.y, free)
+                });
+                if let Some(r) = way.filter(|r| mx == 0.0 || r.signum() == mx.signum()) {
+                    self.x += r.signum() * my.abs().min(r.abs()).min(1.0);
                 }
-            } else {
-                blocked = true;
             }
         }
-        blocked
     }
+}
+
+/// How a night starts: all that is kept from the nights before it.
+#[derive(Clone, Copy, Debug)]
+pub struct Night {
+    /// 0 the stairwell, 1-6 the dreams.
+    pub place: usize,
+    pub page: Page,
+    /// The last lamp you were by.
+    pub lamp: Option<u8>,
+    /// Bit `i`: `map.things[i]` has been taken.
+    pub taken: u32,
+    /// You know you are asleep, and can write by a lamp.
+    pub lucid: bool,
+    /// You slept on it: see [`Map::shift`]. It doesn't hunt, either.
+    pub shifted: bool,
+    /// Finished before: nobody is there.
+    pub empty: bool,
+    /// Breath lasts twice as long.
+    pub gentle: bool,
+}
+
+struct Flight {
+    from: (f32, f32),
+    to: (f32, f32),
+    k: f32,
+}
+
+pub struct Sim {
+    pub place: usize,
+    pub inked: bool,
+    pub at: Place,
+    pub page: Page,
+    pub you: Walker,
+    pub tile: (i32, i32),
+    pub it: Option<It>,
+    /// 0 to 1.
+    pub breath: f32,
+    /// Holding still, holding it.
+    pub holding: bool,
+    /// Frames until you can again.
+    winded: i32,
+    pub hurrying: bool,
+    pub carried: bool,
+    flight: Option<Flight>,
+    /// How far open the doors of plates 1-4 are, 0 to 1. Only for show:
+    /// `at.doors` is what counts.
+    pub doors: [f32; 4],
+    pub down: u8,
+    pub taken: u32,
+    pub lamp: Option<u8>,
+    /// Bit `n`: lamp `n` has been lit tonight.
+    pub lit: u32,
+    /// Which tiles have light on them.
+    light: Vec<bool>,
+    /// When you last crossed each tile of snow, for it to follow.
+    pub tracks: Vec<u32>,
+    pub lucid: bool,
+    pub gentle: bool,
+    shifted: bool,
+    pub over: Option<End>,
+    pub events: Vec<Event>,
+    pub t: u32,
+    grabbed: i32,
+    since_step: f32,
+    /// Frames for which a press of Z still counts.
+    eager: i32,
+    /// What had been taken when the night began, and the lamp.
+    began: (u32, Option<u8>),
+}
+
+impl Sim {
+    pub fn new(dream: &Dream, n: Night) -> Sim {
+        let d = Dream { page: n.page, rows: dream.rows, words: dream.words, ..*dream };
+        let mut map = Map::read(&d);
+        if n.shifted {
+            map.shift();
+        }
+        let tile = map.lamp(n.lamp);
+        let (x, y) = middle(tile);
+        let it = map.home.filter(|_| !n.empty && n.place != 0).map(|h| {
+            // Having been slept on, it has stopped looking for you.
+            let m = if n.shifted && n.page.it.hunts() { Manner::Waits } else { n.page.it };
+            It::new(h, if n.shifted && n.place == 6 { Manner::Follows } else { m }, n.place == 6)
+        });
+        let mut s = Sim {
+            place: n.place,
+            inked: dream.inked,
+            tracks: vec![0; map.tiles.len()],
+            at: Place::new(map),
+            page: n.page,
+            you: Walker::at(x, y),
+            tile,
+            it,
+            breath: 1.0,
+            holding: false,
+            winded: 0,
+            hurrying: false,
+            carried: false,
+            flight: None,
+            doors: [0.0; 4],
+            down: 0,
+            taken: n.taken,
+            lamp: n.lamp,
+            lit: n.lamp.map_or(0, |l| 1 << l),
+            light: Vec::new(),
+            lucid: n.lucid,
+            gentle: n.gentle,
+            shifted: n.shifted,
+            over: None,
+            events: Vec::new(),
+            t: 0,
+            grabbed: 0,
+            since_step: 0.0,
+            eager: 0,
+            began: (n.taken, n.lamp),
+        };
+        s.relight();
+        s
+    }
+
+    // ------------------------------------------------------------ what is so
+
+    pub fn map(&self) -> &Map {
+        &self.at.map
+    }
+    /// What you are standing on, if a word made it.
+    pub fn under(&self) -> Option<Matter> {
+        match self.at.map.ground(self.tile.0, self.tile.1) {
+            Ground::Made(m) => Some(m),
+            _ => None,
+        }
+    }
+    pub fn flying(&self) -> bool {
+        self.flight.is_some()
+    }
+    /// The lamp you are by.
+    pub fn at_lamp(&self) -> Option<u8> {
+        self.at.map.things.iter().find_map(|t| match t.kind {
+            Kind::Lamp(n) if beside((t.x, t.y), self.tile) => Some(n),
+            _ => None,
+        })
+    }
+    /// Whether light falls on a tile: near a lamp, or embers, with nothing in
+    /// the way. Everywhere else is shadow.
+    pub fn lit_at(&self, x: i32, y: i32) -> bool {
+        let m = &self.at.map;
+        x >= 0 && y >= 0 && x < m.w && y < m.h && self.light[(y * m.w + x) as usize]
+    }
+    /// It can't tell you are here. In smoke, always (from more than a step
+    /// off); in shadow, or by something that can't see, while you hold still.
+    pub fn unseen(&self) -> bool {
+        let blind = self.it.as_ref().is_some_and(|i| i.manner == Manner::Listens);
+        self.under() == Some(Matter::Smoke) || self.holding && (blind || !self.lit_at(self.tile.0, self.tile.1))
+    }
+    /// How far you can see, 0 to 1: less in smoke, and less the nearer the
+    /// drift is.
+    pub fn sight(&self) -> f32 {
+        let smoke = if self.under() == Some(Matter::Smoke) { 0.35 } else { 1.0 };
+        let drift = match &self.it {
+            Some(i) if i.drifts => (((i.x - self.you.x).hypot(i.y - self.you.y) - 10.0) / 150.0).clamp(0.2, 1.0),
+            _ => 1.0,
+        };
+        smoke * drift
+    }
+    /// 0 safe, 1 it has you: for the sound.
+    pub fn danger(&self) -> f32 {
+        let Some(i) = &self.it else { return 0.0 };
+        let near = (1.0 - (i.x - self.you.x).hypot(i.y - self.you.y) / 160.0).clamp(0.0, 1.0);
+        if i.drifts { near } else { i.alert() * (0.4 + 0.6 * near) }
+    }
+    /// Whether Z would end it.
+    pub fn can_meet(&self) -> bool {
+        let Some(i) = &self.it else { return false };
+        self.place != 6 && self.flight.is_none() && meeting(self.place, &self.at, i.manner, self.tile, i.tile)
+    }
+    /// A long night that came to nothing. It counts as a bad waking, for the
+    /// hints: being lost isn't always being caught.
+    pub fn fruitless(&self) -> bool {
+        self.t > FRUITLESS && self.began == (self.taken, self.lamp)
+    }
+    /// The sign you are by.
+    pub fn sign(&self) -> Option<u8> {
+        self.at.map.things.iter().find_map(|t| match t.kind {
+            Kind::Sign(n) if beside((t.x, t.y), self.tile) => Some(n),
+            _ => None,
+        })
+    }
+    /// Where the dream ends from here: it, or the place it leads.
+    pub fn goal(&self) -> Option<(f32, f32)> {
+        match (self.place, self.at.map.end(), &self.it) {
+            (3 | 6, Some(e), _) => Some(middle(e)),
+            (_, _, Some(i)) => Some((i.x, i.y)),
+            (_, e, _) => e.map(middle),
+        }
+    }
+
+    fn relight(&mut self) {
+        let m = &self.at.map;
+        let mut from: Vec<((i32, i32), f32)> = Vec::new();
+        for t in &m.things {
+            if matches!(t.kind, Kind::Lamp(_)) {
+                from.push(((t.x, t.y), LAMP_LIGHT));
+            }
+        }
+        let all = (0..m.h).flat_map(|y| (0..m.w).map(move |x| (x, y)));
+        from.extend(all.filter(|&(x, y)| m.ground(x, y) == Ground::Made(Matter::Ember)).map(|t| (t, EMBER_LIGHT)));
+        let mut light = vec![false; m.tiles.len()];
+        for (t, r) in from {
+            let n = r as i32;
+            for y in (t.1 - n).max(0)..=(t.1 + n).min(m.h - 1) {
+                for x in (t.0 - n).max(0)..=(t.0 + n).min(m.w - 1) {
+                    let i = (y * m.w + x) as usize;
+                    if !light[i] && ((x - t.0) as f32).hypot((y - t.1) as f32) <= r {
+                        light[i] = self.at.sight(middle(t), middle((x, y)));
+                    }
+                }
+            }
+        }
+        self.light = light;
+    }
+
+    // --------------------------------------------------------------- writing
+
+    /// Write a word in a blank (0 and 1 are the ground, 2 what it does), by a
+    /// lamp. Gives back the tiles that reacted, for showing.
+    pub fn write(&mut self, blank: usize, w: Word) -> Result<Vec<(i32, i32)>, Refusal> {
+        if !self.lucid || self.at_lamp().is_none() || self.flight.is_some() {
+            return Err(Refusal::NotHere);
+        }
+        match w {
+            Word::Manner(m) => {
+                if self.inked {
+                    return Err(Refusal::Inked);
+                }
+                self.page.it = m;
+                if let Some(i) = &mut self.it {
+                    i.write(m);
+                }
+                Ok(Vec::new())
+            }
+            Word::Matter(m) => {
+                let its = self.it.as_ref().filter(|i| !i.drifts).map(|i| i.tile);
+                let done = rewrite(&mut self.at, blank as u8, m, self.tile, its)?;
+                if blank == 0 {
+                    self.page.a = m;
+                } else {
+                    self.page.b = m;
+                }
+                if let Some(i) = &mut self.it {
+                    i.ground_changed(&self.at);
+                }
+                // An edge of you may be over what no longer holds you.
+                let (cx, cy) = middle(self.tile);
+                let room = TS / 2.0 - HALF - 0.01;
+                self.you.x = self.you.x.clamp(cx - room, cx + room);
+                self.you.y = self.you.y.clamp(cy - room, cy + room);
+                self.tracks.iter_mut().for_each(|t| *t = 0);
+                self.relight();
+                Ok(done)
+            }
+        }
+    }
+
+    // ------------------------------------------------------------- the night
 
     pub fn update(&mut self, inp: Input) {
         self.events.clear();
-        if self.pending.is_some() {
+        if self.over.is_some() {
             return;
         }
         self.t += 1;
-        self.player(inp);
-        self.touch();
-        self.foes_update();
-        self.shots_update();
-        self.reap();
-        let (px, py, full) = (self.p.x, self.p.y, self.p.hp >= self.max_hp());
-        let mut healed = 0;
-        self.motes.retain_mut(|m| {
-            m.2 -= 1;
-            if !full && healed == 0 && (m.0 - px).abs() < 9.0 && (m.1 - py).abs() < 9.0 {
-                healed += 1;
-                return false;
-            }
-            m.2 > 0
-        });
-        if healed > 0 {
-            self.p.hp += 1;
-            self.events.push(Event::Heal);
-        }
-        if self.p.hp <= 0 && self.pending.is_none() {
-            self.events.push(Event::Died);
-            self.pending = Some(Travel::Wake);
-        }
+        let noise = self.walk(&inp);
+        self.plates();
+        self.touch(&inp);
+        self.presence(noise);
+        self.breathe();
     }
 
-    fn player(&mut self, inp: Input) {
-        let dream = self.area != APT;
-        let p = &mut self.p;
-        for t in [&mut p.inv, &mut p.dash_cd, &mut p.shoot_cd, &mut p.hush_cd, &mut p.stun, &mut p.swing] {
-            *t = (*t - 1).max(0);
-        }
-        let (mut dx, mut dy) = (inp.dx, inp.dy);
-        if p.stun > 0 {
-            (dx, dy) = (0.0, 0.0);
-        }
-        let len = (dx * dx + dy * dy).sqrt();
-        let moving = len > 0.0;
-        if moving {
-            (dx, dy) = (dx / len, dy / len);
-            if p.dash == 0 && p.swing == 0 {
-                (p.fx, p.fy) = (dx, dy);
+    fn walk(&mut self, inp: &Input) -> Option<(f32, f32, f32)> {
+        if let Some(f) = &mut self.flight {
+            let l = (f.to.0 - f.from.0).hypot(f.to.1 - f.from.1);
+            f.k = (f.k + FLY / l).min(1.0);
+            self.you.x = f.from.0 + (f.to.0 - f.from.0) * f.k;
+            self.you.y = f.from.1 + (f.to.1 - f.from.1) * f.k;
+            let landed = f.k >= 1.0;
+            self.moved();
+            if landed {
+                self.flight = None;
+                self.events.push(Event::Landed);
             }
+            return None;
         }
-        let free = p.stun == 0;
+        let mut noise = None;
+        // Holding still. It starts when the button does, and lasts while
+        // there is breath.
+        self.winded = (self.winded - 1).max(0);
+        let was = self.holding;
+        self.holding = inp.still && self.winded == 0 && (was || self.breath > 0.12);
+        if self.holding && !was {
+            self.events.push(Event::Held);
+        }
+        if was && !self.holding {
+            self.events.push(Event::Breathed);
+        }
+        let (dx, dy) = if self.holding { (0.0, 0.0) } else { (inp.dx, inp.dy) };
+        self.hurrying = inp.hurry && (dx, dy) != (0.0, 0.0);
 
-        if inp.act && free {
-            if let Some(kind) = self.usable() {
-                self.use_thing(kind);
-            } else if dream && self.has(SHEARS) && self.p.swing == 0 && self.p.hush == 0 {
-                self.p.swing = 16;
-                self.events.push(Event::Swing);
-            }
-        }
-        if self.p.swing == 11 {
-            self.slash();
-        }
-        if inp.shoot && free && dream && self.has(EMBER) && self.p.shoot_cd == 0 && self.p.hush == 0 {
-            let p = &mut self.p;
-            p.shoot_cd = 34;
-            let s = Shot { x: p.x + p.fx * 7.0, y: p.y + p.fy * 7.0, vx: p.fx * 3.6, vy: p.fy * 3.6, life: 42, mine: true };
-            self.shots.push(s);
-            self.events.push(Event::Shoot);
-        }
-        if inp.hush && free && dream && self.has(HUSH) && self.p.hush == 0 && self.p.hush_cd == 0 {
-            self.p.hush = HUSH_TIME;
-            self.events.push(Event::HushOn);
-        }
-        if self.p.hush > 0 {
-            self.p.hush -= 1;
-            if self.p.hush == 0 {
-                // It doesn't let go of you halfway through a grate.
-                if self.over(Tile::Grate) {
-                    self.p.hush = 1;
-                } else {
-                    self.p.hush_cd = 110;
-                    self.events.push(Event::HushOff);
-                }
-            }
-        }
-        if inp.dash && free && dream && self.has(STRIDE) && self.p.dash == 0 && self.p.dash_cd == 0 {
-            let p = &mut self.p;
-            p.dash = 14;
-            p.extra = 0;
-            (p.ddx, p.ddy) = (p.fx, p.fy);
-            p.from = (p.x, p.y);
-            self.events.push(Event::Dash);
-        }
-
-        if self.p.dash > 0 {
-            let (mx, my) = (self.p.ddx * 4.0, self.p.ddy * 4.0);
-            self.step(mx, my);
-            self.p.dash -= 1;
-            if self.p.dash == 0 {
-                if self.over(Tile::Gap) {
-                    if self.p.extra < 8 {
-                        // Carry a little further to the far edge.
-                        self.p.extra += 1;
-                        self.p.dash = 1;
-                    } else {
-                        (self.p.x, self.p.y) = self.p.from;
-                        self.p.stun = 24;
-                        self.events.push(Event::Fall);
-                    }
-                }
-                if self.p.dash == 0 {
-                    self.p.dash_cd = 22;
-                }
-            }
-        } else if moving {
-            let mut sp = if dream { 1.5 } else { 1.0 };
-            if self.over(Tile::Water) {
-                sp *= 0.7;
-            }
-            let blocked = self.step(dx * sp, dy * sp);
-            self.p.walk += sp;
-            if blocked {
-                let t = self.map.at(self.p.x + dx * 12.0, self.p.y + dy * 12.0);
-                if t.needs().is_some_and(|n| n != 0) && !self.stand(t) {
-                    self.events.push(Event::Blocked(t));
-                }
-            }
-        }
-    }
-
-    /// The thing within reach that the action button would use.
-    pub fn usable(&self) -> Option<Kind> {
-        let mut best: Option<(f32, Kind)> = None;
-        for t in &self.things {
-            if matches!(t.kind, Kind::Shrine(_) | Kind::Keepsake(_) | Kind::Portal(_) | Kind::Echo(_)) {
-                continue;
-            }
-            let d = (t.x - self.p.x).hypot(t.y - self.p.y);
-            if d < 27.0 && best.is_none_or(|b| d < b.0) {
-                best = Some((d, t.kind));
-            }
-        }
-        best.map(|b| b.1)
-    }
-
-    fn use_thing(&mut self, kind: Kind) {
-        self.events.push(Event::Use(kind));
-        match kind {
-            Kind::Bed => self.pending = Some(Travel::Sleep),
-            Kind::Landing => self.pending = Some(Travel::Wake),
-            Kind::Door if self.prog.ended => self.pending = Some(Travel::Street),
-            Kind::Door if self.prog.abil == ALL => self.pending = Some(Travel::Hall),
-            _ => {}
-        }
-    }
-
-    fn slash(&mut self) {
-        let (px, py, fx, fy) = (self.p.x, self.p.y, self.p.fx, self.p.fy);
-        for i in 0..self.foes.len() {
-            let f = self.foes[i];
-            let (dx, dy) = (f.x - px, f.y - py);
-            let d = dx.hypot(dy).max(0.01);
-            if d < 22.0 + f.r && (d < 10.0 || (dx * fx + dy * fy) / d > 0.15) {
-                self.hurt_foe(i, 1, fx, fy);
-            }
-        }
-        for (a, b) in [(12.0, 0.0), (22.0, 0.0), (13.0, -8.0), (13.0, 8.0), (23.0, -8.0), (23.0, 8.0)] {
-            let (x, y) = (px + fx * a - fy * b, py + fy * a + fx * b);
-            if self.map.at(x, y) == Tile::Bramble {
-                let (tx, ty) = ((x / TS).floor() as i32, (y / TS).floor() as i32);
-                self.map.set(tx, ty, Tile::Floor);
-                self.events.push(Event::Cut(tx as f32 * TS + 8.0, ty as f32 * TS + 8.0));
-            }
-        }
-    }
-
-    fn hurt_foe(&mut self, i: usize, dmg: i32, kx: f32, ky: f32) {
-        let f = &mut self.foes[i];
-        f.hp -= dmg;
-        f.hit = 8;
-        let (x, y, kind) = (f.x, f.y, f.kind);
-        self.events.push(Event::FoeHit(x, y));
-        if !matches!(kind, FoeKind::Guardian | FoeKind::Door | FoeKind::Spitter) {
-            let mut f = self.foes[i];
-            self.foe_move(&mut f, kx * 7.0, ky * 7.0);
-            self.foes[i] = f;
-        }
-    }
-
-    fn reap(&mut self) {
-        let mut i = 0;
-        while i < self.foes.len() {
-            let f = self.foes[i];
-            if f.hp > 0 {
-                i += 1;
-                continue;
-            }
-            self.foes.swap_remove(i);
-            self.events.push(Event::FoeDie(f.x, f.y, f.kind));
-            match f.kind {
-                FoeKind::Door => {
-                    self.prog.ended = true;
-                    self.pending = Some(Travel::Morning);
-                }
-                FoeKind::Guardian => self.shots.clear(),
-                _ => {
-                    if self.rng.f() < 0.35 {
-                        self.motes.push((f.x, f.y, 600));
-                    }
-                }
-            }
-        }
-    }
-
-    fn touch(&mut self) {
-        let (px, py) = (self.p.x, self.p.y);
-        let near = |t: &Thing, r: f32| (t.x - px).hypot(t.y - py) < r;
-        if !self.things.iter().any(|t| matches!(t.kind, Kind::Portal(_)) && near(t, 15.0)) {
-            self.lock = false;
-        }
-        let guarded = self.guardian().is_some();
-        for i in 0..self.things.len() {
-            let t = self.things[i];
-            match t.kind {
-                Kind::Portal(to) if near(&t, 9.0) && !self.lock => {
-                    if self.area == HUB && to != 1 && self.prog.visited & (1 << to) == 0 {
-                        self.lock = true;
-                        self.events.push(Event::Sealed);
-                    } else {
-                        self.pending = Some(Travel::Area { to, from: self.area });
-                    }
-                }
-                Kind::Shrine(a) if near(&t, 12.0) && !guarded && !self.has(1 << a) => {
-                    self.prog.abil |= 1 << a;
-                    self.p.hp = self.max_hp();
-                    self.events.push(Event::Ability(a));
-                }
-                Kind::Keepsake(k) if near(&t, 12.0) && self.prog.keeps & (1 << k) == 0 => {
-                    self.prog.keeps |= 1 << k;
-                    self.p.hp = self.max_hp();
-                    self.events.push(Event::Keepsake);
-                }
-                _ => {}
-            }
-        }
-        let keeps = self.prog.keeps;
-        self.things.retain(|t| !matches!(t.kind, Kind::Keepsake(i) if keeps & (1 << i) != 0));
-    }
-
-    fn foe_move(&self, f: &mut Foe, mx: f32, my: f32) -> bool {
-        let fly = f.kind == FoeKind::Moth;
-        let ok = |x: f32, y: f32| {
-            Self::corners(x, y, f.r.min(6.0)).iter().all(|&(cx, cy)| match self.map.at(cx, cy) {
-                Tile::Floor | Tile::Dark => true,
-                Tile::Gap | Tile::Water => fly,
-                _ => false,
-            })
+        let at = &self.at;
+        let free = |x: f32, y: f32| {
+            let t = tile_at(x, y);
+            // A door that you are in doesn't shut on you.
+            at.holds(Feet::You, t.0, t.1) || t == self.tile
         };
-        let mut blocked = false;
-        if ok(f.x + mx, f.y) {
-            f.x += mx;
-        } else {
-            blocked = true;
+        // The ground may have changed beside you, or a door shut at your back.
+        // Whatever part of you is over it is eased back to where you stand.
+        if !Walker::fits(self.you.x, self.you.y, &free) {
+            let (cx, cy) = middle(self.tile);
+            self.you.x += (cx - self.you.x).clamp(-1.2, 1.2);
+            self.you.y += (cy - self.you.y).clamp(-1.2, 1.2);
         }
-        if ok(f.x, f.y + my) {
-            f.y += my;
+        let wind = at.downwind(Feet::You, self.tile.0, self.tile.1);
+        let was_carried = self.carried;
+        self.carried = wind.is_some();
+        if let Some(s) = wind {
+            if !was_carried {
+                self.events.push(Event::Carried);
+            }
+            let (wx, wy) = (at.map.wind.0 as f32, at.map.wind.1 as f32);
+            let (cx, cy) = middle(self.tile);
+            // How far off the middle of the tile, along the wind and across.
+            let (ox, oy) = (self.you.x - cx, self.you.y - cy);
+            let along = ox * wx + oy * wy;
+            // Stepping out: which way is held, across the wind?
+            let side = if wx != 0.0 { (0.0, dy) } else { (dx, 0.0) };
+            let out = (self.tile.0 + side.0.signum() as i32 * (side.0 != 0.0) as i32, self.tile.1 + side.1.signum() as i32 * (side.1 != 0.0) as i32);
+            let steps_out = out != self.tile && at.holds(Feet::You, out.0, out.1) && !at.made_of(out.0, out.1, Matter::Wind);
+            let (mut mx, mut my);
+            if steps_out {
+                let pull = (-along).clamp(-CARRY, CARRY);
+                (mx, my) = (wx * pull, wy * pull);
+                if along.abs() < 2.5 {
+                    mx += side.0.signum() * (side.0 != 0.0) as i32 as f32 * WALK;
+                    my += side.1.signum() * (side.1 != 0.0) as i32 as f32 * WALK;
+                }
+            } else {
+                // To the middle of the lane, and on.
+                let c = |o: f32| (-o).clamp(-1.0, 1.0);
+                if wx != 0.0 {
+                    (mx, my) = (wx * CARRY, c(oy));
+                } else {
+                    (mx, my) = (c(ox), wy * CARRY);
+                }
+                if s.how == How::Flown && along > -1.0 {
+                    self.flight = Some(Flight { from: (self.you.x, self.you.y), to: middle((s.x, s.y)), k: 0.0 });
+                    self.events.push(Event::Flown);
+                    return None;
+                }
+            }
+            self.you.go(mx, my, &free);
+            (self.you.vx, self.you.vy) = (mx * 0.5, my * 0.5);
+            (self.you.fx, self.you.fy) = (wx, wy);
         } else {
-            blocked = true;
+            let ground = match self.at.map.ground(self.tile.0, self.tile.1) {
+                Ground::Made(m) => Some(m),
+                _ => None,
+            };
+            let slow = if ground == Some(Matter::Snow) { IN_SNOW } else { 1.0 };
+            let speed = if self.hurrying { HURRY } else { WALK } * slow;
+            let before = self.you.walked;
+            self.you.walk(dx, dy, speed, &free);
+            self.since_step += self.you.walked - before;
+            if self.since_step > if self.hurrying { 17.0 } else { 13.0 } {
+                self.since_step = 0.0;
+                let reach = match (ground, self.hurrying) {
+                    (Some(Matter::Snow), _) => 0.0,
+                    (Some(Matter::Paper), h) => HEARD_ON_PAPER * if h { 1.4 } else { 1.0 },
+                    (_, true) => HEARD_HURRYING,
+                    _ => HEARD_ON_FLOOR,
+                };
+                self.events.push(Event::Step { x: self.you.x, y: self.you.y, on: ground, reach, hurry: self.hurrying });
+                noise = Some((self.you.x, self.you.y, reach));
+            }
         }
-        blocked
+        self.moved();
+        noise
     }
 
-    fn hurt(&mut self, kx: f32, ky: f32) {
-        if self.god || self.p.inv > 0 || self.p.hush > 0 || self.p.dash > 0 {
+    /// After moving: which tile that is, and what COPIES makes of it.
+    fn moved(&mut self) {
+        let t = tile_at(self.you.x, self.you.y);
+        if t == self.tile {
             return;
         }
-        self.p.hp -= 1;
-        self.p.inv = 70;
-        self.p.swing = 0;
-        self.events.push(Event::Hurt);
-        self.step(kx * 8.0, 0.0);
-        self.step(0.0, ky * 8.0);
-    }
-
-    fn foes_update(&mut self) {
-        let mut foes = std::mem::take(&mut self.foes);
-        let (px, py) = (self.p.x, self.p.y);
-        let seen = self.p.hush == 0;
-        let area = self.area;
-        let mut born: Vec<Foe> = Vec::new();
-        let mut touched = None;
-        let count = foes.len();
-        for f in foes.iter_mut() {
-            f.hit = (f.hit - 1).max(0);
-            let (dx, dy) = (px - f.x, py - f.y);
-            let d = dx.hypot(dy).max(0.01);
-            let (ux, uy) = (dx / d, dy / d);
-            let mut fire: Vec<(f32, f32, f32)> = Vec::new(); // direction, speed
-            let ring = |n: u32, sp: f32, off: f32, fire: &mut Vec<(f32, f32, f32)>| {
-                for k in 0..n {
-                    let a = off + k as f32 * std::f32::consts::TAU / n as f32;
-                    fire.push((a.cos(), a.sin(), sp));
-                }
-            };
-            let fan = |n: i32, spread: f32, sp: f32, fire: &mut Vec<(f32, f32, f32)>| {
-                for k in 0..n {
-                    let a = (k - n / 2) as f32 * spread;
-                    let (s, c) = a.sin_cos();
-                    fire.push((ux * c - uy * s, ux * s + uy * c, sp));
-                }
-            };
-            match f.kind {
-                FoeKind::Moth => {
-                    if seen && d < 120.0 {
-                        f.vx += ux * 0.05;
-                        f.vy += uy * 0.05;
-                    } else {
-                        f.vx += (self.rng.f() - 0.5) * 0.08;
-                        f.vy += (self.rng.f() - 0.5) * 0.08;
-                    }
-                    let v = f.vx.hypot(f.vy);
-                    if v > 0.75 {
-                        f.vx *= 0.75 / v;
-                        f.vy *= 0.75 / v;
-                    }
-                    let (vx, vy) = (f.vx, f.vy);
-                    if self.foe_move(f, vx, vy) {
-                        f.vx *= -0.5;
-                        f.vy *= -0.5;
-                    }
-                }
-                FoeKind::Lunger => match f.state {
-                    0 => {
-                        if seen && d < 130.0 {
-                            self.foe_move(f, ux * 0.55, uy * 0.55);
-                            if d < 60.0 {
-                                f.state = 1;
-                                f.t = 28;
-                                self.events.push(Event::Windup);
-                            }
-                        }
-                    }
-                    1 => {
-                        (f.vx, f.vy) = (ux * 3.2, uy * 3.2);
-                        f.t -= 1;
-                        if f.t <= 0 {
-                            f.state = 2;
-                            f.t = 16;
-                        }
-                    }
-                    2 => {
-                        let (vx, vy) = (f.vx, f.vy);
-                        self.foe_move(f, vx, vy);
-                        f.t -= 1;
-                        if f.t <= 0 {
-                            f.state = 3;
-                            f.t = 45;
-                        }
-                    }
-                    _ => {
-                        f.t -= 1;
-                        if f.t <= 0 {
-                            f.state = 0;
-                        }
-                    }
-                },
-                FoeKind::Spitter => {
-                    f.t += 1;
-                    if !(seen && d < 150.0) {
-                        f.t = f.t.min(60);
-                    }
-                    if f.t >= 110 {
-                        f.t = 0;
-                        fire.push((ux, uy, 1.4));
-                    }
-                }
-                FoeKind::Guardian => match f.state {
-                    0 => {
-                        if seen {
-                            let sp = 0.45 + 0.04 * area as f32;
-                            self.foe_move(f, ux * sp, uy * sp);
-                        }
-                        f.t += 1;
-                        if f.t >= 90 {
-                            f.state = 1;
-                            f.t = 30;
-                            self.events.push(Event::Windup);
-                        }
-                    }
-                    1 => {
-                        f.t -= 1;
-                        if f.t <= 0 {
-                            let k = f.n % if area >= 4 { 3 } else { 2 };
-                            f.n += 1;
-                            match k {
-                                0 => {
-                                    (f.vx, f.vy) = (ux * 3.4, uy * 3.4);
-                                    f.state = 2;
-                                    f.t = 22;
-                                }
-                                1 => {
-                                    ring(8 + area as u32, 1.5, f.n as f32 * 0.4, &mut fire);
-                                    f.state = 0;
-                                    f.t = 0;
-                                }
-                                _ => {
-                                    f.state = 3;
-                                    f.t = 36;
-                                }
-                            }
-                        }
-                    }
-                    2 => {
-                        let (vx, vy) = (f.vx, f.vy);
-                        self.foe_move(f, vx, vy);
-                        f.t -= 1;
-                        if f.t <= 0 {
-                            f.state = 0;
-                            f.t = 30;
-                        }
-                    }
-                    _ => {
-                        if f.t % 12 == 0 {
-                            fan(5, 0.26, 1.7, &mut fire);
-                        }
-                        f.t -= 1;
-                        if f.t <= 0 {
-                            f.state = 0;
-                            f.t = 0;
-                        }
-                    }
-                },
-                FoeKind::Door => {
-                    let period = if f.hp * 2 < f.max { 100 } else { 140 };
-                    f.t += 1;
-                    f.state = (f.t >= period - 30) as u8;
-                    if f.t == period - 30 {
-                        self.events.push(Event::Windup);
-                    }
-                    if f.t >= period && d < 260.0 {
-                        f.t = 0;
-                        match f.n % 4 {
-                            0 => fan(7, 0.22, 1.6, &mut fire),
-                            1 => ring(14, 1.3, f.n as f32 * 0.3, &mut fire),
-                            2 if count + born.len() < 6 => {
-                                for sx in [-34.0, 34.0] {
-                                    born.push(Foe {
-                                        kind: FoeKind::Moth,
-                                        x: f.x + sx,
-                                        y: f.y + 26.0,
-                                        hp: 2,
-                                        max: 2,
-                                        r: 4.0,
-                                        state: 0,
-                                        t: 0,
-                                        n: 0,
-                                        vx: 0.0,
-                                        vy: 0.0,
-                                        hit: 0,
-                                    });
-                                }
-                            }
-                            2 => fan(9, 0.3, 1.4, &mut fire),
-                            _ => {
-                                ring(10, 1.2, 0.0, &mut fire);
-                                ring(10, 1.9, 0.31, &mut fire);
-                            }
-                        }
-                        f.n += 1;
-                    } else if f.t >= period {
-                        f.t = 0;
-                    }
-                }
-            }
-            if !fire.is_empty() {
-                self.events.push(Event::FoeShot);
-            }
-            for (vx, vy, sp) in fire {
-                self.shots.push(Shot { x: f.x, y: f.y, vx: vx * sp, vy: vy * sp, life: 260, mine: false });
-            }
-            if d < f.r + 5.0 && seen {
-                touched = Some((ux, uy));
-            }
+        let (dx, dy) = (t.0 - self.tile.0, t.1 - self.tile.1);
+        if let Some(i) = self.it.as_mut().filter(|i| i.manner == Manner::Copies && !i.drifts) {
+            i.steps.extend((0..dx.abs()).map(|_| (-dx.signum(), 0)));
+            i.steps.extend((0..dy.abs()).map(|_| (0, -dy.signum())));
         }
-        foes.extend(born);
-        self.foes = foes;
-        if let Some((ux, uy)) = touched {
-            self.hurt(ux, uy);
+        self.tile = t;
+        if self.under() == Some(Matter::Snow) {
+            let w = self.at.map.w;
+            self.tracks[(t.1 * w + t.0) as usize] = self.t;
         }
     }
 
-    fn shots_update(&mut self) {
-        let mut shots = std::mem::take(&mut self.shots);
-        let mut struck = None;
-        shots.retain_mut(|s| {
-            s.x += s.vx;
-            s.y += s.vy;
-            s.life -= 1;
-            if s.life <= 0 {
-                return false;
+    fn plates(&mut self) {
+        let m = &self.at.map;
+        let on = |t: (i32, i32)| match m.tile(t.0, t.1) {
+            Tile::Plate(n) => 1u8 << n,
+            _ => 0,
+        };
+        let inside = |t: (i32, i32)| match m.tile(t.0, t.1) {
+            Tile::Door(n) => 1u8 << n,
+            _ => 0,
+        };
+        let you = if self.flight.is_some() { (-1, -1) } else { self.tile };
+        // Nothing that drifts weighs anything.
+        let it = self.it.as_ref().filter(|i| !i.drifts && !i.flying()).map_or((-1, -1), |i| i.tile);
+        let down = on(you) | on(it);
+        for n in 0..4 {
+            if (down ^ self.down) >> n & 1 != 0 {
+                self.events.push(Event::Plate(n, down >> n & 1 != 0));
             }
-            let t = self.map.at(s.x, s.y);
-            match t {
-                Tile::Wall | Tile::Void => return false,
-                Tile::Bramble | Tile::Ice => {
-                    if s.mine {
-                        self.clear_from(s.x, s.y, t);
-                    }
-                    return false;
-                }
-                _ => {}
+        }
+        self.down = down;
+        let doors = down | self.at.doors & (inside(you) | inside(it));
+        if doors != self.at.doors {
+            self.at.doors = doors;
+            if let Some(i) = &mut self.it {
+                i.ground_changed(&self.at);
             }
-            if s.mine {
-                for i in 0..self.foes.len() {
-                    let f = self.foes[i];
-                    if f.hp > 0 && (f.x - s.x).hypot(f.y - s.y) < f.r + 3.0 {
-                        let v = s.vx.hypot(s.vy).max(0.01);
-                        self.hurt_foe(i, 2, s.vx / v, s.vy / v);
-                        return false;
-                    }
-                }
-            } else if (self.p.x - s.x).hypot(self.p.y - s.y) < 6.0 && self.p.hush == 0 && self.p.dash == 0 {
-                if self.p.inv == 0 {
-                    struck = Some((s.vx.signum(), s.vy.signum()));
-                    return false;
-                }
-            }
-            true
-        });
-        self.shots = shots;
-        if let Some((kx, ky)) = struck {
-            self.hurt(kx * 0.5, ky * 0.5);
+        }
+        for n in 0..4 {
+            let to = (doors >> n & 1) as f32;
+            self.doors[n] += (to - self.doors[n]).clamp(-0.08, 0.08);
         }
     }
 
-    /// An ember takes the whole of what it lands on: ice melts, brambles burn.
-    fn clear_from(&mut self, x: f32, y: f32, kind: Tile) {
-        let mut stack = vec![((x / TS).floor() as i32, (y / TS).floor() as i32)];
-        let mut n = 0;
-        while let Some((tx, ty)) = stack.pop() {
-            if self.map.get(tx, ty) != kind || n >= 48 {
-                continue;
-            }
-            n += 1;
-            self.map.set(tx, ty, Tile::Floor);
-            let c = (tx as f32 * TS + 8.0, ty as f32 * TS + 8.0);
-            self.events.push(if kind == Tile::Ice { Event::Melt(c.0, c.1) } else { Event::Cut(c.0, c.1) });
-            stack.extend([(tx + 1, ty), (tx - 1, ty), (tx, ty + 1), (tx, ty - 1)]);
+    /// Lamps, things lying about, things to read, and meeting it.
+    fn touch(&mut self, inp: &Input) {
+        self.eager = if inp.act { EAGER } else { self.eager - 1 };
+        if self.flight.is_some() {
+            return;
         }
+        let act = self.eager > 0;
+        if let Some(n) = self.at_lamp() {
+            if self.lit >> n & 1 == 0 {
+                self.lit |= 1 << n;
+                self.events.push(Event::Lamp(n));
+            }
+            self.lamp = Some(n);
+        }
+        for (i, t) in self.at.map.things.iter().enumerate() {
+            let takes = matches!(t.kind, Kind::Word(_) | Kind::Keepsake | Kind::Form);
+            if takes && (t.x, t.y) == self.tile && self.taken >> i & 1 == 0 {
+                self.taken |= 1 << i;
+                self.events.push(Event::Took(i));
+            }
+        }
+        let holding_at_the_top = self.place == 6
+            && self.holding
+            && self.it.as_ref().is_some_and(|i| {
+                (i.x - self.you.x).hypot(i.y - self.you.y) < 18.0 && meeting(6, &self.at, i.manner, self.tile, i.tile)
+            });
+        // Her desk: being there is enough, if she hasn't been roused.
+        let at_her_desk = self.place == 3 && self.can_meet() && self.it.as_ref().is_some_and(|i| i.mood == Mood::Still);
+        if holding_at_the_top || at_her_desk || act && self.place != 3 && self.can_meet() {
+            self.over = Some(End::Met);
+            self.events.push(Event::Met);
+        } else if act {
+            if let Some(n) = self.sign() {
+                self.eager = 0;
+                self.events.push(Event::Read(n));
+            }
+        }
+    }
+
+    fn presence(&mut self, noise: Option<(f32, f32, f32)>) {
+        let hidden = self.unseen() && (self.holding || self.under() == Some(Matter::Smoke));
+        let lamp = self.at_lamp().is_some();
+        let you = You {
+            x: self.you.x,
+            y: self.you.y,
+            tile: self.tile,
+            moving: self.you.speed() > 0.1 || self.carried || self.flight.is_some(),
+            hurrying: self.hurrying,
+            hidden,
+            holding: self.holding,
+            in_smoke: self.under() == Some(Matter::Smoke),
+            at_lamp: lamp,
+            noise: noise.filter(|n| n.2 > 0.0),
+        };
+        let home = self.at.map.home.unwrap_or(self.at.map.start);
+        let Some(i) = &mut self.it else { return };
+        i.update(&mut self.at, &you, home, &mut self.events);
+        if i.mood == Mood::Hunt && i.manner == Manner::Chases && !i.moving() {
+            i.follow_tracks(&self.at.map, &self.tracks);
+        }
+        let d = (i.x - self.you.x).hypot(i.y - self.you.y);
+        self.grabbed = (self.grabbed - 1).max(0);
+        // Hold still where it can't tell, and it passes you by.
+        let touching = d < 13.0 && self.flight.is_none() && !(self.holding && hidden);
+        if self.shifted || self.over.is_some() || !touching {
+            return;
+        }
+        let gone = if i.drifts {
+            // Sleep takes its time; and stopping is the way out of it.
+            if self.holding || by_the_top(&self.at, self.tile) && meets_at_the_top(i.manner) { 0.0 } else { 1.0 / 110.0 }
+        } else if i.manner.hunts() {
+            1.0 / 36.0
+        } else {
+            0.0
+        };
+        if gone > 0.0 {
+            self.breath -= gone * if self.gentle { 0.5 } else { 1.0 };
+            if self.grabbed == 0 {
+                self.events.push(Event::Grabbed);
+                self.grabbed = 50;
+            }
+        }
+    }
+
+    /// Breath: holding it uses it, and so does being hunted, but never the last
+    /// of it: you only wake if you are touched. It comes back, faster standing
+    /// still, and fastest by a lamp.
+    fn breathe(&mut self) {
+        if self.over.is_some() {
+            return;
+        }
+        let slow = if self.gentle { 0.5 } else { 1.0 };
+        let hunted = self.it.as_ref().is_some_and(|i| !i.drifts && i.manner.hunts() && i.mood == Mood::Hunt);
+        let lamp = self.at_lamp().is_some();
+        let waiting_at_the_top =
+            self.place == 6 && self.it.as_ref().is_some_and(|i| meets_at_the_top(i.manner)) && by_the_top(&self.at, self.tile);
+        if self.holding {
+            if !waiting_at_the_top {
+                self.breath -= slow / 330.0;
+            }
+            // You can't hold it for ever. Nobody dies of it: you breathe, and
+            // it is loud.
+            if self.breath < 0.06 {
+                self.holding = false;
+                self.winded = 90;
+                self.events.push(Event::Gasped);
+                if let Some(i) = self.it.as_mut().filter(|i| i.manner == Manner::Listens) {
+                    i.hear(self.you.x, self.you.y, HEARD_GASP, &mut self.events);
+                }
+            }
+        } else if hunted && !lamp {
+            let near = self.it.as_ref().map_or(0.0, |i| (1.0 - (i.x - self.you.x).hypot(i.y - self.you.y) / 96.0).max(0.0));
+            self.breath = (self.breath - slow * (1.0 + near) / 1100.0).max(self.breath.min(HUNTED));
+        } else {
+            let still = self.you.speed() < 0.1;
+            self.breath += if lamp { 1.0 / 80.0 } else if still { 1.0 / 240.0 } else { 1.0 / 400.0 };
+        }
+        self.breath = self.breath.min(1.0);
+        if self.breath <= 0.0 {
+            self.breath = 0.0;
+            self.over = Some(End::Caught);
+            self.events.push(Event::Caught);
+        }
+    }
+}
+
+/// Fill a blank and let the two react, unless it would drop somebody in it.
+/// One rule, for the sim and the solver. If it is refused nothing changes.
+pub fn rewrite(p: &mut Place, blank: u8, m: Matter, you: (i32, i32), it: Option<(i32, i32)>) -> Result<Vec<(i32, i32)>, Refusal> {
+    let before = p.map.made.clone();
+    p.map.make(blank, m);
+    let done = p.map.react();
+    if let Some(r) = refuses(p, you, it) {
+        p.map.made = before;
+        return Err(r);
+    }
+    Ok(done)
+}
+/// Why the ground as it is now couldn't have been written: it would be under
+/// somebody it doesn't hold.
+pub fn refuses(p: &Place, you: (i32, i32), it: Option<(i32, i32)>) -> Option<Refusal> {
+    let drops = |who, t: (i32, i32)| !p.holds(who, t.0, t.1) && !matches!(p.map.tile(t.0, t.1), Tile::Door(_));
+    if drops(Feet::You, you) {
+        Some(Refusal::Underfoot)
+    } else if it.is_some_and(|t| drops(Feet::Leading, t)) {
+        Some(Refusal::UnderIt)
+    } else {
+        None
     }
 }

@@ -1,1474 +1,2081 @@
-//! Drawing, text and input: plays the rules in `sim.rs`.
+//! Input, what is on the screen when, the text box and the camera. The rules
+//! are in `sim.rs` and `days.rs`; the drawing is in the `_view` files, which
+//! are given plain descriptions of what to draw; the sound is in `sfx.rs`.
+//!
+//! Keys: arrows walk; Z looks, takes, talks, writes; X holds still; A
+//! hurries; Enter is the log; Tab is the pause.
 
-use crate::sfx::{self, Sfx};
+use crate::art::{self, Body, Facing, Pose, H, W};
+use crate::curve_view::{self, CurveLook};
+use crate::days::*;
+use crate::dream_view::{self, DreamLook, Fx, ItLook};
+use crate::flat_view::{self, FlatLook};
+use crate::log_view::{self, Hand, LogLook};
+use crate::maps::{self, FlatSpot, Stop};
+use crate::presence::Mood;
+use crate::script::{self, Line, Who};
+use crate::sfx::{Cue, Sfx, SoundScene, Where};
 use crate::sim::*;
+use crate::street_view::{self, StreetLook};
+use crate::words::*;
 use crate::world::*;
-use lumen_sdk::*;
+use lumen_sdk::{self as sdk, *};
+use std::collections::VecDeque;
 
-pub const W: i32 = 320;
-pub const H: i32 = 180;
+const INK: u32 = sdk::rgb(0x2a, 0x26, 0x30);
+const PALE: u32 = sdk::rgb(0xe8, 0xe0, 0xd0);
+const DARK: u32 = sdk::rgb(5, 4, 10);
+const LIGHT: u32 = sdk::rgb(0xff, 0xf8, 0xe8);
 
-// ------------------------------------------------------------------- colour
+/// Frames of paragraph 96 and what comes after it.
+const CRASH: i32 = 540;
 
-const fn hx(rgb: u32) -> u32 {
-    (rgb << 8) | 0xFF
-}
-fn al(c: u32, a: i32) -> u32 {
-    (c & 0xFFFF_FF00) | a.clamp(0, 255) as u32
-}
-fn mix(a: u32, b: u32, t: f32) -> u32 {
-    let t = t.clamp(0.0, 1.0);
-    let ch = |s: u32| {
-        let (x, y) = ((a >> s) & 255, (b >> s) & 255);
-        ((x as f32 + (y as f32 - x as f32) * t) as u32) << s
-    };
-    ch(24) | ch(16) | ch(8) | 0xFF
-}
-fn hash(x: i32, y: i32) -> u32 {
-    let mut h = (x as u32).wrapping_mul(0x85EB_CA6B) ^ (y as u32).wrapping_mul(0xC2B2_AE35);
-    h ^= h >> 13;
-    h = h.wrapping_mul(0x27D4_EB2F);
-    h ^ (h >> 15)
+// ------------------------------------------------------------------ the parts
+
+/// Lines in the text box, one after another.
+struct Talk {
+    lines: VecDeque<Line>,
+    shown: f32,
+    /// Frames to wait at a comma or a full stop.
+    wait: i32,
+    /// Frames X has been down since it was pressed here; -1 when it isn't.
+    skim: i32,
 }
 
-const BLACK: u32 = hx(0x05040a);
-const PAPER: u32 = hx(0xe8e0d0);
-
-struct Theme {
-    bg0: u32,
-    bg1: u32,
-    floor: u32,
-    floor2: u32,
-    wall: u32,
-    face: u32,
-    accent: u32,
-    /// How dark it is away from a light, 0-255.
-    gloom: i32,
-    grid: bool,
-}
-
-fn theme(area: usize, day: bool) -> Theme {
-    let t = |bg0, bg1, floor, floor2, wall, face, accent, gloom, grid| Theme {
-        bg0: hx(bg0),
-        bg1: hx(bg1),
-        floor: hx(floor),
-        floor2: hx(floor2),
-        wall: hx(wall),
-        face: hx(face),
-        accent: hx(accent),
-        gloom,
-        grid,
-    };
-    match area {
-        0 => t(0x0b0a14, 0x171428, 0x3a3848, 0x34323f, 0x5c5674, 0x2a2838, 0xd8c890, 60, true),
-        1 => t(0x08120e, 0x16281c, 0x3d4a2c, 0x46522e, 0x6b5a3a, 0x3a2f20, 0xf0d070, 40, false),
-        2 => t(0x05070f, 0x0e1626, 0x2c3040, 0x272b3a, 0x4a5068, 0x1c2030, 0xff9a3c, 70, true),
-        3 => t(0x080604, 0x150e0a, 0x3c2d22, 0x35271d, 0x6a4a30, 0x2a1c12, 0xe8d8b0, 175, false),
-        4 => t(0x041014, 0x0a2228, 0x4a6a6c, 0x44625f, 0x7aa0a0, 0x2a4448, 0x9ff0e8, 45, true),
-        5 => t(0x100404, 0x220a06, 0x3a2a28, 0x342422, 0x5c3a30, 0x24120e, 0xff6a2a, 80, false),
-        6 => t(0x0c1020, 0x1e2840, 0x8a96ac, 0x808ca2, 0x3c4c5c, 0x202a36, 0xe8f4ff, 30, false),
-        7 if day => t(0xf4e8d0, 0xf4e8d0, 0xa88458, 0x9e7c52, 0xe0d2b4, 0xb8a888, 0xfff0c0, 0, false),
-        7 => t(0x05040a, 0x05040a, 0x3a3028, 0x352b24, 0x4a4458, 0x2c2838, 0xa0b0ff, 95, false),
-        _ => t(0x06040a, 0x120a18, 0x30283a, 0x2b2434, 0x504060, 0x201828, 0xf0e8ff, 110, true),
+impl Talk {
+    fn new(lines: impl IntoIterator<Item = Line>) -> Option<Talk> {
+        let lines: VecDeque<Line> = lines.into_iter().collect();
+        (!lines.is_empty()).then_some(Talk { lines, shown: 0.0, wait: 0, skim: -1 })
     }
 }
 
-/// The colour an area's doorway glows.
-fn door_colour(area: usize) -> u32 {
-    theme(area, false).accent
+/// What a question is about.
+#[derive(Clone, Copy, PartialEq)]
+enum Asked {
+    Callum,
+    Tram,
+    /// Bed: back into the same dream, or the stairs?
+    Bed,
+    SleepOnIt(usize),
+}
+struct Choice {
+    answers: Vec<&'static str>,
+    picked: usize,
+    about: Asked,
 }
 
-// --------------------------------------------------------------------- text
-
-const ECHOES: [&[&str]; 7] = [
-    &["Every landing has your door on it."],
-    &["Plot 14. The beans want tying in.", "Someone has kept the paths cut. Not you. Not lately."],
-    &["LAST TRAM 23:40. It is always 23:41.", "A timetable with one name on it, and no destination."],
-    &["OVERDUE: one (1) person.", "Every book here is the same book. You haven't finished it."],
-    &["NO RUNNING. NO DIVING. NO SLEEPING.", "The deep end goes down past the building."],
-    &["They poured a day here once. It has set.", "The shift ends when the whistle goes. The whistle is in your pocket."],
-    &["From the top you could see your window, if the light were on.", "Sledge tracks, going up."],
-];
-
-const DOOR: [&str; 7] = [
-    "Three locks, a chain, a chair under the handle. Not today.",
-    "The chain is off. You don't remember taking it off.",
-    "Two locks. Something out there is breathing, or it's the pipes.",
-    "The chair is back at the desk. Two locks still.",
-    "One lock. It is warm.",
-    "The last lock turns a little when you look at it. Not yet.",
-    "It isn't locked. Was it ever?",
-];
-const WINDOW: [&str; 7] = [
-    "The street. The tram has not come in a long time.",
-    "The street. Someone has cut the hedge opposite.",
-    "Rain, going up.",
-    "A light on in the library. It's hours past closing.",
-    "The street is under water to the first-floor sills. It's calm.",
-    "A glow over the rooftops, where the foundry was.",
-    "Snow, and under it the same street. It looks close.",
-];
-const PLANT: [&str; 7] = [
-    "A pot of soil. You water it anyway.",
-    "A green thread, the width of a hair.",
-    "Two leaves.",
-    "It leans toward the window. There is no sun to lean to.",
-    "It needs a bigger pot.",
-    "A bud, shut tight.",
-    "It has flowered. You never planted anything.",
-];
-const LOG: [&str; 7] = [
-    "The log. First page, your handwriting: 'Write down what you bring back.' The rest is blank.",
-    "SHEARS. From the allotment. Gran's plot. I used to keep the paths cut.",
-    "STRIDE. From the terminus. I used to run for the last tram, and make it.",
-    "LAMP. From the stacks. I used to read on until they put the lights out round me.",
-    "FLOAT. From the baths. I used to lie back on the water and trust it.",
-    "EMBER. From the foundry. I used to keep warm on very little.",
-    "HUSH. From the hill. I used to be able to be quiet and not mind.",
-];
-const ABILITY_HELP: [&str; 6] = [
-    "Z - cut what is in the way",
-    "X - cross what can't be walked",
-    "you carry your own light",
-    "the water will hold you",
-    "A - a spark, thrown",
-    "S - be the wind a moment",
-];
-const GUARDIANS: [&str; 9] =
-    ["", "", "THE CONDUCTOR", "THE LIBRARIAN", "THE ATTENDANT", "THE FOREMAN", "THE DRIFT", "", "THE DOOR"];
-
-fn blocked_text(t: Tile) -> &'static str {
-    match t {
-        Tile::Gap => "Too wide to step across.",
-        Tile::Bramble => "Brambles, thick as rope.",
-        Tile::Dark => "Dark. Your feet won't go.",
-        Tile::Water => "Deep water. You don't trust it.",
-        Tile::Ice => "Ice, a wall of it.",
-        _ => "A grate. Only the wind gets through.",
-    }
+/// What the log is open for.
+enum Use {
+    /// At the desk: writing, and reading over.
+    Desk,
+    /// In a dream. By a lamp, one can write.
+    Night,
+    /// What a finished dream leaves on the right-hand page, being written.
+    Facts { line: usize },
+    /// `At 23:41 I _.`
+    Last { entry: LastEntry, after: i32 },
+    /// The one word in ink.
+    Written,
+}
+struct Book {
+    what: Use,
+    entry: usize,
+    hand: Hand,
+    open: f32,
+    shutting: bool,
+    writing: Option<(usize, f32)>,
+    refusal: (&'static str, i32),
+    read_over: f32,
+    /// How long Z has been down on this page; -1 when it isn't.
+    held: i32,
+    inking: f32,
+    offered: bool,
+    /// Frames without anything being done, for the reminder of the buttons.
+    idle: i32,
 }
 
-/// Break a line at spaces to fit `max` characters.
-fn wrap(s: &str, max: usize) -> Vec<&str> {
-    let mut out = Vec::new();
-    let (mut start, mut last) = (0, 0);
-    for (i, ch) in s.char_indices() {
-        if ch == ' ' {
-            last = i;
-        }
-        if i - start >= max && last > start {
-            out.push(&s[start..last]);
-            start = last + 1;
+impl Book {
+    fn new(what: Use, entry: usize) -> Book {
+        Book {
+            what,
+            entry,
+            hand: Hand::Reading,
+            open: 0.0,
+            shutting: false,
+            writing: None,
+            refusal: ("", 0),
+            read_over: 0.0,
+            held: -1,
+            inking: 0.0,
+            offered: false,
+            idle: 0,
         }
     }
-    out.push(&s[start..]);
+    fn refuse(&mut self, s: &'static str) {
+        self.refusal = (s, 170);
+    }
+}
+
+struct Flat {
+    you: Walker,
+    hour: Hour,
+    with: With,
+    /// Somebody is ringing or knocking, and this is what they will say.
+    waiting: Option<script::Scene>,
+    /// The step of the door that is being tried.
+    door: Option<usize>,
+    nerve: Option<Nerve>,
+    /// What the door has shown, coming in and going away.
+    beyond: Option<(usize, f32)>,
+    in_bed: bool,
+    /// Lying down, the first time, before the light goes off; and for which
+    /// dream.
+    lying: Option<usize>,
+    /// Told to read it over: the log comes next, without the walk.
+    to_desk: bool,
+    looks: usize,
+    /// Frames for which a press of Z still counts, if you were a step short.
+    eager: i32,
+    door_open: f32,
+    /// How far in a letter, the callers or the tram have come.
+    k: f32,
+}
+
+impl Flat {
+    fn new(hour: Hour, with: With) -> Flat {
+        let (x, y) = maps::FLAT_WAKE;
+        Flat {
+            you: Walker::at(x as f32, y as f32),
+            hour,
+            with,
+            waiting: None,
+            door: None,
+            nerve: None,
+            beyond: None,
+            in_bed: false,
+            lying: None,
+            to_desk: false,
+            looks: 0,
+            eager: 0,
+            door_open: 0.0,
+            k: 0.0,
+        }
+    }
+    fn stand_at(&mut self, what: FlatSpot) {
+        let s = maps::FLAT.iter().find(|s| s.what == what).expect("it is in the flat").stand;
+        self.you = Walker::at(s.0 as f32, s.1 as f32);
+        self.you.fy = -1.0;
+    }
+    fn near(&self) -> Option<FlatSpot> {
+        let far = |s: &maps::Spot| (s.stand.0 as f32 - self.you.x).hypot(s.stand.1 as f32 - self.you.y);
+        maps::FLAT.iter().filter(|s| far(s) < 17.0).min_by(|a, b| far(a).total_cmp(&far(b))).map(|s| s.what)
+    }
+}
+
+struct Dreaming {
+    sim: Box<Sim>,
+    age: i32,
+    /// Met it: how far in the picture of them is.
+    met: Option<f32>,
+    /// Frames since being caught.
+    lost: i32,
+    toast: (&'static str, i32),
+    /// Frames spent by this lamp, for its label.
+    by_lamp: i32,
+    /// The buttons worth knowing just now, and for how long they have been.
+    tip: (&'static str, i32),
+    /// The `H` doors that stand open, for the view.
+    opened: Vec<(i32, i32)>,
+    /// What each blank is made of, how near the nearest of it is, and on which
+    /// side, for the sound.
+    made: [(Option<Matter>, f32, f32); 2],
+}
+
+/// The nearest tile of each blank that is still what the page says: some of
+/// it may have burnt.
+fn nearest_made(sim: &Sim) -> [(Option<Matter>, f32, f32); 2] {
+    let map = sim.map();
+    let mut out = [(None, 0.0, 0.0); 2];
+    let mut best = [f32::MAX; 2];
+    for y in 0..map.h {
+        for x in 0..map.w {
+            let (Tile::Blank(n), Ground::Made(m)) = (map.tile(x, y), map.ground(x, y)) else { continue };
+            let n = n as usize;
+            let (tx, ty) = middle((x, y));
+            let far = (tx - sim.you.x).hypot(ty - sim.you.y);
+            if far < best[n] && Word::Matter(m) == on_page(sim.page, n) {
+                best[n] = far;
+                // Beside you, or under you, is as near as it gets.
+                let near = (1.0 - (far / TS - 1.0).max(0.0) / 9.0).max(0.0);
+                out[n] = (Some(m), near, ((tx - sim.you.x) / 120.0).clamp(-1.0, 1.0));
+            }
+        }
+    }
     out
 }
 
-// --------------------------------------------------------------------- game
-
-#[derive(PartialEq)]
 enum State {
-    Title,
-    Play,
-    Pause,
-    Street,
-    End,
+    /// Only while another is being worked on.
+    Between,
+    Lines { lines: &'static [&'static str], age: i32 },
+    Title { picked: usize, wipe: i32 },
+    Flat(Flat),
+    Night(Dreaming),
+    /// Nothing but the log.
+    Page,
+    Nights { which: usize, shown: usize, k: f32 },
+    Report { n: usize, turn: f32 },
+    Crash(i32),
+    Curve { c: Box<Curve>, white: f32, pencil: Option<usize> },
+    Street(Box<Street>),
+    LastLine { picked: usize, written: f32 },
+    Credits { scroll: f32 },
 }
 
-struct Part {
-    x: f32,
-    y: f32,
-    vx: f32,
-    vy: f32,
-    life: i32,
-    c: u32,
+/// Where a fade comes out.
+#[derive(Clone, Copy)]
+enum Then {
+    Beat,
+    Next,
+    Sleep(usize),
+    Wake { caught: bool },
+    Finish(usize),
+    Title,
+    /// Back to wherever the save says.
+    Resume,
 }
 
 pub struct Game {
-    sim: Sim,
+    days: Days,
+    has_save: bool,
     state: State,
-    sfx: Sfx,
-    cam: (f32, f32),
+    talk: Option<Talk>,
+    ask: Option<Choice>,
+    book: Option<Book>,
+    /// The pause, and which line of it.
+    pause: Option<usize>,
     fade: f32,
     white: bool,
-    parts: Vec<Part>,
-    trail: Vec<(f32, f32, i32)>,
-    msg: (&'static str, i32),
-    toast: i32,
-    card: Option<(u8, i32)>,
-    echo: (&'static str, i32),
-    hint_cd: i32,
-    shake: i32,
-    died: bool,
-    radio: bool,
-    has_save: bool,
-    hold: i32,
-    scroll: f32,
+    then: Option<Then>,
+    fx: Fx,
+    cam: (f32, f32),
+    /// How far ahead of you it looks. It comes round gently when you turn.
+    lead: (f32, f32),
+    sfx: Sfx,
     t: u32,
+    #[cfg(feature = "debug")]
+    told: String,
+}
+
+fn facing(fx: f32, fy: f32) -> Facing {
+    if fx.abs() > fy.abs() {
+        if fx > 0.0 { Facing::Right } else { Facing::Left }
+    } else if fy < 0.0 {
+        Facing::Up
+    } else {
+        Facing::Down
+    }
+}
+fn body(w: &Walker, hurry: bool) -> Body {
+    let pose = match w.speed() {
+        s if s < 0.12 => Pose::Stand,
+        _ if hurry => Pose::Hurry,
+        _ => Pose::Walk,
+    };
+    Body { x: w.x, y: w.y, facing: facing(w.fx, w.fy), pose, step: w.walked }
+}
+fn arrows() -> (f32, f32) {
+    let axis = |on, back| btn(on) as i32 as f32 - btn(back) as i32 as f32;
+    (axis(RIGHT, LEFT), axis(DOWN, UP))
+}
+/// The words that can go in one sort of blank, in the order `Hand` counts them.
+fn owned(set: u16, manner: bool) -> Vec<Word> {
+    let all: Vec<Word> = if manner { Manner::ALL.map(Word::Manner).into() } else { Matter::ALL.map(Word::Matter).into() };
+    all.into_iter().filter(|w| set & w.bit() != 0).collect()
+}
+fn on_page(p: Page, blank: usize) -> Word {
+    match blank {
+        0 => Word::Matter(p.a),
+        1 => Word::Matter(p.b),
+        _ => Word::Manner(p.it),
+    }
+}
+/// A step along a list with two buttons, going round at the ends.
+fn along(at: &mut usize, n: usize, back: u32, on: u32) -> bool {
+    let d = btnp(on) as i32 - btnp(back) as i32;
+    if n > 0 {
+        *at = (*at as i32 + d).rem_euclid(n as i32) as usize;
+    }
+    d != 0 && n > 1
 }
 
 impl Game {
     pub fn new() -> Game {
-        let mut buf = [0u8; 16];
-        let prog = load(&mut buf).and_then(|n| Progress::from_bytes(&buf[..n]));
+        let mut buf = [0u8; 512];
+        let n = load(&mut buf).unwrap_or(0).min(buf.len());
+        let found = Save::from_bytes(&buf[..n]);
+        let state = match &found {
+            Found::Old => State::Lines { lines: script::OLD_SAVE, age: 0 },
+            Found::Bad => State::Lines { lines: script::BAD_SAVE, age: 0 },
+            Found::Nothing => State::Lines { lines: script::NOTE, age: 0 },
+            Found::Good(_) => State::Title { picked: 0, wipe: 0 },
+        };
+        let has_save = matches!(found, Found::Good(_));
+        let save = if let Found::Good(s) = found { *s } else { Save::default() };
         Game {
-            sim: Sim::new(prog.unwrap_or_default()),
-            state: State::Title,
-            sfx: Sfx::default(),
-            cam: (0.0, 0.0),
-            fade: 0.0,
+            state,
+            days: Days::new(save),
+            has_save,
+            talk: None,
+            ask: None,
+            book: None,
+            pause: None,
+            fade: 1.0,
             white: false,
-            parts: Vec::new(),
-            trail: Vec::new(),
-            msg: ("", 0),
-            toast: 0,
-            card: None,
-            echo: ("", 0),
-            hint_cd: 0,
-            shake: 0,
-            died: false,
-            radio: false,
-            has_save: prog.is_some(),
-            hold: 0,
-            scroll: 0.0,
+            then: None,
+            fx: Fx::default(),
+            cam: (0.0, 0.0),
+            lead: (0.0, 0.0),
+            sfx: Sfx::default(),
             t: 0,
+            #[cfg(feature = "debug")]
+            told: String::new(),
         }
     }
 
     fn store(&mut self) {
-        save(&self.sim.prog.to_bytes());
+        save(&self.days.save.to_bytes());
         self.has_save = true;
     }
-
-    fn say(&mut self, s: &'static str) {
-        if self.msg.0 != s || self.msg.1 > s.len() as i32 + 60 {
-            self.msg = (s, 0);
+    fn say(&mut self, lines: impl IntoIterator<Item = Line>) {
+        self.talk = Talk::new(lines);
+    }
+    fn tell(&mut self, s: &'static str) {
+        self.say((!s.is_empty()).then_some((Who::None, s)));
+    }
+    fn go(&mut self, then: Then) {
+        if self.then.is_none() {
+            self.then = Some(then);
         }
     }
-
-    fn burst(&mut self, x: f32, y: f32, n: i32, c: u32, sp: f32) {
-        for _ in 0..n {
-            let a = rnd() * core::f32::consts::TAU;
-            let s = (0.3 + rnd()) * sp;
-            self.parts.push(Part { x, y, vx: math::cos(a) * s, vy: math::sin(a) * s, life: 14 + rnd_range(0, 18), c });
-        }
+    /// The same, through white.
+    fn go_white(&mut self, then: Then) {
+        self.white = true;
+        self.go(then);
     }
 
-    fn cam_target(&self) -> (f32, f32) {
-        let (mw, mh) = (self.sim.map.w as f32 * TS, self.sim.map.h as f32 * TS);
-        let axis = |p: f32, m: f32, s: f32| if m <= s { (m - s) / 2.0 } else { (p - s / 2.0).clamp(0.0, m - s) };
-        (axis(self.sim.p.x, mw, W as f32), axis(self.sim.p.y - 6.0, mh, H as f32))
-    }
+    // ------------------------------------------------------------- a frame
 
     pub fn update(&mut self) {
         self.t += 1;
-        let day = self.sim.morning() || matches!(self.state, State::Street | State::End);
-        let place = if self.state == State::Title { APT } else { self.sim.area };
-        self.sfx.update(place, day);
-        match self.state {
-            State::Title => {
-                if btnp(BTN_A) || btnp(START) {
-                    self.state = State::Play;
-                    self.cam = self.cam_target();
-                    self.fade = 1.0;
-                    self.toast = 0;
-                    self.sfx.play(sfx::KEEPSAKE);
-                    if self.sim.prog.ended {
-                        self.say("Morning. The door is just a door. The bed is still there, if you left anything behind.");
-                    } else if self.sim.prog.abil == 0 {
-                        self.say("Late. The door stays shut. Arrows walk, Z looks at things. Bed, then.");
-                    }
-                }
-                self.hold = if btn(BTN_B) && self.has_save { self.hold + 1 } else { 0 };
-                if self.hold > 100 {
-                    self.hold = 0;
-                    self.sim = Sim::new(Progress::default());
-                    self.store();
-                    self.has_save = false;
-                    self.sfx.play(sfx::FALL);
-                }
-            }
-            State::Play => self.play(),
-            State::Pause => {
-                if btnp(START) || btnp(BTN_A) {
-                    self.state = State::Play;
-                } else if btnp(BTN_B) && self.sim.area != APT {
-                    self.sim.wake();
-                    self.state = State::Play;
-                }
-            }
-            State::Street => {
-                self.fade = (self.fade - 0.02).max(0.0);
-                self.scroll += if btn(RIGHT) { 1.6 } else { 0.7 };
-                if self.scroll > 2260.0 {
-                    self.state = State::End;
-                    self.fade = 1.0;
-                    self.sfx.play(sfx::MORNING);
-                }
-            }
-            State::End => {
-                self.fade = (self.fade - 0.01).max(0.0);
-                if self.fade == 0.0 && (btnp(BTN_A) || btnp(START)) {
-                    self.state = State::Title;
-                }
-            }
-        }
-    }
-
-    fn play(&mut self) {
-        if btnp(START) && self.sim.pending.is_none() {
-            self.state = State::Pause;
-            self.sfx.play(sfx::BLIP);
-            return;
-        }
-        if self.sim.pending.is_some() {
-            self.fade += 1.0 / 26.0;
+        #[cfg(feature = "debug")]
+        self.debug();
+        if let Some(then) = self.then {
+            self.fade += 1.0 / 28.0;
             if self.fade >= 1.0 {
                 self.fade = 1.0;
-                if let Some(t) = self.sim.travel() {
-                    self.arrive(t);
-                }
+                self.then = None;
+                self.arrive(then);
             }
         } else {
-            self.fade = (self.fade - 1.0 / 26.0).max(0.0);
+            self.fade = (self.fade - 1.0 / 28.0).max(0.0);
             if self.fade == 0.0 {
                 self.white = false;
             }
         }
-
-        let mut inp = Input::default();
-        if self.card.is_none_or(|c| c.1 > 50) {
-            inp.dx = btn(RIGHT) as i32 as f32 - btn(LEFT) as i32 as f32;
-            inp.dy = btn(DOWN) as i32 as f32 - btn(UP) as i32 as f32;
-            inp.act = btnp(BTN_A);
-            inp.dash = btnp(BTN_B);
-            inp.shoot = btnp(BTN_X);
-            inp.hush = btnp(BTN_Y);
+        let fronts = matches!(self.state, State::Title { .. } | State::Lines { .. });
+        if self.pause.is_some() {
+            self.paused();
+        } else if btnp(SELECT) && self.then.is_none() && !fronts {
+            // Told that Tab is for waking, that is what it is on.
+            let wake = matches!(&self.state, State::Night(d) if d.tip.0.starts_with("Tab") && d.met.is_none());
+            self.pause = Some(wake as usize);
+            self.sfx.play(Cue::BookOpen);
+        } else {
+            let mut s = std::mem::replace(&mut self.state, State::Between);
+            self.run(&mut s);
+            self.state = s;
         }
-        if let Some((a, t)) = self.card {
-            self.card = (t < 420 && !(t > 50 && btnp(BTN_A))).then_some((a, t + 1));
-            if self.card.is_some() {
-                inp.act = false;
-            }
-        }
+        let scene = self.sound();
+        self.sfx.scene(&scene);
         #[cfg(feature = "debug")]
-        self.debug();
-        self.sim.update(inp);
-        let events = self.sim.events.clone();
-        for e in events {
-            self.on(e);
-        }
-
-        let (px, py) = (self.sim.p.x, self.sim.p.y);
-        if self.sim.p.dash > 0 || self.sim.p.hush > 0 {
-            self.trail.push((px, py, 12));
-        }
-        self.trail.retain_mut(|t| {
-            t.2 -= 1;
-            t.2 > 0
-        });
-        for p in &mut self.parts {
-            p.x += p.vx;
-            p.y += p.vy;
-            p.vx *= 0.94;
-            p.vy *= 0.94;
-            p.life -= 1;
-        }
-        self.parts.retain(|p| p.life > 0);
-
-        let tgt = self.cam_target();
-        self.cam.0 += (tgt.0 - self.cam.0) * 0.14;
-        self.cam.1 += (tgt.1 - self.cam.1) * 0.14;
-        self.shake = (self.shake - 1).max(0);
-        self.hint_cd = (self.hint_cd - 1).max(0);
-        self.toast = (self.toast - 1).max(0);
-        if !self.msg.0.is_empty() {
-            self.msg.1 += 1;
-            if self.msg.1 % 3 == 1 && self.msg.1 < self.msg.0.len() as i32 {
-                self.sfx.play(sfx::BLIP);
-            }
-            if self.msg.1 > self.msg.0.len() as i32 + 170 {
-                self.msg = ("", 0);
-            }
-        }
-        // Echoes speak when you stand by them.
-        let near = self.sim.things.iter().find_map(|t| match t.kind {
-            Kind::Echo(i) if (t.x - px).hypot(t.y - py) < 30.0 => Some(ECHOES[self.sim.area.min(6)][i as usize % 2]),
-            _ => None,
-        });
-        match near {
-            Some(s) => self.echo = (s, (self.echo.1 + 6).min(255)),
-            None => self.echo.1 = (self.echo.1 - 6).max(0),
+        {
+            self.say_where();
+            self.status();
         }
     }
 
-    /// G: nothing hurts. T: stand by the shrine, or the door in the hall.
-    /// N: the next dream round. H: the hall. L: everything in hand.
-    #[cfg(feature = "debug")]
-    fn debug(&mut self) {
-        let s = &mut self.sim;
-        if keyp(b'G' as u32) {
-            s.god = !s.god;
+    /// One thing at a time takes the buttons: a fade, a line being said, a
+    /// question, the log, and then the world.
+    fn run(&mut self, s: &mut State) {
+        let faded = self.then.is_some();
+        let talked = self.talk.is_some();
+        let asked = self.ask.is_some();
+        if !faded {
+            if talked {
+                self.talking();
+            } else if asked {
+                self.asking(s);
+            } else if self.book.is_some() {
+                return self.reading(s);
+            }
         }
-        if keyp(b'L' as u32) {
-            s.prog.abil = ALL;
-            s.prog.visited = 0x7e;
-        }
-        if keyp(b'T' as u32) {
-            let at = s.things.iter().find(|t| matches!(t.kind, Kind::Shrine(_))).map(|t| (t.x, t.y + 40.0));
-            (s.p.x, s.p.y) = at.unwrap_or((8.0 * TS, 11.0 * TS));
-        }
-        if keyp(b'N' as u32) {
-            s.pending = Some(Travel::Area { to: s.area % 6 + 1, from: HUB });
-        }
-        if keyp(b'H' as u32) {
-            s.pending = Some(Travel::Hall);
+        let busy = faded || talked || asked;
+        // The last line has just been read, and there is nothing to answer.
+        let said = talked && self.talk.is_none() && !asked && !faded;
+        match s {
+            State::Between | State::Page => {}
+            State::Lines { lines, age } => {
+                *age += 1;
+                if !faded && *age > 40 && (btnp(BTN_A) || btnp(START)) {
+                    self.sfx.play(Cue::PageTurn);
+                    if lines.as_ptr() == script::NOTE.as_ptr() {
+                        self.days.save.noted = true;
+                        self.go(Then::Title);
+                    } else {
+                        (*lines, *age) = (script::NOTE, 0);
+                    }
+                }
+            }
+            State::Title { picked, wipe } => {
+                if !faded {
+                    self.title(picked, wipe);
+                }
+            }
+            State::Flat(f) => self.flat(f, busy, said),
+            State::Night(d) => self.night(d, busy, said),
+            State::Nights { which, shown, k } => {
+                *k = (*k + 1.0 / 80.0).min(1.0);
+                if !faded && (*k >= 1.0 || btnp(BTN_A)) {
+                    if *shown < script::NIGHTS[*which].len() {
+                        (*shown, *k) = (*shown + 1, 0.0);
+                    } else {
+                        self.go(Then::Next);
+                    }
+                }
+            }
+            State::Report { n, turn } => {
+                *turn = (*turn + 0.06).min(1.0);
+                if faded || *turn < 1.0 {
+                } else if btnp(LEFT) && *n > 0 {
+                    (*n, *turn) = (*n - 1, 0.0);
+                    self.sfx.play(Cue::PageTurn);
+                } else if btnp(BTN_A) || btnp(RIGHT) {
+                    self.sfx.play(Cue::PageTurn);
+                    if *n + 1 < script::REPORT.len() {
+                        (*n, *turn) = (*n + 1, 0.0);
+                    } else {
+                        self.go(Then::Next);
+                    }
+                }
+            }
+            State::Crash(age) => {
+                *age += 1;
+                if *age == 1 && !self.days.save.gentle {
+                    self.sfx.play(Cue::Crash);
+                }
+                if *age > CRASH || btnp(BTN_B) || self.days.save.gentle {
+                    self.go(Then::Next);
+                }
+            }
+            State::Curve { c, white, pencil } => {
+                if !faded {
+                    self.curve(c, white, pencil, busy);
+                }
+            }
+            State::Street(st) => self.street(st, busy),
+            State::LastLine { picked, written } => {
+                if *written > 0.0 {
+                    *written = (*written + 1.0 / 90.0).min(2.0);
+                    if *written >= 2.0 {
+                        self.go(Then::Next);
+                    }
+                } else if !faded {
+                    if along(picked, script::LAST_ENTRIES.len(), UP, DOWN) {
+                        self.sfx.play(Cue::Move);
+                    }
+                    if btnp(BTN_A) {
+                        *written = 0.01;
+                        self.days.save.line = *picked as u8 + 1;
+                        self.sfx.play(Cue::Pencil);
+                    }
+                }
+            }
+            State::Credits { scroll } => {
+                *scroll += if btn(BTN_A) { 1.2 } else { 0.3 };
+                if !faded && *scroll > script::CREDITS.len() as f32 * 12.0 + 60.0 {
+                    // The end of the last chapter. From here on it is just a
+                    // flat with a bed in it.
+                    self.days.next();
+                    self.store();
+                    self.go(Then::Title);
+                }
+            }
         }
     }
 
-    fn arrive(&mut self, t: Travel) {
-        self.cam = self.cam_target();
-        self.parts.clear();
-        self.trail.clear();
-        self.msg = ("", 0);
-        self.echo.1 = 0;
-        self.toast = 170;
-        self.store();
-        match t {
-            Travel::Wake => {
-                self.sfx.play(sfx::WAKE);
-                let n = self.sim.prog.abil.count_ones();
-                if self.died {
-                    self.say("You wake with your heart going. The ceiling. 4:04.");
-                } else if n == 6 {
-                    self.say("Awake. Everything you went for is here. The door.");
-                }
-                self.died = false;
-            }
-            Travel::Morning => {
-                self.white = true;
-                self.sfx.play(sfx::MORNING);
-                self.say("Light. Actual light. You have been asleep a long time.");
-            }
-            Travel::Hall => {
-                self.sfx.play(sfx::PORTAL);
-                self.say("The hall is longer than the building. All of it is here.");
-            }
-            Travel::Street => {
-                self.state = State::Street;
-                self.scroll = 0.0;
-                self.white = true;
-            }
-            Travel::Sleep => self.sfx.play(sfx::PORTAL),
-            Travel::Area { .. } => self.sfx.play(sfx::PORTAL),
-        }
-    }
+    // ----------------------------------------------------- lines and answers
 
-    fn on(&mut self, e: Event) {
-        let acc = theme(self.sim.area, false).accent;
-        match e {
-            Event::Swing => self.sfx.play(sfx::SWING),
-            Event::Cut(x, y) => {
-                self.sfx.play(sfx::CUT);
-                self.burst(x, y, 7, hx(0x3c6a34), 1.6);
-            }
-            Event::Dash => self.sfx.play(sfx::DASH),
-            Event::Fall => {
-                self.sfx.play(sfx::FALL);
-                self.say("You fall, and are standing where you were.");
-            }
-            Event::Shoot => self.sfx.play(sfx::SHOOT),
-            Event::Melt(x, y) => {
-                self.sfx.play(sfx::MELT);
-                self.burst(x, y, 6, hx(0xc8e8ff), 1.2);
-            }
-            Event::HushOn => self.sfx.play(sfx::HUSH_ON),
-            Event::HushOff => self.sfx.play(sfx::HUSH_OFF),
-            Event::Hurt => {
-                self.sfx.play(sfx::HURT);
-                self.shake = 10;
-            }
-            Event::FoeHit(x, y) => {
-                self.sfx.play(sfx::HIT);
-                self.burst(x, y, 5, PAPER, 1.8);
-            }
-            Event::FoeDie(x, y, kind) => {
-                self.sfx.play(sfx::DIE);
-                let big = matches!(kind, FoeKind::Guardian | FoeKind::Door);
-                self.burst(x, y, if big { 60 } else { 12 }, acc, if big { 4.0 } else { 2.0 });
-                if kind == FoeKind::Guardian {
-                    self.shake = 14;
-                    self.say("It comes apart like a held breath. What it kept is yours to take.");
-                }
-                if kind == FoeKind::Door {
-                    self.shake = 30;
-                    self.white = true;
-                }
-            }
-            Event::FoeShot => self.sfx.play(sfx::FOE_SHOT),
-            Event::Windup => self.sfx.play(sfx::WINDUP),
-            Event::Ability(a) => {
-                self.sfx.play(sfx::ABILITY);
-                self.card = Some((a, 0));
-                let (x, y) = (self.sim.p.x, self.sim.p.y);
-                self.burst(x, y, 40, acc, 3.0);
-                self.store();
-            }
-            Event::Keepsake => {
-                self.sfx.play(sfx::KEEPSAKE);
-                self.say("A keepsake. Something small you had forgotten you owned. One more heart.");
-                self.store();
-            }
-            Event::Heal => self.sfx.play(sfx::HEAL),
-            Event::Blocked(t) => {
-                if self.hint_cd == 0 && self.msg.0.is_empty() {
-                    self.say(blocked_text(t));
-                }
-                self.hint_cd = 90;
-            }
-            Event::Sealed => {
-                self.sfx.play(sfx::SEALED);
-                self.say("A door you haven't dreamt yet. You'll have to come at it from the other side.");
-            }
-            Event::Died => self.died = true,
-            Event::Use(kind) => self.used(kind),
-        }
-    }
-
-    fn used(&mut self, kind: Kind) {
-        let n = self.sim.prog.abil.count_ones() as usize;
-        let day = self.sim.prog.ended;
-        let s = match kind {
-            Kind::Door if day => "It's just a door.",
-            Kind::Door => DOOR[n],
-            Kind::Window if day => "The street, and people on it. A tram goes by, on time.",
-            Kind::Window => WINDOW[n],
-            Kind::Plant if day => "It wants water. So do you.",
-            Kind::Plant => PLANT[n],
-            Kind::Clock if day => "7:12. And now 7:13.",
-            Kind::Clock => "4:04. It has been 4:04 for a while.",
-            Kind::Radio => {
-                self.radio = !self.radio;
-                match (self.radio, day) {
-                    (false, _) => "Off.",
-                    (true, true) => "The weather. It's going to be fine.",
-                    (true, false) => "Static. Under the static, someone reading out a list of names.",
-                }
-            }
-            Kind::Desk => {
-                // The newest entry.
-                let last = (0..6).rev().find(|a| self.sim.has(1 << a)).map_or(0, |a| a + 1);
-                if day { "The log. The last page is today's, and blank. You could write: went out." } else { LOG[last] }
-            }
-            _ => return,
+    fn talking(&mut self) {
+        let fast = self.days.save.speed == 2;
+        let speed = [0.35, 0.65, 1.6][self.days.save.speed as usize];
+        let Some(t) = &mut self.talk else { return };
+        let (who, line) = t.lines[0];
+        let full = line.len() as f32;
+        // Keep X down and the lines go by, for somebody who has read them. It
+        // has to be pressed here: it may be down already, holding a breath.
+        t.skim = match t.skim {
+            _ if btnp(BTN_B) => 0,
+            n if n >= 0 && btn(BTN_B) => n + 1,
+            _ => -1,
         };
-        self.say(s);
+        let go = btnp(BTN_A) || btnp(BTN_B) || t.skim > 24 && t.skim % 5 == 0;
+        if t.shown < full {
+            if go {
+                t.shown = full;
+            } else if t.wait > 0 {
+                t.wait -= 1;
+            } else {
+                let was = t.shown as usize;
+                t.shown = (t.shown + speed).min(full);
+                let now = t.shown as usize;
+                if now > was {
+                    let c = line.as_bytes()[now - 1];
+                    // A breath, where there would be one.
+                    let next = line.as_bytes().get(now).copied().unwrap_or(b' ');
+                    // One breath for three dots, not three.
+                    if now < line.len() && !fast && !(c == b'.' && next == b'.') {
+                        t.wait = match c {
+                            b'.' | b'?' | b'!' => 14,
+                            b',' | b':' | b';' => 6,
+                            _ => 0,
+                        };
+                    }
+                    if c.is_ascii_alphanumeric() && now.is_multiple_of(2) {
+                        self.sfx.play(Cue::Letter(who));
+                    }
+                }
+            }
+        } else if go {
+            t.lines.pop_front();
+            (t.shown, t.wait) = (0.0, 0);
+            if t.lines.is_empty() {
+                self.talk = None;
+            }
+        }
     }
 
-    // ------------------------------------------------------------- drawing
+    fn asking(&mut self, s: &mut State) {
+        let Some(c) = &mut self.ask else { return };
+        if along(&mut c.picked, c.answers.len(), UP, DOWN) {
+            self.sfx.play(Cue::Move);
+        }
+        if !btnp(BTN_A) {
+            return;
+        }
+        let (n, about) = (c.picked, c.about);
+        self.ask = None;
+        self.sfx.play(Cue::Choose);
+        match about {
+            Asked::Callum => {
+                self.days.save.callum = n as u8 + 1;
+                let q = &script::CALLUMS_QUESTION;
+                self.say(q.answers[n].1.iter().chain(q.after).copied());
+            }
+            Asked::Tram => {
+                self.days.save.tram = n as u8 + 1;
+                if let State::Street(st) = s {
+                    st.answer(n);
+                }
+            }
+            Asked::Bed => {
+                let to = if n == 0 { self.days.save.next as usize } else { 0 };
+                self.lie_down(to);
+            }
+            Asked::SleepOnIt(place) => {
+                if n == 0 {
+                    self.days.sleep_on_it(place);
+                    self.store();
+                    if let Some(b) = &mut self.book {
+                        b.shutting = true;
+                    }
+                }
+            }
+        }
+    }
+
+    // --------------------------------------------------------------- the log
+
+    fn open_book(&mut self, what: Use, entry: usize) {
+        self.book = Some(Book::new(what, entry));
+        self.sfx.play(Cue::BookOpen);
+    }
+
+    /// One frame with the log open.
+    fn reading(&mut self, s: &mut State) {
+        let Some(mut b) = self.book.take() else { return };
+        b.refusal.1 -= 1;
+        if b.shutting {
+            b.open -= 1.0 / 12.0;
+            if b.open > 0.0 {
+                self.book = Some(b);
+            }
+            return;
+        }
+        b.open = (b.open + 1.0 / 14.0).min(1.0);
+        b.idle = if buttons() == 0 { b.idle + 1 } else { 0 };
+        if let Some((_, k)) = &mut b.writing {
+            *k += 1.0 / 50.0;
+            if *k >= 1.0 {
+                b.writing = None;
+                // Written by a lamp: look up, and see what it did.
+                b.shutting = matches!(b.what, Use::Night);
+            }
+        } else if b.open >= 1.0 {
+            match &b.what {
+                Use::Desk | Use::Night => self.write_in(&mut b, s),
+                Use::Facts { .. } => self.ink_facts(&mut b),
+                Use::Last { .. } => self.last_entry(&mut b),
+                Use::Written => {
+                    if b.inking == 0.0 {
+                        self.sfx.play(Cue::Ink);
+                    } else if b.inking >= 1.0 && btnp(BTN_A) {
+                        self.go(Then::Next);
+                    }
+                    b.inking = (b.inking + 1.0 / 170.0).min(1.0);
+                }
+            }
+        }
+        self.book = Some(b);
+    }
+
+    fn write_in(&mut self, b: &mut Book, s: &mut State) {
+        let desk = matches!(b.what, Use::Desk);
+        if btnp(START) || btnp(BTN_B) && b.hand == Hand::Reading {
+            b.shutting = true;
+            self.sfx.play(Cue::BookShut);
+            return;
+        }
+        if desk && !b.offered && self.days.offers(b.entry) {
+            b.offered = true;
+            let answers = vec![script::SLEEP_ON_IT, script::NOT_YET];
+            self.ask = Some(Choice { answers, picked: 1, about: Asked::SleepOnIt(b.entry) });
+            return;
+        }
+        let page = match s {
+            State::Night(d) => d.sim.page,
+            _ => self.days.save.pages[b.entry],
+        };
+        match b.hand {
+            Hand::Reading => {
+                // A finished dream is only for looking at.
+                let finished = self.days.save.done(b.entry);
+                if btnp(BTN_A) {
+                    b.held = 0;
+                }
+                if btn(BTN_A) && b.held >= 0 {
+                    b.held += 1;
+                    if desk && !finished && b.held > 14 {
+                        b.read_over += 1.0 / 220.0;
+                        if b.read_over >= 1.0 {
+                            self.days.read_over(b.entry);
+                            self.store();
+                            self.sfx.play(Cue::BookShut);
+                            b.shutting = true;
+                        }
+                    }
+                } else {
+                    // A tap is for the pencil.
+                    if (0..=14).contains(&b.held) && !finished {
+                        b.hand = Hand::Blank(0);
+                        self.sfx.play(Cue::Move);
+                    }
+                    b.held = -1;
+                    b.read_over = (b.read_over - 0.02).max(0.0);
+                }
+                if btnp(DOWN) && !finished {
+                    b.hand = Hand::Blank(0);
+                    self.sfx.play(Cue::Move);
+                } else if desk {
+                    let known: Vec<usize> = (1..7).filter(|n| self.days.save.known >> n & 1 != 0).collect();
+                    let mut at = known.iter().position(|&n| n == b.entry).unwrap_or(0);
+                    if along(&mut at, known.len(), LEFT, RIGHT) {
+                        (b.entry, b.offered, b.read_over) = (known[at], false, 0.0);
+                        self.sfx.play(Cue::PageTurn);
+                    }
+                }
+            }
+            Hand::Blank(n) => {
+                if btnp(BTN_B) || btnp(UP) && n == 0 {
+                    b.hand = Hand::Reading;
+                } else if btnp(UP) {
+                    b.hand = Hand::Blank(n - 1);
+                } else if btnp(DOWN) && n < 2 {
+                    b.hand = Hand::Blank(n + 1);
+                } else if btnp(BTN_A) {
+                    let can = match s {
+                        State::Night(d) => d.sim.lucid && d.sim.at_lamp().is_some(),
+                        _ => true,
+                    };
+                    if !can {
+                        b.refuse(script::CANT_WRITE_HERE);
+                        self.sfx.play(Cue::Refuse);
+                        return;
+                    }
+                    let words = owned(self.days.save.owned, n == 2);
+                    let word = words.iter().position(|&w| w == on_page(page, n)).unwrap_or(0);
+                    b.hand = Hand::Word { blank: n, word };
+                }
+                if b.hand != Hand::Blank(n) {
+                    self.sfx.play(Cue::Move);
+                }
+            }
+            Hand::Word { blank, mut word } => {
+                let words = owned(self.days.save.owned, blank == 2);
+                if along(&mut word, words.len(), LEFT, RIGHT) || along(&mut word, words.len(), UP, DOWN) {
+                    b.hand = Hand::Word { blank, word };
+                    self.sfx.play(Cue::Move);
+                }
+                if btnp(BTN_B) {
+                    b.hand = Hand::Blank(blank);
+                    self.sfx.play(Cue::Move);
+                } else if btnp(BTN_A) {
+                    let w = words[word];
+                    let inked = blank == 2 && maps::dream(b.entry).inked;
+                    if w == on_page(page, blank) && !inked {
+                        b.hand = Hand::Blank(blank);
+                        return;
+                    }
+                    let done = match s {
+                        State::Night(d) => self.write_by_lamp(&mut d.sim, blank, w),
+                        _ => self.days.write(b.entry, blank, w),
+                    };
+                    match done {
+                        Ok(()) => {
+                            b.writing = Some((blank, 0.0));
+                            b.hand = Hand::Blank(blank);
+                            self.sfx.play(Cue::Pencil);
+                            self.store();
+                        }
+                        Err(why) => {
+                            b.refuse(why);
+                            self.sfx.play(Cue::Refuse);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn write_by_lamp(&mut self, sim: &mut Sim, blank: usize, w: Word) -> Result<(), &'static str> {
+        let before = sim.map().made.clone();
+        match sim.write(blank, w) {
+            Ok(reacted) => {
+                self.days.keep(sim);
+                self.fx.redraw(&before, sim.map(), (sim.you.x, sim.you.y), &reacted);
+                if let Word::Matter(m) = w {
+                    self.sfx.play(Cue::Ground(m));
+                    // What the reaction left behind says what it was.
+                    if let Some(&(x, y)) = reacted.first() {
+                        self.sfx.play(match sim.map().ground(x, y) {
+                            Ground::Made(Matter::Smoke) => Cue::Drowns,
+                            Ground::Made(_) => Cue::Melts,
+                            _ => Cue::Burns,
+                        });
+                    }
+                }
+                Ok(())
+            }
+            Err(Refusal::Underfoot) => Err(script::UNDERFOOT),
+            Err(Refusal::UnderIt) => Err(script::UNDER_IT),
+            Err(Refusal::NotHere) => Err(script::CANT_WRITE_HERE),
+            Err(Refusal::Inked) => Err(match w {
+                Word::Manner(m) => script::IDA_REFUSES[m as usize],
+                Word::Matter(_) => script::CURVE_INK,
+            }),
+        }
+    }
+
+    fn ink_facts(&mut self, b: &mut Book) {
+        let Use::Facts { line } = &mut b.what else { return };
+        let facts = self.days.facts(b.entry);
+        if b.inking == 0.0 {
+            self.sfx.play(Cue::Ink);
+        }
+        let dry = b.inking >= 1.0;
+        b.inking = (b.inking + 1.0 / 70.0).min(1.0);
+        if btnp(BTN_A) {
+            if !dry {
+                b.inking = 1.0;
+            } else if *line + 1 < facts.len() {
+                (*line, b.inking) = (*line + 1, 0.0);
+            } else {
+                self.go(Then::Beat);
+            }
+        }
+    }
+
+    fn last_entry(&mut self, b: &mut Book) {
+        let Use::Last { entry, after } = &mut b.what else { return };
+        if entry.done() {
+            *after += 1;
+            if *after > 240 || *after > 40 && btnp(BTN_A) {
+                self.go(Then::Next);
+            }
+            return;
+        }
+        // Any word can be tried in this blank, so both lists make one.
+        let mut all = owned(self.days.save.owned, false);
+        let grounds = all.len();
+        all.extend(owned(self.days.save.owned, true));
+        let mut at = match b.hand {
+            Hand::Word { blank: 2, word } => grounds + word,
+            Hand::Word { word, .. } => word,
+            _ => 0,
+        };
+        if along(&mut at, all.len(), LEFT, RIGHT) || along(&mut at, all.len(), UP, DOWN) {
+            self.sfx.play(Cue::Move);
+        }
+        b.hand = if at >= grounds { Hand::Word { blank: 2, word: at - grounds } } else { Hand::Word { blank: 0, word: at } };
+        if btnp(BTN_A) {
+            b.refusal = (entry.write(all[at]), i32::MAX);
+            b.writing = Some((0, 0.0));
+            self.sfx.play(Cue::Refuse);
+        }
+    }
+
+    // -------------------------------------------------------------- the flat
+
+    fn flat(&mut self, f: &mut Flat, busy: bool, said: bool) {
+        f.k = (f.k + 0.05).min(1.0);
+        if let Some((_, k)) = &mut f.beyond {
+            // It stays while there is something being said about it.
+            *k = (*k + if self.talk.is_some() { 0.05 } else { -0.05 }).min(1.0);
+            if *k <= 0.0 {
+                f.beyond = None;
+            }
+        }
+        if self.t.is_multiple_of(60) && self.days.ticks() && f.hour != Hour::False {
+            self.sfx.play(Cue::ClockTick);
+        }
+        let rings = f.with == With::Phone;
+        if f.waiting.is_some() && f.k >= 1.0 && self.t.is_multiple_of(if rings { 120 } else { 200 }) {
+            self.sfx.play(if rings { Cue::PhoneRings } else { Cue::Knock });
+        }
+        let beat = self.days.beat();
+        if said {
+            if let Some(n) = f.lying {
+                return self.lie_down(n);
+            }
+            f.in_bed = false;
+            if std::mem::take(&mut f.to_desk) {
+                return self.sit_down();
+            }
+            match beat {
+                Beat::Talk(..) | Beat::Ask => return self.go(Then::Next),
+                Beat::Door if f.beyond.is_some() && self.days.door().is_err() => return self.go_white(Then::Next),
+                _ => {}
+            }
+        }
+        if busy || f.beyond.is_some() {
+            return;
+        }
+
+        // A hand on the door: nothing else, until it is over or you let go.
+        if let Some(step) = f.door {
+            if let Some(n) = &mut f.nerve {
+                if !btn(BTN_A) && n.level < 0.06 {
+                    // Only a tap: nothing has happened yet.
+                    f.nerve = None;
+                } else if !btn(BTN_A) {
+                    (f.nerve, f.door) = (None, None);
+                    self.tell(script::DOOR_LEFT);
+                } else if n.stay() {
+                    (f.nerve, f.door) = (None, None);
+                    self.days.door_step();
+                    self.store();
+                    self.sfx.play(Cue::DoorStep(step));
+                    if step >= 2 {
+                        f.beyond = Some((step + 1, 0.0));
+                    }
+                    self.tell(script::DOOR_STEPS[step].1);
+                }
+                return;
+            }
+            if btnp(BTN_A) {
+                f.nerve = Some(self.days.hand_on_door());
+                self.sfx.play(Cue::HandOnDoor);
+                return;
+            }
+        }
+
+        let (dx, dy) = arrows();
+        let (x0, y0, x1, y1) = maps::FLAT_FLOOR;
+        let before = f.you.walked;
+        f.you.walk(dx, dy, if btn(BTN_X) { 1.6 } else { 1.05 }, &|x, y| {
+            let (x, y) = (x as i32, y as i32);
+            let furniture = maps::FLAT.iter().any(|s| {
+                let (sx, sy, w, h) = s.solid;
+                x >= sx && x < sx + w && y >= sy && y < sy + h
+            });
+            x >= x0 && x < x1 && y >= y0 && y < y1 && !furniture
+        });
+        if (before / 13.0).floor() != (f.you.walked / 13.0).floor() {
+            self.sfx.play(Cue::Step { on: None, hurry: false });
+        }
+        let near = f.near();
+        if near != Some(FlatSpot::Door) {
+            f.door = None;
+        }
+        if btnp(START) && matches!(beat, Beat::Home(_)) {
+            return self.sit_down();
+        }
+        f.eager = if btnp(BTN_A) { EAGER } else { f.eager - 1 };
+        let Some(at) = near.filter(|_| f.eager > 0) else { return };
+        f.eager = 0;
+        // Somebody is waiting to be answered.
+        if let Some(scene) = f.waiting {
+            if at == if rings { FlatSpot::Phone } else { FlatSpot::Door } {
+                f.waiting = None;
+                f.k = 0.0;
+                self.sfx.play(if rings { Cue::PhoneDown } else { Cue::DoorOpens });
+                self.say(scene.iter().copied());
+            }
+            return;
+        }
+        match (beat, at) {
+            (Beat::FalseMorning, _) => match at {
+                FlatSpot::Clock => {
+                    self.tell(script::FALSE_CLOCK[f.looks.min(2)]);
+                    f.looks += 1;
+                }
+                FlatSpot::Desk | FlatSpot::Report => self.tell(script::FALSE_LOG),
+                FlatSpot::Window => self.tell(script::FALSE_WINDOW),
+                FlatSpot::Door => {
+                    f.door_open = 1.0;
+                    self.sfx.play(Cue::DoorOpens);
+                    self.go(Then::Next);
+                }
+                _ => {}
+            },
+            (_, FlatSpot::Door) => match self.days.door() {
+                Ok(step) => {
+                    f.door = Some(step);
+                    self.tell(script::DOOR_STEPS[step].0);
+                }
+                Err(_) if beat == Beat::Door => self.go_white(Then::Next),
+                Err(s) => self.tell(s),
+            },
+            // Nothing else, on the last morning. You've got your shoes on.
+            (Beat::Door, _) => self.tell(script::POST_IT),
+            (_, FlatSpot::Desk) => self.sit_down(),
+            (_, FlatSpot::Bed) => {
+                if self.days.save.known == 0 {
+                    (f.lying, f.in_bed) = (self.days.bed().ok(), true);
+                    self.say(script::FIRST_BED.iter().copied());
+                } else {
+                    self.bed();
+                    f.to_desk = self.talk.is_some();
+                }
+            }
+            (_, FlatSpot::Keepsakes) => {
+                let found = (1..7).filter(|&n| self.days.save.keepsake(n));
+                let lines: Vec<Line> = found.map(|n| (Who::None, script::KEEPSAKES[n].1)).collect();
+                if lines.is_empty() {
+                    self.tell(script::NO_KEEPSAKES);
+                } else {
+                    self.say(lines);
+                }
+            }
+            (_, what) => self.tell(self.days.look(what)),
+        }
+    }
+
+    fn sit_down(&mut self) {
+        let s = &self.days.save;
+        if s.chapter == 6 {
+            // Every dream but one is written.
+            self.go(Then::Next);
+        } else if s.known == 0 {
+            self.tell(script::NOTHING_TO_WRITE);
+        } else {
+            let last = s.order.iter().rev().find(|&&o| o != 0).copied().unwrap_or(1);
+            let entry = if s.next != 0 { s.next } else { last };
+            self.open_book(Use::Desk, entry as usize);
+        }
+    }
+
+    fn bed(&mut self) {
+        match self.days.bed() {
+            Err(s) => self.tell(s),
+            Ok(n) => {
+                let s = &self.days.save;
+                // Another door may have been open all this time.
+                let elsewhere = (1..7).any(|m| m != n && s.open(m) && !s.done(m));
+                if n != 0 && s.known != 0 && elsewhere {
+                    let answers = vec![script::BED_BACK, script::BED_STAIRS];
+                    self.ask = Some(Choice { answers, picked: 0, about: Asked::Bed });
+                } else {
+                    self.lie_down(n);
+                }
+            }
+        }
+    }
+    fn lie_down(&mut self, place: usize) {
+        self.sfx.play(Cue::Sleep);
+        self.go(Then::Sleep(place));
+    }
+
+    // ------------------------------------------------------------- the night
+
+    fn night(&mut self, d: &mut Dreaming, busy: bool, said: bool) {
+        d.age += 1;
+        d.toast.1 -= 1;
+        d.by_lamp = if d.sim.at_lamp().is_some() { d.by_lamp + 1 } else { 0 };
+        if let Some(k) = &mut d.met {
+            *k = (*k + 0.03).min(1.0);
+            if said {
+                self.go_white(Then::Finish(d.sim.place));
+            }
+            return;
+        }
+        if d.sim.over == Some(End::Caught) {
+            d.lost += 1;
+            if d.lost > 38 {
+                // The page has torn right across, so it is dark already.
+                self.go(Then::Wake { caught: true });
+                self.fade = 1.0;
+            }
+        } else if !busy {
+            if btnp(START) {
+                if d.sim.place == 0 {
+                    self.go(Then::Wake { caught: false });
+                } else {
+                    self.open_book(Use::Night, d.sim.place);
+                }
+                return;
+            }
+            let (dx, dy) = arrows();
+            d.sim.update(Input { dx, dy, act: btnp(BTN_A), still: btn(BTN_B), hurry: btn(BTN_X) });
+            for e in d.sim.events.clone() {
+                self.happened(d, e);
+            }
+            if d.sim.place == 0 {
+                self.stairwell(d);
+            }
+        }
+        if d.age % 15 == 1 {
+            d.made = nearest_made(&d.sim);
+        }
+        d.opened.clear();
+        d.opened.extend(d.sim.map().its.iter().filter(|&&(x, y)| d.sim.at.its_open(x, y)));
+        let tip = tip(d, !self.days.save.woken);
+        d.tip = if tip == d.tip.0 { (tip, d.tip.1 + 1) } else { (tip, 0) };
+        let look = dream_look(d, &self.days);
+        self.fx.update(&look);
+        // A little ahead of where you are going; and it stays there when you
+        // stop, instead of drifting back.
+        let you = &d.sim.you;
+        if you.speed() > 0.3 {
+            self.lead.0 += (you.fx * 22.0 - self.lead.0) * 0.035;
+            self.lead.1 += (you.fy * 12.0 - self.lead.1) * 0.035;
+        }
+        self.follow((you.x + self.lead.0, you.y - 6.0 + self.lead.1), d.sim.map(), 0.12);
+    }
+
+    /// The doors of the stairwell: walk up to one that is there.
+    fn stairwell(&mut self, d: &Dreaming) {
+        let n = maps::WAYS.iter().position(|&w| w == d.sim.tile).map(|i| i + 1);
+        // Up against it: going past one isn't going through it.
+        if let Some(n) = n.filter(|&n| self.days.save.open(n) && btn(UP) && d.sim.you.speed() < 0.1) {
+            self.sfx.play(Cue::DoorOpens);
+            self.go(Then::Sleep(n));
+        }
+    }
+
+    fn happened(&mut self, d: &mut Dreaming, e: Event) {
+        let (px, py) = (d.sim.you.x, d.sim.you.y);
+        let n = d.sim.place;
+        match e {
+            Event::Step { x, y, on, reach, hurry } => {
+                self.sfx.play(Cue::Step { on, hurry });
+                // Only what something might hear is worth a ring.
+                if reach > 20.0 {
+                    self.fx.ripple(x, y, reach);
+                }
+            }
+            Event::ItSteps { x, y, wading } => {
+                let near = (1.0 - (x - px).hypot(y - py) / 200.0).max(0.0);
+                self.sfx.play(Cue::ItsStep { near, pan: ((x - px) / 120.0).clamp(-1.0, 1.0), wading, place: n });
+            }
+            Event::Carried => self.sfx.play(Cue::Carried),
+            Event::Flown => self.sfx.play(Cue::Flown),
+            Event::Landed => self.sfx.play(Cue::Landed),
+            Event::Lamp(_) => {
+                self.sfx.play(Cue::Lamp);
+                self.fx.spark(px, py);
+                self.days.keep(&d.sim);
+                self.store();
+            }
+            Event::Took(i) => {
+                self.fx.spark(px, py);
+                self.days.keep(&d.sim);
+                self.store();
+                match d.sim.map().things[i].kind {
+                    Kind::Word(w) => {
+                        d.toast = (w.name(), 150);
+                        self.sfx.play(Cue::TakeWord);
+                    }
+                    Kind::Keepsake => {
+                        self.sfx.play(Cue::TakeKeepsake);
+                        self.tell(script::KEEPSAKES[n].0);
+                    }
+                    Kind::Form => {
+                        self.sfx.play(Cue::Paper);
+                        self.say(script::BLANK_FORM.iter().copied());
+                    }
+                    _ => {}
+                }
+            }
+            Event::Read(i) => {
+                self.sfx.play(Cue::Paper);
+                let signs = if n == 0 { &script::STAIRWELL_SIGNS[..] } else { script::SIGNS[n] };
+                self.tell(signs.get(i as usize).copied().unwrap_or(""));
+            }
+            Event::Plate(_, down) => {
+                self.sfx.play(if down { Cue::PlateDown } else { Cue::PlateUp });
+                self.sfx.play(if down { Cue::DoorOpens } else { Cue::DoorShuts });
+            }
+            Event::ItsDoor(..) => self.sfx.play(Cue::ItsDoor),
+            Event::Noticed => self.sfx.play(Cue::Noticed),
+            Event::Hunts => self.sfx.play(Cue::Hunts),
+            Event::Lost => self.sfx.play(Cue::Lost),
+            Event::Grabbed => {
+                self.sfx.play(Cue::Grabbed);
+                self.fx.shake = self.fx.shake.max(2.0);
+            }
+            Event::Held => self.sfx.play(Cue::BreathHeld),
+            Event::Breathed => self.sfx.play(Cue::BreathOut),
+            Event::Gasped => {
+                self.sfx.play(Cue::Gasp);
+                self.fx.ripple(px, py, 80.0);
+            }
+            Event::Caught => {
+                self.sfx.play(Cue::Caught);
+                self.fx.caught();
+                // Soft: it is sleep letting go of you, not a blow.
+                self.fx.shake = 2.0;
+            }
+            Event::Met => {
+                self.sfx.play(Cue::Met(n));
+                d.met = Some(0.0);
+                self.say(script::MEETINGS[n].iter().copied());
+            }
+        }
+    }
+
+    fn follow(&mut self, at: (f32, f32), map: &Map, k: f32) {
+        let axis = |p: f32, m: f32, s: f32| if m <= s { (m - s) / 2.0 } else { (p - s / 2.0).clamp(0.0, m - s) };
+        let to = (axis(at.0, map.w as f32 * TS, W as f32), axis(at.1, map.h as f32 * TS, H as f32));
+        self.cam.0 += (to.0 - self.cam.0) * k;
+        self.cam.1 += (to.1 - self.cam.1) * k;
+    }
+
+    // ------------------------------------------------- the curve, the street
+
+    fn curve(&mut self, c: &mut Curve, white: &mut f32, pencil: &mut Option<usize>, busy: bool) {
+        if c.task == Task::Over {
+            *white = (*white + 0.006).min(1.0);
+            if *white >= 1.0 {
+                self.go_white(Then::Next);
+            }
+            return;
+        }
+        // Staying goes on while things are being said.
+        let staying = matches!(c.task, Task::Stay | Task::AsLongAsYouLike);
+        if busy && !staying {
+            return;
+        }
+        if let Some(p) = pencil {
+            let words = owned(self.days.save.owned, false);
+            if along(p, words.len(), LEFT, RIGHT) {
+                self.sfx.play(Cue::Move);
+            }
+            if btnp(BTN_B) || btnp(START) {
+                *pencil = None;
+            } else if btnp(BTN_A) {
+                let Word::Matter(m) = words[*p] else { return };
+                *pencil = None;
+                match c.pencil(m) {
+                    Ok(()) => self.sfx.play(Cue::Pencil),
+                    Err(s) => self.tell(s),
+                }
+            }
+            return;
+        }
+        if btnp(START) {
+            if c.unwritten() {
+                *pencil = Some(0);
+                self.sfx.play(Cue::Paper);
+            } else if !busy {
+                self.sfx.play(Cue::Refuse);
+                self.tell(script::CURVE_INK);
+            }
+            return;
+        }
+        let (dx, dy) = arrows();
+        let was = c.told;
+        c.update(Input { dx, dy, act: btnp(BTN_A) && !busy, still: btn(BTN_B), hurry: false });
+        if c.told > was {
+            self.sfx.play(Cue::Ink);
+            if c.told == 8 {
+                self.sfx.play(Cue::Crew);
+            }
+        }
+        if !c.steps.is_empty() {
+            self.sfx.play(Cue::Step { on: Some(Matter::Snow), hurry: false });
+        }
+        if !c.say.is_empty() {
+            let lines = std::mem::take(&mut c.say);
+            match &mut self.talk {
+                Some(t) => t.lines.extend(lines),
+                None => self.say(lines),
+            }
+        }
+        self.follow((c.you.x, c.you.y - 6.0), &c.place.map, 0.07);
+    }
+
+    fn street(&mut self, st: &mut Street, busy: bool) {
+        let was = (st.posted, st.next, st.tram_doors > 0.5);
+        st.update(Input { dx: arrows().0, hurry: btn(BTN_X), ..Input::default() }, busy);
+        if !was.0 && st.posted {
+            self.sfx.play(Cue::Post);
+        }
+        if was.1 != st.next && maps::STREET[st.next - 1].0 == Stop::TramStop {
+            self.sfx.play(Cue::TramBell);
+        }
+        if was.2 != (st.tram_doors > 0.5) {
+            self.sfx.play(Cue::TramDoors);
+        }
+        if !st.say.is_empty() {
+            let lines = std::mem::take(&mut st.say);
+            self.say(lines);
+        }
+        if st.asking && self.ask.is_none() {
+            let answers = script::TRAM_CHOICE.iter().map(|c| c.0).collect();
+            self.ask = Some(Choice { answers, picked: 0, about: Asked::Tram });
+        }
+        let to = (st.you.x - W as f32 * 0.42).clamp(0.0, (maps::STREET_W - W) as f32);
+        self.cam.0 += (to - self.cam.0) * 0.06;
+        if st.over {
+            self.go_white(Then::Next);
+        }
+    }
+
+    // ------------------------------------------------------ title and pause
+
+    fn menu(&self) -> &'static [&'static str] {
+        if self.has_save { &["Go on", "Begin again (hold)", "Options"] } else { &["Begin", "Options"] }
+    }
+
+    fn title(&mut self, picked: &mut usize, wipe: &mut i32) {
+        if along(picked, self.menu().len(), UP, DOWN) {
+            self.sfx.play(Cue::Move);
+        }
+        let what = self.menu()[*picked];
+        let again = what.starts_with("Begin again");
+        *wipe = if again && btn(BTN_A) { *wipe + 1 } else { 0 };
+        if *wipe > 110 {
+            // A new notebook, but the same reader.
+            let old = &self.days.save;
+            let save = Save { speed: old.speed, gentle: old.gentle, noted: true, ..Save::default() };
+            self.days = Days::new(save);
+            self.sfx.play(Cue::BookOpen);
+            self.go(Then::Beat);
+        } else if (btnp(BTN_A) || btnp(START)) && !again {
+            self.sfx.play(Cue::BookOpen);
+            if what == "Options" {
+                self.pause = Some(0);
+            } else {
+                self.go(Then::Resume);
+            }
+        }
+    }
+
+    fn pause_lines(&self) -> Vec<String> {
+        let s = &self.days.save;
+        let mut v = vec!["Go on".to_string()];
+        if matches!(&self.state, State::Night(d) if d.met.is_none()) {
+            v.push("Wake up".into());
+        }
+        v.push(format!("Text: {}", ["slow", "steady", "quick"][s.speed as usize]));
+        v.push(format!("Gentle: {}", if s.gentle { "on" } else { "off" }));
+        if !matches!(self.state, State::Title { .. }) {
+            v.push("Leave it there".into());
+        }
+        v
+    }
+
+    fn paused(&mut self) {
+        let Some(mut at) = self.pause else { return };
+        let lines = self.pause_lines();
+        if along(&mut at, lines.len(), UP, DOWN) {
+            self.sfx.play(Cue::Move);
+        }
+        self.pause = Some(at);
+        if btnp(SELECT) || btnp(BTN_B) || btnp(START) {
+            self.pause = None;
+            self.sfx.play(Cue::BookShut);
+            return;
+        }
+        let (back, pressed) = (btnp(LEFT), btnp(BTN_A));
+        if !(pressed || back || btnp(RIGHT)) {
+            return;
+        }
+        match lines[at].split(':').next().unwrap_or("") {
+            "Text" => self.days.save.speed = (self.days.save.speed + if back { 2 } else { 1 }) % 3,
+            "Gentle" => {
+                self.days.save.gentle ^= true;
+                if let State::Night(d) = &mut self.state {
+                    d.sim.gentle = self.days.save.gentle;
+                }
+            }
+            _ if !pressed => return,
+            "Go on" => self.pause = None,
+            "Wake up" => {
+                self.pause = None;
+                self.go(Then::Wake { caught: false });
+            }
+            _ => {
+                self.pause = None;
+                self.go(Then::Title);
+            }
+        }
+        self.sfx.play(Cue::Choose);
+        if self.has_save {
+            self.store();
+        }
+    }
+
+    // --------------------------------------------------- from one to another
+
+    fn arrive(&mut self, then: Then) {
+        (self.talk, self.ask, self.book) = (None, None, None);
+        match then {
+            Then::Title => self.state = State::Title { picked: 0, wipe: 0 },
+            Then::Resume if self.days.save.asleep > 0 => self.sleep(self.days.save.asleep as usize - 1),
+            Then::Resume | Then::Beat => self.beat(),
+            Then::Next => {
+                self.days.next();
+                self.beat();
+            }
+            Then::Sleep(n) => self.sleep(n),
+            Then::Wake { caught } => {
+                let lost = matches!(&self.state, State::Night(d) if d.sim.fruitless());
+                let lines = self.days.wake(caught || lost);
+                self.sfx.play(Cue::Wake { caught });
+                self.beat();
+                if let State::Flat(f) = &mut self.state {
+                    if f.hour == Hour::Evening {
+                        f.hour = Hour::Dark;
+                    }
+                    f.in_bed = !lines.is_empty();
+                }
+                self.say(lines);
+            }
+            Then::Finish(n) => {
+                let new = !self.days.save.done(n);
+                self.days.finish(n);
+                self.store();
+                if new {
+                    self.state = State::Page;
+                    self.open_book(Use::Facts { line: 0 }, n);
+                } else {
+                    self.beat();
+                }
+            }
+        }
+    }
+
+    fn sleep(&mut self, place: usize) {
+        let night = self.days.sleep(place);
+        self.store();
+        let sim = Box::new(Sim::new(maps::dream(place), night));
+        self.fx.clear();
+        self.lead = (0.0, 0.0);
+        self.follow((sim.you.x, sim.you.y), sim.map(), 1.0);
+        self.state = State::Night(Dreaming { sim, age: 0, met: None, lost: 0, toast: ("", 0), by_lamp: 0, tip: ("", 0), opened: Vec::new(), made: Default::default() });
+        if place == 0 && self.days.save.lucid() && !self.days.save.lucid_told {
+            self.days.save.lucid_told = true;
+            self.say(script::LUCID.iter().copied());
+        }
+    }
+
+    /// Set the scene for wherever the story has got to.
+    fn beat(&mut self) {
+        self.store();
+        self.state = match self.days.beat() {
+            Beat::Talk(scene, hour, with) => State::Flat(self.scene(scene, hour, with)),
+            Beat::Ask => {
+                let q = &script::CALLUMS_QUESTION;
+                self.say(q.lead.iter().copied());
+                let answers = q.answers.iter().map(|a| a.0).collect();
+                self.ask = Some(Choice { answers, picked: 0, about: Asked::Callum });
+                let mut f = Flat::new(Hour::Day, With::Callers);
+                f.stand_at(FlatSpot::Door);
+                f.k = 1.0;
+                State::Flat(f)
+            }
+            Beat::Home(hour) => State::Flat(Flat::new(hour, With::Nothing)),
+            Beat::FalseMorning => State::Flat(Flat::new(Hour::False, With::Nothing)),
+            Beat::Door => State::Flat(Flat::new(Hour::Morning, With::Nothing)),
+            Beat::Nights(which) => State::Nights { which, shown: 0, k: 0.6 },
+            Beat::LastEntry => {
+                self.open_book(Use::Last { entry: LastEntry::default(), after: 0 }, 7);
+                State::Page
+            }
+            Beat::Written => {
+                self.open_book(Use::Written, 7);
+                State::Page
+            }
+            Beat::Report => State::Report { n: 0, turn: 0.0 },
+            Beat::Crash => State::Crash(0),
+            Beat::Curve => {
+                let c = Box::new(Curve::new());
+                self.follow((c.you.x, c.you.y), &c.place.map, 1.0);
+                State::Curve { c, white: 0.0, pencil: None }
+            }
+            Beat::Street => {
+                self.cam = (0.0, 0.0);
+                State::Street(Box::default())
+            }
+            Beat::LastLine => State::LastLine { picked: 0, written: 0.0 },
+            Beat::Credits => State::Credits { scroll: 0.0 },
+        };
+    }
+
+    /// The flat, with something being said in it. When it is somebody else's
+    /// idea, you go to the phone or the door yourself.
+    fn scene(&mut self, scene: script::Scene, hour: Hour, with: With) -> Flat {
+        let mut f = Flat::new(hour, with);
+        let theirs = match with {
+            With::Phone => scene[0].0 == Who::Fran,
+            With::Knock | With::Callers => true,
+            _ => false,
+        };
+        match with {
+            With::Phone if !theirs => f.stand_at(FlatSpot::Phone),
+            With::Tram => {
+                f.stand_at(FlatSpot::Door);
+                f.door_open = 1.0;
+            }
+            With::Nothing if hour != Hour::Evening => f.in_bed = true,
+            _ => f.stand_at(FlatSpot::Desk),
+        }
+        if theirs {
+            f.waiting = Some(scene);
+            self.sfx.play(if with == With::Phone { Cue::PhoneRings } else { Cue::Knock });
+        } else {
+            match with {
+                With::Letter(_) => self.sfx.play(Cue::Paper),
+                With::Phone if hour == Hour::Evening => self.sfx.play(Cue::PhoneRings),
+                _ => {}
+            }
+            self.say(scene.iter().copied());
+        }
+        f
+    }
+
+    // ------------------------------------------------- what it is to sound like
+
+    fn sound(&self) -> SoundScene {
+        let s = &self.days.save;
+        let mut out = SoundScene {
+            breath: 1.0,
+            sight: 1.0,
+            chord: s.dreams(),
+            done: (1..7).filter(|&n| s.done(n)).fold(0, |bits, n| bits | 1 << n),
+            hushed: self.talk.is_some() || self.book.is_some() || self.pause.is_some(),
+            ..SoundScene::default()
+        };
+        match &self.state {
+            State::Flat(f) => {
+                out.at = Where::Flat(f.hour as u8);
+                out.panic = f.nerve.as_ref().map_or(0.0, |n| n.level);
+                out.radio = 0.35;
+            }
+            State::Page | State::Report { .. } | State::LastLine { .. } => out.at = Where::Flat(0),
+            State::Nights { .. } => out.at = Where::Black,
+            State::Night(d) => {
+                let sim = &d.sim;
+                out.at = Where::Dream(sim.place);
+                out.breath = sim.breath;
+                out.holding = sim.holding;
+                out.danger = sim.danger();
+                out.sight = sim.sight();
+                if let Some(i) = &sim.it {
+                    out.it_near = (1.0 - (i.x - sim.you.x).hypot(i.y - sim.you.y) / 160.0).max(0.0);
+                    out.hunted = i.manner.hunts() && i.mood == Mood::Hunt;
+                }
+                for (n, &(m, near, pan)) in d.made.iter().enumerate() {
+                    (out.made[n], out.made_near[n], out.made_pan[n]) = (m, near, pan);
+                }
+                // Rewritten, the dream plays it back from where you need to go.
+                if let Some((x, y)) = sim.goal().filter(|_| sim.page != maps::dream(sim.place).page) {
+                    out.radio = (1.0 - (x - sim.you.x).hypot(y - sim.you.y) / 420.0).clamp(0.06, 1.0) * 0.6;
+                    out.radio_pan = ((x - sim.you.x) / 160.0).clamp(-0.8, 0.8);
+                }
+            }
+            State::Crash(_) => (out.at, out.silence) = (Where::Curve, true),
+            State::Curve { c, .. } => {
+                out.at = Where::Curve;
+                out.told = c.told;
+                out.staying = matches!(c.task, Task::Stay | Task::AsLongAsYouLike);
+                out.holding = c.holding;
+            }
+            State::Street(st) => {
+                out.at = Where::Street;
+                out.evening = st.evening;
+                out.tram = st.tram.map(|x| {
+                    let d = x - st.you.x;
+                    ((1.0 - d.abs() / 320.0).max(0.0), (d / 160.0).clamp(-1.0, 1.0))
+                });
+            }
+            State::Credits { .. } => out.at = Where::Credits,
+            State::Title { .. } | State::Lines { .. } | State::Between => {}
+        }
+        if self.book.as_ref().is_some_and(|b| b.read_over > 0.0) {
+            out.radio = 1.0;
+        }
+        out
+    }
+
+    // --------------------------------------------------------------- drawing
 
     pub fn draw(&mut self) {
-        match self.state {
-            State::Title => self.draw_title(),
-            State::Street => self.draw_street(),
-            State::End => self.draw_end(),
-            _ => {
-                self.draw_world();
-                self.draw_hud();
-                if self.state == State::Pause {
-                    self.draw_pause();
-                }
-            }
-        }
-        if self.fade > 0.0 {
-            let c = if self.white { hx(0xfff8e8) } else { BLACK };
-            rectfill(0, 0, W, H, al(c, (self.fade * 255.0) as i32));
-        }
-    }
-
-    fn draw_world(&mut self) {
-        let s = &self.sim;
-        let day = s.morning();
-        let th = theme(s.area, day);
-        let t = self.t as i32;
-        let (sx, sy) = if self.shake > 0 { (rnd_range(-2, 3), rnd_range(-2, 3)) } else { (0, 0) };
-        let (cx, cy) = (self.cam.0.round() as i32 + sx, self.cam.1.round() as i32 + sy);
-        gradient(0, 0, W, H, th.bg0, th.bg1, true);
-        // Far lights in the dark around the place.
-        for i in 0..40 {
-            let h = hash(i, s.area as i32 + 90);
-            let x = ((h % 400) as i32 - cx / 4).rem_euclid(W + 40) - 20;
-            let y = (((h >> 10) % 240) as i32 - cy / 4).rem_euclid(H + 40) - 20;
-            let tw = math::sin(t as f32 * 0.02 + i as f32) * 30.0;
-            pset(x, y, al(th.accent, 50 + tw as i32));
-        }
-
-        camera(cx, cy);
-        let (tx0, ty0) = (cx.div_euclid(16), cy.div_euclid(16));
-        for ty in ty0..=ty0 + 12 {
-            for tx in tx0..=tx0 + 20 {
-                self.draw_tile(&th, tx, ty);
-            }
-        }
-        for th_ in &s.things {
-            self.draw_thing(&th, th_);
-        }
-        for m in &s.motes {
-            let bob = math::sin(t as f32 * 0.1 + m.0) * 2.0;
-            if m.2 > 90 || t % 6 < 3 {
-                circfill(m.0 as i32, (m.1 + bob) as i32 - 4, 2, hx(0xff8090));
-                pset(m.0 as i32 - 1, (m.1 + bob) as i32 - 5, PAPER);
-            }
-        }
-        for f in &s.foes {
-            self.draw_foe(&th, f);
-        }
-        for &(x, y, life) in &self.trail {
-            let c = if s.p.hush > 0 { PAPER } else { hx(0xc8a040) };
-            rectfill(x as i32 - 3, y as i32 - 14, 6, 13, al(c, life * 9));
-        }
-        self.draw_player();
-        blend(Blend::Add);
-        for sh in &s.shots {
-            let c = if sh.mine { hx(0xff8a30) } else { th.accent };
-            circfill(sh.x as i32, sh.y as i32, 5, al(c, 50));
-            circfill(sh.x as i32, sh.y as i32, 2, al(c, 255));
-        }
-        for p in &self.parts {
-            pset(p.x as i32, p.y as i32, al(p.c, p.life * 14));
-        }
+        camera(0, 0);
+        noclip();
         blend(Blend::Alpha);
-
-        // The dark. Lights eat into it.
-        if th.gloom > 0 || s.over(Tile::Dark) || s.area == HALL || s.area == 3 || s.area == 2 || s.area == 4 {
-            let lamp = if s.has(LAMP) { 88.0 } else { 46.0 };
-            let mut lights = vec![(s.p.x, s.p.y - 6.0, lamp)];
-            for th_ in &s.things {
-                let r = match th_.kind {
-                    Kind::Echo(_) => 22.0,
-                    Kind::Window => 60.0,
-                    Kind::Desk => 30.0,
-                    Kind::Radio if self.radio => 20.0,
-                    Kind::Radio | Kind::Bed | Kind::Clock | Kind::Plant | Kind::Door => 0.0,
-                    _ => 44.0,
+        cls(DARK);
+        let t = self.t;
+        match &self.state {
+            State::Between | State::Page => {}
+            State::Lines { lines, age } => log_view::draw_lines(lines, 0.0, (*age as f32 / 40.0).min(1.0), t),
+            State::Title { picked, wipe } => log_view::draw_title(self.menu(), *picked, *wipe as f32 / 110.0, t),
+            State::Flat(f) => self.draw_flat(f),
+            State::Night(d) => self.draw_night(d),
+            State::Nights { which, shown, k } => log_view::draw_nights(script::NIGHTS[*which], *shown, *k, t),
+            State::Report { n, turn } => log_view::draw_report(*n, *turn, t),
+            State::Crash(age) => {
+                curve_view::draw_crash((*age as f32 / CRASH as f32).min(1.0), t);
+                hint("X  go past this", age - 20);
+            }
+            State::Curve { c, white, pencil } => self.draw_curve(c, *white, *pencil),
+            State::Street(st) => {
+                let look = StreetLook {
+                    ellis: body(&st.you, btn(BTN_X)),
+                    near: st.near,
+                    posted: st.posted,
+                    beans: st.beans,
+                    helping: st.helping,
+                    tram: st.tram,
+                    tram_doors: st.tram_doors,
+                    aboard: st.aboard,
+                    evening: st.evening,
+                    white: st.white,
                 };
-                if r > 0.0 {
-                    lights.push((th_.x, th_.y, r));
-                }
+                street_view::draw(&look, self.cam.0, t);
             }
-            lights.extend(s.shots.iter().map(|sh| (sh.x, sh.y, if sh.mine { 40.0 } else { 18.0 })));
-            for by in 0..=24 {
-                for bx in 0..=40 {
-                    let (x, y) = (tx0 * 16 + bx * 8, ty0 * 16 + by * 8);
-                    let tile = s.map.get(x.div_euclid(16), y.div_euclid(16));
-                    let base = match tile {
-                        Tile::Void => 0,
-                        Tile::Dark => 250,
-                        _ => th.gloom,
-                    };
-                    if base == 0 {
-                        continue;
-                    }
-                    let (mx, my) = (x as f32 + 4.0, y as f32 + 4.0);
-                    let mut lit = 0.0f32;
-                    for &(lx, ly, r) in &lights {
-                        let d = (mx - lx).hypot(my - ly);
-                        lit = lit.max(1.0 - (d - r * 0.35) / (r * 0.65));
-                    }
-                    let a = (base as f32 * (1.0 - lit.clamp(0.0, 1.0))) as i32;
-                    if a > 0 {
-                        rectfill(x, y, 8, 8, al(BLACK, a));
-                    }
-                }
+            State::LastLine { picked, written } => {
+                log_view::draw_last_entry(&script::LAST_ENTRIES, *picked, written.min(1.0), t);
             }
-        }
-        if s.has(LAMP) && s.area != APT && s.p.hush == 0 {
-            blend(Blend::Add);
-            let flick = (math::sin(t as f32 * 0.3) * 2.0) as i32;
-            for (r, a) in [(44, 3), (34, 4), (25, 5), (17, 7), (10, 9)] {
-                circfill(s.p.x as i32, s.p.y as i32 - 6, r + flick, al(hx(0xffc870), a));
-            }
-            blend(Blend::Alpha);
+            State::Credits { scroll } => log_view::draw_lines(script::CREDITS, *scroll, 1.0, t),
         }
         camera(0, 0);
-
-        // Weather.
-        let (vx, vy, c, streak) = match s.area {
-            1 => (0.3, 0.15, hx(0xf0b0c0), false),
-            2 => (-0.5, 3.0, hx(0x8090c0), true),
-            4 => (0.0, -0.25, hx(0xc0fff8), false),
-            5 => (0.12, -0.5, hx(0xff8030), false),
-            6 => (-0.3, 0.6, hx(0xffffff), false),
-            _ => (0.05, -0.06, th.accent, false),
-        };
-        for i in 0..36 {
-            let h = hash(i, 7);
-            let k = 0.5 + (h & 255) as f32 / 255.0;
-            let sway = math::sin(t as f32 * 0.02 + i as f32) * 4.0;
-            let x = ((h >> 8) % 320) as f32 + t as f32 * vx * k + sway - cx as f32 * 0.6;
-            let y = ((h >> 18) % 180) as f32 + t as f32 * vy * k - cy as f32 * 0.6;
-            let (x, y) = ((x as i32).rem_euclid(W), (y as i32).rem_euclid(H));
-            if streak {
-                line(x, y, x - 1, y + 4, al(c, 70));
-            } else {
-                pset(x, y, al(c, if day { 90 } else { 130 }));
-            }
+        if let Some(b) = &self.book {
+            self.draw_book(b);
         }
-        if !day {
-            gradient(0, 0, 50, H, al(BLACK, 150), al(BLACK, 0), false);
-            gradient(W - 50, 0, 50, H, al(BLACK, 0), al(BLACK, 150), false);
-            gradient(0, 0, W, 30, al(BLACK, 130), al(BLACK, 0), true);
-            gradient(0, H - 30, W, 30, al(BLACK, 0), al(BLACK, 130), true);
+        if let Some(talk) = &self.talk {
+            let (who, line) = talk.lines[0];
+            art::say(who, line, talk.shown as usize, t);
+            // The first few say which button it is.
+            if self.days.save.chapter == 0 && self.days.save.beat == 0 && talk.shown >= line.len() as f32 {
+                font(FONT_MICRO, 1);
+                text("Z", W - 26, H - 15, with_alpha(PALE, 200));
+            }
+        } else if let Some(c) = &self.ask {
+            art::choose(&c.answers, c.picked, t);
         }
-    }
-
-    fn floor(&self, th: &Theme, tx: i32, ty: i32) {
-        let (x, y) = (tx * 16, ty * 16);
-        let h = hash(tx, ty);
-        rectfill(x, y, 16, 16, if h & 3 == 0 { th.floor2 } else { th.floor });
-        if th.grid {
-            rectfill(x, y + 15, 16, 1, al(BLACK, 60));
-            rectfill(x + 15, y, 1, 16, al(BLACK, 60));
-        }
-        if (h >> 4) & 3 == 0 {
-            let (dx, dy) = (((h >> 8) & 15) as i32, ((h >> 12) & 15) as i32);
-            let c = if (h >> 16) & 1 == 0 { al(th.accent, 40) } else { al(BLACK, 70) };
-            rectfill(x + dx.min(13), y + dy.min(14), 2, 1, c);
-        }
-    }
-
-    fn draw_tile(&self, th: &Theme, tx: i32, ty: i32) {
-        let m = &self.sim.map;
-        let tile = m.get(tx, ty);
-        let (x, y) = (tx * 16, ty * 16);
-        let h = hash(tx, ty);
-        let t = self.t as f32;
-        match tile {
-            Tile::Void => {}
-            Tile::Floor | Tile::Dark => self.floor(th, tx, ty),
-            Tile::Wall => {
-                let below = m.get(tx, ty + 1);
-                rectfill(x, y, 16, 16, mix(th.wall, th.face, (h & 7) as f32 / 28.0));
-                if !matches!(m.get(tx, ty - 1), Tile::Wall | Tile::Void) || m.get(tx, ty - 1) == Tile::Void {
-                    rectfill(x, y, 16, 1, mix(th.wall, PAPER, 0.25));
-                }
-                if !matches!(below, Tile::Wall | Tile::Void) {
-                    rectfill(x, y + 7, 16, 9, th.face);
-                    rectfill(x, y + 7, 16, 1, mix(th.face, BLACK, 0.4));
-                    if h & 1 == 0 {
-                        rectfill(x + ((h >> 3) & 7) as i32 + 2, y + 10, 1, 5, mix(th.face, BLACK, 0.3));
-                    }
-                }
-            }
-            Tile::Gap => {
-                let molten = self.sim.area == 5;
-                let base = if molten {
-                    mix(hx(0x802008), hx(0xff7a20), 0.5 + 0.5 * math::sin(t * 0.05 + (h & 31) as f32))
-                } else {
-                    mix(th.bg0, BLACK, 0.5)
-                };
-                rectfill(x, y, 16, 16, base);
-                if m.get(tx, ty - 1) != Tile::Gap {
-                    rectfill(x, y, 16, 5, mix(th.face, BLACK, 0.3));
-                }
-                if self.sim.area == 2 {
-                    rectfill(x, y + 9, 16, 1, hx(0x5a6078));
-                    rectfill(x, y + 13, 16, 1, hx(0x5a6078));
-                    rectfill(x + 4, y + 8, 2, 7, hx(0x2a2420));
-                    rectfill(x + 12, y + 8, 2, 7, hx(0x2a2420));
-                }
-            }
-            Tile::Water => {
-                let deep = mix(th.accent, th.bg0, 0.72);
-                rectfill(x, y, 16, 16, deep);
-                for i in 0..2 {
-                    let ph = t * 0.03 + ((h >> (i * 5)) & 31) as f32;
-                    let wx = (math::sin(ph) * 5.0) as i32 + 6;
-                    rectfill(x + wx, y + 3 + i * 8, 4, 1, al(th.accent, 70));
-                }
-                if !matches!(m.get(tx, ty - 1), Tile::Water) {
-                    rectfill(x, y, 16, 2, mix(deep, BLACK, 0.4));
-                }
-            }
-            Tile::Bramble => {
-                self.floor(th, tx, ty);
-                for i in 0..6 {
-                    let k = hash(tx * 7 + i, ty * 3);
-                    let (ax, ay) = ((k & 15) as i32, ((k >> 4) & 15) as i32);
-                    let (bx, by) = (((k >> 8) & 15) as i32, ((k >> 12) & 15) as i32);
-                    line(x + ax, y + ay, x + bx, y + by, if i % 2 == 0 { hx(0x1c3a20) } else { hx(0x2e5a2c) });
-                    pset(x + bx, y + by, hx(0x9a4a5a));
-                }
-            }
-            Tile::Ice => {
-                rectfill(x, y, 16, 16, hx(0x9ac8e8));
-                rectfill(x, y + 11, 16, 5, hx(0x6a98c0));
-                line(x + 3, y + 8, x + 8, y + 2, hx(0xe8f8ff));
-                pset(x + 11 - (h & 3) as i32, y + 5, hx(0xffffff));
-            }
-            Tile::Grate => {
-                self.floor(th, tx, ty);
-                rectfill(x, y, 16, 16, al(BLACK, 120));
-                let a = if self.sim.p.hush > 0 { 110 } else { 255 };
-                for i in 0..4 {
-                    rectfill(x + 1 + i * 4, y, 2, 16, al(hx(0x8a8f9c), a));
-                    rectfill(x + 1 + i * 4, y, 1, 16, al(hx(0xc8ccd8), a));
-                }
-                rectfill(x, y + 7, 16, 2, al(hx(0x6a6f7c), a));
-            }
-        }
-    }
-
-    fn icon(a: u8, x: i32, y: i32, c: u32) {
-        match a {
-            0 => {
-                line(x - 3, y - 4, x + 2, y + 2, c);
-                line(x + 3, y - 4, x - 2, y + 2, c);
-                circ(x - 3, y + 3, 1, c);
-                circ(x + 3, y + 3, 1, c);
-            }
-            1 => {
-                for k in [-3, 1] {
-                    line(x + k, y - 3, x + k + 3, y, c);
-                    line(x + k + 3, y, x + k, y + 3, c);
-                }
-            }
-            2 => {
-                circfill(x, y + 1, 2, c);
-                circ(x, y + 1, 4, c);
-                rectfill(x - 1, y - 5, 3, 1, c);
-            }
-            3 => {
-                for k in [-3, 0, 3] {
-                    line(x - 4, y + k, x - 1, y + k - 1, c);
-                    line(x - 1, y + k - 1, x + 4, y + k, c);
-                }
-            }
-            4 => {
-                trifill(x - 3, y + 3, x + 3, y + 3, x, y - 5, c);
-                circfill(x, y + 2, 2, c);
-            }
-            _ => {
-                circ(x, y, 4, c);
-                circ(x + 1, y, 2, c);
-                pset(x - 4, y + 4, c);
-            }
-        }
-    }
-
-    fn draw_thing(&self, th: &Theme, thing: &Thing) {
-        let s = &self.sim;
-        let (x, y) = (thing.x as i32, thing.y as i32);
-        let t = self.t as f32;
-        let n = s.prog.abil.count_ones() as i32;
-        let day = s.morning();
-        let pulse = math::sin(t * 0.06 + thing.x) * 0.5 + 0.5;
-        let near = (thing.x - s.p.x).hypot(thing.y - s.p.y) < 44.0;
-        match thing.kind {
-            Kind::Portal(to) => {
-                let sealed = s.area == HUB && to != 1 && s.prog.visited & (1 << to) == 0;
-                let c = door_colour(to);
-                rectfill(x - 7, y - 20, 14, 22, hx(0x14101c));
-                if sealed {
-                    for i in 0..3 {
-                        rectfill(x - 8, y - 17 + i * 7, 16, 3, hx(0x3a3028));
-                    }
-                } else {
-                    rectfill(x - 5, y - 18, 10, 20, mix(c, BLACK, 0.55 - pulse * 0.25));
-                    rectfill(x - 2, y - 18, 4, 20, al(c, 90 + (pulse * 90.0) as i32));
-                    blend(Blend::Add);
-                    circfill(x, y - 8, 16, al(c, 16 + (pulse * 12.0) as i32));
-                    ellipsefill(x, y + 3, 9, 3, al(c, 50));
-                    blend(Blend::Alpha);
-                }
-                rect(x - 7, y - 20, 14, 22, mix(th.wall, PAPER, 0.3));
-                if near && !sealed {
-                    font(FONT_MICRO, 1);
-                    text_centered(NAMES[to], x + 1, y - 28, al(c, 220));
-                }
-            }
-            Kind::Shrine(a) => {
-                ellipsefill(x, y + 2, 9, 4, mix(th.face, BLACK, 0.3));
-                rectfill(x - 5, y - 4, 10, 6, mix(th.wall, PAPER, 0.2));
-                if !s.has(1 << a) {
-                    let held = s.guardian().is_some();
-                    let bob = (math::sin(t * 0.07) * 2.0) as i32;
-                    let c = if held { mix(th.accent, BLACK, 0.6) } else { th.accent };
-                    if !held {
-                        blend(Blend::Add);
-                        circfill(x, y - 14 + bob, 12, al(c, 22 + (pulse * 20.0) as i32));
-                        blend(Blend::Alpha);
-                    }
-                    Self::icon(a, x, y - 14 + bob, c);
-                }
-            }
-            Kind::Keepsake(_) => {
-                let bob = (math::sin(t * 0.08) * 2.0) as i32;
-                blend(Blend::Add);
-                circfill(x, y - 6 + bob, 8, al(hx(0xff90a0), 30));
-                blend(Blend::Alpha);
-                let w = (math::sin(t * 0.05) * 3.0) as i32;
-                trifill(x - w.abs() - 1, y - 6 + bob, x + w.abs() + 1, y - 6 + bob, x, y - 11 + bob, hx(0xffd0d8));
-                trifill(x - w.abs() - 1, y - 6 + bob, x + w.abs() + 1, y - 6 + bob, x, y - 1 + bob, hx(0xff8090));
-            }
-            Kind::Echo(_) => {
-                let a = 90 + (pulse * 120.0) as i32;
-                let bob = (math::sin(t * 0.04 + thing.y) * 3.0) as i32;
-                rectfill(x - 2, y - 8 + bob, 5, 1, al(PAPER, a));
-                rectfill(x, y - 10 + bob, 1, 5, al(PAPER, a));
-            }
-            Kind::Landing => {
-                rectfill(x - 8, y - 12, 16, 24, al(PAPER, 26 + (pulse * 22.0) as i32));
-                rect(x - 8, y - 12, 16, 24, al(PAPER, 110));
-                rectfill(x - 6, y - 10, 12, 5, al(PAPER, 90));
-                if near {
-                    font(FONT_MICRO, 1);
-                    text_centered("Z: WAKE", x + 1, y - 22, al(PAPER, 200));
-                }
-            }
-            Kind::Bed => {
-                rectfill(x - 15, y - 15, 30, 31, hx(0x3a2a20));
-                rectfill(x - 13, y - 6, 26, 20, if day { hx(0x7088b0) } else { hx(0x38446a) });
-                rectfill(x - 13, y - 6, 26, 2, if day { hx(0x90a8d0) } else { hx(0x4a5680) });
-                rectfill(x - 11, y - 13, 22, 6, if day { PAPER } else { hx(0x9a98a8) });
-            }
-            Kind::Desk => {
-                rectfill(x - 15, y - 7, 30, 13, hx(0x5a4030));
-                rectfill(x - 15, y + 6, 30, 3, hx(0x3a2a20));
-                rectfill(x - 7, y - 5, 6, 8, PAPER);
-                rectfill(x - 1, y - 5, 6, 8, hx(0xd8d0c0));
-                rectfill(x + 9, y - 6, 3, 3, hx(0xffd080));
-                if !day {
-                    blend(Blend::Add);
-                    circfill(x + 10, y - 4, 16, al(hx(0xffc060), 18));
-                    blend(Blend::Alpha);
-                }
-            }
-            Kind::Door => {
-                rectfill(x - 7, y - 16, 14, 24, hx(0x241a18));
-                rectfill(x - 6, y - 15, 12, 23, if day { hx(0x9a6a40) } else { hx(0x5a4034) });
-                rectfill(x - 4, y - 12, 8, 7, al(BLACK, 40));
-                rectfill(x - 4, y - 2, 8, 7, al(BLACK, 40));
-                rectfill(x + 3, y - 3, 2, 2, hx(0xd8c070));
-                if !day {
-                    // What still holds it shut.
-                    for i in 0..(6 - n + 1) / 2 {
-                        rectfill(x - 5, y - 13 + i * 6, 3, 3, hx(0xb0b4c0));
-                    }
-                    if n == 0 {
-                        line(x - 6, y - 6, x + 5, y - 9, hx(0xb0b4c0));
-                    }
-                    if n == 6 {
-                        rectfill(x - 6, y + 8, 12, 1, al(hx(0xfff0c0), 120 + (pulse * 120.0) as i32));
-                    }
-                } else {
-                    rectfill(x - 6, y + 8, 12, 1, hx(0xfff8e0));
-                }
-            }
-            Kind::Window => {
-                rectfill(x - 15, y - 12, 30, 18, hx(0x241a18));
-                if day {
-                    gradient(x - 13, y - 10, 26, 14, hx(0x9fc8f0), hx(0xf8e0b8), true);
-                    blend(Blend::Add);
-                    trifill(x - 13, y + 6, x + 13, y + 6, x + 40, y + 70, al(hx(0xfff0c0), 26));
-                    trifill(x - 13, y + 6, x - 4, y + 70, x + 40, y + 70, al(hx(0xfff0c0), 26));
-                    blend(Blend::Alpha);
-                } else {
-                    gradient(x - 13, y - 10, 26, 14, hx(0x0c1030), hx(0x2a2850), true);
-                    circfill(x + 6, y - 5, 2, hx(0xd8dcf0));
-                    for i in 0..n {
-                        pset(x - 11 + i * 4, y + 1 - (i % 2), door_colour(i as usize + 1));
-                    }
-                }
-                rectfill(x - 1, y - 10, 1, 14, hx(0x241a18));
-            }
-            Kind::Clock => {
-                circfill(x, y - 2, 5, PAPER);
-                circ(x, y - 2, 5, hx(0x241a18));
-                if day {
-                    let a = t * 0.002;
-                    line(x, y - 2, x + (math::sin(a) * 4.0) as i32, y - 2 - (math::cos(a) * 4.0) as i32, BLACK);
-                    line(x, y - 2, x - 2, y - 1, BLACK);
-                } else {
-                    line(x, y - 2, x + 1, y - 6, BLACK);
-                    line(x, y - 2, x + 2, y, BLACK);
-                }
-            }
-            Kind::Radio => {
-                rectfill(x - 6, y - 4, 12, 9, hx(0x6a5040));
-                rectfill(x - 4, y - 2, 5, 5, hx(0x2a2420));
-                line(x + 4, y - 4, x + 7, y - 11, hx(0x9a9aa8));
-                let on = self.radio && (self.t / 20) % 2 == 0;
-                pset(x + 3, y, if on { hx(0xff5040) } else { hx(0x4a2020) });
-            }
-            Kind::Plant => {
-                rectfill(x - 4, y - 1, 8, 7, hx(0xa05a38));
-                rectfill(x - 5, y - 2, 10, 2, hx(0xb86a44));
-                let g = hx(0x5aa050);
-                if n > 0 {
-                    rectfill(x, y - 2 - n * 2, 1, n * 2, g);
-                }
-                for i in 0..(n - 1).max(0) {
-                    let side = if i % 2 == 0 { -3 } else { 1 };
-                    rectfill(x + side, y - 5 - i * 2, 3, 1, g);
-                }
-                if n >= 5 {
-                    circfill(x, y - 3 - n * 2, if n == 6 { 2 } else { 1 }, if n == 6 { hx(0xffe070) } else { g });
-                }
-            }
-        }
-    }
-
-    fn draw_foe(&self, th: &Theme, f: &Foe) {
-        let (x, y) = (f.x as i32, f.y as i32);
-        let t = self.t as f32;
-        let s = &self.sim;
-        let body = if f.hit > 0 { PAPER } else { mix(th.bg0, hx(0x181020), 0.5) };
-        let (dx, dy) = (s.p.x - f.x, s.p.y - f.y);
-        let d = dx.hypot(dy).max(1.0);
-        let (ex, ey) = ((dx / d * 2.0) as i32, (dy / d * 2.0) as i32);
-        ellipsefill(x, y + f.r as i32, f.r as i32, 2, al(BLACK, 80));
-        match f.kind {
-            FoeKind::Moth => {
-                let w = (math::sin(t * 0.5 + f.x) * 3.0) as i32 + 4;
-                let c = if f.hit > 0 { PAPER } else { mix(th.accent, hx(0x808090), 0.6) };
-                trifill(x, y - 5, x - w, y - 9, x - w, y - 2, c);
-                trifill(x, y - 5, x + w, y - 9, x + w, y - 2, c);
-                rectfill(x, y - 8, 1, 6, hx(0x181020));
-            }
-            FoeKind::Lunger => {
-                let (jx, jy) = if f.state == 1 { (rnd_range(-1, 2), rnd_range(-1, 2)) } else { (0, 0) };
-                if f.state == 1 && (self.t / 3) % 2 == 0 {
-                    line(x, y - 4, x + (f.vx * 14.0) as i32, y - 4 + (f.vy * 14.0) as i32, al(hx(0xff4040), 160));
-                }
-                circfill(x + jx, y - 4 + jy, 6, body);
-                trifill(x - 6 + jx, y - 6, x - 3, y - 12, x - 1, y - 8, body);
-                trifill(x + 6 + jx, y - 6, x + 3, y - 12, x + 1, y - 8, body);
-                pset(x + ex + jx, y - 4 + ey + jy, if f.state == 1 { hx(0xff4040) } else { th.accent });
-            }
-            FoeKind::Spitter => {
-                let charge = ((f.t - 80) as f32 / 30.0).clamp(0.0, 1.0);
-                rectfill(x - 1, y - 6, 3, 10, body);
-                rectfill(x - 4, y + 2, 9, 3, body);
-                circfill(x, y - 9, 4 + (charge * 2.0) as i32, body);
-                circfill(x + ex / 2, y - 9 + ey / 2, 1 + (charge * 2.0) as i32, mix(th.accent, PAPER, charge));
-            }
-            FoeKind::Guardian => {
-                let wind = f.state == 1;
-                let petals = s.area as i32 + 2;
-                for i in 0..petals {
-                    let a = t * 0.03 + i as f32 * core::f32::consts::TAU / petals as f32;
-                    let r = if wind { 9.0 + (f.t as f32) * 0.3 } else { 15.0 };
-                    circfill(x + (math::cos(a) * r) as i32, y - 8 + (math::sin(a) * r) as i32, 3, mix(th.accent, body, 0.5));
-                }
-                circfill(x, y - 8, 11, body);
-                circ(x, y - 8, 11, if wind && (self.t / 3) % 2 == 0 { hx(0xff4040) } else { th.accent });
-                circfill(x + ex, y - 8 + ey, 4, PAPER);
-                circfill(x + ex * 2, y - 8 + ey * 2, 2, BLACK);
-            }
-            FoeKind::Door => {
-                let wind = f.state == 1;
-                let c = if f.hit > 0 { PAPER } else { hx(0x4a3028) };
-                blend(Blend::Add);
-                circfill(x, y - 10, 40, al(hx(0xfff0c0), 10 + if wind { 14 } else { 0 }));
-                blend(Blend::Alpha);
-                rectfill(x - 16, y - 40, 32, 52, hx(0x181014));
-                rectfill(x - 14, y - 38, 28, 50, c);
-                rectfill(x - 10, y - 34, 20, 18, al(BLACK, 50));
-                rectfill(x - 10, y - 12, 20, 20, al(BLACK, 50));
-                // Its locks go as it weakens.
-                for i in 0..(f.hp * 6 / f.max.max(1) + 1).min(6) {
-                    rectfill(x - 12 + (i % 2) * 20, y - 32 + (i / 2) * 14, 4, 4, hx(0xb0b4c0));
-                }
-                circfill(x, y - 14, 4, BLACK);
-                circfill(x + ex / 2, y - 14 + ey / 2, 2, if wind { hx(0xff4040) } else { hx(0xfff0c0) });
-                rectfill(x - 14, y + 12, 28, 1, al(hx(0xfff0c0), 160 + (math::sin(t * 0.1) * 80.0) as i32));
-            }
-        }
-    }
-
-    /// The tenant: cardigan, pyjamas, bare feet.
-    fn person(x: i32, y: i32, fx: f32, fy: f32, walk: f32, wet: bool) {
-        let step = ((walk / 6.0) as i32) % 2;
-        let side = fx.abs() > fy.abs();
-        if wet {
-            ellipse(x, y - 4, 7, 3, al(PAPER, 120));
-        } else {
-            ellipsefill(x, y, 5, 2, al(BLACK, 90));
-            rectfill(x - 3, y - 4 + step, 2, 4 - step, hx(0x8088a0));
-            rectfill(x + 1, y - 3 - step, 2, 3 + step, hx(0x8088a0));
-        }
-        rectfill(x - 4, y - 11, 8, 7, hx(0xc8a040));
-        rectfill(x - 4, y - 6, 8, 2, hx(0xa88030));
-        if side {
-            let k = if fx > 0.0 { 1 } else { -3 };
-            rectfill(x + k, y - 10, 2, 5, hx(0xa88030));
-        } else {
-            rectfill(x - 5, y - 10, 1, 5, hx(0xa88030));
-            rectfill(x + 4, y - 10, 1, 5, hx(0xa88030));
-        }
-        rectfill(x - 3, y - 17, 6, 6, hx(0xe8c8a8));
-        let hair = hx(0x2a2030);
-        rectfill(x - 4, y - 18, 8, 3, hair);
-        if fy < -0.5 {
-            rectfill(x - 4, y - 18, 8, 6, hair);
-        } else if side {
-            let k = if fx > 0.0 { -4 } else { 2 };
-            rectfill(x + k, y - 18, 2, 6, hair);
-            pset(x + if fx > 0.0 { 1 } else { -2 }, y - 14, BLACK);
-        } else {
-            pset(x - 2, y - 14, BLACK);
-            pset(x + 1, y - 14, BLACK);
-        }
-    }
-
-    fn draw_player(&self) {
-        let p = &self.sim.p;
-        let (x, y) = (p.x as i32, p.y as i32 + 4);
-        let t = self.t as f32;
-        if p.hush > 0 {
-            // Not a person just now: a turn of the wind.
-            let fading = p.hush < 25 && (self.t / 3) % 2 == 0;
-            for i in 0..12 {
-                let a = t * 0.2 + i as f32 * 0.52;
-                let r = 3.0 + (i % 4) as f32 * 2.0;
-                let (px, py) = (x + (math::cos(a) * r) as i32, y - 9 + (math::sin(a) * r * 0.8) as i32 - (i % 3));
-                pset(px, py, al(PAPER, if fading { 90 } else { 220 }));
-            }
-            return;
-        }
-        if p.inv > 0 && (p.inv / 3) % 2 == 0 {
-            return;
-        }
-        let wet = self.sim.over(Tile::Water);
-        if wet {
-            clip(0, 0, W, y - 4 - self.cam.1.round() as i32);
-        }
-        Self::person(x, y, p.fx, p.fy, p.walk, wet);
-        noclip();
-        if wet {
-            ellipse(x, y - 4, 7, 3, al(PAPER, 120));
-        }
-        if p.swing > 0 {
-            // The shears go through an arc in front.
-            let base = p.fy.atan2(p.fx);
-            let k = 1.0 - p.swing as f32 / 16.0;
-            for i in 0..4 {
-                let a = base - 1.2 + 2.4 * (k - i as f32 * 0.06).clamp(0.0, 1.0);
-                let (c, s) = (math::cos(a), math::sin(a));
-                let (cx, cy) = (p.x, p.y - 4.0);
-                line(
-                    (cx + c * 7.0) as i32,
-                    (cy + s * 7.0) as i32,
-                    (cx + c * 21.0) as i32,
-                    (cy + s * 21.0) as i32,
-                    al(PAPER, 255 - i * 60),
-                );
-            }
-        }
-    }
-
-    fn draw_hud(&self) {
-        let s = &self.sim;
-        font(FONT_MICRO, 1);
-        if s.area != APT {
-            for i in 0..s.max_hp() {
-                let (x, y) = (8 + i * 9, 7);
-                let c = if i < s.p.hp { hx(0xff7088) } else { hx(0x3a2a38) };
-                circfill(x, y, 2, c);
-                circfill(x + 3, y, 2, c);
-                trifill(x - 2, y + 1, x + 5, y + 1, x + 1, y + 5, c);
-            }
-            let keys = ["Z", "X", "", "", "A", "S"];
-            for a in 0..6u8 {
-                if !s.has(1 << a) {
-                    continue;
-                }
-                let x = W - 70 + a as i32 * 12;
-                let ready = match a {
-                    1 => s.p.dash_cd == 0,
-                    4 => s.p.shoot_cd == 0,
-                    5 => s.p.hush_cd == 0 || s.p.hush > 0,
-                    _ => true,
-                };
-                Self::icon(a, x, 9, if ready { PAPER } else { hx(0x606070) });
-                text_centered(keys[a as usize], x + 1, 17, hx(0x8a8898));
-            }
-            if let Some(g) = s.guardian().filter(|g| (g.x - s.p.x).hypot(g.y - s.p.y) < 190.0) {
-                let w = 120 * g.hp.max(0) / g.max.max(1);
-                rectfill(W / 2 - 61, H - 13, 122, 5, al(BLACK, 200));
-                rectfill(W / 2 - 60, H - 12, w, 3, hx(0xff7088));
-                text_centered(GUARDIANS[s.area], W / 2, H - 21, PAPER);
-            }
-        }
-        if self.toast > 0 {
-            let a = (self.toast * 4).min(255).min((170 - self.toast) * 8);
-            font(FONT_8X8, 1);
-            let name = if s.morning() { "MORNING" } else { NAMES[s.area] };
-            text_centered(name, W / 2 + 1, 27, al(BLACK, a));
-            text_centered(name, W / 2, 26, al(PAPER, a));
-            let w = text_width(name);
-            rectfill(W / 2 - w / 2, 37, w, 1, al(PAPER, a / 2));
-        }
-        font(FONT_8X8, 1);
-        if self.echo.1 > 0 && self.msg.0.is_empty() {
-            for (i, l) in wrap(self.echo.0, 36).iter().enumerate() {
-                text_centered(l, W / 2 + 1, H - 39 + i as i32 * 10, al(BLACK, self.echo.1));
-                text_centered(l, W / 2, H - 40 + i as i32 * 10, al(PAPER, self.echo.1 * 4 / 5));
-            }
-        }
-        if !self.msg.0.is_empty() {
-            let lines = wrap(self.msg.0, 36);
-            let h = lines.len() as i32 * 10 + 8;
-            let y = H - h - 6;
-            rrectfill(10, y, W - 20, h, 3, al(BLACK, 215));
-            rrect(10, y, W - 20, h, 3, al(PAPER, 70));
-            let mut left = self.msg.1.max(0) as usize;
-            for (i, l) in lines.iter().enumerate() {
-                let n = left.min(l.len());
-                text(&l[..n], 16, y + 5 + i as i32 * 10, PAPER);
-                left -= n;
-            }
-        }
-        if let Some((a, t)) = self.card {
-            let k = (t as f32 / 20.0).min(1.0).min((420 - t) as f32 / 20.0);
-            let a8 = (k * 255.0) as i32;
-            rectfill(0, 52, W, 76, al(BLACK, a8 * 4 / 5));
-            rectfill(0, 52, W, 1, al(PAPER, a8 / 2));
-            rectfill(0, 127, W, 1, al(PAPER, a8 / 2));
-            font(FONT_8X8, 2);
-            text_centered(ABILITIES[a as usize], W / 2, 60, al(PAPER, a8));
-            font(FONT_8X8, 1);
-            text_centered(ABILITY_HELP[a as usize], W / 2, 82, al(theme(s.area, false).accent, a8));
-            for (i, l) in wrap(LOG[a as usize + 1], 38).iter().skip(1).enumerate() {
-                text_centered(l, W / 2, 98 + i as i32 * 10, al(hx(0xa8a4b8), a8));
-            }
-        }
-    }
-
-    fn draw_pause(&self) {
-        let s = &self.sim;
-        rectfill(0, 0, W, H, al(BLACK, 225));
-        font(FONT_8X8, 1);
-        text("DREAMLOG", 16, 12, PAPER);
-        rectfill(16, 23, 64, 1, al(PAPER, 120));
-        font(FONT_MICRO, 1);
-        for a in 0..6u8 {
-            let y = 34 + a as i32 * 19;
-            if s.has(1 << a) {
-                Self::icon(a, 22, y + 5, door_colour(a as usize + 1));
-                text(ABILITIES[a as usize], 34, y, PAPER);
-                text(ABILITY_HELP[a as usize], 34, y + 8, hx(0x8a8898));
-            } else {
-                text(". . .", 34, y + 4, hx(0x4a4858));
-            }
-        }
-        text!(16, 152, hx(0xff7088), "KEEPSAKES {} OF 6", s.prog.keeps.count_ones());
-        // The places and how they join: a ring, and the stairwell in the middle.
-        let (cx, cy) = (236, 84);
-        let node = |a: usize| {
-            if a == 0 {
-                return (cx, cy);
-            }
-            let ang = (a as f32 - 1.0) / 6.0 * core::f32::consts::TAU - core::f32::consts::FRAC_PI_2;
-            (cx + (math::cos(ang) * 56.0) as i32, cy + (math::sin(ang) * 46.0) as i32)
-        };
-        let seen = |a: usize| a == 0 || s.prog.visited & (1 << a) != 0;
-        for a in 1..=6usize {
-            let (x0, y0) = node(a);
-            let b = a % 6 + 1;
-            let (x1, y1) = node(b);
-            if seen(a) && seen(b) {
-                line(x0, y0, x1, y1, hx(0x5a5870));
-            }
-            if seen(a) {
-                line(x0, y0, cx, cy, hx(0x2e2c40));
-            }
-        }
-        for a in 0..=6usize {
-            let (x, y) = node(a);
-            if !seen(a) {
-                circ(x, y, 3, hx(0x3a3848));
-                continue;
-            }
-            let c = door_colour(a);
-            circfill(x, y, 4, mix(c, BLACK, 0.4));
-            circ(x, y, 4, c);
-            if a == s.area && (self.t / 20) % 2 == 0 {
-                circ(x, y, 7, PAPER);
-            }
-            let name = &NAMES[a][4..];
-            text_centered(name, x + 1, y + if a == 0 { 8 } else if y < cy { -13 } else { 9 }, hx(0xa8a4b8));
-        }
-        let hint = if s.area == APT { "ENTER: BACK" } else { "ENTER: BACK     X: WAKE UP" };
-        text_centered(hint, W / 2, 168, hx(0x8a8898));
-    }
-
-    fn draw_title(&self) {
-        let t = self.t as f32;
-        let day = self.sim.prog.ended;
-        if day {
-            gradient(0, 0, W, H, hx(0x9fc8f0), hx(0xf8e0b8), true);
-            circfill(250, 60, 16, hx(0xfff4d0));
-        } else {
-            gradient(0, 0, W, H, hx(0x05040c), hx(0x1a1634), true);
-            for i in 0..60 {
-                let h = hash(i, 3);
-                let tw = math::sin(t * 0.03 + i as f32) * 60.0;
-                pset((h % 320) as i32, ((h >> 9) % 120) as i32, al(PAPER, 90 + tw as i32));
-            }
-        }
-        // A block of flats; one window lit.
-        let wall = if day { hx(0xb8a890) } else { hx(0x0c0a16) };
-        rectfill(40, 70, 110, 110, wall);
-        rectfill(36, 66, 118, 5, wall);
-        for r in 0..4 {
-            for c in 0..4 {
-                let (x, y) = (50 + c * 25, 80 + r * 24);
-                let lit = r == 1 && c == 2;
-                let col = match (lit, day) {
-                    (true, false) => hx(0xffd080),
-                    (_, true) => hx(0x6a7890),
-                    _ => hx(0x14122a),
-                };
-                rectfill(x, y, 14, 16, col);
-                if lit && !day {
-                    blend(Blend::Add);
-                    circfill(x + 7, y + 8, 20, al(hx(0xffc060), 14 + (math::sin(t * 0.05) * 5.0) as i32));
-                    blend(Blend::Alpha);
-                    rectfill(x + 5, y + 7, 4, 9, hx(0x2a2030));
-                }
-            }
-        }
-        font(FONT_8X8, 3);
-        text("DREAMLOG", 115, 25, al(BLACK, 120));
-        text("DREAMLOG", 113, 23, if day { hx(0x2a2030) } else { PAPER });
-        font(FONT_MICRO, 1);
-        let dim = if day { hx(0x4a4858) } else { hx(0x8a8898) };
-        text(if day { "THE LOG IS FINISHED" } else { "FLAT 4C. THE DOOR STAYS SHUT." }, 172, 100, dim);
-        if (self.t / 30) % 2 == 0 {
-            text(if self.has_save { "Z  GO BACK IN" } else { "Z  BEGIN" }, 172, 120, if day { BLACK } else { PAPER });
-        }
-        if self.has_save {
-            text("HOLD X  FORGET EVERYTHING", 172, 132, dim);
-            rectfill(172, 140, self.hold, 2, hx(0xff7088));
-        }
-    }
-
-    fn draw_street(&self) {
-        let sc = self.scroll as i32;
-        gradient(0, 0, W, 130, hx(0x9fc8f0), hx(0xf8e0b8), true);
-        circfill(260 - sc / 40, 40, 14, hx(0xfff8e0));
-        for i in 0..30 {
-            let h = hash(i, 11);
-            let x = (i * 70 - sc / 3).rem_euclid(2100) - 60;
-            let hgt = 30 + (h % 40) as i32;
-            rectfill(x, 130 - hgt, 50, hgt, hx(0xc8c0d0));
-        }
-        rectfill(0, 130, W, 14, hx(0xd0c8b8));
-        rectfill(0, 144, W, 36, hx(0x8a8890));
-        for i in 0..12 {
-            rectfill((i * 40 - sc).rem_euclid(W + 40) - 20, 162, 18, 2, hx(0xe8e0d0));
-        }
-        font(FONT_MICRO, 1);
-        let plate = |x: i32, s: &str| {
-            let w = text_width(s) + 6;
-            rectfill(x - w / 2, 108, w, 9, hx(0xf4ecd8));
-            rect(x - w / 2, 108, w, 9, hx(0x4a4858));
-            rectfill(x, 117, 1, 13, hx(0x4a4858));
-            text_centered(s, x + 1, 110, hx(0x2a2030));
-        };
-        // Your building, behind you.
-        let x = 30 - sc;
-        rectfill(x - 60, 20, 110, 110, hx(0xb8a890));
-        rectfill(x + 10, 102, 16, 28, hx(0x9a6a40));
-        // The six places, as they are by day.
-        for i in 0..6 {
-            let x = 380 + i * 300 - sc;
-            if !(-200..W + 200).contains(&x) {
-                continue;
-            }
-            match i {
-                0 => {
-                    for k in 0..9 {
-                        rectfill(x - 80 + k * 20, 112, 2, 18, hx(0x8a6a48));
-                        circfill(x - 70 + k * 20, 124, 5, hx(0x5aa050));
-                    }
-                    rectfill(x - 82, 118, 164, 2, hx(0x8a6a48));
-                    rectfill(x + 40, 96, 30, 34, hx(0x7a5a40));
-                    trifill(x + 36, 96, x + 74, 96, x + 55, 84, hx(0x5a4030));
-                    plate(x - 20, "ALLOTMENTS - PLOT 14");
-                }
-                1 => {
-                    rectfill(x - 50, 92, 4, 38, hx(0x4a5068));
-                    rectfill(x + 46, 92, 4, 38, hx(0x4a5068));
-                    rectfill(x - 56, 88, 112, 5, hx(0x4a5068));
-                    // And the tram, on time.
-                    let tx = x + 260 - (self.t as i32 * 2) % 620;
-                    rectfill(x - 200, 150, 400, 1, hx(0x5a6078));
-                    rectfill(x - 200, 154, 400, 1, hx(0x5a6078));
-                    rrectfill(tx, 96, 90, 34, 4, hx(0xd86a3c));
-                    rectfill(tx + 6, 102, 78, 12, hx(0xf8f0d8));
-                    rectfill(tx + 40, 90, 2, 6, hx(0x4a5068));
-                    plate(x, "TERMINUS");
-                }
-                2 => {
-                    rectfill(x - 70, 60, 140, 70, hx(0xe0d8c8));
-                    trifill(x - 76, 60, x + 76, 60, x, 38, hx(0xd0c8b8));
-                    for k in 0..6 {
-                        rectfill(x - 60 + k * 23, 66, 7, 64, hx(0xf4ecd8));
-                    }
-                    rectfill(x - 8, 100, 16, 30, hx(0x6a4a30));
-                    plate(x + 50, "PUBLIC LIBRARY");
-                }
-                3 => {
-                    rectfill(x - 70, 70, 140, 60, hx(0x7aa0a0));
-                    for k in 0..7 {
-                        rectfill(x - 70 + k * 20, 70, 1, 60, hx(0x9fc8c8));
-                    }
-                    circfill(x, 96, 18, hx(0x9ff0e8));
-                    rectfill(x - 18, 96, 37, 34, hx(0x9ff0e8));
-                    rectfill(x - 1, 78, 2, 52, hx(0x7aa0a0));
-                    plate(x + 52, "MUNICIPAL BATHS");
-                }
-                4 => {
-                    rectfill(x - 70, 76, 120, 54, hx(0x9a5a48));
-                    for k in 0..3 {
-                        trifill(x - 70 + k * 40, 76, x - 30 + k * 40, 76, x - 70 + k * 40, 60, hx(0x7a4a3c));
-                    }
-                    rectfill(x + 54, 30, 14, 100, hx(0x8a5244));
-                    rectfill(x + 52, 28, 18, 4, hx(0x6a3a30));
-                    plate(x - 10, "THE OLD FOUNDRY");
-                }
-                _ => {
-                    clip(0, 0, W, 130);
-                    ellipsefill(x, 150, 150, 80, hx(0x7ab068));
-                    noclip();
-                    for k in 0..5 {
-                        trifill(x - 60 + k * 26, 90 + (k % 2) * 10, x - 68 + k * 26, 112, x - 52 + k * 26, 112, hx(0x3c6a44));
-                    }
-                    plate(x + 70, "THE HILL");
-                }
-            }
-        }
-        Self::person(110, 142, 1.0, 0.0, self.scroll * 1.6, false);
         if self.fade > 0.0 {
-            rectfill(0, 0, W, H, al(hx(0xfff8e8), (self.fade * 255.0) as i32));
+            let c = if self.white { LIGHT } else { DARK };
+            rectfill(0, 0, W, H, with_alpha(c, (self.fade * 255.0) as u8));
+        }
+        if let Some(at) = self.pause {
+            self.draw_pause(at);
         }
     }
 
-    fn draw_end(&self) {
-        cls(hx(0xf4ecd8));
-        font(FONT_8X8, 2);
-        text_centered("DREAMLOG", W / 2, 40, hx(0x2a2030));
-        font(FONT_8X8, 1);
-        text_centered("last entry", W / 2, 76, hx(0x8a8898));
-        text_centered("Woke up. Went out.", W / 2, 92, hx(0x2a2030));
-        font(FONT_MICRO, 1);
-        text!(W / 2 - 34, 124, hx(0x8a8898), "KEEPSAKES {} OF 6", self.sim.prog.keeps.count_ones());
-        if (self.t / 30) % 2 == 0 {
-            text_centered("Z", W / 2, 150, hx(0x2a2030));
+    /// Nothing is in front of the world.
+    fn clear_view(&self) -> bool {
+        self.talk.is_none() && self.book.is_none() && self.ask.is_none() && self.then.is_none()
+    }
+
+    fn draw_flat(&self, f: &Flat) {
+        let s = &self.days.save;
+        let t = self.t;
+        let hour = match f.hour {
+            Hour::Evening => flat_view::Hour::Evening,
+            Hour::Dark => flat_view::Hour::Dark,
+            Hour::Day => flat_view::Hour::Day,
+            Hour::False => flat_view::Hour::False,
+            Hour::Morning => flat_view::Hour::Morning,
+        };
+        let clock = match f.hour {
+            Hour::False => flat_view::Clock::Wrong(f.looks.min(2) as u8),
+            Hour::Morning => flat_view::Clock::Goes(6, 50),
+            _ if !self.days.ticks() => flat_view::Clock::Stopped,
+            Hour::Dark => flat_view::Clock::Goes(4, 4),
+            Hour::Day => flat_view::Clock::Goes(14, 20),
+            Hour::Evening => flat_view::Clock::Goes(21, 10),
+        };
+        let mut ellis = body(&f.you, btn(BTN_X));
+        if f.nerve.is_some() {
+            ellis.pose = Pose::Reach;
+        }
+        let answered = f.waiting.is_none();
+        let mut keepsakes = [false; 7];
+        for (n, k) in keepsakes.iter_mut().enumerate().skip(1) {
+            *k = s.keepsake(n);
+        }
+        let look = FlatLook {
+            ellis,
+            hour,
+            clock,
+            dreams: s.dreams(),
+            keepsakes,
+            door_steps: s.door as usize,
+            door_open: f.door_open,
+            panic: f.nerve.as_ref().map_or(0.0, |n| n.level),
+            envelopes: self.days.envelopes(),
+            report_open: s.chapter >= 8,
+            dish: self.days.dish(),
+            ringing: f.with == With::Phone && !answered,
+            knock: matches!(f.with, With::Knock | With::Callers) && !answered,
+            in_bed: f.in_bed,
+            tram: f.with == With::Tram,
+            near: f.near().filter(|_| self.clear_view() && !f.in_bed),
+        };
+        flat_view::draw(&look, t);
+        if let Some((step, k)) = f.beyond {
+            flat_view::draw_beyond(step, k, t);
+        }
+        match f.with {
+            With::Letter(n) if self.talk.is_some() => log_view::draw_letter(n, f.k, t),
+            With::Callers if answered => flat_view::draw_callers(f.k, t),
+            With::Tram => flat_view::draw_false_tram(f.k, t),
+            _ => {}
+        }
+        if !self.clear_view() {
+            return;
+        }
+        if f.door.is_some() {
+            hint(script::DOOR_ASK, 60);
+        } else if s.known == 0 && matches!(self.days.beat(), Beat::Home(_)) {
+            hint("Arrows walk    Z look    Tab options", 60);
         }
     }
+
+    fn draw_night(&self, d: &Dreaming) {
+        let t = self.t;
+        let s = &d.sim;
+        let cam = (self.cam.0.round() as i32, self.cam.1.round() as i32);
+        // Once the picture of them is all there, nothing shows behind it.
+        if d.met.is_none_or(|k| k < 1.0) {
+            dream_view::draw(&dream_look(d, &self.days), &self.fx, cam, t);
+        }
+        camera(0, 0);
+        if let Some(k) = d.met {
+            dream_view::draw_meeting(s.place, k, t);
+            return;
+        }
+        dream_view::draw_arrival(s.place, d.age);
+        if !self.clear_view() {
+            return;
+        }
+        let (x, y) = (s.you.x as i32 - cam.0, s.you.y as i32 - cam.1);
+        if d.toast.1 > 0 {
+            label(d.toast.0, x, y - 34 - (150 - d.toast.1).min(12) / 2, d.toast.1 * 8);
+        } else if s.can_meet() && s.place != 3 || s.sign().is_some() {
+            label("Z", x, y - 32, 255);
+        } else if s.lucid && d.by_lamp > 0 && s.place != 0 {
+            // Said when you come to it, and then it leaves you be.
+            label("Enter: write", x, y - 32, (240 - d.by_lamp) * 4);
+        }
+        hint(d.tip.0, d.tip.1.min(60));
+    }
+
+    fn draw_curve(&self, c: &Curve, white: f32, pencil: Option<usize>) {
+        let staying = matches!(c.task, Task::Stay | Task::AsLongAsYouLike);
+        let mut ellis = body(&c.you, false);
+        if staying || c.task == Task::Over {
+            ellis.pose = Pose::Sit;
+        }
+        let look = CurveLook {
+            map: &c.place.map,
+            ellis,
+            told: c.told,
+            printing: c.printing,
+            with: c.with(),
+            kofi_moved: c.kofi_moved(),
+            stay: c.stay,
+            crew: c.crew(),
+            white,
+            hold: if c.holding { 1.0 } else { -1.0 },
+        };
+        curve_view::draw(&look, (self.cam.0 as i32, self.cam.1 as i32), self.t);
+        camera(0, 0);
+        if let Some(p) = pencil {
+            let words = owned(self.days.save.owned, false);
+            page_note(&format!("<  {}  >", words[p].name()));
+        } else if !self.clear_view() {
+        } else if staying && !c.holding {
+            page_note(script::CURVE_STAY);
+        } else if c.may_rise() {
+            page_note(script::CURVE_RISE);
+        } else if c.can_act() {
+            page_note("Z");
+        } else if c.unwritten() {
+            page_note(script::CURVE_GAP);
+        }
+    }
+
+    fn draw_book(&self, b: &Book) {
+        let s = &self.days.save;
+        let mut words = [None; 3];
+        let mut rubbed: [Vec<Word>; 3] = Default::default();
+        let (mut hole, mut probably, mut inking) = (0.0, 0.0, 1.0);
+        let mut facts: &[&str] = &[];
+        match &b.what {
+            Use::Last { entry, .. } => {
+                rubbed[0].clone_from(&entry.tried);
+                words[0] = rubbed[0].pop();
+                hole = entry.hole();
+            }
+            Use::Written => (hole, probably) = (1.0, b.inking),
+            _ => {
+                let page = match &self.state {
+                    State::Night(d) => d.sim.page,
+                    _ => s.pages[b.entry],
+                };
+                for (n, w) in words.iter_mut().enumerate() {
+                    *w = Some(on_page(page, n));
+                    rubbed[n] = s.rubbed[b.entry][n].iter().flatten().copied().collect();
+                }
+                facts = self.days.facts(b.entry);
+                if let Use::Facts { line } = b.what {
+                    facts = &facts[..=line];
+                    inking = b.inking;
+                }
+            }
+        }
+        let on_dream = (1..7).contains(&b.entry);
+        let look = LogLook {
+            entry: b.entry,
+            known: s.known,
+            words,
+            rubbed: [&rubbed[0], &rubbed[1], &rubbed[2]],
+            inked: on_dream && maps::dream(b.entry).inked,
+            owned: s.owned,
+            hand: b.hand,
+            writing: b.writing,
+            facts,
+            inking,
+            margin: if on_dream { self.days.margin(b.entry) } else { "" },
+            hint: if on_dream { self.days.hint(b.entry) } else { "" },
+            refusal: if b.refusal.1 > 0 { b.refusal.0 } else { "" },
+            read_over: b.read_over,
+            open: b.open,
+            lucid: matches!(b.what, Use::Night),
+            hole,
+            probably,
+        };
+        log_view::draw(&look, self.t);
+        // Always, for the first dream; after that only if you seem to wonder.
+        let wait = if s.chapter == 0 { 30 } else { 300 };
+        if b.idle > wait && b.open >= 1.0 && b.writing.is_none() && b.refusal.1 <= 0 && self.ask.is_none() {
+            // At the foot of the right-hand page, where nothing else comes.
+            let lines: &[&str] = match (&b.what, b.hand) {
+                (Use::Desk, Hand::Reading) if s.done(b.entry) => &["X  shut the log"],
+                (Use::Desk, Hand::Reading) => &["Z  change a word", "hold Z  read it over", "X  shut the log"],
+                (Use::Desk | Use::Night, Hand::Blank(_)) => &["Up, Down  which word", "Z  rub it out", "X  leave it"],
+                (Use::Desk, Hand::Word { .. }) if s.chapter == 0 => &["Up, Down  another word", "Z  write it"],
+                _ => &[],
+            };
+            let c = if matches!(b.what, Use::Night) { PALE } else { INK };
+            font(FONT_MICRO, 1);
+            for (i, l) in lines.iter().enumerate() {
+                let a = ((b.idle - wait) * 6).min(170) as u8;
+                text(l, 182, 166 - 9 * (lines.len() - i) as i32, with_alpha(c, a));
+            }
+        }
+    }
+
+    fn draw_pause(&self, at: usize) {
+        let lines = self.pause_lines();
+        let h = lines.len() as i32 * 13 + 40;
+        let y0 = (H - h) / 2;
+        rectfill(0, 0, W, H, with_alpha(DARK, 170));
+        rectfill(74, y0, 172, h, PALE);
+        rect(77, y0 + 3, 166, h - 6, with_alpha(INK, 90));
+        font(FONT_8X8, 1);
+        for (i, l) in lines.iter().enumerate() {
+            let y = y0 + 13 + i as i32 * 13;
+            if i == at {
+                text(">", 84, y, INK);
+            }
+            text(l, 96, y, with_alpha(INK, if i == at { 255 } else { 170 }));
+        }
+        font(FONT_MICRO, 1);
+        let what = match lines[at].split(':').next().unwrap_or("") {
+            "Gentle" => "breath lasts longer; the crash is skipped",
+            "Wake up" => "you keep what you have, and the last lamp",
+            "Text" => "or keep X down, to let lines go by",
+            _ => "",
+        };
+        text_centered(what, W / 2, y0 + h - 16, with_alpha(INK, 190));
+    }
+
+    // ----------------------------------------------------------------- debug
+
+    /// What is going on, in the console's log, whenever it changes.
+    #[cfg(feature = "debug")]
+    fn say_where(&mut self) {
+        let state = match &self.state {
+            State::Between => "between".to_string(),
+            State::Lines { .. } => "lines".into(),
+            State::Title { picked, .. } => format!("title {picked}"),
+            State::Flat(f) => format!("flat {:?} near {:?} waiting {} door {:?} beyond {}", f.hour, f.near(), f.waiting.is_some(), f.door, f.beyond.is_some()),
+            State::Night(d) => format!("night {} lamp {:?} over {:?}", d.sim.place, d.sim.lamp, d.sim.over),
+            State::Page => "page".into(),
+            State::Nights { which, shown, .. } => format!("nights {which} {shown}"),
+            State::Report { n, .. } => format!("report {n}"),
+            State::Crash(_) => "crash".into(),
+            State::Curve { c, .. } => format!("curve {:?} told {}", c.task, c.told),
+            State::Street(st) => format!("street {} asking {}", st.next, st.asking),
+            State::LastLine { picked, .. } => format!("last line {picked}"),
+            State::Credits { .. } => "credits".into(),
+        };
+        let book = self.book.as_ref().map(|b| format!(", book at {} {:?} {}", b.entry, b.hand, if b.refusal.1 > 0 { b.refusal.0 } else { "" }));
+        let talk = self.talk.as_ref().map(|t| format!(", {:?}: {}", t.lines[0].0, t.lines[0].1));
+        let ask = self.ask.as_ref().map(|a| format!(", asks {:?} {}", a.answers, a.picked));
+        let beat: String = format!("{:?}", self.days.beat()).chars().take_while(|c| *c != '(').collect();
+        let now = format!("{beat} | {state}{}{}{}", book.unwrap_or_default(), talk.unwrap_or_default(), ask.unwrap_or_default());
+        if now != self.told {
+            trace(&format!("{} {now}", self.t));
+            self.told = now;
+        }
+    }
+
+    /// Everything somebody would need to play it from outside, for a program
+    /// that does: while I is held, a line a frame.
+    #[cfg(feature = "debug")]
+    fn status(&self) {
+        if !key(b'I' as u32) {
+            return;
+        }
+        let busy = match () {
+            _ if self.then.is_some() || self.fade > 0.5 => "fade",
+            _ if self.pause.is_some() => "pause",
+            _ if self.talk.as_ref().is_some_and(|t| (t.shown as usize) < t.lines[0].1.len()) => "typing",
+            _ if self.talk.is_some() => "said",
+            _ if self.ask.is_some() => "ask",
+            _ if self.book.is_some() => "book",
+            _ => "free",
+        };
+        let book = self.book.as_ref().map_or("-".into(), |b| format!("{:?}/{}/{:.2}", b.hand, b.writing.is_some(), b.read_over).replace(' ', ""));
+        let (what, more) = match &self.state {
+            State::Flat(f) => ("flat", format!("{:.1} {:.1} near={:?} waits={} nerve={:.2}", f.you.x, f.you.y, f.near(), f.waiting.is_some(), f.nerve.as_ref().map_or(-1.0, |n| n.level))),
+            State::Night(d) => {
+                let s = &d.sim;
+                let it = s.it.as_ref().map_or("none".into(), |i| format!("{:.0},{:.0},{:?},{:?}", i.x, i.y, i.manner, i.mood));
+                let p = s.page;
+                (
+                    "night",
+                    format!(
+                        "{:.1} {:.1} place={} page={},{},{} doors={} its={} breath={:.2} it={it} lamp={:?} lucid={} over={:?} met={}",
+                        s.you.x, s.you.y, s.place, p.a as u8, p.b as u8, p.it as u8, s.at.doors, s.at.its, s.breath, s.lamp, s.lucid, s.over, d.met.is_some()
+                    ),
+                )
+            }
+            State::Curve { c, .. } => {
+                let n = c.next().unwrap_or((0.0, 0.0));
+                ("curve", format!("{:.1} {:.1} task={:?} next={:.0},{:.0} stay={}", c.you.x, c.you.y, c.task, n.0, n.1, c.stay))
+            }
+            State::Street(st) => ("street", format!("{:.1} 0 next={}", st.you.x, st.next)),
+            _ => ("other", String::new()),
+        };
+        let beat: String = format!("{:?}", self.days.beat()).chars().take_while(|c| *c != '(').collect();
+        let v = &self.days.save;
+        let p = v.pages[self.book.as_ref().map_or(1, |b| b.entry.min(6)).max(1)];
+        let n = v.next as usize;
+        let o = self.sound();
+        let hears = [o.hunted, o.silence, o.staying, o.tram.is_some()].map(|b| b as u8);
+        trace(&format!(
+            "@ {what} {busy} beat={beat} ch={} book={book} {more} bookpage={},{},{} owned={} taken={} savelamp={} rough={} door={} today={} sound={hears:?}",
+            v.chapter, p.a as u8, p.b as u8, p.it as u8, v.owned, v.taken[n], v.lamp[n], v.rough[n], v.door, v.door_today
+        ));
+    }
+
+    /// Hold D and press: 1-6 a dream, with every word that should be owned by
+    /// then; 7 the last night; 8 June; 9 after the end; 0 the stairwell.
+    /// N: the next beat, or finish the dream. G: gone to its goal, or
+    /// to the next thing at the curve. L: at the
+    /// next lamp. W: wake, badly. Works from the title.
+    #[cfg(feature = "debug")]
+    fn debug(&mut self) {
+        if !key(b'D' as u32) {
+            return;
+        }
+        for n in 0..=9u8 {
+            if !keyp((b'0' + n) as u32) {
+                continue;
+            }
+            let before: &[u8] = match n {
+                0 => &[1, 2],
+                1 => &[],
+                2 => &[1],
+                3 => &[1, 2],
+                4 => &[1, 2, 3],
+                5 => &[1, 2, 3, 4],
+                6 => &[1, 2, 3, 4, 5],
+                _ => &[1, 2, 3, 4, 5, 6],
+            };
+            self.days = Days::new(Save { noted: true, speed: 2, ..Save::default() });
+            for &d in before {
+                self.days.sleep(d as usize);
+                self.days.finish(d as usize);
+            }
+            (self.then, self.pause, self.fade) = (None, None, 0.0);
+            if n < 7 {
+                while !matches!(self.days.beat(), Beat::Home(_)) {
+                    self.days.next();
+                }
+                return self.arrive(Then::Sleep(n as usize));
+            }
+            (self.days.save.chapter, self.days.save.beat) = (n, 0);
+            return self.arrive(Then::Beat);
+        }
+        if keyp(b'N' as u32) {
+            let then = match &self.state {
+                State::Night(d) if d.sim.place > 0 => Then::Finish(d.sim.place),
+                State::Night(_) => Then::Wake { caught: false },
+                State::Page if self.days.save.chapter < 7 => Then::Beat,
+                _ => Then::Next,
+            };
+            // Being up and about isn't over until something is dreamt.
+            if !matches!((&self.state, self.days.beat()), (State::Flat(_), Beat::Home(_))) || self.days.save.chapter == 6 {
+                self.arrive(then);
+            }
+        }
+        if keyp(b'W' as u32) && matches!(self.state, State::Night(_)) {
+            self.arrive(Then::Wake { caught: true });
+        }
+        if let State::Curve { c, .. } = &mut self.state {
+            if let Some((x, y)) = c.next().filter(|_| keyp(b'G' as u32)) {
+                (c.you.x, c.you.y) = (x, y);
+            }
+        }
+        if let State::Night(d) = &mut self.state {
+            let goal = d.sim.goal().filter(|_| keyp(b'G' as u32)).map(|g| tile_at(g.0, g.1));
+            let lamp = keyp(b'L' as u32).then(|| d.sim.map().lamp(Some(d.sim.lamp.map_or(0, |l| l + 1))));
+            if let Some(tile) = goal.or(lamp) {
+                (d.sim.you.x, d.sim.you.y) = middle(tile);
+                d.sim.tile = tile;
+            }
+        }
+    }
+}
+
+/// The buttons, said when they are wanted and not before: how to get away, on
+/// the first night, once it has seen you; and that you can wake, once you have
+/// a word and can't write by lamps yet.
+fn tip(d: &Dreaming, first: bool) -> &'static str {
+    let s = &d.sim;
+    let after_you = s.it.as_ref().is_some_and(|i| i.manner.hunts() && matches!(i.mood, Mood::Notice | Mood::Hunt | Mood::Look));
+    let since = 150 - d.toast.1;
+    match () {
+        _ if s.over.is_some() || s.place == 0 => "",
+        _ if first && after_you => "A  run    X  hold still, and your breath",
+        _ if after_you || s.lucid => "",
+        _ if !d.toast.0.is_empty() && since > if first { 200 } else { 900 } => "Tab  wake up, and write it down",
+        _ if first && d.age > 2400 => "Tab  wake up",
+        _ => "",
+    }
+}
+
+fn dream_look<'a>(d: &'a Dreaming, days: &Days) -> DreamLook<'a> {
+    let s = &d.sim;
+    let mut ellis = body(&s.you, s.hurrying);
+    if s.carried || s.flying() {
+        ellis.pose = Pose::Carried;
+    } else if s.holding {
+        ellis.pose = Pose::Hold;
+    }
+    let it = s.it.as_ref().map(|i| {
+        let pose = if i.flying() {
+            Pose::Carried
+        } else if i.moving() || i.drifts {
+            Pose::Walk
+        } else {
+            Pose::Stand
+        };
+        ItLook {
+            body: Body { x: i.show.0, y: i.show.1, facing: facing(i.facing.0, i.facing.1), pose, step: i.walked },
+            manner: i.manner,
+            alert: if i.drifts { s.danger() } else { i.alert() },
+            wading: matches!(s.map().ground(i.tile.0, i.tile.1), Ground::Made(Matter::Water | Matter::Smoke)),
+        }
+    });
+    DreamLook {
+        place: s.place,
+        map: s.map(),
+        page: s.page,
+        ellis,
+        breath: s.breath,
+        unseen: s.unseen(),
+        it,
+        lit: s.lit,
+        last_lamp: s.lamp,
+        taken: s.taken,
+        doors: s.doors,
+        its_doors: &d.opened,
+        ways: if s.place == 0 { days.save.ways() as u8 } else { 0 },
+    }
+}
+
+/// A line at the bottom, fading in and out over 360 frames.
+fn hint(s: &str, age: i32) {
+    if s.is_empty() || age < 0 {
+        return;
+    }
+    let a = (age * 6).min((360 - age).max(0) * 6).clamp(0, 230);
+    font(FONT_MICRO, 1);
+    let w = text_width(s);
+    rectfill(W / 2 - w / 2 - 5, H - 17, w + 10, 12, with_alpha(DARK, (a * 2 / 3) as u8));
+    text_centered(s, W / 2, H - 14, with_alpha(PALE, a as u8));
+}
+/// The same on the white of the curve.
+fn page_note(s: &str) {
+    font(FONT_MICRO, 1);
+    let w = text_width(s);
+    rectfill(W / 2 - w / 2 - 5, H - 17, w + 10, 12, with_alpha(PALE, 230));
+    text_centered(s, W / 2, H - 14, INK);
+}
+/// A word over somebody's head.
+fn label(s: &str, x: i32, y: i32, a: i32) {
+    let a = a.clamp(0, 200);
+    font(FONT_MICRO, 1);
+    let w = text_width(s);
+    rrectfill(x - w / 2 - 3, y - 2, w + 6, 10, 2, with_alpha(DARK, (a * 2 / 3) as u8));
+    text_centered(s, x, y, with_alpha(PALE, a as u8));
 }

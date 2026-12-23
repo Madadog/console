@@ -13,6 +13,12 @@ miniquad = { version = "0.4", optional = true }
 png = "0.18"
 font8x8 = "0.3"
 wat = "1"
+# Reads the code of carts for --lint; the version `wat` already brings in.
+wasmparser = { version = "0.264", default-features = false, features = ["std", "features", "simd"] }
+
+[dev-dependencies]
+# Its constants and packers have to agree with the console.
+lumen-sdk = { path = "../sdk" }
 
 [features]
 default = ["gl", "audio"]

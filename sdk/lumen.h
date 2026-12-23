@@ -121,8 +121,9 @@ LUMEN_IMPORT(mouse_grabbed)  int32_t mouse_grabbed(void);
 LUMEN_IMPORT(mouse_dx)       float mouse_dx(void);         /* motion this frame, host pixels */
 LUMEN_IMPORT(mouse_dy)       float mouse_dy(void);
 
-/* audio: four channels (0-3), each a wavetable or noise, with an ADSR
-   envelope and a resonant filter. Wavetables are 1-64 signed 8-bit samples. */
+/* audio: eight channels (0-7), each a wavetable, noise or a sample, with an
+   ADSR envelope and a resonant filter. Wavetables are 1-64 signed 8-bit
+   samples. */
 enum { LUMEN_FILTER_OFF, LUMEN_LOWPASS, LUMEN_HIGHPASS, LUMEN_BANDPASS, LUMEN_NOTCH };
 LUMEN_IMPORT(snd_wave)   int32_t snd_wave(int32_t ch, const int8_t *samples, int32_t len);
 LUMEN_IMPORT(snd_noise)  void snd_noise(int32_t ch, int32_t short_mode);
@@ -134,5 +135,46 @@ LUMEN_IMPORT(snd_filter) void snd_filter(int32_t ch, int32_t mode, float cutoff,
 LUMEN_IMPORT(snd_on)     void snd_on(int32_t ch);
 LUMEN_IMPORT(snd_off)    void snd_off(int32_t ch);
 LUMEN_IMPORT(snd_master) void snd_master(float vol);
+
+/* notes and channels */
+LUMEN_IMPORT(snd_on_for) void    snd_on_for(int32_t ch, float secs);          /* lets go by itself */
+LUMEN_IMPORT(snd_glide)  void    snd_glide(int32_t ch, float secs);           /* pitch slides to a new snd_freq */
+LUMEN_IMPORT(snd_shape)  void    snd_shape(int32_t ch, float shape);          /* -1 to 1: pulse width */
+LUMEN_IMPORT(snd_dirt)   void    snd_dirt(int32_t ch, float drive, float crush); /* 0 to 1 */
+LUMEN_IMPORT(snd_busy)   int32_t snd_busy(int32_t ch);                        /* still sounding? */
+LUMEN_IMPORT(snd_meter)  float   snd_meter(int32_t ch);                       /* loudest last frame */
+LUMEN_IMPORT(snd_reset)  void    snd_reset(int32_t ch);                       /* -1: all, and the echo */
+
+/* samples: 64 slots sharing 512 KiB. A length of 0 empties a slot. With
+   cycle = 1, snd_freq is samples per second; otherwise it is the pitch of a
+   sound with that many samples to a cycle. */
+enum { LUMEN_PCM_8BIT, LUMEN_PCM_4BIT };
+enum { LUMEN_PCM_SMOOTH = 1, LUMEN_PCM_LOOP = 2, LUMEN_PCM_PINGPONG = 4, LUMEN_PCM_REVERSE = 8 };
+LUMEN_IMPORT(snd_sample) int32_t snd_sample(int32_t slot, const void *data, int32_t len, int32_t format);
+LUMEN_IMPORT(snd_pcm)    int32_t snd_pcm(int32_t ch, int32_t slot, float cycle, int32_t flags);
+LUMEN_IMPORT(snd_loop)   void    snd_loop(int32_t ch, int32_t from, int32_t to);
+LUMEN_IMPORT(snd_offset) void    snd_offset(int32_t ch, int32_t at);
+
+/* modulators, and cords from them: snd_patch(ch, LUMEN_LFO_A, LUMEN_TO_PITCH,
+   0.3f / 12) is a vibrato. Amount 0 pulls a cord out; a channel takes 8. */
+enum { LUMEN_LFO_A, LUMEN_LFO_B, LUMEN_ENV, LUMEN_ENV2, LUMEN_SEQ, LUMEN_KNOB, LUMEN_PITCH, LUMEN_RAND, LUMEN_NOISE };
+#define LUMEN_CHANNEL(ch)  (16 + (ch))              /* another channel's sound: FM, ring */
+#define LUMEN_ENV_OF(ch)   (24 + (ch))              /* another channel's envelope: ducking */
+#define LUMEN_TIMES(a, b)  ((a) | ((b) + 1) << 8)   /* one source times another */
+enum {
+    LUMEN_TO_PITCH, LUMEN_TO_PHASE, LUMEN_TO_SHAPE, LUMEN_TO_LEVEL, LUMEN_TO_RING, LUMEN_TO_PAN,
+    LUMEN_TO_CUTOFF, LUMEN_TO_RESONANCE, LUMEN_TO_DRIVE, LUMEN_TO_CRUSH, LUMEN_TO_SEND, LUMEN_TO_LFO_A
+};
+enum { LUMEN_SINE, LUMEN_TRIANGLE, LUMEN_RISE, LUMEN_FALL, LUMEN_SQUARE, LUMEN_HOLD, LUMEN_DRIFT };
+enum { LUMEN_SEQ_LOOP = 1, LUMEN_SEQ_PLUCK = 2, LUMEN_REST = -128 };
+LUMEN_IMPORT(snd_patch)  int32_t snd_patch(int32_t ch, int32_t src, int32_t dst, float amount);
+LUMEN_IMPORT(snd_lfo)    void    snd_lfo(int32_t ch, int32_t which, int32_t shape, float hz, float start);
+LUMEN_IMPORT(snd_env2)   void    snd_env2(int32_t ch, float attack, float decay, float sustain, float release);
+LUMEN_IMPORT(snd_seq)    int32_t snd_seq(int32_t ch, const int8_t *steps, int32_t len, float hz, int32_t flags);
+LUMEN_IMPORT(snd_knob)   void    snd_knob(int32_t ch, float value);
+
+/* one tape echo for every channel: seconds (to 1.3), feedback, Hz, then 0-1 */
+LUMEN_IMPORT(snd_echo)   void    snd_echo(float time, float feedback, float tone, float wobble, float smear);
+LUMEN_IMPORT(snd_send)   void    snd_send(int32_t ch, float amount);
 
 #endif

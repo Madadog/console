@@ -1,12 +1,14 @@
 //! Cart loading and the host API exposed to WASM under the import module `lumen`.
 
-use crate::audio::{Chip, FilterMode, Source};
+use crate::audio::modular::Cord;
+use crate::audio::{Chip, FilterMode, Source, RATE, VOICES};
 use crate::gfx::{Affine, ColorMode, Gfx, Sheet, Src, Tex};
 use crate::input::Input;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use crate::state::{self, Dec, Enc};
-use wasmi::{Caller, Config, Engine, Error, Instance, Linker, Memory, Module, Store, TrapCode, TypedFunc, Val};
+use wasmi::errors::{ErrorKind, InstantiationError, LinkerError};
+use wasmi::{Caller, Config, Engine, Error, ExternType, Instance, Linker, Memory, Module, Store, TrapCode, TypedFunc, Val};
 
 pub const DEFAULT_W: i32 = 320;
 pub const DEFAULT_H: i32 = 180;
@@ -27,7 +29,27 @@ pub struct Console {
     pub quit: bool,
     save_path: Option<PathBuf>,
     pub log: VecDeque<String>,
+    /// Sound calls so far, when somebody wants to know (`--lint`).
+    pub calls: Option<Vec<SoundCall>>,
 }
+
+/// One call to a sound function.
+#[derive(Clone, Debug)]
+pub struct SoundCall {
+    pub frame: u32,
+    pub name: &'static str,
+    /// -1 for functions that aren't about a channel.
+    pub ch: i32,
+    /// The arguments after the channel; for `snd_wave`, a hash and a length.
+    pub args: [f32; 5],
+    /// What the channel was doing before the call: held, and how loud.
+    pub held: bool,
+    pub level: f32,
+    pub refused: bool,
+}
+
+/// More calls than this tell nobody anything new.
+const MAX_CALLS: usize = 1 << 20;
 
 impl Console {
     fn new(seed: u64, save_path: Option<PathBuf>) -> Console {
@@ -44,7 +66,25 @@ impl Console {
             quit: false,
             save_path,
             log: VecDeque::new(),
+            calls: None,
         }
+    }
+
+    /// Note a sound call, if anyone is listening.
+    fn heard(&mut self, name: &'static str, ch: i32, args: &[f32]) {
+        let Some(calls) = self.calls.as_mut().filter(|c| c.len() < MAX_CALLS) else { return };
+        let mut a = [0.0; 5];
+        a[..args.len()].copy_from_slice(args);
+        let (held, level) = self.audio.voice(ch).map_or((false, 0.0), |v| (v.held_down(), v.env.now * v.volume));
+        calls.push(SoundCall { frame: self.frame, name, ch, args: a, held, level, refused: false });
+    }
+
+    /// 0, or -1 when a sound function refused its arguments.
+    fn answer(&mut self, ok: bool) -> i32 {
+        if let Some(call) = self.calls.as_mut().and_then(|c| c.last_mut()) {
+            call.refused = !ok;
+        }
+        if ok { 0 } else { -1 }
     }
 
     fn random(&mut self) -> u32 {
@@ -58,7 +98,10 @@ impl Console {
     }
 
     pub fn push_log(&mut self, line: String) {
-        eprintln!("[cart] {line}");
+        // Somebody listening to the sound isn't reading this.
+        if self.calls.is_none() {
+            eprintln!("[cart] {line}");
+        }
         if self.log.len() == LOG_LINES {
             self.log.pop_front();
         }
@@ -93,11 +136,21 @@ impl Runtime {
     /// Loads a `.wasm` (or `.wat`) cart. Never fails: errors are captured in
     /// `self.error` so frontends can show them on screen.
     pub fn load(path: &Path, opts: &Options) -> Runtime {
+        Runtime::open(path, opts, None)
+    }
+
+    /// Like `load`, but noting every sound call, from the first.
+    pub fn listen(path: &Path, opts: &Options) -> Runtime {
+        Runtime::open(path, opts, Some(Vec::new()))
+    }
+
+    fn open(path: &Path, opts: &Options, calls: Option<Vec<SoundCall>>) -> Runtime {
         let mut config = Config::default();
         config.consume_fuel(true);
         let engine = Engine::new(&config);
         let save_path = opts.persist.then(|| path.with_extension("sav"));
-        let store = Store::new(&engine, Console::new(opts.seed, save_path));
+        let mut store = Store::new(&engine, Console::new(opts.seed, save_path));
+        store.data_mut().calls = calls;
         let mut rt = Runtime {
             store,
             instance: None,
@@ -220,7 +273,8 @@ impl Runtime {
     /// Restore a snapshot taken by [`Runtime::snapshot`] of the same cart.
     pub fn restore(&mut self, data: &[u8]) -> Result<(), String> {
         let instance = self.instance.ok_or("the cart is not running")?;
-        if data.len() < 16 || &data[..8] != state::MAGIC {
+        let old = data.get(..8) == Some(&state::OLD_MAGIC[..]);
+        if data.len() < 16 || !(old || &data[..8] == state::MAGIC) {
             return Err("not a Lumen save state".into());
         }
         let mut d = Dec::new(&data[8..]);
@@ -242,7 +296,7 @@ impl Runtime {
         let mut gfx = Gfx::new(DEFAULT_W, DEFAULT_H, ColorMode::Indexed);
         gfx.palette = self.store.data().gfx.palette;
         gfx.load_state(&mut d)?;
-        let audio = state::get_chip(&mut d)?;
+        let audio = state::get_chip(&mut d, old)?;
 
         if let Some(m) = self.store.data().memory {
             let page = 65536;
@@ -303,8 +357,10 @@ impl Runtime {
 
     /// Replace the screen with an error report.
     fn fail(&mut self, msg: String) {
-        eprintln!("lumen: {msg}");
         let c = self.store.data_mut();
+        if c.calls.is_none() {
+            eprintln!("lumen: {msg}");
+        }
         let mut text = format!("CART HALTED\n\n{}\n", wrap(&msg, 76));
         if !c.log.is_empty() {
             text.push_str("\nLAST LOG LINES:\n");
@@ -324,6 +380,42 @@ impl Runtime {
     }
 }
 
+/// What a cart asks for that the console doesn't have, or has with other
+/// arguments, in words. Linking stops at the first, so put something in its
+/// place and try again until it goes through.
+pub fn bad_imports(bytes: &[u8]) -> Result<Vec<String>, String> {
+    let engine = Engine::default();
+    let module = Module::new(&engine, bytes).map_err(|e| format!("isn't a cart: {e}"))?;
+    let mut bad = Vec::new();
+    let mut linker = Linker::<Console>::new(&engine);
+    register(&mut linker).map_err(|e| format!("host API: {e}"))?;
+    linker.allow_shadowing(true);
+    loop {
+        let mut store = Store::new(&engine, Console::new(1, None));
+        let result = linker.instantiate_and_start(&mut store, &module);
+        let Err(e) = &result else { return Ok(bad) };
+        let (name, ty) = match e.kind() {
+            ErrorKind::Linker(LinkerError::MissingDefinition { name, ty: ExternType::Func(ty) }) => {
+                let why = if name.module() == "lumen" {
+                    "which this console doesn't have: a newer one may, or the name is wrong"
+                } else {
+                    "but carts only have `lumen` to import from: build for wasm32-unknown-unknown"
+                };
+                bad.push(format!("imports `{}` from `{}`, {why}.", name.name(), name.module()));
+                (name, ty)
+            }
+            ErrorKind::Instantiation(InstantiationError::FuncTypeMismatch { name, expected, .. }) => {
+                bad.push(format!("imports `{}` with the wrong arguments or result.", name.name()));
+                (name, expected)
+            }
+            // Anything else will show when it's run.
+            _ => return Ok(bad),
+        };
+        let nothing = |_: Caller<'_, Console>, _: &[Val], _: &mut [Val]| Ok(());
+        linker.func_new(name.module(), name.name(), ty.clone(), nothing).map_err(|e| format!("host API: {e}"))?;
+    }
+}
+
 fn describe(e: &Error, during: &str) -> String {
     match e.as_trap_code() {
         Some(TrapCode::OutOfFuel) => format!("`{during}` exceeded the CPU budget (infinite loop?)"),
@@ -332,7 +424,7 @@ fn describe(e: &Error, during: &str) -> String {
     }
 }
 
-fn wrap(s: &str, width: usize) -> String {
+pub fn wrap(s: &str, width: usize) -> String {
     let mut out = String::new();
     for line in s.lines() {
         let mut col = 0;
@@ -419,6 +511,17 @@ macro_rules! con {
     ($l:ident, $name:literal, |$c:ident $(, $a:ident : $t:ty)*| $body:expr) => {
         $l.func_wrap("lumen", $name, |mut caller: C<'_> $(, $a: $t)*| {
             let $c = caller.data_mut();
+            $body
+        })?;
+    };
+}
+
+/// Like `con!`, for a sound function on channel `$ch`; also noted for `--lint`.
+macro_rules! snd {
+    ($l:ident, $name:literal, |$c:ident, $ch:ident $(, $a:ident : $t:ty)*| $body:expr) => {
+        $l.func_wrap("lumen", $name, |mut caller: C<'_>, $ch: i32 $(, $a: $t)*| {
+            let $c = caller.data_mut();
+            $c.heard($name, $ch, &[$($a as f32),*]);
             $body
         })?;
     };
@@ -745,54 +848,155 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
     l.func_wrap("lumen", "snd_wave", |mut caller: C<'_>, ch: i32, ptr: i32, len: i32| -> Result<i32, Error> {
         let (mem, c) = split(&mut caller)?;
         let r = range(mem.len(), ptr, len)?;
-        Ok(if c.audio.set_wave(ch, &mem[r]) { 0 } else { -1 })
+        c.heard("snd_wave", ch, &[(state::fnv1a(&mem[r.clone()]) & 0xFF_FFFF) as f32, len as f32]);
+        let ok = c.audio.set_wave(ch, &mem[r]);
+        Ok(c.answer(ok))
     })?;
-    con!(l, "snd_noise", |c, ch: i32, short: i32| {
+    snd!(l, "snd_noise", |c, ch, short: i32| {
         if let Some(v) = c.audio.voice(ch) {
-            v.source = Source::Noise { short: short != 0 };
+            v.set_source(Source::Noise { short: short != 0 });
         }
     });
-    con!(l, "snd_freq", |c, ch: i32, hz: f32| {
+    snd!(l, "snd_freq", |c, ch, hz: f32| {
         if let Some(v) = c.audio.voice(ch) {
-            v.freq = if hz.is_finite() { hz.max(0.0) } else { 0.0 };
+            v.set_freq(if hz.is_finite() { hz.max(0.0) } else { 0.0 });
         }
     });
-    con!(l, "snd_vol", |c, ch: i32, vol: f32| {
+    snd!(l, "snd_vol", |c, ch, vol: f32| {
         if let Some(v) = c.audio.voice(ch) {
             v.volume = finite(vol).clamp(0.0, 1.0);
         }
     });
-    con!(l, "snd_pan", |c, ch: i32, pan: f32| {
+    snd!(l, "snd_pan", |c, ch, pan: f32| {
         if let Some(v) = c.audio.voice(ch) {
             v.pan = finite(pan).clamp(-1.0, 1.0);
         }
     });
-    con!(l, "snd_env", |c, ch: i32, a: f32, d: f32, s: f32, r: f32| {
+    snd!(l, "snd_env", |c, ch, a: f32, d: f32, s: f32, r: f32| {
         if let Some(v) = c.audio.voice(ch) {
-            v.attack = finite(a).clamp(0.0, 30.0);
-            v.decay = finite(d).clamp(0.0, 30.0);
-            v.sustain = finite(s).clamp(0.0, 1.0);
-            v.release = finite(r).clamp(0.0, 30.0);
+            v.env.set(finite(a), finite(d), finite(s), finite(r));
         }
     });
-    con!(l, "snd_filter", |c, ch: i32, mode: i32, cutoff: f32, res: f32| {
+    snd!(l, "snd_filter", |c, ch, mode: i32, cutoff: f32, res: f32| {
         if let Some(v) = c.audio.voice(ch) {
             v.filter = FilterMode::from_i32(mode);
             v.cutoff = finite(cutoff).clamp(10.0, 24_000.0);
             v.resonance = finite(res).clamp(0.0, 1.0);
         }
     });
-    con!(l, "snd_on", |c, ch: i32| {
+    snd!(l, "snd_on", |c, ch| {
         if let Some(v) = c.audio.voice(ch) {
             v.note_on();
         }
     });
-    con!(l, "snd_off", |c, ch: i32| {
+    snd!(l, "snd_off", |c, ch| {
         if let Some(v) = c.audio.voice(ch) {
             v.note_off();
         }
     });
-    con!(l, "snd_master", |c, vol: f32| c.audio.master = finite(vol).clamp(0.0, 1.0));
+    con!(l, "snd_master", |c, vol: f32| {
+        c.heard("snd_master", -1, &[vol]);
+        c.audio.master = finite(vol).clamp(0.0, 1.0);
+    });
+
+    // ------------------------------------------------------ audio: samples
+    l.func_wrap("lumen", "snd_sample", |mut caller: C<'_>, slot: i32, ptr: i32, len: i32, format: i32| -> Result<i32, Error> {
+        let (mem, c) = split(&mut caller)?;
+        let r = range(mem.len(), ptr, len)?;
+        c.heard("snd_sample", -1, &[slot as f32, len as f32, format as f32]);
+        let done = c.audio.bank.load(slot, &mem[r], format);
+        let ok = done.is_ok();
+        if let Err(e) = done {
+            c.push_log(format!("snd_sample: {e}"));
+        }
+        Ok(c.answer(ok))
+    })?;
+    snd!(l, "snd_pcm", |c, ch, slot: i32, cycle: f32, flags: i32| {
+        let ok = c.audio.set_sample(ch, slot, finite(cycle), flags);
+        c.answer(ok)
+    });
+    snd!(l, "snd_loop", |c, ch, from: i32, to: i32| {
+        if let Some(v) = c.audio.voice(ch) {
+            v.player.set_loop(from, to);
+        }
+    });
+    snd!(l, "snd_offset", |c, ch, at: i32| {
+        if let Some(v) = c.audio.voice(ch) {
+            v.player.offset = at.max(0) as u32;
+        }
+    });
+
+    // --------------------------------------------- audio: modulation, tone
+    snd!(l, "snd_on_for", |c, ch, secs: f32| {
+        if let Some(v) = c.audio.voice(ch) {
+            v.note_on();
+            v.gate = (finite(secs).clamp(0.0, 3600.0) * RATE as f32) as u32 + 1;
+        }
+    });
+    snd!(l, "snd_shape", |c, ch, shape: f32| {
+        if let Some(v) = c.audio.voice(ch) {
+            v.shape = finite(shape).clamp(-1.0, 1.0);
+        }
+    });
+    snd!(l, "snd_dirt", |c, ch, drive: f32, crush: f32| {
+        if let Some(v) = c.audio.voice(ch) {
+            v.drive = finite(drive).clamp(0.0, 1.0);
+            v.crush = finite(crush).clamp(0.0, 1.0);
+        }
+    });
+    snd!(l, "snd_glide", |c, ch, secs: f32| {
+        if let Some(v) = c.audio.voice(ch) {
+            v.glide.secs = finite(secs).clamp(0.0, 60.0);
+        }
+    });
+    snd!(l, "snd_lfo", |c, ch, which: i32, shape: i32, hz: f32, start: f32| {
+        if let Some(lfo) = c.audio.voice(ch).and_then(|v| v.lfo.get_mut(which as usize)) {
+            lfo.shape = shape;
+            lfo.hz = finite(hz).clamp(0.0, 20_000.0);
+            lfo.start = finite(start).clamp(-1.0, 1.0);
+        }
+    });
+    snd!(l, "snd_env2", |c, ch, a: f32, d: f32, s: f32, r: f32| {
+        if let Some(v) = c.audio.voice(ch) {
+            v.env2.set(finite(a), finite(d), finite(s), finite(r));
+        }
+    });
+    l.func_wrap("lumen", "snd_seq", |mut caller: C<'_>, ch: i32, ptr: i32, len: i32, hz: f32, flags: i32| -> Result<i32, Error> {
+        let (mem, c) = split(&mut caller)?;
+        let r = range(mem.len(), ptr, len)?;
+        c.heard("snd_seq", ch, &[len as f32, hz, flags as f32]);
+        let ok = c.audio.set_seq(ch, &mem[r], finite(hz), flags);
+        Ok(c.answer(ok))
+    })?;
+    snd!(l, "snd_knob", |c, ch, value: f32| {
+        if let Some(v) = c.audio.voice(ch) {
+            v.set_knob(finite(value).clamp(-1.0, 1.0));
+        }
+    });
+    snd!(l, "snd_patch", |c, ch, src: i32, dst: i32, amount: f32| {
+        let cord = Cord { src, dst, amount: finite(amount).clamp(-64.0, 64.0) };
+        let ok = c.audio.voice(ch).is_some_and(|v| v.plug(cord));
+        c.answer(ok)
+    });
+    snd!(l, "snd_send", |c, ch, amount: f32| {
+        if let Some(v) = c.audio.voice(ch) {
+            v.send = finite(amount).clamp(0.0, 1.0);
+        }
+    });
+    con!(l, "snd_echo", |c, time: f32, feedback: f32, tone: f32, wobble: f32, smear: f32| {
+        c.heard("snd_echo", -1, &[time, feedback, tone, wobble, smear]);
+        c.audio.echo.set(finite(time), finite(feedback), finite(tone), finite(wobble), finite(smear));
+    });
+    snd!(l, "snd_reset", |c, ch| {
+        if ch == -1 {
+            (0..VOICES as i32).for_each(|ch| c.audio.reset(ch));
+            c.audio.echo = Default::default();
+        } else {
+            c.audio.reset(ch);
+        }
+    });
+    con!(l, "snd_busy", |c, ch: i32| c.audio.voice(ch).is_some_and(|v| v.busy()) as i32);
+    con!(l, "snd_meter", |c, ch: i32| c.audio.voice(ch).map_or(0.0, |v| v.peak));
 
     // --------------------------------------------------------------- mouse
     con!(l, "mouse_x", |c| c.input.mouse.0);
@@ -1016,5 +1220,308 @@ pub(crate) mod tests {
         assert!(rt.error.is_none());
         assert_eq!(rt.console().gfx.w, DEFAULT_W);
         assert!(rt.console().log.back().unwrap().contains("out of range"));
+    }
+
+    /// A cart that plays `frames` frames of random calls to the sound functions
+    /// carts had when the chip had four channels, with awkward arguments and
+    /// channels that don't exist (but not 4-7, which do now).
+    fn four_channel_cart(seed: u32, frames: u32) -> String {
+        let mut x = seed.wrapping_mul(0x9E37_79B9) | 1;
+        let mut rnd = move |n: u32| {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            x % n
+        };
+        let mut body = String::new();
+        for f in 0..frames {
+            body += &format!("(if (i32.eq (call $frame) (i32.const {f})) (then\n");
+            for _ in 0..if f == 0 { 24 } else { rnd(5) } {
+                let ch = [0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, -1, 8, 99][rnd(15) as usize];
+                let hz = ["27.5", "110", "261.6256", "440", "1318.5", "7000", "15000", "90000", "0", "-5", "nan", "inf"][rnd(12) as usize];
+                let unit = ["0", "0.1", "0.25", "0.5", "0.77", "1", "-0.5", "-1", "3", "nan"][rnd(10) as usize];
+                let secs = ["0", "0.001", "0.01", "0.08", "0.3", "2", "-1", "inf"][rnd(8) as usize];
+                body += &match rnd(12) {
+                    0 | 1 => format!("(drop (call $wave (i32.const {ch}) (i32.const {}) (i32.const {})))", rnd(64), rnd(66)),
+                    2 => format!("(call $noise (i32.const {ch}) (i32.const {}))", rnd(2)),
+                    3 | 4 => format!("(call $freq (i32.const {ch}) (f32.const {hz}))"),
+                    5 => format!("(call $vol (i32.const {ch}) (f32.const {unit}))"),
+                    6 => format!("(call $pan (i32.const {ch}) (f32.const {unit}))"),
+                    7 => format!("(call $env (i32.const {ch}) (f32.const {secs}) (f32.const 0.05) (f32.const {unit}) (f32.const {secs}))"),
+                    8 => format!("(call $filter (i32.const {ch}) (i32.const {}) (f32.const {hz}) (f32.const {unit}))", rnd(6)),
+                    9 | 10 => format!("(call $on (i32.const {ch}))"),
+                    _ => match rnd(8) {
+                        0 => format!("(call $master (f32.const {unit}))"),
+                        _ => format!("(call $off (i32.const {ch}))"),
+                    },
+                };
+                body.push('\n');
+            }
+            body += "))\n";
+        }
+        format!(
+            r#"(module
+            (import "lumen" "frame" (func $frame (result i32)))
+            (import "lumen" "snd_wave" (func $wave (param i32 i32 i32) (result i32)))
+            (import "lumen" "snd_noise" (func $noise (param i32 i32)))
+            (import "lumen" "snd_freq" (func $freq (param i32 f32)))
+            (import "lumen" "snd_vol" (func $vol (param i32 f32)))
+            (import "lumen" "snd_pan" (func $pan (param i32 f32)))
+            (import "lumen" "snd_env" (func $env (param i32 f32 f32 f32 f32)))
+            (import "lumen" "snd_filter" (func $filter (param i32 i32 f32 f32)))
+            (import "lumen" "snd_on" (func $on (param i32)))
+            (import "lumen" "snd_off" (func $off (param i32)))
+            (import "lumen" "snd_master" (func $master (param f32)))
+            (memory (export "memory") 1)
+            (data (i32.const 0) "\00\19\31\47\5a\6a\75\7d\7f\7d\75\6a\5a\47\31\19\00\e7\cf\b9\a6\96\8b\83\81\83\8b\96\a6\b9\cf\e7")
+            (data (i32.const 32) "\7f\7f\7f\7f\81\81\81\81\7f\7f\81\81\7f\81\7f\81\81\91\a1\b1\c1\d1\e1\f1\01\11\21\31\41\51\61\71")
+            (data (i32.const 64) "\80\00\7f\10\05\fb\80\7f\33\44\55\66\77\88\99\aa\bb\cc\dd\ee\ff\00\11\22\33\44\55\66\77\88\99\aa")
+            (func (export "update") {body}))"#
+        )
+    }
+
+    /// Hash of every bit of the sound a cart makes.
+    fn hear(rt: &mut Runtime, frames: u32) -> u64 {
+        let mut bytes = Vec::new();
+        for _ in 0..frames {
+            rt.frame();
+            for s in rt.console_mut().audio.take() {
+                bytes.extend_from_slice(&s.to_bits().to_le_bytes());
+            }
+        }
+        assert!(rt.error.is_none(), "{:?}", rt.error);
+        state::fnv1a(&bytes)
+    }
+
+    /// Recorded from the four-channel chip, before it grew: carts written for
+    /// it must come out bit for bit the same. The hashes hold for one maths
+    /// library (`sin`, `tan`, `exp` may differ in the last bit in others).
+    #[test]
+    #[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
+    fn four_channel_carts_sound_the_same_to_the_bit() {
+        let heard: Vec<u64> = (1..=12)
+            .map(|seed| hear(&mut run_wat(&format!("four{seed}"), &four_channel_cart(seed, 150), 0), 150))
+            .collect();
+        assert!(heard == FOUR_CHANNELS, "the sound changed: {heard:#x?}");
+    }
+
+    const FOUR_CHANNELS: [u64; 12] = [
+        0xfaf8d3ac34b95374,
+        0xda1e7304fee7664c,
+        0x551318ddf9e4211d,
+        0x911b9dac5daa145d,
+        0x1b3946f99f1520ee,
+        0x68d552c0058d86ef,
+        0xc26db4bba7e0b55e,
+        0x83603969145730fc,
+        0x4c41cbbf80eca323,
+        0xdd29f23618a1a4f2,
+        0xfaed037b026bbd83,
+        0x722cebd0a87be9db,
+    ];
+
+    /// A state saved by the four-channel console, 60 frames into cart 5.
+    /// Going on from it must sound as it did then.
+    #[test]
+    #[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
+    fn states_with_four_voices_still_load() {
+        let mut state = include_bytes!("testdata/four-voices.state").to_vec();
+        let mut rt = run_wat("fourstate", &four_channel_cart(5, 150), 0);
+        assert_eq!(&state[..8], state::OLD_MAGIC);
+        // The cart's own hash depends on how `wat` assembles it.
+        state[8..16].copy_from_slice(&rt.hash.to_le_bytes());
+        rt.restore(&state).unwrap();
+        assert_eq!(hear(&mut rt, 90), 0x1c556646bae9cec5);
+    }
+
+    /// Every sound import, as WebAssembly text.
+    const SOUND: &str = r#"
+        (import "lumen" "frame" (func $frame (result i32)))
+        (import "lumen" "snd_wave" (func $wave (param i32 i32 i32) (result i32)))
+        (import "lumen" "snd_noise" (func $noise (param i32 i32)))
+        (import "lumen" "snd_freq" (func $freq (param i32 f32)))
+        (import "lumen" "snd_vol" (func $vol (param i32 f32)))
+        (import "lumen" "snd_pan" (func $pan (param i32 f32)))
+        (import "lumen" "snd_env" (func $env (param i32 f32 f32 f32 f32)))
+        (import "lumen" "snd_filter" (func $filter (param i32 i32 f32 f32)))
+        (import "lumen" "snd_on" (func $on (param i32)))
+        (import "lumen" "snd_off" (func $off (param i32)))
+        (import "lumen" "snd_sample" (func $sample (param i32 i32 i32 i32) (result i32)))
+        (import "lumen" "snd_pcm" (func $pcm (param i32 i32 f32 i32) (result i32)))
+        (import "lumen" "snd_loop" (func $loop (param i32 i32 i32)))
+        (import "lumen" "snd_offset" (func $offset (param i32 i32)))
+        (import "lumen" "snd_on_for" (func $on_for (param i32 f32)))
+        (import "lumen" "snd_shape" (func $shape (param i32 f32)))
+        (import "lumen" "snd_dirt" (func $dirt (param i32 f32 f32)))
+        (import "lumen" "snd_glide" (func $glide (param i32 f32)))
+        (import "lumen" "snd_lfo" (func $lfo (param i32 i32 i32 f32 f32)))
+        (import "lumen" "snd_env2" (func $env2 (param i32 f32 f32 f32 f32)))
+        (import "lumen" "snd_seq" (func $seq (param i32 i32 i32 f32 i32) (result i32)))
+        (import "lumen" "snd_knob" (func $knob (param i32 f32)))
+        (import "lumen" "snd_patch" (func $patch (param i32 i32 i32 f32) (result i32)))
+        (import "lumen" "snd_send" (func $send (param i32 f32)))
+        (import "lumen" "snd_echo" (func $echo (param f32 f32 f32 f32 f32)))
+        (import "lumen" "snd_reset" (func $reset (param i32)))
+        (import "lumen" "snd_busy" (func $busy (param i32) (result i32)))
+        (import "lumen" "snd_meter" (func $meter (param i32) (result f32)))
+        (memory (export "memory") 1)
+        (data (i32.const 0) "\00\19\31\47\5a\6a\75\7d\7f\7d\75\6a\5a\47\31\19\00\e7\cf\b9\a6\96\8b\83\81\83\8b\96\a6\b9\cf\e7")
+    "#;
+
+    /// Runs, on frame N, the calls listed for it.
+    pub fn sound_cart(frames: &[(u32, String)]) -> String {
+        let body: String = frames.iter().map(|(f, calls)| format!("(if (i32.eq (call $frame) (i32.const {f})) (then {calls}))\n")).collect();
+        format!("(module {SOUND} (func (export \"update\") {body}))")
+    }
+
+    /// Random calls to everything, with every sort of argument there is.
+    fn wild_cart(seed: u32, frames: u32) -> String {
+        let mut x = seed.wrapping_mul(0x9E37_79B9) | 1;
+        let mut rnd = move |n: usize| {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            x as usize % n
+        };
+        let list = (0..frames).map(|f| {
+            let calls = (0..if f == 0 { 60 } else { rnd(8) }).map(|_| {
+                let ch = [0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7, -1, 8, i32::MIN][rnd(19)];
+                let mut any = || {
+                    let n = ["0", "0.01", "0.3", "0.5", "1", "-1", "2", "25", "440", "-300", "8000", "1e9", "1e38", "-1e38", "1e-40", "nan", "-inf", "inf"];
+                    format!("(f32.const {})", n[rnd(n.len())])
+                };
+                let [a, b, c, d, e] = [any(), any(), any(), any(), any()];
+                let mut int = || [0, 1, 2, 3, 4, 5, 6, 7, 8, 11, 16, 18, 24, 31, 40, 300, 4096, 60_000, -1, 1 << 30, i32::MAX, i32::MIN][rnd(22)];
+                let (i, j) = (int(), int());
+                let small = rnd(64);
+                match rnd(27) {
+                    0 => format!("(drop (call $wave (i32.const {ch}) (i32.const 0) (i32.const {small})))"),
+                    1 => format!("(call $noise (i32.const {ch}) (i32.const {i}))"),
+                    2 | 3 => format!("(call $freq (i32.const {ch}) {a})"),
+                    4 => format!("(call $vol (i32.const {ch}) {a})"),
+                    5 => format!("(call $pan (i32.const {ch}) {a})"),
+                    6 => format!("(call $env (i32.const {ch}) {a} {b} {c} {d})"),
+                    7 => format!("(call $filter (i32.const {ch}) (i32.const {i}) {a} {b})"),
+                    8 | 9 => format!("(call $on (i32.const {ch}))"),
+                    10 => format!("(call $on_for (i32.const {ch}) {a})"),
+                    11 => format!("(call $off (i32.const {ch}))"),
+                    12 => format!("(drop (call $sample (i32.const {}) (i32.const 0) (i32.const {}) (i32.const {})))", small % 4, small * 9, small % 3),
+                    13 | 14 => format!("(drop (call $pcm (i32.const {ch}) (i32.const {}) {a} (i32.const {i})))", small % 5),
+                    15 => format!("(call $loop (i32.const {ch}) (i32.const {i}) (i32.const {j}))"),
+                    16 => format!("(call $offset (i32.const {ch}) (i32.const {i}))"),
+                    17 => format!("(call $shape (i32.const {ch}) {a}) (call $knob (i32.const {ch}) {b})"),
+                    18 => format!("(call $dirt (i32.const {ch}) {a} {b})"),
+                    19 => format!("(call $glide (i32.const {ch}) {a})"),
+                    20 => format!("(call $lfo (i32.const {ch}) (i32.const {}) (i32.const {i}) {a} {b})", small % 3),
+                    21 => format!("(call $env2 (i32.const {ch}) {a} {b} {c} {d})"),
+                    22 => format!("(drop (call $seq (i32.const {ch}) (i32.const 0) (i32.const {small}) {a} (i32.const {i})))"),
+                    23 | 24 => format!("(drop (call $patch (i32.const {ch}) (i32.const {}) (i32.const {}) {a}))", if small < 32 { small as i32 } else { i }, small % 13),
+                    25 => format!("(call $send (i32.const {ch}) {a}) (call $echo {a} {b} {c} {d} {e})"),
+                    _ if small == 0 => format!("(call $reset (i32.const {ch}))"),
+                    _ => format!("(drop (call $busy (i32.const {ch}))) (drop (call $meter (i32.const {ch})))"),
+                }
+            });
+            (f, calls.collect::<Vec<_>>().join("\n"))
+        });
+        sound_cart(&list.collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn no_sound_call_can_hurt_the_console() {
+        let mut loud = 0;
+        for seed in 1..=40 {
+            let mut rt = run_wat(&format!("wild{seed}"), &wild_cart(seed, 60), 0);
+            for _ in 0..60 {
+                rt.frame();
+                let s = rt.console_mut().audio.take();
+                assert!(s.iter().all(|x| x.abs() <= 1.0), "seed {seed}");
+                loud += s.iter().any(|x| x.abs() > 0.01) as u32;
+            }
+            assert!(rt.error.is_none(), "{:?}", rt.error);
+        }
+        assert!(loud > 1000, "and they should make some noise: {loud}");
+        // Samples outside the cart's memory stop the cart, not the console.
+        for (ptr, len) in [(65_530, 100), (-1, 1), (0, -1)] {
+            let calls = format!("(drop (call $sample (i32.const 0) (i32.const {ptr}) (i32.const {len}) (i32.const 0)))");
+            let rt = run_wat("sample_oob", &sound_cart(&[(0, calls)]), 1);
+            assert!(rt.error.unwrap().contains("out of bounds"));
+        }
+    }
+
+    /// A tune on every part of the chip, still going when it is saved.
+    fn full_cart() -> String {
+        let start = r#"
+            (drop (call $sample (i32.const 5) (i32.const 0) (i32.const 32) (i32.const 0)))
+            (drop (call $sample (i32.const 6) (i32.const 0) (i32.const 32) (i32.const 1)))
+            (call $echo (f32.const 0.2) (f32.const 0.8) (f32.const 2000) (f32.const 0.7) (f32.const 0.6))
+            (drop (call $pcm (i32.const 7) (i32.const 5) (f32.const 32) (i32.const 3)))
+            (drop (call $pcm (i32.const 6) (i32.const 6) (f32.const 64) (i32.const 4)))
+            (drop (call $wave (i32.const 5) (i32.const 0) (i32.const 32)))
+            (call $loop (i32.const 7) (i32.const 3) (i32.const 29))
+            (call $freq (i32.const 7) (f32.const 220)) (call $freq (i32.const 6) (f32.const 330))
+            (call $glide (i32.const 5) (f32.const 2)) (call $freq (i32.const 5) (f32.const 200)) (call $freq (i32.const 5) (f32.const 900))
+            (call $lfo (i32.const 5) (i32.const 0) (i32.const 6) (f32.const 9) (f32.const 0))
+            (call $lfo (i32.const 6) (i32.const 1) (i32.const 5) (f32.const 90) (f32.const -1))
+            (drop (call $seq (i32.const 7) (i32.const 0) (i32.const 3) (f32.const 7) (i32.const 3)))
+            (call $env2 (i32.const 5) (f32.const 1) (f32.const 1) (f32.const 0.5) (f32.const 1))
+            (drop (call $patch (i32.const 7) (i32.const 4) (i32.const 0) (f32.const 0.2)))
+            (drop (call $patch (i32.const 5) (i32.const 0) (i32.const 0) (f32.const 0.1)))
+            (drop (call $patch (i32.const 5) (i32.const 1046) (i32.const 1) (f32.const 0.1)))
+            (drop (call $patch (i32.const 6) (i32.const 1) (i32.const 6) (f32.const 2)))
+            (drop (call $patch (i32.const 6) (i32.const 8) (i32.const 3) (f32.const 0.2)))
+            (call $filter (i32.const 6) (i32.const 1) (f32.const 900) (f32.const 0.8))
+            (call $dirt (i32.const 6) (f32.const 0.5) (f32.const 0.4)) (call $shape (i32.const 5) (f32.const 0.4))
+            (call $send (i32.const 5) (f32.const 0.5)) (call $send (i32.const 7) (f32.const 0.3))
+            (call $on (i32.const 5)) (call $on_for (i32.const 6) (f32.const 0.6)) (call $on (i32.const 7))"#;
+        // What the console says back goes into the sound, too.
+        let answer = "(call $pan (i32.const 5) (call $meter (i32.const 7)))";
+        let all = (1..80).map(|f| (f, answer.to_string()));
+        sound_cart(&std::iter::once((0, start.to_string())).chain(all).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn states_hold_the_whole_sound_chip() {
+        let mut rt = run_wat("full", &full_cart(), 25);
+        let snap = rt.snapshot().unwrap();
+        rt.console_mut().audio.take();
+        let first = hear(&mut rt, 50);
+        // Go somewhere else first, so nothing is right by luck.
+        rt.console_mut().audio = Chip::default();
+        rt.restore(&snap).unwrap();
+        assert!(rt.console().audio.echo.awake > 0, "the echo should be sounding");
+        assert_eq!(rt.console().audio.bank.used(), 64);
+        assert_eq!(hear(&mut rt, 50), first);
+        // And a state of a state is the same state.
+        rt.restore(&snap).unwrap();
+        assert!(rt.snapshot().unwrap() == snap);
+    }
+
+    #[test]
+    fn damaged_states_are_refused_or_harmless() {
+        let mut rt = run_wat("damaged", &full_cart(), 25);
+        let snap = rt.snapshot().unwrap();
+        // The sound chip is the last thing in a state.
+        let mut e = Enc::default();
+        state::put_chip(&mut e, &rt.console().audio);
+        let start = snap.len() - e.buf.len();
+        let mut x = 7u32;
+        let mut rnd = |n: usize| {
+            x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (x >> 8) as usize % n
+        };
+        for _ in 0..300 {
+            let mut bad = snap.clone();
+            for _ in 0..4 {
+                // Mostly the settings, which come before the echo's long tape.
+                let at = start + rnd(e.buf.len().min(7000));
+                bad[at] = [0, 0xFF, 0x7F, 0x80, rnd(256) as u8][rnd(5)];
+            }
+            if rt.restore(&bad).is_ok() {
+                rt.console_mut().audio.take();
+                rt.console_mut().audio.render(1600);
+                assert!(rt.console_mut().audio.take().iter().all(|x| x.abs() <= 1.0));
+            }
+        }
+        rt.restore(&snap[..snap.len() - 9]).expect_err("cut short");
     }
 }

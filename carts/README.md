@@ -12,7 +12,7 @@ single file) that builds to a WebAssembly module.
 | [`sixfold/`](#sixfold-the-example-platformer) | A platformer with six characters and nine stages |
 | [`relay/`](#relay-the-example-shooter) | A first-person shooter |
 | [`glean/`](#glean-the-example-roguelike) | An action roguelike about stacking skills and runes |
-| [`dreamlog/`](#dreamlog-the-example-adventure) | A top-down adventure through six dreams that open onto each other |
+| [`dreamlog/`](#dreamlog-the-example-adventure) | An adventure where you write down your nightmares, and change them |
 | [`rubble/`](#rubble-the-falling-sand-dungeon) | A falling-sand dungeon crawler with rigid bodies |
 | `c/hello.c` | The same ABI from C, through `sdk/lumen.h` |
 | `wat/bounce.wat` | The raw ABI in WebAssembly text; Lumen loads `.wat` files as they are |
@@ -408,82 +408,82 @@ are additive fills on top. A busy frame costs about 0.4 ms of host time.
 
 ## DREAMLOG: the example adventure
 
-`dreamlog/` is a top-down action adventure. Someone in flat 4C will not
-open their front door. They go to bed instead, and bring six things back
-from six dreams that open onto each other. What is behind the door when it
-does open is for you to find.
+`dreamlog/` is an adventure about a nightmare diary. Ellis Marr drove the last
+tram, fourteen months ago, and has not been past the front door of flat 4C for
+a long time. A nurse from the sleep clinic explains a treatment over the phone:
+write the dream down, change anything you like, read it over before bed. So the
+log is the game: **you write the days and play the nights**.
+
+It is about a fatal accident, guilt and being unable to leave home, and says so
+before the title.
 
 | | |
 |---|---|
 | ![](../docs/dreamlog-title.png) | ![](../docs/dreamlog-flat.png) |
-| ![](../docs/dreamlog-stairwell.png) | ![](../docs/dreamlog-allotment.png) |
+| ![](../docs/dreamlog-allotment.png) | ![](../docs/dreamlog-log.png) |
 | ![](../docs/dreamlog-terminus.png) | ![](../docs/dreamlog-stacks.png) |
-| ![](../docs/dreamlog-hill.png) | ![](../docs/dreamlog-log.png) |
+| ![](../docs/dreamlog-baths.png) | ![](../docs/dreamlog-foundry.png) |
+| ![](../docs/dreamlog-hill.png) | ![](../docs/dreamlog-door.png) |
 
 | Keys | |
 |---|---|
 | Arrows | Walk |
-| Z | Look at or use what is in front of you; with the shears, cut |
-| X | STRIDE |
-| A | EMBER |
-| S | HUSH |
-| Enter | The log: what you have, and a chart of the places. From it, X wakes you up |
+| Z | Look, take, talk, write |
+| X (hold) | Hold still, and hold your breath: unseen in shadow, unheard anywhere, while it lasts |
+| A (hold) | Hurry: faster, and louder |
+| Enter | The log |
 
-The bed sets you down in THE STAIRWELL, which has a door to each dream. Only
-the allotment's is open. Each of the others opens once you have reached its
-dream on foot, from the dream before: the six join in a ring, and every
-join is shut by something that one ability gets past.
+Each dream is a page with three blanks: *The paths are BRAMBLE. The ditch is
+WATER. Something there CHASES me.* Two of the words say what parts of the place
+are made of, and the third says what the thing in it does. Any word you have
+dreamt or found can go in, and the next time you sleep the dream has changed.
+Later on you can write in the dream itself, by a lamp.
 
-| Ability | From | What it does | What it gets past |
-|---|---|---|---|
-| **SHEARS** | THE ALLOTMENT | A swing in front of you | Brambles |
-| **STRIDE** | THE TERMINUS | A dash that nothing can hurt | Gaps; fall short and you are back where you began |
-| **LAMP** | THE STACKS | A wider light, always | The dark |
-| **FLOAT** | THE BATHS | You can cross water, slowly | Water |
-| **EMBER** | THE FOUNDRY | A thrown spark, twice a swing's damage | Ice, all of a block at once; it burns brambles too |
-| **HUSH** | THE HILL | For two seconds you are wind: unseen, unhurt | Grates |
+| Word | You | |
+|---|---|---|
+| BRAMBLE | stopped | Blocks sight; burns |
+| WATER | stopped | It wades, slowly; puts embers out |
+| SNOW | slow, silent | Keeps your tracks; embers melt it to water |
+| PAPER | loud | Burns |
+| GLASS | stopped | Sight and light go through |
+| EMBER | stopped | Gives light; burns brambles and paper it touches |
+| SMOKE | unseen | You can't see far, either |
+| WIND | carried | Over a drop, if it blows that way |
 
-Walk into something you can't pass yet and the game says what it is. Each
-shrine past the first has a guardian, and each dream hides a keepsake (one
-more heart) behind something that a later ability opens, so there is a
-reason to go back. Moths drift after you, lungers wind up and charge,
-spitters stand and shoot; what they leave behind mends a heart.
+It **CHASES**, **LISTENS**, **WAITS**, **FOLLOWS**, **LEADS** or **COPIES**. There is
+nothing to fight and nothing has hit points. Fear shortens your breath; out of
+breath, you wake at 4:04 with everything you had. Pause has a gentle mode, with
+twice the breath.
 
-Running out of hearts in a dream wakes you up in the flat with everything
-you had. The flat changes as you bring things back: look at the door, the
-window, the plant and the log on the desk. Progress is saved whenever you
-take something or change place.
+By day there is the post, the telephone, a neighbour through the wall, and the
+front door, which opens a step at a time.
 
-Each dream is drawn up from a small chart in `world.rs`: rooms on a 4x3
-grid and the links between them, each link open or shut by one kind of
-tile. The corners of the rooms are filled in by the place (pools in the
-baths, shelves in the stacks), always clear of the cross the passages meet
-on, so the chart alone decides what joins to what.
+[DESIGN.md](dreamlog/DESIGN.md) is the whole design and [RESEARCH.md](dreamlog/RESEARCH.md)
+the real cases and studies behind it: how nightmares are treated, a trial that
+used a piano chord, tram accident reports, and what a dead man's handle can't
+tell. **Both give the whole story away.**
 
-The maps (`world.rs`) and the rules (`sim.rs`) make no console calls, so
-they build natively and are tested:
+The rules (`sim.rs`, `presence.rs`, `world.rs`), the maps (`maps.rs`) and the
+order of the days (`days.rs`) make no console calls, so they build natively and
+are tested:
 
 ```sh
 cargo test -p dreamlog --release --target x86_64-unknown-linux-gnu
+DREAM=2 cargo test -p dreamlog --release --target x86_64-unknown-linux-gnu solver_report -- --nocapture
 ```
 
-The tests:
-* flood-fill the seven maps through every door that will open, and check
-  that with the abilities so far exactly one new shrine can be reached, six
-  times over; that every keepsake is out of reach until a later ability;
-  that every doorway has its way back;
-* walk the player at each kind of gate, in a real map, without its ability
-  (stopped, and told why) and with it (through);
-* check that a stride that falls short puts you back unhurt, that hush
-  hides you, that losing your last heart wakes you with everything kept,
-  and that the stairwell's doors stay shut until walked to;
-* play the whole game with a bot, from the first night to the street:
-  it follows a shortest path over the tiles and cuts, strides, burns and
-  hushes its way through whatever is next on it. Nothing can hurt it, so
-  it shows that the game can be finished, not that it is fair.
+* A solver plays every map by the game's own rules (the second line prints its
+  shortest answer for one dream). It shows that each can be finished from any
+  state you can get into, can't be finished with the words it came with, and
+  needs no word from later on, whichever order the dreams are taken in.
+* A bot plays the real simulation from the first telephone call to the last
+  line, in two orders.
+* The save survives being old, cut short or damaged.
+* Every line of the script (`script.rs`) fits its box.
 
-Building with `--features debug` adds a few keys for looking around
-(`Game::debug` in `game.rs`).
+The sound (`sfx.rs`, `score.rs`, `samples.rs`) uses all of the console's chip:
+samples made at start-up, patch cords and the tape echo. Building with
+`--features debug` adds keys for jumping about (`Game::debug` in `game.rs`).
 
 ## RUBBLE: the falling-sand dungeon
 

@@ -512,10 +512,12 @@ version = "0.1.0"
 dependencies = [
  "cpal",
  "font8x8",
+ "lumen-sdk",
  "minifb",
  "miniquad",
  "png",
  "wasmi",
+ "wasmparser 0.264.0",
  "wat",
 ]
 

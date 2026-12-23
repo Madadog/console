@@ -1,6 +1,8 @@
 //! `lumen --bench`: timings for every drawing primitive in both colour modes,
 //! and optionally for whole carts.
 
+use crate::audio::modular::{self, dst, src, Cord};
+use crate::audio::{pcm, Chip, FilterMode, RATE, VOICES};
 use crate::cart::{Options, Runtime};
 use crate::gfx::{Affine, ColorMode, Gfx, Sheet, Src, Tex};
 use std::hint::black_box;
@@ -188,6 +190,83 @@ fn setup(mode: ColorMode) -> Gfx {
     g
 }
 
+/// The sound chip in a few states of business.
+fn chips() -> Vec<(&'static str, Chip)> {
+    const SAW: [u8; 32] = {
+        let mut w = [0; 32];
+        let mut i = 0;
+        while i < 32 {
+            w[i] = (i as i32 * 8 - 127) as u8;
+            i += 1;
+        }
+        w
+    };
+    // Notes held on `n` channels, through a filter.
+    let plain = |n: i32| {
+        let mut c = Chip::default();
+        for ch in 0..n {
+            c.set_wave(ch, &SAW);
+            if let Some(v) = c.voice(ch) {
+                v.set_freq(220.0 + 110.0 * ch as f32);
+                v.filter = FilterMode::Low;
+                v.note_on();
+            }
+        }
+        c
+    };
+    // Half waves and half samples, all sent to a smeared echo, with vibrato, a
+    // filter envelope and autopan; two channels FM others and two have dirt.
+    // Flat out, all of them do all of it, with every cord in use.
+    let busy = |flat_out: bool| {
+        let mut c = plain(VOICES as i32);
+        let noise: Vec<u8> = (0..8000u32).map(|i| (i.wrapping_mul(2654435761) >> 24) as u8).collect();
+        let _ = c.bank.load(0, &noise, pcm::PCM_8BIT);
+        c.echo.set(0.2, 0.7, 3000.0, 0.5, 1.0);
+        for ch in 0..VOICES as i32 {
+            if ch % 2 == 1 {
+                c.set_sample(ch, 0, 25.0, pcm::LOOP | if ch % 4 == 1 { pcm::SMOOTH } else { 0 });
+            }
+            c.set_seq(ch, &[0, 7, 12, 3], 6.0, modular::SEQ_LOOP);
+            let Some(v) = c.voice(ch) else { continue };
+            v.send = 0.5;
+            v.env2.set(0.1, 0.1, 0.8, 0.1);
+            if flat_out || ch < 2 {
+                (v.drive, v.crush, v.shape) = (0.4, 0.2, 0.3);
+            }
+            let other = src::CHANNEL as i32 + (ch + 2) % VOICES as i32;
+            let cords = [
+                (src::LFO_A as i32, dst::PITCH, 0.05),
+                (src::ENV2 as i32, dst::CUTOFF, 1.0),
+                (src::LFO_B as i32, dst::PAN, 0.5),
+                (other | (src::ENV2 as i32 + 1) << 8, dst::PHASE, 0.2),
+                (src::SEQ as i32, dst::PITCH, 1.0),
+                (src::NOISE as i32, dst::LEVEL, 0.1),
+                (src::LFO_B as i32, dst::SHAPE, 0.4),
+                (src::PITCH as i32, dst::CRUSH, 0.05),
+            ];
+            let used = if flat_out { 8 } else if ch < 2 { 4 } else { 3 };
+            for (src, dst, amount) in cords.into_iter().take(used) {
+                v.plug(Cord { src, dst: dst as i32, amount });
+            }
+            v.note_on();
+        }
+        c
+    };
+    // Notes long gone, with every filter and the output winding down.
+    let mut quiet = plain(4);
+    quiet.render(RATE as usize / 10);
+    quiet.voices.iter_mut().for_each(|v| v.note_off());
+    quiet.render(RATE as usize * 3);
+    vec![
+        ("sound: silence", Chip::default()),
+        ("sound: after 3 s silence", quiet),
+        ("sound: 4 plain channels", plain(4)),
+        ("sound: 8 plain channels", plain(8)),
+        ("sound: 8 busy channels", busy(false)),
+        ("sound: 8 flat out", busy(true)),
+    ]
+}
+
 pub fn run(filter: Option<&str>, carts: Option<&Path>, scale: f64) -> Result<(), String> {
     let mem = memory();
     println!("Lumen drawing benchmark, {W}x{H}. Times are per call (lower is better).\n");
@@ -205,8 +284,26 @@ pub fn run(filter: Option<&str>, carts: Option<&Path>, scale: f64) -> Result<(),
         }
         println!("{:<26} {:>12} {:>12}", case.0, fmt_ns(t[0]), fmt_ns(t[1]));
     }
-    let n = cases().iter().filter(|c| filter.is_none_or(|f| c.0.contains(f))).count().max(1) as f64;
-    println!("{:<26} {:>12} {:>12}", "geometric mean", fmt_ns((total[0] / n).exp()), fmt_ns((total[1] / n).exp()));
+    let n = cases().iter().filter(|c| filter.is_none_or(|f| c.0.contains(f))).count();
+    if n > 0 {
+        let mean = total.map(|t| fmt_ns((t / n as f64).exp()));
+        println!("{:<26} {:>12} {:>12}", "geometric mean", mean[0], mean[1]);
+    }
+
+    println!("\n{:<26} {:>12}", "sound chip", "per frame");
+    for (name, mut chip) in chips().into_iter().filter(|c| filter.is_none_or(|f| c.0.contains(f))) {
+        let frames = (30.0 * scale) as u32 + 1;
+        // The best of many goes: the machine has other things to do.
+        let best = (0..80).map(|_| {
+            let t = Instant::now();
+            for _ in 0..frames {
+                chip.render_frame(60);
+                black_box(chip.take());
+            }
+            t.elapsed().as_secs_f64() * 1e9 / frames as f64
+        });
+        println!("{name:<26} {:>12}", fmt_ns(best.fold(f64::MAX, f64::min)));
+    }
 
     let Some(target) = carts else { return Ok(()) };
     let list: Vec<PathBuf> = if target.is_dir() {

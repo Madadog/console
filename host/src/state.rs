@@ -7,9 +7,16 @@
 //! before instantiating a cart, [`export_globals`] rewrites its export section
 //! to export every mutable global under a private name.
 
-use crate::audio::{Blep, Chip, FilterMode, Source, Stage, Voice, MAX_WAVE, VOICES};
+use crate::audio::echo::{Echo, BLUR, BLUR_LEN, TAPE};
+use crate::audio::modular::{Cord, Env, Stage, CORDS, MAX_STEPS};
+use crate::audio::pcm::SLOTS;
+use crate::audio::{Blep, Chip, FilterMode, Source, Voice, BLEP_TAPS, MAX_WAVE, VOICES};
 
-pub const MAGIC: &[u8; 8] = b"LUMENST1";
+pub const MAGIC: &[u8; 8] = b"LUMENST2";
+/// States from when the sound chip had four plain channels. They still load.
+pub const OLD_MAGIC: &[u8; 8] = b"LUMENST1";
+const OLD_VOICES: usize = 4;
+const RING: usize = 64;
 /// Prefix of the exports added by [`export_globals`].
 pub const GLOBAL_PREFIX: &str = "__lumen_g";
 
@@ -327,16 +334,19 @@ pub fn export_globals(wasm: &[u8]) -> (Vec<u8>, Vec<String>) {
 
 // ----------------------------------------------------------- audio state
 
+/// The part of a voice that states have always held, in the order they
+/// always held it.
 fn put_voice(e: &mut Enc, v: &Voice) {
     match v.source {
         Source::Wave => e.u8(0),
         Source::Noise { short } => e.u8(1 + short as u8),
+        Source::Sample => e.u8(3),
     }
     for w in v.wave {
         e.f32(w);
     }
     e.u32(v.wave_len as u32);
-    for x in [v.freq, v.volume, v.pan, v.attack, v.decay, v.sustain, v.release] {
+    for x in [v.freq, v.volume, v.pan, v.env.attack, v.env.decay, v.env.sustain, v.env.release] {
         e.f32(x);
     }
     e.u8(v.filter as u8);
@@ -345,12 +355,14 @@ fn put_voice(e: &mut Enc, v: &Voice) {
     e.f64(v.phase);
     e.u32(v.lfsr as u32);
     e.f32(v.level);
-    for x in v.blep.ring {
-        e.f32(x);
+    // A ring of samples and where in it the next one goes: the chip no longer
+    // keeps them in one, but this is how states have it.
+    for i in 0..RING {
+        e.f32(v.blep.live().get(i).copied().unwrap_or(0.0));
     }
-    e.u32(v.blep.n as u32);
-    e.u8(v.stage as u8);
-    for x in [v.env, v.release_from, v.vol_now, v.cutoff_now, v.ic1, v.ic2] {
+    e.u32(BLEP_TAPS as u32 / 2);
+    e.u8(v.env.stage as u8);
+    for x in [v.env.now, v.env.release_from, v.vol_now, v.cutoff_now, v.ic1, v.ic2] {
         e.f32(x);
     }
     e.u32(v.quiet);
@@ -359,40 +371,242 @@ fn put_voice(e: &mut Enc, v: &Voice) {
 fn get_voice(d: &mut Dec) -> R<Voice> {
     let source = match d.u8()? {
         0 => Source::Wave,
+        3 => Source::Sample,
         k => Source::Noise { short: k == 2 },
     };
-    let mut v = Voice { source, ..Voice::default() };
+    let mut v = Voice::default();
+    v.source = source;
     for w in v.wave.iter_mut() {
-        *w = d.f32()?;
+        d.real(w)?;
     }
     v.wave_len = (d.u32()? as usize).clamp(1, MAX_WAVE);
-    for x in [&mut v.freq, &mut v.volume, &mut v.pan, &mut v.attack, &mut v.decay, &mut v.sustain, &mut v.release] {
-        *x = d.f32()?;
+    let env = &mut v.env;
+    for x in [&mut v.freq, &mut v.volume, &mut v.pan, &mut env.attack, &mut env.decay, &mut env.sustain, &mut env.release] {
+        d.real(x)?;
     }
     v.filter = FilterMode::from_i32(d.u8()? as i32);
-    v.cutoff = d.f32()?;
-    v.resonance = d.f32()?;
-    v.phase = d.f64()?;
+    d.real(&mut v.cutoff)?;
+    d.real(&mut v.resonance)?;
+    v.phase = Some(d.f64()?).filter(|p| (0.0..=MAX_WAVE as f64).contains(p)).unwrap_or(0.0);
     v.lfsr = d.u32()? as u16;
-    v.level = d.f32()?;
-    let mut blep = Blep::default();
-    for x in blep.ring.iter_mut() {
-        *x = d.f32()?;
+    d.real(&mut v.level)?;
+    let mut ring = [0.0; RING];
+    for x in &mut ring {
+        d.real(x)?;
     }
-    blep.n = d.u32()? as usize % blep.ring.len();
-    v.blep = blep;
-    v.stage = match d.u8()? {
+    let n = d.u32()? as usize % RING;
+    v.blep = Blep::new(std::array::from_fn(|i| ring[(n + RING - BLEP_TAPS / 2 + i) % RING]));
+    v.env.stage = stage(d.u8()?);
+    let env = &mut v.env;
+    for x in [&mut env.now, &mut env.release_from, &mut v.vol_now, &mut v.cutoff_now, &mut v.ic1, &mut v.ic2] {
+        d.real(x)?;
+    }
+    v.quiet = d.u32()?;
+    Ok(v)
+}
+
+fn stage(n: u8) -> Stage {
+    match n {
         1 => Stage::Attack,
         2 => Stage::Decay,
         3 => Stage::Sustain,
         4 => Stage::Release,
         _ => Stage::Idle,
-    };
-    for x in [&mut v.env, &mut v.release_from, &mut v.vol_now, &mut v.cutoff_now, &mut v.ic1, &mut v.ic2] {
-        *x = d.f32()?;
     }
-    v.quiet = d.u32()?;
-    Ok(v)
+}
+
+/// Reads or writes, so that one description of a structure does for both.
+trait Io {
+    fn byte(&mut self, v: &mut u8) -> R<()>;
+    fn word(&mut self, v: &mut u32) -> R<()>;
+    fn real(&mut self, v: &mut f32) -> R<()>;
+    fn long(&mut self, v: &mut f64) -> R<()>;
+    /// Bytes, mostly zeros.
+    fn many(&mut self, v: &mut Vec<u8>) -> R<()>;
+
+    fn count(&mut self, v: &mut usize) -> R<()> {
+        let mut n = *v as u32;
+        self.word(&mut n)?;
+        *v = n as usize;
+        Ok(())
+    }
+    fn int(&mut self, v: &mut i32) -> R<()> {
+        let mut n = *v as u32;
+        self.word(&mut n)?;
+        *v = n as i32;
+        Ok(())
+    }
+    fn flag(&mut self, v: &mut bool) -> R<()> {
+        let mut n = *v as u8;
+        self.byte(&mut n)?;
+        *v = n != 0;
+        Ok(())
+    }
+    fn reals<const N: usize>(&mut self, v: [&mut f32; N]) -> R<()> {
+        v.into_iter().try_for_each(|x| self.real(x))
+    }
+}
+
+impl Io for Enc {
+    fn byte(&mut self, v: &mut u8) -> R<()> {
+        self.u8(*v);
+        Ok(())
+    }
+    fn word(&mut self, v: &mut u32) -> R<()> {
+        self.u32(*v);
+        Ok(())
+    }
+    fn real(&mut self, v: &mut f32) -> R<()> {
+        self.f32(*v);
+        Ok(())
+    }
+    fn long(&mut self, v: &mut f64) -> R<()> {
+        self.f64(*v);
+        Ok(())
+    }
+    fn many(&mut self, v: &mut Vec<u8>) -> R<()> {
+        self.sparse(v);
+        Ok(())
+    }
+}
+
+impl Io for Dec<'_> {
+    fn byte(&mut self, v: &mut u8) -> R<()> {
+        *v = self.u8()?;
+        Ok(())
+    }
+    fn word(&mut self, v: &mut u32) -> R<()> {
+        *v = self.u32()?;
+        Ok(())
+    }
+    /// The chip never holds infinities or NaN, and they would spread.
+    fn real(&mut self, v: &mut f32) -> R<()> {
+        *v = Some(self.f32()?).filter(|x| x.is_finite()).unwrap_or(0.0);
+        Ok(())
+    }
+    fn long(&mut self, v: &mut f64) -> R<()> {
+        *v = Some(self.f64()?).filter(|x| x.abs() < 1e12).unwrap_or(0.0);
+        Ok(())
+    }
+    fn many(&mut self, v: &mut Vec<u8>) -> R<()> {
+        *v = self.sparse()?;
+        Ok(())
+    }
+}
+
+fn envelope(io: &mut impl Io, e: &mut Env) -> R<()> {
+    io.reals([&mut e.attack, &mut e.decay, &mut e.sustain, &mut e.release, &mut e.now, &mut e.release_from])?;
+    let mut s = e.stage as u8;
+    io.byte(&mut s)?;
+    e.stage = stage(s);
+    Ok(())
+}
+
+/// The rest of a voice.
+fn modular(io: &mut impl Io, v: &mut Voice) -> R<()> {
+    let p = &mut v.player;
+    io.count(&mut p.slot)?;
+    io.real(&mut p.cycle)?;
+    io.int(&mut p.flags)?;
+    for x in [&mut p.from, &mut p.to, &mut p.offset, &mut p.ended] {
+        io.word(x)?;
+    }
+    io.long(&mut p.pos)?;
+    p.pos = p.pos.max(0.0);
+    io.reals([&mut v.shape, &mut v.drive, &mut v.crush, &mut v.send, &mut v.send_now])?;
+    let mut cords = v.patch.len;
+    io.count(&mut cords)?;
+    if cords > CORDS {
+        return Err("save state is corrupt".into());
+    }
+    let was = std::mem::take(&mut v.patch);
+    for i in 0..cords {
+        let mut c: Cord = was.cords[i];
+        io.int(&mut c.src)?;
+        io.int(&mut c.dst)?;
+        io.real(&mut c.amount)?;
+        v.patch.plug(c);
+    }
+    io.reals(v.moves.now.each_mut())?;
+    io.reals(v.moves.step.each_mut())?;
+    io.reals(v.moves.sum.each_mut())?;
+    io.word(&mut v.moves.tick)?;
+    io.word(&mut v.moves.fast)?;
+    io.real(&mut v.moves.hiss)?;
+    envelope(io, &mut v.env2)?;
+    for l in &mut v.lfo {
+        io.int(&mut l.shape)?;
+        io.word(&mut l.phase)?;
+        io.reals([&mut l.hz, &mut l.start, &mut l.from, &mut l.to])?;
+    }
+    let s = &mut v.seq;
+    for x in &mut s.steps {
+        let mut b = *x as u8;
+        io.byte(&mut b)?;
+        *x = b as i8;
+    }
+    io.count(&mut s.len)?;
+    io.count(&mut s.at)?;
+    s.len = s.len.min(MAX_STEPS);
+    s.at = s.at.min(s.len.saturating_sub(1));
+    io.int(&mut s.flags)?;
+    io.word(&mut s.phase)?;
+    io.flag(&mut s.running)?;
+    io.reals([&mut s.hz, &mut s.value])?;
+    io.real(&mut v.glide.secs)?;
+    io.long(&mut v.glide.now)?;
+    io.long(&mut v.glide.ratio)?;
+    io.word(&mut v.glide.left)?;
+    io.word(&mut v.gate)?;
+    let mut bent = v.bent.is_some();
+    io.flag(&mut bent)?;
+    let mut b = v.bent.unwrap_or_default();
+    io.long(&mut b.push)?;
+    io.long(&mut b.mid)?;
+    let mut turn = b.turn as f64;
+    io.long(&mut turn)?;
+    b.turn = turn as i64;
+    io.count(&mut b.cell)?;
+    io.real(&mut b.value)?;
+    v.bent = bent.then_some(b);
+    io.flag(&mut v.struck)?;
+    io.reals([&mut v.knob.0, &mut v.knob.1, &mut v.last, &mut v.tail, &mut v.held.0, &mut v.held.1])?;
+    io.reals(v.mixed.each_mut())?;
+    io.reals([&mut v.chance, &mut v.peak])?;
+    io.word(&mut v.rng)
+}
+
+fn echo(io: &mut impl Io, e: &mut Echo) -> R<()> {
+    io.word(&mut e.awake)?;
+    io.reals([&mut e.time, &mut e.feedback, &mut e.tone, &mut e.wobble, &mut e.smear])?;
+    // Work out again what follows from the settings.
+    e.set(e.time, e.feedback, e.tone, e.wobble, e.smear);
+    if e.awake == 0 {
+        return Ok(());
+    }
+    e.awake = e.awake.min(TAPE as u32 + 1);
+    io.real(&mut e.delay)?;
+    io.reals(e.low.each_mut())?;
+    io.reals(e.rumble.each_mut())?;
+    for x in [&mut e.head, &mut e.wow, &mut e.flutter] {
+        io.word(x)?;
+    }
+    e.head %= TAPE as u32;
+    for (side, blur) in BLUR.iter().enumerate() {
+        for (spot, len) in e.spots[side].iter_mut().zip(blur) {
+            io.word(spot)?;
+            *spot %= *len as u32;
+        }
+        let mut b: Vec<u8> = e.tape[side].iter().flat_map(|x| x.to_le_bytes()).collect();
+        io.many(&mut b)?;
+        e.tape[side] = b.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+        e.tape[side].resize(TAPE, 0);
+        let mut b: Vec<u8> = e.blur[side].iter().flat_map(|x| x.to_le_bytes()).collect();
+        io.many(&mut b)?;
+        e.blur[side] = b.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).map(|x| if x.is_finite() { x } else { 0.0 }).collect();
+        e.blur[side].resize(BLUR_LEN, 0.0);
+    }
+    Ok(())
 }
 
 pub fn put_chip(e: &mut Enc, c: &Chip) {
@@ -405,18 +619,55 @@ pub fn put_chip(e: &mut Enc, c: &Chip) {
         e.f32(y);
     }
     e.u64(c.carry);
+    // Writing never fails, and only reading changes what it is given.
+    for v in &c.voices {
+        let _ = modular(e, &mut v.clone());
+    }
+    for x in c.bus.sound.iter().chain(&c.bus.env).chain(&c.cut) {
+        e.f32(*x);
+    }
+    for s in &c.bank.slots {
+        match s {
+            Some(s) => {
+                e.u8(1 + s.format as u8);
+                e.sparse(&s.raw);
+            }
+            None => e.u8(0),
+        }
+    }
+    let _ = echo(e, &mut c.echo.clone());
 }
 
-pub fn get_chip(d: &mut Dec) -> R<Chip> {
+/// `old` states end after four voices.
+pub fn get_chip(d: &mut Dec, old: bool) -> R<Chip> {
     let mut c = Chip::default();
-    for i in 0..VOICES {
+    for i in 0..if old { OLD_VOICES } else { VOICES } {
+        let rng = c.voices[i].rng;
         c.voices[i] = get_voice(d)?;
+        c.voices[i].rng = rng;
     }
-    c.master = d.f32()?;
+    d.real(&mut c.master)?;
     for s in c.dc.iter_mut() {
-        *s = (d.f32()?, d.f32()?);
+        d.real(&mut s.0)?;
+        d.real(&mut s.1)?;
     }
-    c.carry = d.u64()?;
+    c.carry = d.u64()? % 1000;
+    if old {
+        return Ok(c);
+    }
+    for v in &mut c.voices {
+        modular(d, v)?;
+    }
+    for x in c.bus.sound.iter_mut().chain(&mut c.bus.env).chain(&mut c.cut) {
+        d.real(x)?;
+    }
+    for slot in 0..SLOTS as i32 {
+        let format = d.u8()? as i32;
+        if format > 0 {
+            c.bank.load(slot, &d.sparse()?, format - 1)?;
+        }
+    }
+    echo(d, &mut c.echo)?;
     Ok(c)
 }
 

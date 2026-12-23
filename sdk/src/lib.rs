@@ -135,6 +135,25 @@ pub mod sys {
         pub fn snd_on(ch: i32);
         pub fn snd_off(ch: i32);
         pub fn snd_master(vol: f32);
+
+        pub fn snd_sample(slot: i32, ptr: *const u8, len: i32, format: i32) -> i32;
+        pub fn snd_pcm(ch: i32, slot: i32, cycle: f32, flags: i32) -> i32;
+        pub fn snd_loop(ch: i32, from: i32, to: i32);
+        pub fn snd_offset(ch: i32, at: i32);
+        pub fn snd_on_for(ch: i32, secs: f32);
+        pub fn snd_shape(ch: i32, shape: f32);
+        pub fn snd_dirt(ch: i32, drive: f32, crush: f32);
+        pub fn snd_glide(ch: i32, secs: f32);
+        pub fn snd_lfo(ch: i32, which: i32, shape: i32, hz: f32, start: f32);
+        pub fn snd_env2(ch: i32, attack: f32, decay: f32, sustain: f32, release: f32);
+        pub fn snd_seq(ch: i32, steps: *const i8, len: i32, hz: f32, flags: i32) -> i32;
+        pub fn snd_knob(ch: i32, value: f32);
+        pub fn snd_patch(ch: i32, src: i32, dst: i32, amount: f32) -> i32;
+        pub fn snd_send(ch: i32, amount: f32);
+        pub fn snd_echo(time: f32, feedback: f32, tone: f32, wobble: f32, smear: f32);
+        pub fn snd_reset(ch: i32);
+        pub fn snd_busy(ch: i32) -> i32;
+        pub fn snd_meter(ch: i32) -> f32;
     }
 }
 
@@ -698,14 +717,33 @@ pub mod math {
     }
 }
 
-/// The sound chip: four voices (channels 0-3), each playing either a
-/// wavetable or noise through an ADSR envelope and a resonant filter.
+/// The sound chip: eight channels, 0 to 7, each playing a wavetable, noise or
+/// a sample through an ADSR envelope and a resonant filter.
 ///
 /// ```ignore
 /// snd::wave(0, &snd::waves::PULSE25);
 /// snd::env(0, 0.005, 0.1, 0.4, 0.2);
 /// snd::note(0, 60.0); // middle C
 /// ```
+///
+/// That is all a cart needs. Past it, every channel is a small modular synth:
+/// two LFOs, a second envelope, a sequencer and a knob, with [`patch`] cords
+/// from them, or from other channels, to nearly anything. And there is one
+/// tape echo to [`send`] channels to.
+///
+/// ```ignore
+/// // Wind: noise, with a filter that wanders.
+/// snd::noise(5, false);
+/// snd::freq(5, 24000.0);
+/// snd::filter(5, snd::BANDPASS, 500.0, 0.4);
+/// snd::lfo(5, 0, snd::DRIFT, 0.3, -1.0);
+/// snd::patch(5, snd::LFO_A, snd::TO_CUTOFF, 1.0);
+/// snd::env(5, 2.0, 0.0, 1.0, 2.0);
+/// snd::on(5);
+/// ```
+///
+/// Four channels at full volume are about as much as the mix takes before it
+/// squashes: with more, turn them down.
 pub mod snd {
     use super::sys;
 
@@ -714,6 +752,9 @@ pub mod snd {
     pub const HIGHPASS: i32 = 2;
     pub const BANDPASS: i32 = 3;
     pub const NOTCH: i32 = 4;
+
+    /// How many channels there are: 0 to 7.
+    pub const CHANNELS: i32 = 8;
 
     /// Ready-made 32-sample wavetables.
     pub mod waves {
@@ -788,6 +829,292 @@ pub mod snd {
     pub fn note(ch: i32, midi: f32) {
         freq(ch, note_hz(midi));
         on(ch);
+    }
+
+    /// Note on for `secs`, then let go: a sound effect in one call.
+    pub fn on_for(ch: i32, secs: f32) {
+        unsafe { sys::snd_on_for(ch, secs) }
+    }
+    /// Play a MIDI note for `secs`.
+    pub fn note_for(ch: i32, midi: f32, secs: f32) {
+        freq(ch, note_hz(midi));
+        on_for(ch, secs);
+    }
+    /// Whether a channel is still sounding, its release included.
+    pub fn busy(ch: i32) -> bool {
+        unsafe { sys::snd_busy(ch) != 0 }
+    }
+    /// The loudest a channel got in the last frame, 0 to about 1: for things
+    /// on screen that move with a sound.
+    pub fn meter(ch: i32) -> f32 {
+        unsafe { sys::snd_meter(ch) }
+    }
+    /// The first channel in `among` that has gone quiet: `spare(4..8)`.
+    pub fn spare(among: core::ops::Range<i32>) -> Option<i32> {
+        among.into_iter().find(|&ch| !busy(ch))
+    }
+    /// Put a channel back as it is at boot, cords and all, silent and without
+    /// a click. -1 does every channel and the echo. Samples stay loaded.
+    pub fn reset(ch: i32) {
+        unsafe { sys::snd_reset(ch) }
+    }
+
+    // ------------------------------------------------------------- samples
+
+    /// Interpolate between samples; without it they are held, and crunch.
+    pub const SMOOTH: i32 = 1;
+    /// Loop, over the whole sample unless [`loop_between`] says otherwise.
+    pub const LOOP: i32 = 2;
+    /// Loop there and back.
+    pub const PINGPONG: i32 = 4;
+    /// Play as if the sample had been stored backwards.
+    pub const REVERSE: i32 = 8;
+
+    /// Load a signed 8-bit mono sample into a slot (0 to 63), over whatever
+    /// was there. The console keeps a copy. All slots share 512 KiB; `false`
+    /// if there isn't room.
+    pub fn sample(slot: i32, pcm: &[i8]) -> bool {
+        unsafe { sys::snd_sample(slot, pcm.as_ptr().cast(), pcm.len() as i32, 0) == 0 }
+    }
+    /// Load a sample of 4 bits each (IMA ADPCM, two to a byte, low half
+    /// first, no header): half the size, and close to 8-bit quality.
+    /// [`pack4`] makes them.
+    pub fn sample4(slot: i32, packed: &[u8]) -> bool {
+        unsafe { sys::snd_sample(slot, packed.as_ptr(), packed.len() as i32, 1) == 0 }
+    }
+    /// Give a slot's memory back.
+    pub fn free(slot: i32) {
+        unsafe { sys::snd_sample(slot, core::ptr::null(), 0, 0) };
+    }
+    /// Play a sample on a channel. [`freq`] is then its speed in samples per
+    /// second. `flags` are [`SMOOTH`], [`LOOP`], [`PINGPONG`], [`REVERSE`].
+    /// `false` if the slot is empty.
+    pub fn pcm(ch: i32, slot: i32, flags: i32) -> bool {
+        unsafe { sys::snd_pcm(ch, slot, 1.0, flags) == 0 }
+    }
+    /// Play a sample as an instrument, so [`note`] and [`freq`] mean pitch.
+    /// It was recorded at `rate` samples per second, playing `midi`.
+    pub fn instrument(ch: i32, slot: i32, rate: f32, midi: f32, flags: i32) -> bool {
+        unsafe { sys::snd_pcm(ch, slot, rate / note_hz(midi), flags) == 0 }
+    }
+    /// Loop from one sample to just before another. Call it after [`pcm`].
+    pub fn loop_between(ch: i32, from: i32, to: i32) {
+        unsafe { sys::snd_loop(ch, from, to) }
+    }
+    /// Which sample the channel's notes start from. Call it after [`pcm`].
+    pub fn offset(ch: i32, at: i32) {
+        unsafe { sys::snd_offset(ch, at) }
+    }
+    /// Pack 8-bit samples for [`sample4`]. `N` is half the number of samples,
+    /// rounded up. It is `const`, so a cart can do it while compiling.
+    pub const fn pack4<const N: usize>(pcm: &[i8]) -> [u8; N] {
+        let mut out = [0u8; N];
+        let (mut at, mut index) = (0i32, 0i32);
+        let mut i = 0;
+        while i < pcm.len() && i / 2 < N {
+            let step = STEPS[index as usize] as i32;
+            let mut gap = ((pcm[i] as i32) << 8) - at;
+            let mut code = 0;
+            if gap < 0 {
+                code = 8;
+                gap = -gap;
+            }
+            // Say how far to move in halves of a step, as the console will.
+            let mut moved = step >> 3;
+            let mut bit = 2;
+            while bit >= 0 {
+                let part = step >> (2 - bit);
+                if gap >= part {
+                    gap -= part;
+                    moved += part;
+                    code |= 1 << bit;
+                }
+                bit -= 1;
+            }
+            at += if code & 8 != 0 { -moved } else { moved };
+            at = if at > 32767 { 32767 } else if at < -32768 { -32768 } else { at };
+            index += [-1, -1, -1, -1, 2, 4, 6, 8][(code & 7) as usize];
+            index = if index < 0 { 0 } else if index > 88 { 88 } else { index };
+            out[i / 2] |= (code as u8) << (4 * (i % 2));
+            i += 1;
+        }
+        out
+    }
+
+    #[rustfmt::skip]
+    const STEPS: [i16; 89] = [
+        7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66,
+        73, 80, 88, 97, 107, 118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408,
+        449, 494, 544, 598, 658, 724, 796, 876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066,
+        2272, 2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358, 5894, 6484, 7132, 7845, 8630,
+        9493, 10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767,
+    ];
+
+    // ---------------------------------------------------------- modulation
+
+    /// What a cord can carry from; see [`patch`].
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    pub struct Src(pub i32);
+
+    /// The channel's two LFOs, -1 to 1.
+    pub const LFO_A: Src = Src(0);
+    pub const LFO_B: Src = Src(1);
+    /// The channel's envelopes, 0 to 1.
+    pub const ENV: Src = Src(2);
+    pub const ENV2: Src = Src(3);
+    /// The sequencer: a step of 12 semitones is 1.
+    pub const SEQ: Src = Src(4);
+    /// Whatever [`knob`] was set to.
+    pub const KNOB: Src = Src(5);
+    /// Octaves above middle C.
+    pub const PITCH: Src = Src(6);
+    /// A random number, -1 to 1, new for every note.
+    pub const RAND: Src = Src(7);
+    /// White noise.
+    pub const NOISE: Src = Src(8);
+
+    impl Src {
+        /// This source times another. `LFO_A.times(ENV2)` is a vibrato that
+        /// comes in with the second envelope.
+        pub const fn times(self, other: Src) -> Src {
+            Src(self.0 & 0xFF | (other.0 + 1) << 8)
+        }
+    }
+
+    /// Channel `ch`'s sound, before its volume and pan, for FM and ring
+    /// modulation. Turn its volume to 0 to hear only what it does to others.
+    pub const fn channel(ch: i32) -> Src {
+        Src(16 + ch)
+    }
+    /// Channel `ch`'s envelope: ducking is `env_of(3)` to [`TO_LEVEL`] by -1.
+    pub const fn env_of(ch: i32) -> Src {
+        Src(24 + ch)
+    }
+
+    /// Where a cord can go; see [`patch`].
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    pub struct Dst(pub i32);
+
+    /// In octaves: 1.0 / 12.0 is a semitone.
+    pub const TO_PITCH: Dst = Dst(0);
+    /// In cycles (for a sample, its whole length). From another channel this
+    /// is FM as digital synths do it: 0.1 is warm, 1.0 is wild.
+    pub const TO_PHASE: Dst = Dst(1);
+    /// Added to [`shape`].
+    pub const TO_SHAPE: Dst = Dst(2);
+    /// Loudness is multiplied by 1 plus this: tremolo and ducking.
+    pub const TO_LEVEL: Dst = Dst(3);
+    /// Multiplies the sound by the source; the amount fades from dry to all ring.
+    pub const TO_RING: Dst = Dst(4);
+    pub const TO_PAN: Dst = Dst(5);
+    /// In octaves.
+    pub const TO_CUTOFF: Dst = Dst(6);
+    pub const TO_RESONANCE: Dst = Dst(7);
+    pub const TO_DRIVE: Dst = Dst(8);
+    pub const TO_CRUSH: Dst = Dst(9);
+    /// Added to [`send`].
+    pub const TO_SEND: Dst = Dst(10);
+    /// Speed of LFO A, in octaves.
+    pub const TO_LFO_A: Dst = Dst(11);
+
+    /// Plug a cord into a channel: whatever `src` does moves `dst`, times
+    /// `amount`. The same cord again changes its amount, and 0 pulls it out.
+    /// A channel takes eight; `false` if they are used up.
+    ///
+    /// ```ignore
+    /// snd::lfo(2, 0, snd::SINE, 5.0, 0.0);
+    /// snd::patch(2, snd::LFO_A, snd::TO_PITCH, 0.3 / 12.0); // vibrato
+    /// ```
+    pub fn patch(ch: i32, src: Src, dst: Dst, amount: f32) -> bool {
+        unsafe { sys::snd_patch(ch, src.0, dst.0, amount) == 0 }
+    }
+
+    /// LFO shapes.
+    pub const SINE: i32 = 0;
+    pub const TRIANGLE: i32 = 1;
+    /// Rises, then drops.
+    pub const RISE: i32 = 2;
+    /// Jumps up, then falls.
+    pub const FALL: i32 = 3;
+    pub const SQUARE: i32 = 4;
+    /// A new random value each cycle, held.
+    pub const HOLD: i32 = 5;
+    /// Wanders from one random value to the next.
+    pub const DRIFT: i32 = 6;
+
+    /// Set LFO 0 or 1 of a channel. `start` is where in its cycle (0 to 1) a
+    /// note starts it, or negative to let it run on through notes. `hz` can
+    /// go as high as sound.
+    pub fn lfo(ch: i32, which: i32, shape: i32, hz: f32, start: f32) {
+        unsafe { sys::snd_lfo(ch, which, shape, hz, start) }
+    }
+    /// The second envelope, for cords. It starts and lets go with the first.
+    pub fn env2(ch: i32, attack: f32, decay: f32, sustain: f32, release: f32) {
+        unsafe { sys::snd_env2(ch, attack, decay, sustain, release) }
+    }
+    /// How long pitch takes to reach a new [`freq`]. 0 jumps.
+    pub fn glide(ch: i32, secs: f32) {
+        unsafe { sys::snd_glide(ch, secs) }
+    }
+    /// Sweep the pitch from one frequency to another in `secs`, evenly to the
+    /// ear. Start the note as well with [`on`] or [`on_for`].
+    pub fn slide(ch: i32, from_hz: f32, to_hz: f32, secs: f32) {
+        glide(ch, 0.0);
+        freq(ch, from_hz);
+        glide(ch, secs);
+        freq(ch, to_hz);
+        glide(ch, 0.0);
+    }
+
+    /// Go round the steps until told to stop.
+    pub const SEQ_LOOP: i32 = 1;
+    /// Strike the envelopes again on every step.
+    pub const SEQ_PLUCK: i32 = 2;
+    /// A step that lets go of the note (with [`SEQ_PLUCK`]).
+    pub const REST: i8 = -128;
+
+    /// Up to 32 steps in semitones, `hz` of them a second, that start with
+    /// each note. Patch [`SEQ`] somewhere to use them. Without [`SEQ_LOOP`]
+    /// the note lets go after the last.
+    pub fn seq(ch: i32, steps: &[i8], hz: f32, flags: i32) -> bool {
+        unsafe { sys::snd_seq(ch, steps.as_ptr(), steps.len() as i32, hz, flags) == 0 }
+    }
+    /// Play an arpeggio once: `steps` are semitones above `midi`. Every later
+    /// note on the channel plays them too, until `seq(ch, &[], 0.0, 0)`.
+    pub fn arp(ch: i32, midi: f32, steps: &[i8], hz: f32) {
+        seq(ch, steps, hz, SEQ_PLUCK);
+        patch(ch, SEQ, TO_PITCH, 1.0);
+        note(ch, midi);
+    }
+    /// Turn the channel's knob, -1 to 1. One number from the game can move
+    /// everything [`KNOB`] is patched to; it is smoothed on the way.
+    pub fn knob(ch: i32, value: f32) {
+        unsafe { sys::snd_knob(ch, value) }
+    }
+
+    // ---------------------------------------------------------------- tone
+
+    /// Bend a wave, -1 to 1: squeezes the first half of its cycle, or the
+    /// second. On a square this is pulse width; on a triangle it leans to a saw.
+    pub fn shape(ch: i32, shape: f32) {
+        unsafe { sys::snd_shape(ch, shape) }
+    }
+    /// Overload (`drive`) and fewer, coarser samples (`crush`), 0 to 1 each.
+    /// Both come before the filter.
+    pub fn dirt(ch: i32, drive: f32, crush: f32) {
+        unsafe { sys::snd_dirt(ch, drive, crush) }
+    }
+    /// How much of a channel goes to the echo, 0 to 1.
+    pub fn send(ch: i32, amount: f32) {
+        unsafe { sys::snd_send(ch, amount) }
+    }
+    /// The one tape echo that every channel shares. `time` is up to 1.3 s and
+    /// slides when changed, as a motor would. `feedback` past 1 howls, but
+    /// never past full volume. `tone` is in Hz: each repeat loses what is
+    /// above it. `wobble` (0 to 1) is a worn motor. `smear` (0 to 1) blurs the
+    /// repeats into a room: try `echo(0.06, 0.8, 3000.0, 0.2, 1.0)`.
+    pub fn echo(time: f32, feedback: f32, tone: f32, wobble: f32, smear: f32) {
+        unsafe { sys::snd_echo(time, feedback, tone, wobble, smear) }
     }
 
     /// Frequency of a MIDI note number; fractional notes bend the pitch.
