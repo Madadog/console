@@ -1,25 +1,50 @@
-//! DREAMLOG — a top-down action adventure for the Lumen console.
+//! DREAMLOG: a top-down adventure for the Lumen console, played in two books.
+//! By day you write; by night you walk about in what you wrote.
 //!
-//! Someone who will not open their front door goes to bed instead, and
-//! brings six things back from six places that open onto each other.
-//!
-//! The maps (`world.rs`) and the rules (`sim.rs`) make no console calls, so
-//! they build natively and are tested. `game.rs` draws and plays them.
+//! What the cart is about, and how its parts fit, is in `DESIGN.md`. Every
+//! sentence is in `script.rs` and every map in `maps.rs`. The rules (`sim.rs`,
+//! `presence.rs`, `days.rs`) make no console calls, so they build natively and
+//! are tested: `solve.rs` proves that each dream can be got through, and
+//! `bot.rs` plays the whole thing.
 
+pub mod days;
+pub mod maps;
+pub mod presence;
+pub mod samples;
+pub mod score;
+pub mod script;
 pub mod sim;
+pub mod words;
 pub mod world;
 
-#[cfg(target_arch = "wasm32")]
-mod game;
-#[cfg(target_arch = "wasm32")]
-mod sfx;
-
+#[cfg(test)]
+mod bot;
+#[cfg(test)]
+mod solve;
 #[cfg(test)]
 mod tests;
 
 #[cfg(target_arch = "wasm32")]
+mod art;
+#[cfg(target_arch = "wasm32")]
+mod curve_view;
+#[cfg(target_arch = "wasm32")]
+mod dream_view;
+#[cfg(target_arch = "wasm32")]
+mod flat_view;
+#[cfg(target_arch = "wasm32")]
+mod game;
+#[cfg(target_arch = "wasm32")]
+mod log_view;
+#[cfg(target_arch = "wasm32")]
+mod sfx;
+#[cfg(target_arch = "wasm32")]
+mod street_view;
+
+#[cfg(target_arch = "wasm32")]
 mod cart {
-    use crate::game::{Game, H, W};
+    use crate::art::{H, W};
+    use crate::game::Game;
     use lumen_sdk::*;
 
     struct Dreamlog(Game);

@@ -1,501 +1,513 @@
-//! The places: six dreams, the stairwell that joins them, the flat and the
-//! hall outside it. Each dream is drawn up from a small chart of rooms and
-//! the links between them, and a link can be shut by something that one of
-//! the six abilities gets past.
+//! The places, as read from the maps in `maps.rs`, and what happens where two
+//! kinds of ground touch.
+//!
+//! The map format, one character to a 16-pixel tile:
+//!
+//! ```text
+//!  ' ' nothing       '#' wall          '.' floor       ':' a drop
+//!  'a' 'b'  ground made of the word in blank A or B
+//!  '1'-'4'  a plate; '5'-'8' the door that plate 1-4 holds open
+//!  'H' a door only it can open (it stays open behind it)
+//!  '+' something solid belonging to the place; '%' something you can walk on
+//!  'S' where you come in    'L' a lamp
+//!  'P' where it starts, and goes home to    'E' where it leads
+//!  'w' a word, 's' a sign (each in the order the dream lists them)
+//!  'k' the keepsake         'f' the blank form (STACKS)
+//! ```
+//!
+//! Things stand on floor.
+
+use crate::words::*;
 
 pub const TS: f32 = 16.0;
-
-pub const SHEARS: u8 = 1;
-pub const STRIDE: u8 = 2;
-pub const LAMP: u8 = 4;
-pub const FLOAT: u8 = 8;
-pub const EMBER: u8 = 16;
-pub const HUSH: u8 = 32;
-pub const ALL: u8 = 63;
-
-pub const HUB: usize = 0;
-pub const APT: usize = 7;
-pub const HALL: usize = 8;
-
-pub const NAMES: [&str; 9] = [
-    "THE STAIRWELL",
-    "THE ALLOTMENT",
-    "THE TERMINUS",
-    "THE STACKS",
-    "THE BATHS",
-    "THE FOUNDRY",
-    "THE HILL",
-    "FLAT 4C",
-    "THE THRESHOLD",
-];
-pub const ABILITIES: [&str; 6] = ["SHEARS", "STRIDE", "LAMP", "FLOAT", "EMBER", "HUSH"];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tile {
     Void,
-    Floor,
     Wall,
-    Gap,
-    Bramble,
-    Dark,
-    Water,
-    Ice,
-    Grate,
+    Floor,
+    Drop,
+    /// Blank A is 0, B is 1.
+    Blank(u8),
+    /// 0-3.
+    Plate(u8),
+    Door(u8),
+    ItsDoor,
+    Solid,
+    Soft,
 }
 
-impl Tile {
-    /// The abilities it takes to get past this tile; `None` if nothing does.
-    pub fn needs(self) -> Option<u8> {
-        match self {
-            Tile::Void | Tile::Wall => None,
-            Tile::Floor => Some(0),
-            Tile::Gap => Some(STRIDE),
-            Tile::Bramble => Some(SHEARS),
-            Tile::Dark => Some(LAMP),
-            Tile::Water => Some(FLOAT),
-            Tile::Ice => Some(EMBER),
-            Tile::Grate => Some(HUSH),
-        }
-    }
+/// What is underfoot, once words and reactions are taken into account.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Ground {
+    None,
+    Wall,
+    Floor,
+    Drop,
+    Made(Matter),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
-    /// Gives ability 0..6.
-    Shrine(u8),
-    /// Keepsake 0..6: one more heart.
-    Keepsake(u8),
-    /// A way through to another area.
-    Portal(usize),
-    /// A line of text that shows when you stand near.
-    Echo(u8),
-    /// Where sleep sets you down, and where you can wake from.
-    Landing,
-    Bed,
-    Desk,
-    Door,
-    Window,
-    Clock,
-    Radio,
-    Plant,
-}
-
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Thing {
-    pub kind: Kind,
-    pub x: f32,
-    pub y: f32,
+    Lamp(u8),
+    /// The word, and whether it has been taken is up to the caller.
+    Word(Word),
+    Sign(u8),
+    Keepsake,
+    Form,
+    /// Where it leads.
+    End,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum FoeKind {
-    Moth,
-    Lunger,
-    Spitter,
-    Guardian,
-    Door,
+pub struct Thing {
+    pub kind: Kind,
+    pub x: i32,
+    pub y: i32,
 }
 
-#[derive(Clone)]
-pub struct Map {
-    pub w: usize,
-    pub h: usize,
-    pub t: Vec<Tile>,
+/// One dream as it is written in `maps.rs`.
+pub struct Dream {
+    pub page: Page,
+    /// The manner is in ink: the pen refuses to change it.
+    pub inked: bool,
+    /// The way the wind blows here.
+    pub wind: (i32, i32),
+    /// The words lying about, in reading order of the `w`s.
+    pub words: &'static [Word],
+    pub rows: &'static [&'static str],
 }
+
+pub struct Map {
+    pub w: i32,
+    pub h: i32,
+    pub tiles: Vec<Tile>,
+    /// What each blank tile is made of now; `None` is bare floor.
+    pub made: Vec<Option<Matter>>,
+    pub things: Vec<Thing>,
+    pub start: (i32, i32),
+    pub home: Option<(i32, i32)>,
+    pub wind: (i32, i32),
+    /// The `H` doors, in reading order.
+    pub its: Vec<(i32, i32)>,
+}
+
+const NEXT: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
 
 impl Map {
-    pub fn new(w: usize, h: usize) -> Map {
-        Map { w, h, t: vec![Tile::Void; w * h] }
-    }
-    pub fn get(&self, x: i32, y: i32) -> Tile {
-        if x < 0 || y < 0 || x >= self.w as i32 || y >= self.h as i32 {
-            Tile::Void
-        } else {
-            self.t[y as usize * self.w + x as usize]
-        }
-    }
-    pub fn set(&mut self, x: i32, y: i32, t: Tile) {
-        if x >= 0 && y >= 0 && x < self.w as i32 && y < self.h as i32 {
-            self.t[y as usize * self.w + x as usize] = t;
-        }
-    }
-    /// The tile under a point in pixels.
-    pub fn at(&self, x: f32, y: f32) -> Tile {
-        self.get((x / TS).floor() as i32, (y / TS).floor() as i32)
-    }
-    /// Turn the void that touches anything into wall.
-    fn wall_in(&mut self) {
-        let old = self.clone();
-        for y in 0..self.h as i32 {
-            for x in 0..self.w as i32 {
-                if old.get(x, y) != Tile::Void {
-                    continue;
-                }
-                let near = (-1..=1).any(|dy| (-1..=1).any(|dx| old.get(x + dx, y + dy) != Tile::Void));
-                if near {
-                    self.set(x, y, Tile::Wall);
-                }
-            }
-        }
-    }
-    /// Shortest way over tiles that `abil` can pass, by 4-way steps.
-    pub fn path(&self, from: (i32, i32), to: (i32, i32), abil: u8) -> Option<Vec<(i32, i32)>> {
-        let ok = |x, y| self.get(x, y).needs().is_some_and(|n| n & abil == n);
-        let idx = |x: i32, y: i32| y as usize * self.w + x as usize;
-        if !ok(from.0, from.1) || !ok(to.0, to.1) {
-            return None;
-        }
-        let mut prev = vec![usize::MAX; self.w * self.h];
-        let mut q = std::collections::VecDeque::new();
-        prev[idx(from.0, from.1)] = idx(from.0, from.1);
-        q.push_back(from);
-        while let Some((x, y)) = q.pop_front() {
-            if (x, y) == to {
-                let mut out = vec![to];
-                let mut i = idx(x, y);
-                while prev[i] != i {
-                    i = prev[i];
-                    out.push(((i % self.w) as i32, (i / self.w) as i32));
-                }
-                out.reverse();
-                return Some(out);
-            }
-            for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-                let (nx, ny) = (x + dx, y + dy);
-                if ok(nx, ny) && prev[idx(nx, ny)] == usize::MAX {
-                    prev[idx(nx, ny)] = idx(x, y);
-                    q.push_back((nx, ny));
-                }
-            }
-        }
-        None
-    }
-}
-
-pub struct Rng(pub u32);
-
-impl Rng {
-    pub fn next(&mut self) -> u32 {
-        let mut x = self.0;
-        x ^= x << 13;
-        x ^= x >> 17;
-        x ^= x << 5;
-        self.0 = x;
-        x
-    }
-    /// `lo..hi`.
-    pub fn range(&mut self, lo: i32, hi: i32) -> i32 {
-        lo + (self.next() % (hi - lo).max(1) as u32) as i32
-    }
-    pub fn f(&mut self) -> f32 {
-        (self.next() >> 8) as f32 / (1u32 << 24) as f32
-    }
-}
-
-pub struct Built {
-    pub map: Map,
-    pub things: Vec<Thing>,
-    pub spawns: Vec<(FoeKind, f32, f32)>,
-    pub start: (f32, f32),
-}
-
-/// The charts. Rooms sit on a 4x3 grid at the even columns of the even
-/// rows; the characters between them are the links.
-///
-/// Rooms: `o` a room with foes in it, `q` a quiet one, `e` a quiet one with
-/// an echo, `S` the shrine, `K` a keepsake, `Z` the landing, a digit the way
-/// through to that area.
-///
-/// Links: `-` and `|` open, `b` brambles, `g` a gap, `d` dark, `w` water,
-/// `i` ice, `h` a grate.
-pub const CHARTS: [[&str; 5]; 7] = [
-    ["1-2-3  ", "| | |  ", "Z-e-q  ", "| | |  ", "6-5-4  "],
-    ["Kwo-S  ", "  |    ", "0-e-ob2", "  |    ", "6he-o  "],
-    ["1-o-ebS", "| |    ", "0 qgo-3", "  |    ", "Kdo-e  "],
-    ["2-e-oiK", "| g    ", "0 o-ebS", "  |    ", "4do-o  "],
-    ["3-o-edS", "| |    ", "0 o-ohK", "  g    ", "5wo-e  "],
-    ["4-o-ewo", "|   | d", "0 Kho S", "    |  ", "6io-e  "],
-    ["5-o-eio", "|   g |", "0 Kwo S", "    |  ", "1ho-e  "],
-];
-
-const CELL: i32 = 16;
-
-fn link_tile(ch: u8) -> (Tile, Option<(Tile, i32)>) {
-    // (what the whole passage is made of, a band across its middle and how deep)
-    match ch {
-        b'b' => (Tile::Floor, Some((Tile::Bramble, 3))),
-        b'g' => (Tile::Floor, Some((Tile::Gap, 2))),
-        b'i' => (Tile::Floor, Some((Tile::Ice, 2))),
-        b'h' => (Tile::Floor, Some((Tile::Grate, 2))),
-        b'd' => (Tile::Dark, None),
-        b'w' => (Tile::Water, None),
-        _ => (Tile::Floor, None),
-    }
-}
-
-/// Which foes an area keeps.
-fn foes_of(area: usize) -> &'static [FoeKind] {
-    use FoeKind::*;
-    match area {
-        1 => &[Moth],
-        2 => &[Moth, Lunger],
-        3 => &[Moth, Spitter],
-        4 => &[Lunger, Spitter],
-        _ => &[Moth, Lunger, Spitter],
-    }
-}
-
-pub fn build(area: usize) -> Built {
-    match area {
-        APT => apartment(),
-        HALL => hall(),
-        _ => dream(area),
-    }
-}
-
-fn dream(area: usize) -> Built {
-    let chart = CHARTS[area];
-    let at = |x: usize, y: usize| chart[y].as_bytes()[x];
-    let mut m = Map::new(64, 48);
-    let mut rng = Rng(0x9E37_79B9 ^ (area as u32 * 7919 + 17));
-    let mut things = Vec::new();
-    let mut spawns = Vec::new();
-    let mut start = (0.0, 0.0);
-    let mut echoes = 0;
-
-    for cy in 0..3i32 {
-        for cx in 0..4i32 {
-            let role = at(cx as usize * 2, cy as usize * 2);
-            if role == b' ' {
-                continue;
-            }
-            let (c0, c1) = (cx * CELL + 8, cy * CELL + 8);
-            let plain = matches!(role, b'o' | b'q' | b'e');
-            let (hw, hh) = match role {
-                b'S' => (5, 5),
-                b'o' | b'q' | b'e' => (rng.range(4, 6), rng.range(3, 6)),
-                _ => (3, 3),
-            };
-            let (x0, x1, y0, y1) = (c0 - hw, c0 + hw + 1, c1 - hh, c1 + hh + 1);
-            let chamfer = plain && rng.next() % 3 == 0;
-            for y in y0..=y1 {
-                for x in x0..=x1 {
-                    let (ex, ey) = ((x - x0).min(x1 - x), (y - y0).min(y1 - y));
-                    if !(chamfer && ex + ey < 2) {
-                        m.set(x, y, Tile::Floor);
+    pub fn read(d: &Dream) -> Map {
+        let h = d.rows.len() as i32;
+        let w = d.rows.iter().map(|r| r.len()).max().unwrap_or(0) as i32;
+        let mut m = Map {
+            w,
+            h,
+            tiles: vec![Tile::Void; (w * h) as usize],
+            made: vec![None; (w * h) as usize],
+            things: Vec::new(),
+            start: (0, 0),
+            home: None,
+            wind: d.wind,
+            its: Vec::new(),
+        };
+        let (mut lamps, mut signs, mut words) = (0, 0, 0);
+        for (y, row) in d.rows.iter().enumerate() {
+            for (x, ch) in row.bytes().enumerate() {
+                let (x, y) = (x as i32, y as i32);
+                let mut put = |kind| m.things.push(Thing { kind, x, y });
+                let tile = match ch {
+                    b' ' => Tile::Void,
+                    b'#' => Tile::Wall,
+                    b':' => Tile::Drop,
+                    b'a' | b'b' => Tile::Blank(ch - b'a'),
+                    b'1'..=b'4' => Tile::Plate(ch - b'1'),
+                    b'5'..=b'8' => Tile::Door(ch - b'5'),
+                    b'H' => {
+                        m.its.push((x, y));
+                        Tile::ItsDoor
                     }
-                }
+                    b'+' => Tile::Solid,
+                    b'%' => Tile::Soft,
+                    b'S' => {
+                        m.start = (x, y);
+                        Tile::Floor
+                    }
+                    b'P' => {
+                        m.home = Some((x, y));
+                        Tile::Floor
+                    }
+                    b'L' => {
+                        put(Kind::Lamp(lamps));
+                        lamps += 1;
+                        Tile::Floor
+                    }
+                    b's' => {
+                        put(Kind::Sign(signs));
+                        signs += 1;
+                        Tile::Floor
+                    }
+                    b'w' => {
+                        put(Kind::Word(d.words[words]));
+                        words += 1;
+                        Tile::Floor
+                    }
+                    b'k' => {
+                        put(Kind::Keepsake);
+                        Tile::Floor
+                    }
+                    b'f' => {
+                        put(Kind::Form);
+                        Tile::Floor
+                    }
+                    b'E' => {
+                        put(Kind::End);
+                        Tile::Floor
+                    }
+                    b'.' => Tile::Floor,
+                    _ => panic!("'{}' at {x},{y} is not in the map format", ch as char),
+                };
+                m.tiles[(y * w + x) as usize] = tile;
             }
-            // Something of the place in each corner, clear of the cross that
-            // the passages meet on.
-            if plain && area != HUB {
-                for (qx, qy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                    if rng.f() > 0.65 {
+        }
+        m.make(0, d.page.a);
+        m.make(1, d.page.b);
+        m.react();
+        m
+    }
+
+    /// Where it leads, if the map says.
+    pub fn end(&self) -> Option<(i32, i32)> {
+        self.things.iter().find(|t| t.kind == Kind::End).map(|t| (t.x, t.y))
+    }
+    /// Lamp `n`, or where you come in.
+    pub fn lamp(&self, n: Option<u8>) -> (i32, i32) {
+        let at = n.and_then(|n| self.things.iter().find(|t| t.kind == Kind::Lamp(n)));
+        at.map_or(self.start, |t| (t.x, t.y))
+    }
+
+    /// Something shifted: both blanks, every drop and every door become bare
+    /// floor. This is what sleeping on it does, after four bad wakings.
+    pub fn shift(&mut self) {
+        self.made.iter_mut().for_each(|m| *m = None);
+        for t in &mut self.tiles {
+            if matches!(t, Tile::Drop | Tile::Door(_) | Tile::ItsDoor) {
+                *t = Tile::Floor;
+            }
+        }
+    }
+
+    fn at(&self, x: i32, y: i32) -> Option<usize> {
+        (x >= 0 && y >= 0 && x < self.w && y < self.h).then(|| (y * self.w + x) as usize)
+    }
+    pub fn tile(&self, x: i32, y: i32) -> Tile {
+        self.at(x, y).map_or(Tile::Void, |i| self.tiles[i])
+    }
+    pub fn ground(&self, x: i32, y: i32) -> Ground {
+        match self.tile(x, y) {
+            Tile::Void => Ground::None,
+            Tile::Wall | Tile::Solid => Ground::Wall,
+            Tile::Drop => Ground::Drop,
+            Tile::Blank(_) => self.made[self.at(x, y).unwrap()].map_or(Ground::Floor, Ground::Made),
+            // Whether a door is open is the caller's business.
+            Tile::Floor | Tile::Soft | Tile::Plate(_) | Tile::Door(_) | Tile::ItsDoor => Ground::Floor,
+        }
+    }
+
+    /// Fill a blank with a word, undoing whatever became of it. Call
+    /// [`Map::react`] once all the blanks are as they should be.
+    pub fn make(&mut self, blank: u8, m: Matter) {
+        for (t, made) in self.tiles.iter().zip(&mut self.made) {
+            if *t == Tile::Blank(blank) {
+                *made = Some(m);
+            }
+        }
+    }
+
+    /// Where the two blanks touch, one may act on the other. Ember burns
+    /// through a whole patch of bramble or paper, melts a whole patch of snow,
+    /// and is put out by water, a tile at a time. Returns the tiles that
+    /// changed, nearest first, so that it can be shown spreading.
+    pub fn react(&mut self) -> Vec<(i32, i32)> {
+        let mut out: Vec<(i32, i32)> = Vec::new();
+        let touches = |m: &Map, x: i32, y: i32, what: Matter| {
+            NEXT.iter().any(|(dx, dy)| m.ground(x + dx, y + dy) == Ground::Made(what))
+        };
+        let all: Vec<(i32, i32)> = (0..self.h).flat_map(|y| (0..self.w).map(move |x| (x, y))).collect();
+        // Water first, so that wet embers light nothing.
+        let wet: Vec<_> = all
+            .iter()
+            .copied()
+            .filter(|&(x, y)| self.ground(x, y) == Ground::Made(Matter::Ember) && touches(self, x, y, Matter::Water))
+            .collect();
+        for &(x, y) in &wet {
+            let i = self.at(x, y).unwrap();
+            self.made[i] = Some(Matter::Smoke);
+        }
+        out.extend(wet);
+        for (from, to) in
+            [(Matter::Bramble, None), (Matter::Paper, None), (Matter::Snow, Some(Matter::Water))]
+        {
+            let mut edge: Vec<_> = all
+                .iter()
+                .copied()
+                .filter(|&(x, y)| self.ground(x, y) == Ground::Made(from) && touches(self, x, y, Matter::Ember))
+                .collect();
+            while !edge.is_empty() {
+                let mut next = Vec::new();
+                for (x, y) in edge {
+                    if self.ground(x, y) != Ground::Made(from) {
                         continue;
                     }
-                    let (ax, bx) = if qx == 0 { (x0 + 1, c0 - 2) } else { (c0 + 3, x1 - 1) };
-                    let (ay, by) = if qy == 0 { (y0 + 1, c1 - 2) } else { (c1 + 3, y1 - 1) };
-                    let pick = rng.next() % 3;
-                    for y in ay..=by {
-                        for x in ax..=bx {
-                            let t = match (area, pick) {
-                                (1, 0) => Tile::Wall,
-                                (1, _) => Tile::Bramble,
-                                (2, 0) if (x - ax) % 2 == 0 && (y - ay) % 2 == 0 => Tile::Wall,
-                                (2, 0) => Tile::Floor,
-                                (2, _) if y == ay || y == by => Tile::Gap,
-                                (2, _) => Tile::Floor,
-                                (3, 0) => Tile::Dark,
-                                (3, _) if (x - ax) % 2 == 0 => Tile::Wall,
-                                (3, _) => Tile::Floor,
-                                (4, _) => Tile::Water,
-                                (5, 0) if (x - ax) % 2 == 0 && (y - ay) % 2 == 0 => Tile::Wall,
-                                (5, 0) => Tile::Floor,
-                                (5, _) => Tile::Gap,
-                                (6, 0) => Tile::Ice,
-                                (6, _) if (x - ax) % 2 == 0 && (y - ay) % 2 == 0 => Tile::Wall,
-                                _ => Tile::Floor,
-                            };
-                            m.set(x, y, t);
-                        }
-                    }
+                    let i = self.at(x, y).unwrap();
+                    self.made[i] = to;
+                    out.push((x, y));
+                    next.extend(NEXT.iter().map(|(dx, dy)| (x + dx, y + dy)));
                 }
-            }
-            let (px, mut py) = ((c0 + 1) as f32 * TS, (c1 + 1) as f32 * TS);
-            if role.is_ascii_digit() {
-                // A doorway stands against a wall that no passage comes in by.
-                let up = cy > 0 && at(cx as usize * 2, cy as usize * 2 - 1) != b' ';
-                py = if up { (y1 + 1) as f32 * TS - 7.0 } else { y0 as f32 * TS + 14.0 };
-            }
-            let kind = match role {
-                b'S' => Some(Kind::Shrine(area as u8 - 1)),
-                b'K' => Some(Kind::Keepsake(area as u8 - 1)),
-                b'Z' => Some(Kind::Landing),
-                b'e' => {
-                    echoes += 1;
-                    Some(Kind::Echo(echoes - 1))
-                }
-                b'0'..=b'6' => Some(Kind::Portal((role - b'0') as usize)),
-                _ => None,
-            };
-            if let Some(kind) = kind {
-                things.push(Thing { kind, x: px, y: py });
-            }
-            if role == b'Z' {
-                start = (px, py + 8.0);
-            }
-            if role == b'S' && area >= 2 {
-                spawns.push((FoeKind::Guardian, px, py - 48.0));
-            }
-            if role == b'o' {
-                let kinds = foes_of(area);
-                let n = 2 + rng.range(0, 2) + (area >= 4) as i32;
-                let mut placed = 0;
-                for _ in 0..40 {
-                    if placed == n {
-                        break;
-                    }
-                    let (x, y) = (rng.range(x0, x1 + 1), rng.range(y0, y1 + 1));
-                    let far = (x - c0).abs() >= 2 || (y - c1).abs() >= 2;
-                    if far && m.get(x, y) == Tile::Floor {
-                        let k = kinds[rng.next() as usize % kinds.len()];
-                        spawns.push((k, x as f32 * TS + 8.0, y as f32 * TS + 8.0));
-                        placed += 1;
-                    }
-                }
+                edge = next;
             }
         }
+        out
     }
-
-    // The links: straight passages two tiles wide between room centres.
-    for cy in 0..3i32 {
-        for cx in 0..4i32 {
-            let (c0, c1) = (cx * CELL + 8, cy * CELL + 8);
-            if cx < 3 {
-                let ch = at(cx as usize * 2 + 1, cy as usize * 2);
-                if ch != b' ' {
-                    let (body, band) = link_tile(ch);
-                    for x in c0..=c0 + CELL + 1 {
-                        for y in c1..=c1 + 1 {
-                            if m.get(x, y) == Tile::Void {
-                                m.set(x, y, body);
-                            }
-                        }
-                    }
-                    if let Some((t, deep)) = band {
-                        for x in c0 + 8..c0 + 8 + deep {
-                            m.set(x, c1, t);
-                            m.set(x, c1 + 1, t);
-                        }
-                    }
-                }
-            }
-            if cy < 2 {
-                let ch = at(cx as usize * 2, cy as usize * 2 + 1);
-                if ch != b' ' {
-                    let (body, band) = link_tile(ch);
-                    for y in c1..=c1 + CELL + 1 {
-                        for x in c0..=c0 + 1 {
-                            if m.get(x, y) == Tile::Void {
-                                m.set(x, y, body);
-                            }
-                        }
-                    }
-                    if let Some((t, deep)) = band {
-                        for y in c1 + 8..c1 + 8 + deep {
-                            m.set(c0, y, t);
-                            m.set(c0 + 1, y, t);
-                        }
-                    }
-                }
-            }
-        }
-    }
-    m.wall_in();
-    Built { map: m, things, spawns, start }
 }
 
-const FLAT: [&str; 8] = [
-    "##############",
-    "###WW###C##O##",
-    "#BB...P......#",
-    "#BB..........#",
-    "#.........DD.#",
-    "#..R.........#",
-    "#............#",
-    "##############",
-];
+// ---------------------------------------------------------- getting about in it
 
-fn apartment() -> Built {
-    let mut m = Map::new(14, 8);
-    let mut things = Vec::new();
-    let at = |x: i32, y: i32| {
-        if x < 0 || y < 0 || x >= 14 || y >= 8 {
-            b'#'
-        } else {
-            FLAT[y as usize].as_bytes()[x as usize]
-        }
-    };
-    for y in 0..8 {
-        for x in 0..14 {
-            let ch = at(x, y);
-            m.set(x, y, if ch == b'.' { Tile::Floor } else { Tile::Wall });
-            let kind = match ch {
-                b'B' => Kind::Bed,
-                b'D' => Kind::Desk,
-                b'O' => Kind::Door,
-                b'W' => Kind::Window,
-                b'C' => Kind::Clock,
-                b'R' => Kind::Radio,
-                b'P' => Kind::Plant,
-                _ => continue,
-            };
-            // One thing for a piece of furniture more than a tile across.
-            if at(x - 1, y) == ch || at(x, y - 1) == ch {
-                continue;
-            }
-            let wide = if at(x + 1, y) == ch { 8.0 } else { 0.0 };
-            let tall = if at(x, y + 1) == ch { 8.0 } else { 0.0 };
-            things.push(Thing { kind, x: x as f32 * TS + 8.0 + wide, y: y as f32 * TS + 8.0 + tall });
-        }
-    }
-    Built { map: m, things, spawns: Vec::new(), start: (3.0 * TS + 8.0, 3.0 * TS + 8.0) }
+/// Who is walking: what holds one doesn't always hold the other.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Feet {
+    You,
+    Its,
+    /// It, showing the way: the `H` doors open for it.
+    Leading,
 }
 
-/// The hall outside the flat: a band of each dream across it, and the door
-/// at the far end.
-fn hall() -> Built {
-    let mut m = Map::new(16, 50);
-    for y in 1..49 {
-        for x in 2..14 {
-            m.set(x, y, Tile::Floor);
+/// How a step from tile to tile is made.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum How {
+    Walk,
+    /// The wind takes you one tile on.
+    Carried,
+    /// The wind takes you over a drop, to the first ground past it.
+    Flown,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Step {
+    pub x: i32,
+    pub y: i32,
+    pub how: How,
+}
+
+/// No way there, in [`Place::steps_to`].
+pub const FAR: u16 = u16::MAX;
+
+/// A map with its doors as they stand. The rules for getting from one tile to
+/// the next are here and nowhere else: the simulation walks by them, the
+/// presence finds its way by them and the solver searches with them.
+///
+/// * What stops you, and what stops it, is in `words.rs`. A door is ground
+///   while it is open. Drops stop everybody on foot.
+/// * **Wind** takes whoever is on it to the next tile the way it blows, down
+///   the middle of the lane. If that tile is a drop, it flies them in a
+///   straight line to the first tile that isn't one. All they can do about it
+///   is step out sideways, on to ground that isn't wind.
+/// * If the wind can't take you on (a wall, a shut door, nothing to land on)
+///   it has dropped there, and that tile walks like floor.
+pub struct Place {
+    pub map: Map,
+    /// Bit `n`: the doors of plate `n` are open.
+    pub doors: u8,
+    /// Bit `n`: `map.its[n]` has been opened.
+    pub its: u32,
+}
+
+impl Place {
+    pub fn new(map: Map) -> Place {
+        Place { map, doors: 0, its: 0 }
+    }
+
+    pub fn holds(&self, who: Feet, x: i32, y: i32) -> bool {
+        match self.map.tile(x, y) {
+            Tile::Door(n) => self.doors >> n & 1 != 0,
+            Tile::ItsDoor => who == Feet::Leading || self.its_open(x, y),
+            _ => match self.map.ground(x, y) {
+                Ground::Floor => true,
+                Ground::Made(m) if who == Feet::You => !m.stops_you(),
+                Ground::Made(m) => !m.stops_it(),
+                Ground::None | Ground::Wall | Ground::Drop => false,
+            },
         }
     }
-    let bands = [
-        (Tile::Bramble, 43, 44),
-        (Tile::Gap, 39, 40),
-        (Tile::Dark, 33, 35),
-        (Tile::Water, 27, 29),
-        (Tile::Ice, 22, 23),
-        (Tile::Grate, 17, 18),
-    ];
-    for (t, a, b) in bands {
-        for y in a..=b {
-            for x in 2..14 {
-                m.set(x, y, t);
+    pub fn its_open(&self, x: i32, y: i32) -> bool {
+        self.map.its.iter().position(|&p| p == (x, y)).is_some_and(|i| self.its >> i & 1 != 0)
+    }
+    pub fn made_of(&self, x: i32, y: i32, m: Matter) -> bool {
+        self.map.ground(x, y) == Ground::Made(m)
+    }
+
+    /// Where the wind would take somebody standing here, if it can.
+    pub fn downwind(&self, who: Feet, x: i32, y: i32) -> Option<Step> {
+        let (wx, wy) = self.map.wind;
+        if !self.made_of(x, y, Matter::Wind) || (wx, wy) == (0, 0) {
+            return None;
+        }
+        let (mut nx, mut ny) = (x + wx, y + wy);
+        let mut how = How::Carried;
+        while self.map.ground(nx, ny) == Ground::Drop {
+            (nx, ny, how) = (nx + wx, ny + wy, How::Flown);
+        }
+        self.holds(who, nx, ny).then_some(Step { x: nx, y: ny, how })
+    }
+
+    /// Every step that can be made from a tile, always in the same order, so
+    /// that a shortest way is always the same shortest way.
+    pub fn steps(&self, who: Feet, x: i32, y: i32) -> impl Iterator<Item = Step> {
+        let wind = self.downwind(who, x, y);
+        let mut out = [wind, None, None, None, None];
+        for (i, (dx, dy)) in NEXT.into_iter().enumerate() {
+            let (nx, ny) = (x + dx, y + dy);
+            let sideways = dx * self.map.wind.0 + dy * self.map.wind.1 == 0;
+            let free = wind.is_none() || sideways && !self.made_of(nx, ny, Matter::Wind);
+            if free && self.holds(who, nx, ny) {
+                out[i + 1] = Some(Step { x: nx, y: ny, how: How::Walk });
             }
         }
+        out.into_iter().flatten()
     }
-    m.wall_in();
-    let px = |x: i32, y: i32| (x as f32 * TS + 8.0, y as f32 * TS + 8.0);
-    let foes = [
-        (FoeKind::Moth, 4, 37),
-        (FoeKind::Lunger, 11, 31),
-        (FoeKind::Lunger, 5, 25),
-        (FoeKind::Spitter, 10, 25),
-        (FoeKind::Spitter, 8, 20),
-    ];
-    let mut spawns: Vec<_> = foes.iter().map(|&(k, x, y)| (k, px(x, y).0, px(x, y).1)).collect();
-    spawns.push((FoeKind::Door, 8.0 * TS, 4.0 * TS));
-    Built { map: m, things: Vec::new(), spawns, start: (8.0 * TS, 47.0 * TS) }
+
+    /// How many steps it is from each tile to one of them; [`FAR`] where there
+    /// is no way.
+    pub fn steps_to(&self, who: Feet, to: (i32, i32)) -> Vec<u16> {
+        let (w, h) = (self.map.w, self.map.h);
+        let mut out = vec![FAR; (w * h) as usize];
+        if to.0 < 0 || to.1 < 0 || to.0 >= w || to.1 >= h {
+            return out;
+        }
+        // The wind only goes one way, so this has to be worked out backwards.
+        let mut back: Vec<[u16; 6]> = vec![[FAR; 6]; out.len()];
+        let mut flown: Vec<(u16, u16)> = Vec::new();
+        for y in 0..h {
+            for x in 0..w {
+                let from = (y * w + x) as u16;
+                if !self.holds(who, x, y) {
+                    continue;
+                }
+                for s in self.steps(who, x, y) {
+                    let into = &mut back[(s.y * w + s.x) as usize];
+                    match into.iter_mut().find(|f| **f == FAR) {
+                        Some(f) if s.how != How::Flown => *f = from,
+                        _ => flown.push(((s.y * w + s.x) as u16, from)),
+                    }
+                }
+            }
+        }
+        flown.sort_unstable();
+        let first = (to.1 * w + to.0) as u16;
+        out[first as usize] = 0;
+        let mut queue = vec![first];
+        let mut at = 0;
+        while at < queue.len() {
+            let i = queue[at];
+            at += 1;
+            let near = back[i as usize].into_iter().filter(|&f| f != FAR);
+            let over = flown[flown.partition_point(|f| f.0 < i)..].iter().take_while(|f| f.0 == i).map(|f| f.1);
+            for f in near.chain(over) {
+                if out[f as usize] == FAR {
+                    out[f as usize] = out[i as usize] + 1;
+                    queue.push(f);
+                }
+            }
+        }
+        out
+    }
+    /// The first step of a shortest way, by the numbers above. Of several, the
+    /// first in the order of [`Place::steps`].
+    pub fn downhill(&self, who: Feet, from: (i32, i32), steps_to: &[u16]) -> Option<Step> {
+        let far = |x: i32, y: i32| steps_to[(y * self.map.w + x) as usize];
+        let here = far(from.0, from.1);
+        let ok = here != FAR && here != 0;
+        self.steps(who, from.0, from.1).find(|s| ok && far(s.x, s.y) + 1 == here)
+    }
+    /// A shortest way from one tile to another, without the first tile.
+    /// `None` if there isn't one.
+    pub fn way(&self, who: Feet, from: (i32, i32), to: (i32, i32)) -> Option<Vec<Step>> {
+        let field = self.steps_to(who, to);
+        let mut at = from;
+        let mut out = Vec::new();
+        while at != to {
+            let s = self.downhill(who, at, &field)?;
+            at = (s.x, s.y);
+            out.push(s);
+        }
+        Some(out)
+    }
+
+    /// For when there is no way: the step that gets nearest in a straight line,
+    /// if any gets nearer. Along the edge of what is between, that is walking
+    /// level with them.
+    pub fn nearer(&self, who: Feet, from: (i32, i32), to: (i32, i32)) -> Option<Step> {
+        let far = |x: i32, y: i32| (x - to.0).pow(2) + (y - to.1).pow(2);
+        let near = self.steps(who, from.0, from.1).min_by_key(|s| far(s.x, s.y))?;
+        (far(near.x, near.y) < far(from.0, from.1)).then_some(near)
+    }
+
+    /// Whether light and sight pass a tile.
+    pub fn clear(&self, x: i32, y: i32) -> bool {
+        match self.map.tile(x, y) {
+            Tile::Door(n) => self.doors >> n & 1 != 0,
+            Tile::ItsDoor => self.its_open(x, y),
+            _ => match self.map.ground(x, y) {
+                Ground::Made(m) => !m.blocks_sight(),
+                Ground::Floor | Ground::Drop => true,
+                Ground::None | Ground::Wall => false,
+            },
+        }
+    }
+    /// Whether anything is in the way between two points, in pixels. The
+    /// tiles they are on don't count.
+    pub fn sight(&self, a: (f32, f32), b: (f32, f32)) -> bool {
+        let n = ((a.0 - b.0).hypot(a.1 - b.1) / 4.0).ceil().max(1.0) as i32;
+        let (ta, tb) = (tile_at(a.0, a.1), tile_at(b.0, b.1));
+        (1..n).all(|i| {
+            let k = i as f32 / n as f32;
+            let t = tile_at(a.0 + (b.0 - a.0) * k, a.1 + (b.1 - a.1) * k);
+            t == ta || t == tb || self.clear(t.0, t.1)
+        })
+    }
+}
+
+/// The tile a point is on.
+pub fn tile_at(x: f32, y: f32) -> (i32, i32) {
+    ((x / TS).floor() as i32, (y / TS).floor() as i32)
+}
+/// The middle of a tile.
+pub fn middle(t: (i32, i32)) -> (f32, f32) {
+    ((t.0 as f32 + 0.5) * TS, (t.1 as f32 + 0.5) * TS)
+}
+/// Side by side, or the same tile.
+pub fn beside(a: (i32, i32), b: (i32, i32)) -> bool {
+    (a.0 - b.0).abs() + (a.1 - b.1).abs() <= 1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(s: &'static [&'static str], a: Matter, b: Matter) -> Map {
+        let d = Dream { page: Page { a, b, it: Manner::Waits }, inked: false, wind: (1, 0), words: &[], rows: s };
+        Map::read(&d)
+    }
+
+    #[test]
+    fn ember_burns_melts_and_drowns() {
+        let m = row(&["aaab"], Matter::Paper, Matter::Ember);
+        assert_eq!(m.ground(0, 0), Ground::Floor);
+        assert_eq!(m.ground(3, 0), Ground::Made(Matter::Ember));
+        let m = row(&["aaab"], Matter::Snow, Matter::Ember);
+        assert_eq!(m.ground(0, 0), Ground::Made(Matter::Water));
+        let m = row(&["aabb"], Matter::Water, Matter::Ember);
+        assert_eq!(m.ground(2, 0), Ground::Made(Matter::Smoke));
+        assert_eq!(m.ground(3, 0), Ground::Made(Matter::Ember));
+        let m = row(&["a.b"], Matter::Paper, Matter::Ember);
+        assert_eq!(m.ground(0, 0), Ground::Made(Matter::Paper), "fire doesn't jump a gap");
+    }
 }

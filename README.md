@@ -254,6 +254,7 @@ and what their tests cover.
 | [SIXFOLD](carts/README.md#sixfold-the-example-platformer) | A platformer with six characters and nine stages |
 | [RELAY](carts/README.md#relay-the-example-shooter) | A first-person shooter |
 | [GLEAN](carts/README.md#glean-the-example-roguelike) | An action roguelike about stacking skills and runes |
+| [DREAMLOG](carts/README.md#dreamlog-the-example-adventure) | An adventure about a nightmare diary, in which rewriting the dream changes the place |
 | [RUBBLE](carts/README.md#rubble-the-falling-sand-dungeon) | A falling-sand dungeon crawler where anything solid can be broken off and becomes a rigid body |
 | `c/hello.c`, `wat/bounce.wat` | The same ABI from C and from raw WebAssembly text |
 
@@ -617,7 +618,7 @@ host/     the console
   src/shell.rs     switches between the browser and a running cart
   src/bench.rs     `--bench`
 sdk/      lumen-sdk crate (Rust bindings) + lumen.h (C bindings)
-carts/    example carts: showcase, plasma, dodge, sixfold, loopbox, relay, glean, rubble (Rust), wat/, c/
+carts/    example carts: showcase, plasma, dodge, sixfold, loopbox, relay, glean, dreamlog, rubble (Rust), wat/, c/
   README.md              what each cart is and how it plays
   sixfold/src/sim.rs     platformer rules and physics (native-testable)
   sixfold/src/levels.rs  stage maps (ASCII)
