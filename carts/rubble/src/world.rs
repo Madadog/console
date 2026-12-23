@@ -10,7 +10,7 @@
 
 use crate::cells::*;
 use crate::chains::*;
-use crate::gen::{prop_cells, shade, Floor, Prop, Thing};
+use crate::gen::{prop_cells, shaded, Floor, Prop, Thing};
 use rapier2d::prelude::*;
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -218,12 +218,16 @@ pub struct World {
     pub loaded_chunks: u32,
     /// Chains and bridges still to be hung, when their place is loaded.
     unhung: Vec<(Thing, i32, i32)>,
-    /// Chunks outside the window that were looked at: see `look`.
+    /// Chunks outside the window that were looked at, or that are about to be
+    /// needed: see `look` and `foresee`. Nothing changes them until they load.
     pub(crate) peeked: RefCell<Vec<Peek>>,
+    /// What the window was last asked to surround.
+    eye: (f32, f32),
 }
 
 impl World {
-    pub fn new(floor: Floor) -> World {
+    pub fn new(mut floor: Floor) -> World {
+        let ready = std::mem::take(&mut floor.ready);
         let mut phys = PhysicsWorld::new();
         phys.gravity = Vector::new(0.0, GRAVITY * floor.gravity());
         phys.integration_parameters.length_unit = 14.0;
@@ -257,7 +261,8 @@ impl World {
             live: Vec::new(),
             loaded_chunks: 0,
             unhung: Vec::new(),
-            peeked: RefCell::default(),
+            peeked: RefCell::new(ready),
+            eye: (0.0, 0.0),
             floor,
         };
         w.grid.rng = w.floor.seed | 1;
@@ -280,18 +285,13 @@ impl World {
 
     /// Slides the loaded window so that it surrounds (`x`, `y`).
     pub fn focus(&mut self, x: f32, y: f32) {
-        let want = |v: f32, at: i32| {
-            // A little slack, so pacing over a border doesn't reload it.
-            let c = v as i32 - N / 2;
-            if (c - at).abs() > CHUNK / 2 + 8 { (c + CHUNK / 2).div_euclid(CHUNK) * CHUNK } else { at }
-        };
-        let (nx, ny) = (want(x, self.grid.x0), want(y, self.grid.y0));
+        let (nx, ny) = (corner(x, self.grid.x0), corner(y, self.grid.y0));
         let first = self.held[0].is_none();
+        let was = std::mem::replace(&mut self.eye, (x, y));
         if (nx, ny) == (self.grid.x0, self.grid.y0) && !first {
-            return;
+            return self.foresee(x - was.0, y - was.1);
         }
         let inside = |x0: i32, y0: i32, x1: i32, y1: i32| x0 >= nx && y0 >= ny && x1 < nx + N && y1 < ny + N;
-        self.peeked.get_mut().clear();
         // Bodies leave first, so their cells don't get saved with a chunk.
         for s in 0..self.bodies.len() {
             let Some(b) = self.bodies[s].as_ref().filter(|b| !b.tied) else { continue };
@@ -315,8 +315,14 @@ impl World {
                     self.unload(old);
                 }
                 self.held[slot] = Some(at);
-                let cells = self.fetch(at.0, at.1);
-                self.grid.load_chunk(at.0, at.1, &cells);
+                let peeked = self.peeked.get_mut();
+                match peeked.iter().position(|p| p.0 == at) {
+                    Some(k) => self.grid.load_chunk(at.0, at.1, &peeked.swap_remove(k).1),
+                    None => {
+                        let cells = self.fetch(at.0, at.1);
+                        self.grid.load_chunk(at.0, at.1, &cells);
+                    }
+                }
                 self.loaded_chunks += 1;
             }
         }
@@ -340,7 +346,9 @@ impl World {
                 _ => self.bridge(x, y, x + w, y),
             }
         }
-        self.peeked.get_mut().clear();
+        // Those left far behind are of no more use.
+        let near = |c: i32, n: i32| c >= n / CHUNK - 3 && c < n / CHUNK + SLOTS + 3;
+        self.peeked.get_mut().retain(|p| near(p.0 .0, nx) && near(p.0 .1, ny));
         self.rouse_chains();
         self.pin_far();
         let mut i = 0;
@@ -352,6 +360,32 @@ impl World {
                 self.bring_back(d);
             } else {
                 i += 1;
+            }
+        }
+    }
+
+    /// Gets one chunk ready that the window will want if it goes on the way
+    /// it is going, so that they needn't all be painted on the same tick.
+    fn foresee(&mut self, dx: f32, dy: f32) {
+        let next = |v: f32, d: f32, at: i32| {
+            let off = v as i32 - N / 2 - at;
+            // It has a third of the way to go, or more, when this starts.
+            if d > 0.0 && off > -8 { CHUNK } else if d < 0.0 && off < 8 { -CHUNK } else { 0 }
+        };
+        let (x0, y0) = (self.grid.x0, self.grid.y0);
+        let (sx, sy) = (next(self.eye.0, dx, x0), next(self.eye.1, dy, y0));
+        for (sx, sy) in [(sx, 0), (0, sy), (sx, sy)] {
+            if sx == 0 && sy == 0 {
+                continue;
+            }
+            let (cx, cy) = ((x0 + sx) / CHUNK, (y0 + sy) / CHUNK);
+            for i in 0..SLOTS * SLOTS {
+                let at = (cx + i % SLOTS, cy + i / SLOTS);
+                let here = at.0 >= x0 / CHUNK && at.0 < x0 / CHUNK + SLOTS && at.1 >= y0 / CHUNK && at.1 < y0 / CHUNK + SLOTS;
+                if !here && !self.peeked.get_mut().iter().any(|p| p.0 == at) {
+                    let cells = Box::new(self.fetch(at.0, at.1));
+                    return self.peeked.get_mut().push((at, cells));
+                }
             }
         }
     }
@@ -408,10 +442,7 @@ impl World {
             }
             None => self.floor.paint(cx, cy),
         };
-        std::array::from_fn(|i| match mats[i] {
-            EMPTY => 0,
-            m => cell(m, shade(m, cx * CHUNK + i as i32 % CHUNK, cy * CHUNK + i as i32 / CHUNK)),
-        })
+        shaded(&mats, cx, cy)
     }
 
     /// Bytes held for chunks that were changed and unloaded.
@@ -1322,6 +1353,14 @@ impl Place {
     fn or(self, stamp: Place) -> Place {
         if self.x.is_finite() && self.y.is_finite() { self } else { stamp }
     }
+}
+
+/// Where the window should start, along one axis, to surround `v`, given where
+/// it does now.
+pub(crate) fn corner(v: f32, at: i32) -> i32 {
+    // A little slack, so pacing over a border doesn't reload it.
+    let c = v as i32 - N / 2;
+    if (c - at).abs() > CHUNK / 2 + 8 { (c + CHUNK / 2).div_euclid(CHUNK) * CHUNK } else { at }
 }
 
 pub(crate) fn pose(p: &Place) -> Pose {

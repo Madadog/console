@@ -201,7 +201,8 @@ impl Run {
             m.hp = m.max_hp;
         }
         self.seen = vec![false; self.world.floor.rooms.len()];
-        self.world.focus(x.max(192) as f32, y as f32);
+        let (vx, vy) = self.world.floor.first_view();
+        self.world.focus(vx, vy);
         self.world.warp_pawn(x as f32, y as f32 - 8.0);
     }
 

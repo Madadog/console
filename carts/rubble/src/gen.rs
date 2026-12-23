@@ -399,6 +399,8 @@ pub struct Floor {
     pub well: Option<(i32, i32)>,
     pub cracks: Vec<Crack>,
     pub secrets: Vec<Secret>,
+    /// Chunks around the start that are painted already.
+    pub(crate) ready: Vec<crate::world::Peek>,
 }
 
 const DIRS: [u8; 4] = [LEFT, RIGHT, UP, DOWN];
@@ -565,8 +567,9 @@ impl Plan {
     }
 }
 
-/// A floor on its way: laid out, but with rooms yet to be settled. That takes
-/// a while, so the game does it over several frames.
+/// A floor on its way: laid out, but with rooms yet to be settled, and then the
+/// chunks around the start to be painted. That takes a while, so the game does
+/// it over several frames.
 pub struct Works {
     floor: Floor,
     rng: Rng,
@@ -575,18 +578,35 @@ pub struct Works {
 }
 
 impl Works {
-    /// Settles the next room. `true` once there are none left.
+    /// Settles the next room, or paints a few chunks. `true` once there are
+    /// none left.
     pub fn go_on(&mut self) -> bool {
-        if self.settled < self.floor.rooms.len() {
+        if self.settle() {
+            return false;
+        }
+        let (x, y) = self.floor.first_view();
+        let (cx, cy) = (crate::world::corner(x, 0) / CHUNK, crate::world::corner(y, 0) / CHUNK);
+        for i in (self.floor.ready.len() as i32..SLOTS * SLOTS).take(4) {
+            let (cx, cy) = (cx + i % SLOTS, cy + i / SLOTS);
+            let cells = shaded(&self.floor.paint(cx, cy), cx, cy);
+            self.floor.ready.push(((cx, cy), Box::new(cells)));
+        }
+        self.floor.ready.len() as i32 == SLOTS * SLOTS
+    }
+
+    /// Settles the next room, if there is one left.
+    fn settle(&mut self) -> bool {
+        let more = self.settled < self.floor.rooms.len();
+        if more {
             self.floor.settle(&mut self.rng, self.settled, &self.plan);
             self.settled += 1;
         }
-        self.settled == self.floor.rooms.len()
+        more
     }
 
-    /// The floor, with whatever was left to do done.
+    /// The floor, with all its rooms settled.
     pub fn finish(mut self) -> Floor {
-        while !self.go_on() {}
+        while self.settle() {}
         self.floor
     }
 }
@@ -689,7 +709,7 @@ impl Floor {
         for cells in &big {
             Draft::new(&mut r, &mut rooms, cells, route, depth).furnish();
         }
-        let mut f = Floor { route, depth, seed, w, h, rooms, start: p.start, exit: p.exit, exit_x: p.exit_x, well: None, cracks: Vec::new(), secrets: Vec::new() };
+        let mut f = Floor { route, depth, seed, w, h, rooms, start: p.start, exit: p.exit, exit_x: p.exit_x, well: None, cracks: Vec::new(), secrets: Vec::new(), ready: Vec::new() };
         links.dig(&mut r, &p, &mut f.rooms, biome);
         links.carve(&mut r, &mut f);
         Works { floor: f, rng: r, plan: p, settled: 0 }
@@ -715,6 +735,12 @@ impl Floor {
     pub fn start_pos(&self) -> (i32, i32) {
         let r = &self.rooms[self.start];
         (r.x * ROOM_W + 60, r.y * ROOM_H + FLOOR)
+    }
+
+    /// What the window surrounds at first.
+    pub(crate) fn first_view(&self) -> (f32, f32) {
+        let (x, y) = self.start_pos();
+        (x.max(192) as f32, y as f32)
     }
 
     pub fn exit_pos(&self) -> (i32, i32) {
@@ -971,6 +997,33 @@ fn soft(b: Biome) -> Mat {
     }
 }
 
+/// The cells of a chunk painted with these materials.
+pub(crate) fn shaded(mats: &[Mat; (CHUNK * CHUNK) as usize], cx: i32, cy: i32) -> [u16; (CHUNK * CHUNK) as usize] {
+    let mut out = [0; (CHUNK * CHUNK) as usize];
+    // Most of a floor is rock, so what its shade needs of each column is
+    // worked out once.
+    let cols: [_; CHUNK as usize] = std::array::from_fn(|i| {
+        let x = cx * CHUNK + i as i32;
+        (x, x.div_euclid(5), (hash(x.div_euclid(9), 0, 6) & 3) as i32)
+    });
+    for (j, (row, mats)) in out.chunks_exact_mut(CHUNK as usize).zip(mats.chunks_exact(CHUNK as usize)).enumerate() {
+        let y = cy * CHUNK + j as i32;
+        for ((c, &m), &(x, x5, dip)) in row.iter_mut().zip(mats).zip(&cols) {
+            *c = match m {
+                EMPTY => 0,
+                ROCK | BEDROCK => cell(m, rock(hash(x, y, 1), hash(x5, (y + dip) >> 2, 5))),
+                m => cell(m, shade(m, x, y)),
+            };
+        }
+    }
+    out
+}
+
+/// The shade of rock, from a cell's own noise and that of the layer it is in.
+fn rock(own: u32, layer: u32) -> u8 {
+    (2 + layer % 8 + (own & 3)) as u8
+}
+
 /// The shade a cell starts with: this is what draws bricks, grain and strata.
 pub fn shade(m: Mat, x: i32, y: i32) -> u8 {
     let speck = (hash(x, y, 1) & 3) as i32;
@@ -986,8 +1039,8 @@ pub fn shade(m: Mat, x: i32, y: i32) -> u8 {
             }
         }
         ROCK | BEDROCK => {
-            let layer = (hash(x.div_euclid(5), (y + (hash(x.div_euclid(9), 0, 6) & 3) as i32).div_euclid(4), 5) % 8) as i32;
-            2 + layer + speck
+            let dip = (hash(x.div_euclid(9), 0, 6) & 3) as i32;
+            return rock(hash(x, y, 1), hash(x.div_euclid(5), (y + dip).div_euclid(4), 5));
         }
         STONE => {
             let edge = x.rem_euclid(16) == 0 || y.rem_euclid(12) == 0;
