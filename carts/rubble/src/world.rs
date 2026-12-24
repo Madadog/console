@@ -31,6 +31,10 @@ const MAX_PARTS: usize = 500;
 /// well that is.
 const DEEP: i32 = 8;
 const SAND_LIFT: f32 = 8.0;
+/// The fastest, in radians a second, that sand and water tip a body over, and
+/// the share of its spin that they take away each tick.
+const TIPPING: f32 = 2.5;
+const RUB: f32 = 0.12;
 
 pub struct Body {
     pub w: i32,
@@ -747,17 +751,25 @@ impl World {
             let level = wet == 0.0 && arm.abs() < b.reach(&p).0 * 0.35;
             // What sand can't hold up, but lies still, lies on something else.
             let resting = wet == 0.0 && lift < 1.0 && rb.linvel().length() < 6.0;
-            for (at, r) in pushes.iter().filter(|p| p.1 > 0.0 && !resting) {
+            if !resting {
                 // A force, which works against gravity all through the tick: an
                 // impulse would let the body creep.
-                rb.add_force_at_point(Vector::new(0.0, -r * k), if level { Vector::new(p.x, p.y) } else { *at }, false);
+                rb.add_force(Vector::new(0.0, -lift * k), false);
+                // What holds one side up tips the body over, but no faster than
+                // things tip: whatever turned up on that side next would only
+                // go on turning it, for good.
+                let a = rb.angvel();
+                let turn = if level { 0.0 } else { -arm * lift * k };
+                let ease = if turn * a > 0.0 { (1.0 - a.abs() / TIPPING).max(0.0) } else { 1.0 };
+                rb.add_torque(turn * ease, false);
             }
             // What is heavy ploughs on for longer, until it is all but still.
             let (v, a) = (rb.linvel(), rb.angvel());
             let grip = if v.length() < 25.0 { (support * 2.0).min(1.0) * 0.6 } else { support * (0.5 / b.density).min(0.3) };
             let slow = 1.0 - support * 0.05 - grip * sandy;
             rb.set_linvel(v * slow, false);
-            rb.set_angvel(a * slow, false);
+            // And it rubs off any spin, wherever it touches.
+            rb.set_angvel(a * slow * (1.0 - (support * 3.0).min(1.0) * RUB), false);
             if let Some((x, y)) = hot {
                 if tick.is_multiple_of(6) {
                     self.grid.events.push(Event::Heat(s as u8, x, y));

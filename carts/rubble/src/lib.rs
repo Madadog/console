@@ -69,6 +69,8 @@ mod tests_foes;
 #[cfg(test)]
 mod tests_settle;
 #[cfg(test)]
+mod tests_spin;
+#[cfg(test)]
 mod tests_sleep;
 #[cfg(test)]
 mod tests_world;

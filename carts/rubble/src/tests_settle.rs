@@ -115,13 +115,18 @@ fn settled_rubble_is_kept_with_its_chunk() {
 }
 
 #[test]
-fn a_heap_settles_from_below() {
-    let mut w = arena();
-    for i in 0..12 {
-        piece(&mut w, 230 + i * 23 % 60, 285 - i * 14, 10 + i % 4, 7 + i % 3, BRICK, i as f32);
+fn heaps_settle_from_below() {
+    // How well one settles is luck, so this goes by many.
+    let mut left = 0;
+    for k in 0..24 {
+        let mut w = arena();
+        for i in 0..12 {
+            piece(&mut w, 230 + (i * 23 + k * 7) % 60, 285 - i * 14, 10 + (i + k) % 4, 7 + (i + k) % 3, BRICK, (i + k * 5) as f32);
+        }
+        run(&mut w, 1500);
+        left += w.stats().0;
     }
-    run(&mut w, 1500);
-    assert!(w.stats().0 <= 5, "{} of 12 are still bodies", w.stats().0);
+    assert!(left <= 24 * 4, "{:.1} of 12 are still bodies", left as f32 / 24.0);
 }
 
 #[test]

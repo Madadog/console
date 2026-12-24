@@ -322,21 +322,23 @@ fn the_player_walks_jumps_and_climbs() {
     assert!(r.p.a.ground);
 }
 
-/// Swings at the ground and the crates; returns cells of rock dug and pieces
-/// of crate made.
-fn hack(class: Class) -> (usize, usize) {
+/// Swings at the ground and a crate; returns cells of rock dug, and whether the
+/// crate came apart. (Its pieces may crumble or settle, so they don't count.)
+fn hack(class: Class) -> (usize, bool) {
     let mut r = start(class);
     let (w, h, cells) = prop_cells(Prop::Crate, 1);
     let place = Place::at(r.p.a.x + 26.0, r.p.a.y + 14.0 - h as f32 / 2.0);
-    r.world.bring_back(Dormant { place, w, h, cells, prop: Some(Prop::Crate), reach: w.max(h), plank: false });
+    let slot = r.world.bring_back(Dormant { place, w, h, cells, prop: Some(Prop::Crate), reach: w.max(h), plank: false }).unwrap();
     let (x0, y0) = (r.p.a.x as i32 - 30, r.p.a.y as i32);
     let rock = |r: &Run| (0..100 * 40).filter(|i| matches!(r.world.grid.mat(x0 + i % 100, y0 + i / 100), ROCK | BRICK | STONE)).count();
-    let (n, b) = (rock(&r), r.world.stats().0);
+    let n = rock(&r);
+    let mut apart = false;
     for i in 0..240 {
         let (x, y) = r.p.a.mid();
         r.tick(&Input { walk: (i < 20) as i32, attack: true, aim: Some((x + 20.0, y + if i < 120 { 0.0 } else { 20.0 })), ..Default::default() });
+        apart |= r.world.bodies[slot].as_ref().is_none_or(|b| b.prop.is_none());
     }
-    (n - rock(&r), r.world.stats().0 - b)
+    (n - rock(&r), apart)
 }
 
 #[test]
@@ -347,7 +349,7 @@ fn each_class_breaks_what_it_should() {
     assert_eq!((spear.0, bow.0), (0, 0), "nor do points");
     assert!(pick.0 > 100, "picks do: {}", pick.0);
     assert!(hammer.0 > 100, "hammers do: {}", hammer.0);
-    assert!(sword.1 >= 1 && hammer.1 >= 1, "crates come apart: {sword:?} {dagger:?} {hammer:?}");
+    assert!(sword.1 && hammer.1, "crates come apart: {sword:?} {dagger:?} {hammer:?}");
 }
 
 pub(crate) fn foe(r: &mut Run, dx: f32) {
@@ -371,8 +373,7 @@ fn blows_kill_and_the_dead_fall_to_pieces() {
             ticks += 1;
         }
         assert_eq!(r.kills, 1, "{class:?} took too long");
-        r.tick(&Input::default());
-        r.tick(&Input::default());
+        // At once: they may shatter where they land.
         assert!(bones(&r) > before, "{class:?} leaves bones");
     }
 }
