@@ -473,6 +473,20 @@ fn heard(who: crate::script::Who) -> Pic {
         b.shape(&[(-14.0, 20.0), (14.0, 20.0), (14.0, 22.4), (-14.0, 22.4)], hex(0xffe8a0));
         b.shape(&[(-6.0, 20.0), (-2.0, 20.0), (-2.0, 22.4), (-6.0, 22.4)], hex(0x3a3028));
         b.shape(&[(2.0, 20.0), (6.0, 20.0), (6.0, 22.4), (2.0, 22.4)], hex(0x3a3028));
+    } else if who == crate::script::Who::Coroner {
+        let f = Face { skin: hex(0xc89a78), hair: hex(0x8a8688), lids: 0.35, look: (0.0, 0.0), brow: 0.2, wry: 0.0, mouth: 0.15, gasp: 0.0, old: 0.7 };
+        b.oval(0.0, -2.0, 12.0, 12.0, f.hair);
+        chest(&mut b, f.skin, hex(0x4a4a58), 19.0);
+        b.shape(&[(-5.0, 15.0), (0.0, 26.0), (5.0, 15.0)], hex(0xe8e4d8));
+        features(&mut b, &f);
+        b.shape(&[(-11.0, 0.0), (-11.0, -9.0), (-2.0, -14.5), (9.0, -11.5), (11.0, -1.0), (7.0, -7.0), (-3.0, -8.5), (-8.0, -5.0)], f.hair);
+        // Glasses, on their way down.
+        for x in [-4.4, 4.4] {
+            b.stroke((x - 3.0, 0.4), (x + 3.0, 0.4), hex(0x2a2430));
+            b.stroke((x - 3.0, 3.6), (x + 3.0, 3.6), hex(0x2a2430));
+            b.stroke((x - 3.0, 0.4), (x - 3.0, 3.6), hex(0x2a2430));
+            b.stroke((x + 3.0, 0.4), (x + 3.0, 3.6), hex(0x2a2430));
+        }
     } else {
         let c = if who == crate::script::Who::Joan { hex(0x5a6a94) } else { hex(0x5aa89c) };
         b.bar((-11.0, 7.0), (9.0, -9.0), 6.5, c);

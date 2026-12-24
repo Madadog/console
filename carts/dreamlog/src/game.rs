@@ -8,8 +8,12 @@
 use crate::art::{self, Body, Facing, Pose, H, W};
 use crate::curve_view::{self, CurveLook};
 use crate::days::*;
+use crate::deep::{self, Area, Deep, DOWN_AFTER, TUNED_AFTER};
+use crate::deep_view;
 use crate::dream_view::{self, DreamLook, Fx, ItLook};
 use crate::flat_view::{self, FlatLook};
+use crate::hearing::{Hearing, Part};
+use crate::hearing_view;
 use crate::log_view::{self, Hand, LogLook};
 use crate::maps::{self, FlatSpot, Stop};
 use crate::presence::Mood;
@@ -57,6 +61,8 @@ enum Asked {
     /// Bed: back into the same dream, or the stairs?
     Bed,
     SleepOnIt(usize),
+    /// "Had you ever had any difficulty at that curve?"
+    Oath,
 }
 struct Choice {
     answers: Vec<&'static str>,
@@ -139,6 +145,8 @@ struct Flat {
     door_open: f32,
     /// How far in a letter, the callers or the tram have come.
     k: f32,
+    /// Frames of listening to the radio with your breath held.
+    tuned: i32,
 }
 
 impl Flat {
@@ -159,6 +167,7 @@ impl Flat {
             eager: 0,
             door_open: 0.0,
             k: 0.0,
+            tuned: 0,
         }
     }
     fn stand_at(&mut self, what: FlatSpot) {
@@ -180,6 +189,8 @@ struct Dreaming {
     /// Frames since being caught.
     lost: i32,
     toast: (&'static str, i32),
+    /// Frames stood still by the drop, in the stairwell.
+    stood: i32,
     /// Frames spent by this lamp, for its label.
     by_lamp: i32,
     /// The buttons worth knowing just now, and for how long they have been.
@@ -189,6 +200,15 @@ struct Dreaming {
     /// What each blank is made of, how near the nearest of it is, and on which
     /// side, for the sound.
     made: [(Option<Matter>, f32, f32); 2],
+}
+
+/// Somewhere that isn't in the log.
+struct Under {
+    deep: Box<Deep>,
+    /// Frames since the last name went up, and whether it was the boss's.
+    age: i32,
+    named: bool,
+    shake: f32,
 }
 
 /// The nearest tile of each blank that is still what the page says: some of
@@ -229,7 +249,11 @@ enum State {
     Curve { c: Box<Curve>, white: f32, pencil: Option<usize> },
     Street(Box<Street>),
     LastLine { picked: usize, written: f32 },
-    Credits { scroll: f32 },
+    Credits { scroll: f32, last: bool },
+    Under(Under),
+    /// Inside the back cover, or the last page.
+    Cover { lines: Vec<&'static str>, shown: usize, k: f32, ink: bool },
+    Hearing { h: Box<Hearing>, trace: Vec<f32> },
 }
 
 /// Where a fade comes out.
@@ -241,6 +265,9 @@ enum Then {
     Wake { caught: bool },
     Finish(usize),
     Title,
+    Under(usize),
+    /// Up again, having beaten what was there or not.
+    Up(Option<usize>),
     /// Back to wherever the save says.
     Resume,
 }
@@ -501,14 +528,34 @@ impl Game {
                     }
                 }
             }
-            State::Credits { scroll } => {
+            State::Under(u) => self.under(u, busy, said),
+            State::Cover { lines, shown, k, .. } => {
+                if *k == 0.0 && !faded {
+                    self.sfx.play(Cue::Ink);
+                }
+                *k = (*k + if faded { 0.0 } else { 1.0 / 110.0 }).min(1.0);
+                if !faded && btnp(BTN_A) {
+                    if *k < 1.0 {
+                        *k = 1.0;
+                    } else if *shown < lines.len() {
+                        (*shown, *k) = (*shown + 1, 0.0);
+                    } else {
+                        let story = matches!(self.days.beat(), Beat::BackCover | Beat::InInk);
+                        self.go(if story { Then::Next } else { Then::Beat });
+                    }
+                }
+            }
+            State::Hearing { h, trace } => self.hearing(h, trace, busy, said),
+            State::Credits { scroll, last } => {
                 *scroll += if btn(BTN_A) { 1.2 } else { 0.3 };
-                if !faded && *scroll > script::CREDITS.len() as f32 * 12.0 + 60.0 {
+                let lines = if *last { script::LAST_CREDITS } else { script::CREDITS };
+                if !faded && *scroll > lines.len() as f32 * 12.0 + 60.0 {
                     // The end of the last chapter. From here on it is just a
                     // flat with a bed in it.
                     self.days.next();
                     self.store();
-                    self.go(Then::Title);
+                    // Or there is September.
+                    self.go(if self.days.save.chapter == 10 { Then::Beat } else { Then::Title });
                 }
             }
         }
@@ -592,6 +639,14 @@ impl Game {
                 let to = if n == 0 { self.days.save.next as usize } else { 0 };
                 self.lie_down(to);
             }
+            Asked::Oath => {
+                self.days.save.oath = n as u8 + 1;
+                self.store();
+                if let State::Hearing { h, .. } = s {
+                    h.answer();
+                }
+                self.say(script::COURT_ANSWERS[n].1.iter().chain(script::COURT_TAPE).copied());
+            }
             Asked::SleepOnIt(place) => {
                 if n == 0 {
                     self.days.sleep_on_it(place);
@@ -668,8 +723,9 @@ impl Game {
         };
         match b.hand {
             Hand::Reading => {
-                // A finished dream is only for looking at.
-                let finished = self.days.save.done(b.entry);
+                // A finished dream is only for looking at, at the desk. By one
+                // of its lamps, with nobody in it, there is nothing to spoil.
+                let finished = desk && self.days.save.done(b.entry);
                 if btnp(BTN_A) {
                     b.held = 0;
                 }
@@ -924,6 +980,13 @@ impl Game {
             self.sfx.play(Cue::Step { on: None, hurry: false });
         }
         let near = f.near();
+        // Not a sound but the one.
+        let listens = near == Some(FlatSpot::Radio) && btn(BTN_B) && f.you.speed() < 0.05 && self.days.can_find(1);
+        f.tuned = if listens { f.tuned + 1 } else { (f.tuned - 6).max(0) };
+        if f.tuned >= TUNED_AFTER {
+            self.sfx.play(Cue::PhoneDown);
+            return self.go(Then::Under(1));
+        }
         if near != Some(FlatSpot::Door) {
             f.door = None;
         }
@@ -980,10 +1043,12 @@ impl Game {
             }
             (_, FlatSpot::Keepsakes) => {
                 let found = (1..7).filter(|&n| self.days.save.keepsake(n));
-                let lines: Vec<Line> = found.map(|n| (Who::None, script::KEEPSAKES[n].1)).collect();
-                if lines.is_empty() {
+                let mut lines: Vec<Line> = found.map(|n| (Who::None, script::KEEPSAKES[n].1)).collect();
+                if lines.is_empty() && self.days.save.beaten == 0 {
                     self.tell(script::NO_KEEPSAKES);
                 } else {
+                    let under = (0..3).filter(|&n| self.days.save.beaten >> n & 1 != 0);
+                    lines.extend(under.map(|n| (Who::None, script::UNDER_SHELF[n])));
                     self.say(lines);
                 }
             }
@@ -1062,6 +1127,12 @@ impl Game {
             }
             if d.sim.place == 0 {
                 self.stairwell(d);
+            } else if d.sim.place == 3 && btnp(BTN_A) && self.days.in_triplicate(d.sim.page, d.sim.taken) {
+                let (x, y) = middle(maps::the_form());
+                if (x - d.sim.you.x).hypot(y - d.sim.you.y) < 22.0 {
+                    self.sfx.play(Cue::Paper);
+                    self.go(Then::Under(2));
+                }
             }
         }
         if d.age % 15 == 1 {
@@ -1084,7 +1155,17 @@ impl Game {
     }
 
     /// The doors of the stairwell: walk up to one that is there.
-    fn stairwell(&mut self, d: &Dreaming) {
+    fn stairwell(&mut self, d: &mut Dreaming) {
+        // There is another way out, for somebody who lets the light go.
+        let waits = d.sim.you.speed() < 0.05 && maps::by_the_drop(d.sim.tile) && self.days.can_find(0);
+        d.stood = if waits { d.stood + 1 } else { 0 };
+        if [600, 690, 775, 850].contains(&d.stood) {
+            self.sfx.play(Cue::ItsStep { near: 0.2 + d.stood as f32 / 2000.0, pan: 0.2, wading: false, place: 5 });
+        }
+        if d.stood >= DOWN_AFTER {
+            self.sfx.play(Cue::Landed);
+            return self.go(Then::Under(0));
+        }
         let n = maps::WAYS.iter().position(|&w| w == d.sim.tile).map(|i| i + 1);
         // Up against it: going past one isn't going through it.
         if let Some(n) = n.filter(|&n| self.days.save.open(n) && btn(UP) && d.sim.you.speed() < 0.1) {
@@ -1179,6 +1260,124 @@ impl Game {
         let to = (axis(at.0, map.w as f32 * TS, W as f32), axis(at.1, map.h as f32 * TS, H as f32));
         self.cam.0 += (to.0 - self.cam.0) * k;
         self.cam.1 += (to.1 - self.cam.1) * k;
+    }
+
+    // ------------------------------------------------- what isn't in the log
+
+    fn under(&mut self, u: &mut Under, busy: bool, said: bool) {
+        u.age += 1;
+        u.shake *= 0.86;
+        let which = u.deep.which;
+        if u.deep.beaten {
+            if said {
+                self.go_white(Then::Up(Some(which)));
+            }
+            return;
+        }
+        if busy {
+            return;
+        }
+        let (dx, dy) = arrows();
+        // X lets go of a cord, or tears a sheet up: once, for a press.
+        let still = if which == 0 { btn(BTN_B) } else { btnp(BTN_B) };
+        u.deep.update(Input { dx, dy, act: btnp(BTN_A), still, hurry: btn(BTN_X) });
+        for e in u.deep.events.clone() {
+            use deep::Event as E;
+            match e {
+                E::Step => self.sfx.play(Cue::Step { on: None, hurry: btn(BTN_X) }),
+                E::Room => {
+                    self.sfx.play(Cue::DoorOpens);
+                    self.days.got_to(&u.deep);
+                    self.store();
+                    self.room_note(u);
+                }
+                E::LightOn => self.sfx.play(Cue::Switch(true)),
+                E::LightOff => self.sfx.play(Cue::Switch(false)),
+                E::ItFalls => {
+                    self.sfx.play(Cue::Falls);
+                    u.shake = 3.0;
+                }
+                E::Fell => self.sfx.play(Cue::Falls),
+                E::PickUp => self.sfx.play(Cue::Plug(0)),
+                E::PlugIn => self.sfx.play(Cue::Plug(1)),
+                E::LetGo => self.sfx.play(Cue::Plug(2)),
+                E::Taut => self.sfx.play(Cue::Refuse),
+                E::Cut => self.sfx.play(Cue::Plug(3)),
+                E::HandIn => self.sfx.play(Cue::PageTurn),
+                E::TornUp => self.sfx.play(Cue::Tears),
+                E::Plate(down) => self.sfx.play(if down { Cue::PlateDown } else { Cue::PlateUp }),
+                E::Struck(_) => {
+                    self.sfx.play(Cue::Tears);
+                    u.shake = 2.0;
+                }
+                E::Signed => self.sfx.play(if which == 1 { Cue::DialTone } else { Cue::Ink }),
+                E::Caught => {
+                    self.sfx.play(Cue::Caught);
+                    u.shake = 2.5;
+                }
+                E::Beaten => {
+                    self.sfx.play(Cue::Lamp);
+                    self.say(script::UNDER_LAST[which].iter().copied());
+                }
+            }
+        }
+        // Whatever is there walks about, too.
+        if let (Area::Dark(a), 0) = (&u.deep.area, self.t % 26) {
+            if !a.lit {
+                if let Some(c) = a.coats.iter().find(|c| c.falls == 0) {
+                    let near = (1.0 - (c.body.x - a.you.x).hypot(c.body.y - a.you.y) / 200.0).max(0.0);
+                    self.sfx.play(Cue::ItsStep { near, pan: ((c.body.x - a.you.x) / 120.0).clamp(-1.0, 1.0), wading: false, place: 5 });
+                }
+            }
+        }
+    }
+    /// What a room says for itself on coming in, once.
+    fn room_note(&mut self, u: &mut Under) {
+        if u.deep.boss() && !u.named {
+            (u.age, u.named) = (0, true);
+        }
+        self.tell(script::UNDER_ROOMS[u.deep.which][u.deep.room]);
+    }
+
+    fn hearing(&mut self, h: &mut Hearing, trace: &mut Vec<f32>, busy: bool, said: bool) {
+        if said {
+            h.said();
+            if h.part == Part::Asked {
+                let answers = script::COURT_ANSWERS.iter().map(|a| a.0).collect();
+                self.ask = Some(Choice { answers, picked: 0, about: Asked::Oath });
+            } else if h.part == Part::Over {
+                self.go_white(Then::Next);
+            }
+            return;
+        }
+        if busy {
+            return;
+        }
+        let (was, part) = (h.at, h.part);
+        h.update(btn(BTN_B));
+        if h.listening {
+            // The pen goes on, whether or not there is anything.
+            let last = trace.last().copied().unwrap_or(0.0);
+            trace.push(last + (h.loud() - last) * 0.2);
+            if trace.len() > 600 {
+                trace.drain(..300);
+            }
+            if let (script::Heard::Said(who, l), true) = (&h.now().1, h.k.is_multiple_of(3)) {
+                if (h.k as f32 * 0.7) < l.len() as f32 {
+                    self.sfx.play(Cue::Letter(*who));
+                }
+            }
+        }
+        if let Some(n) = h.note {
+            let both = matches!(h.now().1, script::Heard::Song { both: true, .. });
+            self.sfx.play(Cue::Sung { midi: n.0, frames: n.1, both });
+        }
+        if h.at != was && matches!(h.now().1, script::Heard::Song { .. }) {
+            self.sfx.play(Cue::BreathHeld);
+        }
+        if h.part == Part::After && part != Part::After {
+            self.say(script::COURT_AFTER.iter().copied());
+        }
     }
 
     // ------------------------------------------------- the curve, the street
@@ -1308,6 +1507,10 @@ impl Game {
         if matches!(&self.state, State::Night(d) if d.met.is_none()) {
             v.push("Wake up".into());
         }
+        if matches!(&self.state, State::Under(u) if !u.deep.beaten) {
+            v.push("This room again".into());
+            v.push("Wake up".into());
+        }
         v.push(format!("Text: {}", ["slow", "steady", "quick"][s.speed as usize]));
         v.push(format!("Gentle: {}", if s.gentle { "on" } else { "off" }));
         if !matches!(self.state, State::Title { .. }) {
@@ -1339,12 +1542,22 @@ impl Game {
                 if let State::Night(d) = &mut self.state {
                     d.sim.gentle = self.days.save.gentle;
                 }
+                if let State::Under(u) = &mut self.state {
+                    u.deep.gentle = self.days.save.gentle;
+                }
             }
             _ if !pressed => return,
             "Go on" => self.pause = None,
+            "This room again" => {
+                self.pause = None;
+                if let State::Under(u) = &mut self.state {
+                    *u.deep = Deep::new(u.deep.which, u.deep.room, u.deep.gentle);
+                }
+            }
             "Wake up" => {
                 self.pause = None;
-                self.go(Then::Wake { caught: false });
+                let deep = matches!(self.state, State::Under(_));
+                self.go(if deep { Then::Up(None) } else { Then::Wake { caught: false } });
             }
             _ => {
                 self.pause = None;
@@ -1363,6 +1576,21 @@ impl Game {
         (self.talk, self.ask, self.book) = (None, None, None);
         match then {
             Then::Title => self.state = State::Title { picked: 0, wipe: 0 },
+            Then::Resume if self.days.save.under > 0 => self.go_under(self.days.save.under as usize - 1),
+            Then::Under(n) => self.go_under(n),
+            Then::Up(beaten) => {
+                let last = self.days.come_up(beaten);
+                self.sfx.play(Cue::Wake { caught: false });
+                self.beat();
+                match (beaten, &mut self.state) {
+                    (Some(_), _) if !last => {
+                        let lines = self.back_cover();
+                        self.state = State::Cover { shown: lines.len(), lines, k: 0.0, ink: false };
+                    }
+                    (_, State::Flat(f)) if f.hour == Hour::Evening && !last => f.hour = Hour::Dark,
+                    _ => {}
+                }
+            }
             Then::Resume if self.days.save.asleep > 0 => self.sleep(self.days.save.asleep as usize - 1),
             Then::Resume | Then::Beat => self.beat(),
             Then::Next => {
@@ -1397,6 +1625,23 @@ impl Game {
         }
     }
 
+    /// The lines inside the back cover, in the order they are written there.
+    fn back_cover(&self) -> Vec<&'static str> {
+        (0..3).filter(|n| self.days.save.beaten >> n & 1 != 0).map(|n| script::BACK_COVER[n]).collect()
+    }
+
+    fn go_under(&mut self, which: usize) {
+        let deep = Box::new(self.days.go_under(which));
+        self.store();
+        let mut u = Under { deep, age: 0, named: false, shake: 0.0 };
+        self.room_note(&mut u);
+        if u.deep.room == 0 {
+            let note = self.talk.take().map(|t| t.lines).unwrap_or_default();
+            self.say(script::UNDER_FIRST[which].iter().copied().chain(note));
+        }
+        self.state = State::Under(u);
+    }
+
     fn sleep(&mut self, place: usize) {
         let night = self.days.sleep(place);
         self.store();
@@ -1404,7 +1649,7 @@ impl Game {
         self.fx.clear();
         self.lead = (0.0, 0.0);
         self.follow((sim.you.x, sim.you.y), sim.map(), 1.0);
-        self.state = State::Night(Dreaming { sim, age: 0, met: None, lost: 0, toast: ("", 0), by_lamp: 0, tip: ("", 0), opened: Vec::new(), made: Default::default() });
+        self.state = State::Night(Dreaming { sim, age: 0, met: None, lost: 0, toast: ("", 0), stood: 0, by_lamp: 0, tip: ("", 0), opened: Vec::new(), made: Default::default() });
         if place == 0 && self.days.save.lucid() && !self.days.save.lucid_told {
             self.days.save.lucid_told = true;
             self.say(script::LUCID.iter().copied());
@@ -1450,7 +1695,14 @@ impl Game {
                 State::Street(Box::default())
             }
             Beat::LastLine => State::LastLine { picked: 0, written: 0.0 },
-            Beat::Credits => State::Credits { scroll: 0.0 },
+            Beat::Credits => State::Credits { scroll: 0.0, last: false },
+            Beat::LastCredits => State::Credits { scroll: 0.0, last: true },
+            Beat::BackCover => State::Cover { lines: self.back_cover(), shown: 1, k: 0.0, ink: false },
+            Beat::InInk => State::Cover { lines: script::TOLD_AT_LAST.to_vec(), shown: 1, k: 0.0, ink: true },
+            Beat::Hearing => {
+                self.say(script::COURT.iter().copied());
+                State::Hearing { h: Box::default(), trace: Vec::new() }
+            }
         };
     }
 
@@ -1459,7 +1711,7 @@ impl Game {
     fn scene(&mut self, scene: script::Scene, hour: Hour, with: With) -> Flat {
         let mut f = Flat::new(hour, with);
         let theirs = match with {
-            With::Phone => scene[0].0 == Who::Fran,
+            With::Phone => matches!(scene[0].0, Who::Fran | Who::Joan),
             With::Knock | With::Callers => true,
             _ => false,
         };
@@ -1503,6 +1755,7 @@ impl Game {
                 out.at = Where::Flat(f.hour as u8);
                 out.panic = f.nerve.as_ref().map_or(0.0, |n| n.level);
                 out.radio = 0.35;
+                out.tuned = f.tuned as f32 / TUNED_AFTER as f32;
             }
             State::Page | State::Report { .. } | State::LastLine { .. } => out.at = Where::Flat(0),
             State::Nights { .. } => out.at = Where::Black,
@@ -1542,6 +1795,29 @@ impl Game {
                 });
             }
             State::Credits { .. } => out.at = Where::Credits,
+            State::Cover { .. } => out.at = Where::Flat(0),
+            State::Hearing { h, .. } => {
+                out.at = Where::Hearing;
+                out.staying = h.listening;
+            }
+            State::Under(u) => {
+                out.at = Where::Under(u.deep.which);
+                let (x, y) = (u.deep.you().x, u.deep.you().y);
+                let near = |ox: f32, oy: f32| (1.0 - (ox - x).hypot(oy - y) / 220.0).max(0.05);
+                let boss = u.deep.boss() && u.deep.lost == 0 && !u.deep.beaten && self.talk.is_none();
+                out.it_near = match &u.deep.area {
+                    _ if !boss => 0.0,
+                    Area::Dark(a) => a.coats.iter().filter(|c| c.falls == 0).map(|c| near(c.body.x, c.body.y)).fold(0.0, f32::max),
+                    Area::Line(a) if a.held > 0 => 0.0,
+                    Area::Line(a) => a.tones.iter().map(|c| near(c.x, c.y)).fold(0.0, f32::max),
+                    Area::Copies(a) => a.pen.as_ref().filter(|_| a.clock > 0).map_or(0.0, |p| near(p.x, p.y)),
+                };
+                out.hunted = match &u.deep.area {
+                    Area::Dark(a) => !a.lit,
+                    Area::Line(_) => true,
+                    Area::Copies(a) => a.after == Some(2),
+                };
+            }
             State::Title { .. } | State::Lines { .. } | State::Between => {}
         }
         if self.book.as_ref().is_some_and(|b| b.read_over > 0.0) {
@@ -1589,7 +1865,31 @@ impl Game {
             State::LastLine { picked, written } => {
                 log_view::draw_last_entry(&script::LAST_ENTRIES, *picked, written.min(1.0), t);
             }
-            State::Credits { scroll } => log_view::draw_lines(script::CREDITS, *scroll, 1.0, t),
+            State::Credits { scroll, last } => {
+                log_view::draw_lines(if *last { script::LAST_CREDITS } else { script::CREDITS }, *scroll, 1.0, t);
+            }
+            State::Under(u) => {
+                let mut ellis = body(u.deep.you(), btn(BTN_X));
+                if let Area::Dark(a) = &u.deep.area {
+                    // An arm up, for a moment.
+                    if a.lit && a.since < 14 {
+                        ellis.pose = Pose::Reach;
+                    }
+                }
+                deep_view::draw(&u.deep, ellis, t);
+                if self.clear_view() {
+                    deep_view::draw_name(u.deep.which, u.named, u.age);
+                }
+            }
+            State::Cover { lines, shown, k, ink } => deep_view::draw_page(lines, *shown, *k, *ink, t),
+            State::Hearing { h, trace } => {
+                hearing_view::draw(h, trace, t);
+                if self.clear_view() && !h.listening && matches!(h.part, Part::Tape) {
+                    hint(script::COURT_HOLD, 60);
+                } else if self.clear_view() && h.part == Part::Heard {
+                    hint(script::COURT_RISE, 60);
+                }
+            }
         }
         camera(0, 0);
         if let Some(b) = &self.book {
@@ -1641,6 +1941,8 @@ impl Game {
         let mut ellis = body(&f.you, btn(BTN_X));
         if f.nerve.is_some() {
             ellis.pose = Pose::Reach;
+        } else if btn(BTN_B) && ellis.pose == Pose::Stand && self.clear_view() {
+            ellis.pose = Pose::Hold;
         }
         let answered = f.waiting.is_none();
         let mut keepsakes = [false; 7];
@@ -1666,6 +1968,12 @@ impl Game {
             near: f.near().filter(|_| self.clear_view() && !f.in_bed),
         };
         flat_view::draw(&look, t);
+        if f.tuned > 240 {
+            // Everything but the radio goes a bit further off.
+            let k = (f.tuned - 240) as f32 / (TUNED_AFTER - 240) as f32;
+            rectfill(0, 0, W, H, with_alpha(DARK, (k * 170.0) as u8));
+            art::glow(154, 62, 26, sdk::rgb(0x7a, 0xd8, 0x9a), 0.25 + 0.5 * k);
+        }
         if let Some((step, k)) = f.beyond {
             flat_view::draw_beyond(step, k, t);
         }
@@ -1697,6 +2005,13 @@ impl Game {
         if let Some(k) = d.met {
             dream_view::draw_meeting(s.place, k, t);
             return;
+        }
+        if d.stood > 480 {
+            // The light was in the way of it.
+            let k = ((d.stood - 480) as f32 / (DOWN_AFTER - 480) as f32).min(1.0);
+            let (x, y) = middle((s.you.x as i32 / 16, 10));
+            let x = x.clamp(9.0 * TS, 25.0 * TS);
+            art::glow(x as i32 - cam.0, y as i32 - cam.1, 30 + (k * 30.0) as i32, sdk::rgb(0xe8, 0xb8, 0x60), 0.12 + 0.6 * k);
         }
         dream_view::draw_arrival(s.place, d.age);
         if !self.clear_view() {
@@ -1863,7 +2178,10 @@ impl Game {
             State::Curve { c, .. } => format!("curve {:?} told {}", c.task, c.told),
             State::Street(st) => format!("street {} asking {}", st.next, st.asking),
             State::LastLine { picked, .. } => format!("last line {picked}"),
-            State::Credits { .. } => "credits".into(),
+            State::Credits { last, .. } => format!("credits {last}"),
+            State::Under(u) => format!("under {} room {} lost {} beaten {}", u.deep.which, u.deep.room, u.deep.lost > 0, u.deep.beaten),
+            State::Cover { shown, .. } => format!("cover {shown}"),
+            State::Hearing { h, .. } => format!("hearing {:?} {}", h.part, h.at),
         };
         let book = self.book.as_ref().map(|b| format!(", book at {} {:?} {}", b.entry, b.hand, if b.refusal.1 > 0 { b.refusal.0 } else { "" }));
         let talk = self.talk.as_ref().map(|t| format!(", {:?}: {}", t.lines[0].0, t.lines[0].1));
@@ -1911,6 +2229,11 @@ impl Game {
                 let n = c.next().unwrap_or((0.0, 0.0));
                 ("curve", format!("{:.1} {:.1} task={:?} next={:.0},{:.0} stay={}", c.you.x, c.you.y, c.task, n.0, n.1, c.stay))
             }
+            State::Under(u) => {
+                let d = &u.deep;
+                ("under", format!("{:.1} {:.1} which={} room={} t={} lost={} tries={}", d.you().x, d.you().y, d.which, d.room, d.t, d.lost, d.tries))
+            }
+            State::Hearing { h, .. } => ("hearing", format!("0 0 part={:?} at={}", h.part, h.at)),
             State::Street(st) => ("street", format!("{:.1} 0 next={}", st.you.x, st.next)),
             _ => ("other", String::new()),
         };
@@ -1930,10 +2253,26 @@ impl Game {
     /// then; 7 the last night; 8 June; 9 after the end; 0 the stairwell.
     /// N: the next beat, or finish the dream. G: gone to its goal, or
     /// to the next thing at the curve. L: at the
-    /// next lamp. W: wake, badly. Works from the title.
+    /// next lamp. W: wake, badly. Works from the title. U and 1-3: under, and
+    /// N there is the next room; U and 4: September.
     #[cfg(feature = "debug")]
     fn debug(&mut self) {
         if !key(b'D' as u32) {
+            return;
+        }
+        if key(b'U' as u32) {
+            for n in 1..=4u8 {
+                if keyp((b'0' + n) as u32) {
+                    self.days = Days::new(Save { noted: true, speed: 2, chapter: 9, order: [1, 2, 3, 4, 5, 6], known: 0x7e, owned: 0xffff, ..Save::default() });
+                    (self.then, self.pause, self.fade) = (None, None, 0.0);
+                    if n < 4 {
+                        self.arrive(Then::Under(n as usize - 1));
+                    } else {
+                        (self.days.save.chapter, self.days.save.beaten) = (10, 7);
+                        self.arrive(Then::Beat);
+                    }
+                }
+            }
             return;
         }
         for n in 0..=9u8 {
@@ -1964,6 +2303,17 @@ impl Game {
             }
             (self.days.save.chapter, self.days.save.beat) = (n, 0);
             return self.arrive(Then::Beat);
+        }
+        if let (State::Under(u), true) = (&mut self.state, keyp(b'N' as u32)) {
+            let (which, room) = (u.deep.which, u.deep.room + 1);
+            if room < deep::rooms(which).len() {
+                *u.deep = Deep::new(which, room, u.deep.gentle);
+                self.days.got_to(&u.deep);
+                (u.age, u.named) = (0, u.deep.boss());
+            } else {
+                self.arrive(Then::Up(Some(which)));
+            }
+            return;
         }
         if keyp(b'N' as u32) {
             let then = match &self.state {
@@ -2046,7 +2396,8 @@ fn dream_look<'a>(d: &'a Dreaming, days: &Days) -> DreamLook<'a> {
         it,
         lit: s.lit,
         last_lamp: s.lamp,
-        taken: s.taken,
+        // All to do with copies: there it is again.
+        taken: if days.in_triplicate(s.page, s.taken) { s.taken & !(1 << form_in_stacks()) } else { s.taken },
         doors: s.doors,
         its_doors: &d.opened,
         ways: if s.place == 0 { days.save.ways() as u8 } else { 0 },

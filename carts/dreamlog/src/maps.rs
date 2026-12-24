@@ -11,6 +11,17 @@ pub fn dream(n: usize) -> &'static Dream {
     [&STAIR, &ALLOT, &TERM, &STACKS, &BATHS, &FOUNDRY, &HILL, &CURVE][n]
 }
 
+/// In the stairwell, up against the wall of the pit.
+pub fn by_the_drop(tile: (i32, i32)) -> bool {
+    let at = |x: i32, y: i32| STAIR.rows.get(y as usize).and_then(|r| r.as_bytes().get(x as usize)).copied();
+    (-2..=2).any(|dy| (-2..=2).any(|dx| at(tile.0 + dx, tile.1 + dy) == Some(b':')))
+}
+/// In STACKS, where the blank form was.
+pub fn the_form() -> (i32, i32) {
+    let y = STACKS.rows.iter().position(|r| r.contains('f')).unwrap();
+    (STACKS.rows[y].find('f').unwrap() as i32, y as i32)
+}
+
 /// THE STAIRWELL: a ring of flights, every one of which goes down.
 static STAIR: Dream = Dream {
     page: Page { a: Matter::Snow, b: Matter::Snow, it: Manner::Waits },

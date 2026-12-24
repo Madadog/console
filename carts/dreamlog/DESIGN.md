@@ -221,6 +221,74 @@ the curve, and flowers. Kofi at the plot, and the beans. A tram comes. Get on, o
 let it go and walk. Neither is better. In the evening the log asks for one line,
 and the player makes it. The inquest is in September.
 
+That is the whole of it for somebody who looks for nothing else. Nothing on the
+way says that there is anything else.
+
+## What isn't in the log
+
+Three places that no page describes, each with something in it that has to be
+beaten. Beating one leaves a line of pencil inside the back cover. With all three
+there is a September.
+
+They are not dreams of the accident, so they can't be rewritten: there is no page
+for them, no word helps, and nothing chases breath. Each has one new rule, taught
+in four rooms, and then its owner, who lives by the same rule, in three rounds.
+Losing a round goes back to the first round, or, gently, only to the same one. A
+room lost is begun again at once, and nobody wakes. How far you had got is kept.
+
+### Finding them
+
+Only when you are lucid (two dreams finished), only while nothing is waiting for
+you at home, and once each. Nothing in the log, the pause menu or the credits
+mentions them, and the save doesn't count them. Each is found by doing something
+the game has already taught, for longer than there is any reason to, or where
+there is no reason to.
+
+| Place | How in | What gives it away |
+|---|---|---|
+| LOWER GROUND | In the stairwell, stand still at the edge of the drop for 17 seconds | The light has always gone off when you stand still. From 8 seconds something is lit, down there; from 10, somebody walks |
+| THE EXCHANGE | At the flat's radio, hold your breath (X) for 13 seconds | *Somewhere under it there's one note.* From 4 seconds the room goes dark round the radio and the hiss leans in |
+| TRIPLICATE | In THE STACKS, after it is finished, take the form, and then by a lamp write PAPER, PAPER, COPIES. The form is back in the return slot | The sign on the slot: PLEASE COMPLETE ALL THREE COPIES. *Nobody has.* The third blank is Ida's, and refuses you until she has gone home |
+
+### What is in them
+
+| | LOWER GROUND | THE EXCHANGE | TRIPLICATE |
+|---|---|---|---|
+| Rule | Light. Some floor is there only in the light and some only in the dark. Stand still and it goes off; **Z** puts it on | Cords. **Z** takes one up, and it runs out behind you as you walk. It can't be crossed, by you or by another, and there is only so much. Walking back winds it in; **X** lets go | Copies. **Z** hands the sheet in: it is all done again with you on it, as you were. Three sheets. **X** tears up the one in your hand |
+| Owner | THE CARETAKER: your own uniform coat. It walks only in the dark | THE ENGAGED TONE. It bounces, bends towards whoever is talking, and cuts a cord that isn't plugged in at both ends | THE EXAMINER, with a red pen. It strikes out the nearest one that moves |
+| Beaten by | Putting the light on when it stands where there is floor only in the dark | Shutting it in with cords, in less and less room | All three of you in the three boxes, at once: one of you is followed so that the others can sign |
+| What it had on it | A label. *1 radio handset, key stuck down* | A sticker. *All radio traffic is recorded and kept* | A form. *Name of interested person. Document asked for* |
+
+"You cannot fight it" still holds. The light is put out, a line is plugged in, a
+form is filled in properly. Nobody is hit.
+
+### September
+
+Three lines of pencil from three nights, never put side by side: which is what
+was wrong with the four letters about the curve. The handset was sending for
+forty-one minutes. So there is a recording, and Ellis may ask for it.
+
+It is not a hidden memory. Ellis doesn't remember any of it afterwards either. It
+is told, like everything else, by a machine.
+
+* Ellis asks, on one sheet. Joan rings: she logged it as a stuck key and turned it
+  down. Mr Cole asks for it to be played once, in the room, with the doors shut,
+  and to use the other door. He still doesn't meet Ellis, and isn't asked to.
+* **The hearing**, Monday 14 September 2026. The coroner asks whether there had
+  ever been any difficulty at the curve. Ellis can say so aloud or decline; the
+  form is read out if Ellis declines. Neither is better.
+* The recording runs **only while X is held**: the breath that was for hiding is
+  for listening. Let go and it stops. It is mostly small talk. Ellis goes. Ida
+  sings, because nobody is listening. Ellis comes back. *Was somebody singing?*
+* What it doesn't say: that it was all right, why the walk, why the coming back.
+  Ida says of *I'm sorry* that it's rather a big one and she's cold. What she does
+  leave is a message for Priya, which Ellis said would be passed on, and forgot,
+  and which is now delivered.
+* On the last page, in ink: *It was both of us singing.*
+
+If all three are found before June, the credits come as they always did, and then
+September. If after, it begins at once.
+
 ## Play
 
 Arrows walk. **Z** look, take, talk, write. **X** (hold) hold still and hold your
@@ -281,6 +349,12 @@ from any state you can get into; that it cannot be finished with the words it
 came with; and that nothing needs a word from later on. A bot then plays the real
 simulation from the first phone call to the last line.
 
+Each room of the three places is got through by a search or a bot that presses
+the same buttons a player has; the bosses can be beaten, and can beat you. In THE
+EXCHANGE taking every cord the short way fails in every room after the first. The
+three can be found in any order, before June or after, and September can't be
+reached with two.
+
 ## Content note, shown before the title
 
 > This is about a fatal tram accident, guilt, nightmares, and being unable to
@@ -298,8 +372,10 @@ Support lines in the credits. The crash can be skipped.
 | `words.rs`, `world.rs` | words, ground, the map format, reactions | no |
 | `maps.rs` | the maps, as text | no |
 | `sim.rs`, `presence.rs` | walking, breath, the thing in the dream, plates, meeting | no |
+| `deep.rs`, `deep/` | what isn't in the log: the three places, their rooms, their owners | no |
+| `hearing.rs` | September: the question and the recording | no |
 | `days.rs` | progress, the order of days, the save | no |
 | `solve.rs`, `bot.rs`, `tests.rs` | proofs (tests only; the bot may also run a demo) | no |
 | `game.rs` | input, states, text box, camera | yes |
-| `art.rs`, `dream_view.rs`, `flat_view.rs`, `log_view.rs`, `street_view.rs`, `curve_view.rs` | drawing | yes |
+| `art.rs`, `dream_view.rs`, `flat_view.rs`, `log_view.rs`, `street_view.rs`, `curve_view.rs`, `deep_view.rs`, `hearing_view.rs` | drawing | yes |
 | `sfx.rs`, `score.rs`, `samples.rs` | sound | yes |

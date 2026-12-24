@@ -8,6 +8,8 @@
 //! `bot.rs` plays the whole thing.
 
 pub mod days;
+pub mod deep;
+pub mod hearing;
 pub mod maps;
 pub mod presence;
 pub mod samples;
@@ -29,11 +31,15 @@ mod art;
 #[cfg(target_arch = "wasm32")]
 mod curve_view;
 #[cfg(target_arch = "wasm32")]
+mod deep_view;
+#[cfg(target_arch = "wasm32")]
 mod dream_view;
 #[cfg(target_arch = "wasm32")]
 mod flat_view;
 #[cfg(target_arch = "wasm32")]
 mod game;
+#[cfg(target_arch = "wasm32")]
+mod hearing_view;
 #[cfg(target_arch = "wasm32")]
 mod log_view;
 #[cfg(target_arch = "wasm32")]
