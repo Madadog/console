@@ -270,7 +270,7 @@ impl EventHandler for Stage {
 
 pub fn run(a: &Args) -> Result<(), String> {
     let caps = Caps { name: "gl", shaders: &Shader::ALL, default_shader: Shader::Sharp, fullscreen: true };
-    let fe = Frontend::new(a, caps);
+    let fe = Frontend::new(a, caps)?;
     let conf = conf::Conf {
         window_title: fe.title(),
         window_width: (fe.screen_w * a.scale) as i32,

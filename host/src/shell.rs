@@ -41,6 +41,12 @@ impl Shell {
         sh
     }
 
+    /// A cart started the way a replay was. `cart` runs in place of its own.
+    pub fn replaying(cart: &Path, r: &crate::replay::Replay, opts: Options) -> Shell {
+        let rt = Runtime::again(cart, r);
+        Shell { opts, browser: None, cart: Some(Cart { rt, path: cart.to_path_buf() }), overlay: false, quit: false }
+    }
+
     /// Whether the browser is what's on screen (alone, or over a cart).
     pub fn browsing(&self) -> bool {
         self.cart.is_none() || self.overlay
@@ -252,7 +258,7 @@ mod tests {
         let (a, b) = (dir.join("a_one.wat"), dir.join("b_two.wat"));
         std::fs::write(&a, crate::cart::tests::STATEFUL).unwrap();
         std::fs::write(&b, crate::cart::tests::STATEFUL.replace("1023", "511")).unwrap();
-        let opts = Options { seed: 1, fuel: 10_000_000, persist: false };
+        let opts = Options { seed: 1, fuel: 10_000_000, persist: false, record: false };
         let mut sh = Shell::new(Some(&dir), opts);
         sh.browser.as_mut().unwrap().wait_for_previews();
 

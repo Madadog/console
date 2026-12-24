@@ -146,7 +146,7 @@ pub fn scan(root: &Path) -> Vec<(PathBuf, u64)> {
 
 /// Run a cart headlessly and capture its screen.
 pub fn capture(path: &Path, opts: &Options) -> Shot {
-    let opts = Options { seed: 1, persist: false, ..*opts };
+    let opts = Options { seed: 1, persist: false, record: false, ..*opts };
     let mut rt = Runtime::load(path, &opts);
     for _ in 0..PREVIEW_FRAMES {
         if rt.error.is_some() || rt.console().quit {
@@ -560,7 +560,7 @@ mod tests {
         )
         .unwrap();
         std::fs::write(d.join("broken.wasm"), b"not wasm").unwrap();
-        let opts = Options { fuel: 1_000_000, seed: 1, persist: false };
+        let opts = Options { fuel: 1_000_000, seed: 1, persist: false, record: false };
         let mut b = Browser::new(&d, &opts);
         b.wait_for_previews();
         assert_eq!(b.entries.len(), 2);

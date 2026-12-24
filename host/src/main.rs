@@ -21,6 +21,7 @@ mod gfx;
 mod input;
 mod lint;
 mod post;
+mod replay;
 mod shell;
 mod shot;
 mod state;
@@ -65,6 +66,16 @@ OPTIONS:
                         headless: move the pointer by DX,DY on each of frames
                         N..=M (what a grabbing cart reads); repeatable
     --wav FILE          headless: record the sound to a 48 kHz stereo WAV
+    --replay FILE       play a recorded run back, in the very cart it was made
+                        with (or in CART, to see what a change does to it).
+                        With --headless: all of it, at once, and says whether
+                        it looked the same
+    --from WHEN         start from there: a frame (900), a time (1:02 or 62.5s)
+    --until WHEN        or a mark (mark1); headless: and stop there
+    --sheet FILE        headless replay: save a PNG of 24 moments between the two
+    --replays           list the replays in FOLDER, with their marks
+    --no-record         don't record a replay of this run
+    --record            headless: record one
     --bench [FILTER]    time every drawing primitive in both colour modes; with
                         a CART or FOLDER, also time whole carts per frame
     --lint              look over a CART, or every cart in FOLDER, for sound the
@@ -81,6 +92,8 @@ KEYS (window):
     F5  reload cart / rescan     F6  save state      F7  load state
     F8  next state slot (1-4)    F9  next shader     F10 perf overlay
     F11 fullscreen (gl)          F12 screenshot      hold ` fast forward
+    Ctrl+B  mark this moment in the replay, which is always being recorded
+        (to replays/ next to the cart; F12 marks it too)
     Ctrl+P / Pause  pause        Ctrl+N  step one frame
     Esc releases a grabbed mouse, then opens the browser over the cart
         (Esc again resumes it)
@@ -130,6 +143,14 @@ pub struct Args {
     pub mute: bool,
     pub bench: Option<String>,
     pub lint: bool,
+    /// A replay to play back, and which part of it.
+    pub replay: Option<PathBuf>,
+    pub from: Option<String>,
+    pub until: Option<String>,
+    pub sheet: Option<PathBuf>,
+    pub replays: bool,
+    pub no_record: bool,
+    pub record: bool,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -164,6 +185,13 @@ fn parse_args() -> Result<Args, String> {
             "--wav" => a.wav = Some(it.next().ok_or("--wav needs a path")?.into()),
             "--mute" => a.mute = true,
             "--lint" => a.lint = true,
+            "--replay" => a.replay = Some(it.next().ok_or("--replay needs a file")?.into()),
+            "--from" => a.from = Some(it.next().ok_or("--from needs a frame, time or mark")?),
+            "--until" => a.until = Some(it.next().ok_or("--until needs a frame, time or mark")?),
+            "--sheet" => a.sheet = Some(it.next().ok_or("--sheet needs a path")?.into()),
+            "--replays" => a.replays = true,
+            "--no-record" => a.no_record = true,
+            "--record" => a.record = true,
             "--bench" => {
                 a.bench = Some(String::new());
                 // An optional filter word follows, unless it is a path.
@@ -291,7 +319,7 @@ fn scripted(a: &Args, f: u32, inp: &mut input::Input) {
 }
 
 fn run_headless(a: &Args) -> Result<(), String> {
-    let opts = cart::Options { fuel: a.fuel, seed: a.seed.unwrap_or(1), persist: true };
+    let opts = cart::Options { fuel: a.fuel, seed: a.seed.unwrap_or(1), persist: true, record: a.record };
     let mut sh = shell::Shell::new(a.cart.as_deref(), opts);
     if let Some(b) = &mut sh.browser {
         b.wait_for_previews();
@@ -352,6 +380,76 @@ fn run_headless(a: &Args) -> Result<(), String> {
     }
 }
 
+/// Moments on a sheet: this many across, and in all.
+const ACROSS: u32 = 4;
+const MOMENTS: u32 = 24;
+
+/// Plays a replay as fast as it goes, and shows or tells what was asked for.
+fn run_replay(a: &Args, path: &std::path::Path) -> Result<(), String> {
+    let r = replay::Replay::open(path)?;
+    println!("{}", r.about());
+    let when = |w: &Option<String>, or: u32| w.as_ref().map_or(Ok(or), |w| r.when(w)).map(|f| f.min(r.frames));
+    let (from, until) = (when(&a.from, 0)?, when(&a.until, r.frames)?);
+    if from > until {
+        return Err("--from is after --until".into());
+    }
+    let cart = a.cart.clone().unwrap_or_else(|| r.cart());
+    let mut rt = cart::Runtime::again(&cart, &r);
+    let fps = r.start.fps;
+    let mut p = replay::Player::new(r);
+    // The frames after which to look, evenly spread, from the first to the last.
+    let moments: Vec<u32> = (0..MOMENTS).map(|i| from + ((until - from) as u64 * i as u64 / (MOMENTS as u64 - 1)) as u32).collect();
+    let mut shots: Vec<(u32, Vec<u32>, usize, usize)> = Vec::new();
+    let mut sound = Vec::new();
+    loop {
+        if a.sheet.is_some() && moments.contains(&p.frame) {
+            let g = &rt.console().gfx;
+            let mut rgb = Vec::new();
+            g.to_rgb(&mut rgb);
+            font::draw_overlay(&mut rgb, g.w as usize, g.h as usize, 2, g.h - 8, &format!("{} ({})", replay::clock(p.frame, fps), p.frame), 0xffffff);
+            shots.push((p.frame, rgb, g.w as usize, g.h as usize));
+        }
+        if p.frame >= until || rt.error.is_some() || !p.step(&mut rt) {
+            break;
+        }
+        let s = rt.console_mut().audio.take();
+        if a.wav.is_some() && p.frame > from {
+            sound.extend(s);
+        }
+    }
+    // The check of the last frame comes after it.
+    if until == p.replay.frames && rt.error.is_none() {
+        p.step(&mut rt);
+    }
+    println!("stopped after frame {} ({}); it looked {}", p.frame, replay::clock(p.frame, fps), p.verdict());
+    if let Some(path) = &a.screenshot {
+        shot::save_png(&rt.console().gfx, path, a.shot_scale.unwrap_or(1))?;
+        println!("wrote {}", path.display());
+    }
+    if let Some(path) = &a.wav {
+        wav::write(path, &sound)?;
+        println!("wrote {} ({:.2} s of sound)", path.display(), sound.len() as f32 / 2.0 / audio::RATE as f32);
+    }
+    if let Some(path) = &a.sheet {
+        let (w, h) = shots.iter().fold((1, 1), |(w, h), s| (w.max(s.2 + 2), h.max(s.3 + 2)));
+        let across = ACROSS as usize;
+        let mut sheet = vec![0x404040; w * across * h * shots.len().div_ceil(across)];
+        for (i, (_, rgb, sw, _)) in shots.iter().enumerate() {
+            for (y, row) in rgb.chunks(*sw).enumerate() {
+                let at = (i / across * h + y) * w * across + i % across * w;
+                sheet[at..at + sw].copy_from_slice(row);
+            }
+        }
+        let tall = sheet.len() / (w * across);
+        shot::save_rgb(&sheet, (w * across) as u32, tall as u32, path, 1)?;
+        println!("wrote {}", path.display());
+    }
+    match &rt.error {
+        Some(e) => Err(format!("the cart halted: {e}")),
+        None => Ok(()),
+    }
+}
+
 fn run_window(a: &Args) -> Result<(), String> {
     let backend = a.backend.as_deref().or(BACKENDS.first().copied());
     match backend {
@@ -371,7 +469,11 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let result = if args.lint {
+    let result = if args.replays {
+        replay::list(args.cart.as_deref().unwrap_or(std::path::Path::new(".")))
+    } else if let (Some(r), true) = (&args.replay, args.headless) {
+        run_replay(&args, r)
+    } else if args.lint {
         let cart = args.cart.as_deref().unwrap_or(std::path::Path::new("."));
         let own = args.hold != 0 || !(args.at.is_empty() && args.mouse.is_empty() && args.keys.is_empty() && args.motion.is_empty());
         let script = |f: u32, i: &mut input::Input| scripted(&args, f, i);

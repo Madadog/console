@@ -4,6 +4,7 @@ use crate::audio::modular::Cord;
 use crate::audio::{Chip, FilterMode, Source, RATE, VOICES};
 use crate::gfx::{Affine, ColorMode, Gfx, Sheet, Src, Tex};
 use crate::input::Input;
+use crate::replay::{Marked, Recorder, Replay, Start};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use crate::state::{self, Dec, Enc};
@@ -27,10 +28,40 @@ pub struct Console {
     pub fps: u32,
     pub fps_changed: bool,
     pub quit: bool,
-    save_path: Option<PathBuf>,
+    save: Save,
     pub log: VecDeque<String>,
     /// Sound calls so far, when somebody wants to know (`--lint`).
     pub calls: Option<Vec<SoundCall>>,
+}
+
+/// Where `save` and `load` go.
+enum Save {
+    Nowhere,
+    File(PathBuf),
+    /// For replays, which start from the save as it was and leave the file be.
+    Memory(Option<Vec<u8>>),
+}
+
+impl Save {
+    fn read(&self) -> Option<Vec<u8>> {
+        match self {
+            Save::Nowhere => None,
+            Save::File(p) => std::fs::read(p).ok(),
+            Save::Memory(m) => m.clone(),
+        }
+    }
+
+    /// Whether there is anywhere to write to, and how that went.
+    fn write(&mut self, data: &[u8]) -> Option<std::io::Result<()>> {
+        match self {
+            Save::Nowhere => None,
+            Save::File(p) => Some(std::fs::write(p, data)),
+            Save::Memory(m) => {
+                *m = Some(data.to_vec());
+                Some(Ok(()))
+            }
+        }
+    }
 }
 
 /// One call to a sound function.
@@ -52,7 +83,7 @@ pub struct SoundCall {
 const MAX_CALLS: usize = 1 << 20;
 
 impl Console {
-    fn new(seed: u64, save_path: Option<PathBuf>) -> Console {
+    fn new(seed: u64, save: Save) -> Console {
         Console {
             gfx: Gfx::new(DEFAULT_W, DEFAULT_H, ColorMode::Indexed),
             audio: Chip::default(),
@@ -64,7 +95,7 @@ impl Console {
             fps: 60,
             fps_changed: true,
             quit: false,
-            save_path,
+            save,
             log: VecDeque::new(),
             calls: None,
         }
@@ -115,6 +146,8 @@ pub struct Options {
     pub seed: u64,
     /// Whether `save`/`load` use `<cart>.sav`. Off for throwaway runs such as previews.
     pub persist: bool,
+    /// Whether to record a replay of the run.
+    pub record: bool,
 }
 
 pub struct Runtime {
@@ -132,26 +165,38 @@ pub struct Runtime {
     /// Fuel burnt in `update` and in `draw` since the start.
     pub burnt: [u64; 2],
     pub error: Option<String>,
+    rec: Option<Recorder>,
 }
 
 impl Runtime {
     /// Loads a `.wasm` (or `.wat`) cart. Never fails: errors are captured in
     /// `self.error` so frontends can show them on screen.
     pub fn load(path: &Path, opts: &Options) -> Runtime {
-        Runtime::open(path, opts, None)
+        Runtime::open(path, opts, None, Runtime::save_for(path, opts))
     }
 
     /// Like `load`, but noting every sound call, from the first.
     pub fn listen(path: &Path, opts: &Options) -> Runtime {
-        Runtime::open(path, opts, Some(Vec::new()))
+        Runtime::open(path, opts, Some(Vec::new()), Runtime::save_for(path, opts))
     }
 
-    fn open(path: &Path, opts: &Options, calls: Option<Vec<SoundCall>>) -> Runtime {
+    /// Starts a cart the way it was started for a replay.
+    pub fn again(path: &Path, r: &Replay) -> Runtime {
+        let opts = Options { fuel: r.start.fuel, seed: r.start.seed, persist: false, record: false };
+        Runtime::open(path, &opts, None, Save::Memory(r.start.save.clone()))
+    }
+
+    fn save_for(path: &Path, opts: &Options) -> Save {
+        if opts.persist { Save::File(path.with_extension("sav")) } else { Save::Nowhere }
+    }
+
+    fn open(path: &Path, opts: &Options, calls: Option<Vec<SoundCall>>, save: Save) -> Runtime {
         let mut config = Config::default();
         config.consume_fuel(true);
         let engine = Engine::new(&config);
-        let save_path = opts.persist.then(|| path.with_extension("sav"));
-        let mut store = Store::new(&engine, Console::new(opts.seed, save_path));
+        // As it is before the cart gets to change it.
+        let saved = if opts.record { save.read() } else { None };
+        let mut store = Store::new(&engine, Console::new(opts.seed, save));
         store.data_mut().calls = calls;
         let mut rt = Runtime {
             store,
@@ -164,19 +209,26 @@ impl Runtime {
             spent: [0.0; 2],
             burnt: [0; 2],
             error: None,
+            rec: None,
         };
-        if let Err(e) = rt.boot(&engine, path) {
-            rt.fail(e);
+        match rt.boot(&engine, path) {
+            Ok(code) if opts.record => {
+                let start = Start { hash: rt.hash, seed: opts.seed, fuel: opts.fuel, fps: rt.console().fps, save: saved };
+                rt.rec = Some(Recorder::new(path, code, start));
+            }
+            Ok(_) => {}
+            Err(e) => rt.fail(e),
         }
         rt
     }
 
-    fn boot(&mut self, engine: &Engine, path: &Path) -> Result<(), String> {
+    /// Returns the cart's code.
+    fn boot(&mut self, engine: &Engine, path: &Path) -> Result<Vec<u8>, String> {
         let bytes = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
         // Text carts are compiled to binary here so the module can be patched.
-        let bytes = wat::parse_bytes(&bytes).map_err(|e| format!("invalid cart: {e}"))?;
-        self.hash = state::fnv1a(&bytes);
-        let (bytes, globals) = state::export_globals(&bytes);
+        let code = wat::parse_bytes(&bytes).map_err(|e| format!("invalid cart: {e}"))?;
+        self.hash = state::fnv1a(&code);
+        let (bytes, globals) = state::export_globals(&code);
         self.globals = globals;
         let module = Module::new(engine, &bytes[..]).map_err(|e| format!("invalid cart: {e}"))?;
         let mut linker = Linker::<Console>::new(engine);
@@ -202,13 +254,16 @@ impl Runtime {
                 f.call(&mut self.store, ()).map_err(|e| describe(&e, name))?;
             }
         }
-        Ok(())
+        Ok(code.into_owned())
     }
 
     /// Runs one frame: `update` then `draw`. Input must already be sampled.
     pub fn frame(&mut self) {
         if self.error.is_some() {
             return;
+        }
+        if let Some(r) = &mut self.rec {
+            r.input(&self.store.data().input);
         }
         for (i, (name, f)) in [("update", self.update), ("draw", self.draw)].into_iter().enumerate() {
             if let Some(f) = f {
@@ -228,6 +283,19 @@ impl Runtime {
         c.audio.render_frame(fps);
         c.frame = c.frame.wrapping_add(1);
         c.time += 1.0 / c.fps as f64;
+        if let Some(r) = &mut self.rec {
+            r.ran(&self.store.data().gfx);
+        }
+    }
+
+    /// Marks this moment in the replay being recorded.
+    pub fn mark(&mut self, what: &str) -> Option<Marked> {
+        self.rec.as_mut()?.mark(what)
+    }
+
+    /// The replay being recorded.
+    pub fn recorder(&self) -> Option<&Recorder> {
+        self.rec.as_ref()
     }
 
     /// Serialize the running cart: memory, mutable globals and console state.
@@ -343,6 +411,9 @@ impl Runtime {
         c.audio = audio;
         c.quit = false;
         self.error = None;
+        if let Some(r) = &mut self.rec {
+            r.state(data);
+        }
         Ok(())
     }
 
@@ -381,6 +452,10 @@ impl Runtime {
         g.text(&text, 4, 2, 7);
         c.gfx = g;
         self.error = Some(msg);
+        // However short the run was, this is worth looking into.
+        if let Some(r) = &mut self.rec {
+            r.flush();
+        }
     }
 }
 
@@ -395,7 +470,7 @@ pub fn bad_imports(bytes: &[u8]) -> Result<Vec<String>, String> {
     register(&mut linker).map_err(|e| format!("host API: {e}"))?;
     linker.allow_shadowing(true);
     loop {
-        let mut store = Store::new(&engine, Console::new(1, None));
+        let mut store = Store::new(&engine, Console::new(1, Save::Nowhere));
         let result = linker.instantiate_and_start(&mut store, &module);
         let Err(e) = &result else { return Ok(bad) };
         let (name, ty) = match e.kind() {
@@ -566,21 +641,19 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
         if r.len() > MAX_SAVE {
             return Ok(-1);
         }
-        Ok(match &c.save_path {
-            Some(p) => match std::fs::write(p, &mem[r]) {
-                Ok(()) => 0,
-                Err(e) => {
-                    c.push_log(format!("save failed: {e}"));
-                    -1
-                }
-            },
+        Ok(match c.save.write(&mem[r]) {
+            Some(Ok(())) => 0,
+            Some(Err(e)) => {
+                c.push_log(format!("save failed: {e}"));
+                -1
+            }
             None => -1,
         })
     })?;
     l.func_wrap("lumen", "load", |mut caller: C<'_>, ptr: i32, cap: i32| -> Result<i32, Error> {
         let (mem, c) = split(&mut caller)?;
         let r = range(mem.len(), ptr, cap)?;
-        let Some(data) = c.save_path.as_ref().and_then(|p| std::fs::read(p).ok()) else {
+        let Some(data) = c.save.read() else {
             return Ok(-1);
         };
         let n = data.len().min(r.len());
@@ -1032,7 +1105,7 @@ pub(crate) mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(format!("{name}.wat"));
         std::fs::write(&path, wat).unwrap();
-        let mut rt = Runtime::load(&path, &Options { fuel: 1_000_000, seed: 1, persist: false });
+        let mut rt = Runtime::load(&path, &Options { fuel: 1_000_000, seed: 1, persist: false, record: false });
         for _ in 0..frames {
             rt.frame();
         }

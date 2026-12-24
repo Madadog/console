@@ -38,7 +38,7 @@ fn map_key(k: Key) -> Option<u8> {
 
 pub fn run(a: &Args) -> Result<(), String> {
     let caps = Caps { name: "minifb", shaders: SHADERS, default_shader: Shader::Nearest, fullscreen: false };
-    let mut fe = Frontend::new(a, caps);
+    let mut fe = Frontend::new(a, caps)?;
     let mut title = fe.title();
     let mut window = Window::new(
         &title,

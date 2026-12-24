@@ -7,6 +7,7 @@ use crate::cart::Options;
 use crate::font;
 use crate::input::key;
 use crate::post::{self, Shader};
+use crate::replay::{clock, Player, Replay};
 use crate::shell::Shell;
 use crate::Args;
 use std::path::{Path, PathBuf};
@@ -80,6 +81,8 @@ pub struct Frontend {
     cart_ms: f32,
     /// The grab was active last tick (to announce how to release it).
     grab_hinted: bool,
+    /// The replay being played back.
+    player: Option<Player>,
     #[cfg(feature = "audio")]
     audio: Option<crate::audio_out::AudioOut>,
 }
@@ -88,18 +91,39 @@ fn mtime(p: &Path) -> Option<SystemTime> {
     std::fs::metadata(p).and_then(|m| m.modified()).ok()
 }
 
+/// Starts a replay, and runs it up to `--from`.
+fn open_replay(path: &Path, a: &Args, opts: Options) -> Result<(Shell, Player), String> {
+    let r = Replay::open(path)?;
+    eprintln!("lumen: {}", r.about());
+    let from = a.from.as_ref().map_or(Ok(0), |f| r.when(f))?.min(r.frames);
+    let mut shell = Shell::replaying(&a.cart.clone().unwrap_or_else(|| r.cart()), &r, opts);
+    let mut player = Player::new(r);
+    if let Some(c) = &mut shell.cart {
+        while player.frame < from && player.step(&mut c.rt) {
+            c.rt.console_mut().audio.take();
+        }
+    }
+    Ok((shell, player))
+}
+
 /// `game.wasm` -> `game.state2`.
 pub fn state_path(cart: &Path, slot: u8) -> PathBuf {
     cart.with_extension(format!("state{slot}"))
 }
 
 impl Frontend {
-    pub fn new(a: &Args, caps: Caps) -> Frontend {
+    pub fn new(a: &Args, caps: Caps) -> Result<Frontend, String> {
         let seed = a.seed.unwrap_or_else(|| {
             SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(7)
         });
-        let opts = Options { fuel: a.fuel, seed, persist: true };
-        let shell = Shell::new(a.cart.as_deref(), opts);
+        let opts = Options { fuel: a.fuel, seed, persist: true, record: !a.no_record };
+        let (shell, player) = match &a.replay {
+            Some(p) => {
+                let (shell, player) = open_replay(p, a, opts)?;
+                (shell, Some(player))
+            }
+            None => (Shell::new(a.cart.as_deref(), opts), None),
+        };
         let mut shader = caps.default_shader;
         let mut osd = None;
         if let Some(s) = a.shader {
@@ -146,11 +170,12 @@ impl Frontend {
             meter: (Instant::now(), 0, 0.0),
             cart_ms: 0.0,
             grab_hinted: false,
+            player,
             #[cfg(feature = "audio")]
             audio,
         };
         f.compose(&HostInput::default());
-        f
+        Ok(f)
     }
 
     fn say(&mut self, msg: impl Into<String>) {
@@ -179,13 +204,13 @@ impl Frontend {
 
     /// Whether the host pointer should be visible over the screen.
     pub fn cursor_visible(&self) -> bool {
-        !self.grab_active() && (self.shell.browsing() || self.shell.cart.as_ref().is_none_or(|c| c.rt.console().input.cursor))
+        self.player.is_none() && !self.grab_active() && (self.shell.browsing() || self.shell.cart.as_ref().is_none_or(|c| c.rt.console().input.cursor))
     }
 
     /// Whether the backend should hold the pointer in the window: the cart
     /// asked for it and is running.
     pub fn grab_active(&self) -> bool {
-        self.shell.grabbed() && !self.paused
+        self.shell.grabbed() && !self.paused && self.player.is_none()
     }
 
     /// The window lost the pointer (focus or minimise): the cart loses its grab.
@@ -220,6 +245,7 @@ impl Frontend {
         // 60 fps cart runs exactly one frame per refresh instead of 0, 2, 1...
         let dt = if (dt * fps - 1.0).abs() < 0.06 { 1.0 / fps } else { dt };
         let speed = if self.fast { FF_SPEED } else { 1.0 };
+        let stepping = self.step;
         let frames = if self.paused {
             self.due = 0.0;
             std::mem::take(&mut self.step) as u32
@@ -232,9 +258,14 @@ impl Frontend {
         };
 
         for i in 0..frames {
-            self.feed_input(inp, i == 0);
             let t0 = Instant::now();
-            self.shell.frame();
+            if !self.play_back() {
+                if self.paused && !stepping {
+                    break;
+                }
+                self.feed_input(inp, i == 0);
+                self.shell.frame();
+            }
             self.cart_ms = self.cart_ms * 0.9 + t0.elapsed().as_secs_f32() * 100.0;
             let samples = self.shell.take_audio();
             // While fast-forwarding, play one frame's sound per batch so pitch is unchanged.
@@ -257,6 +288,20 @@ impl Frontend {
         }
         self.grab_hinted = grab;
         self.compose(inp);
+    }
+
+    /// Runs the next frame of a replay, if one is playing. When it's over the
+    /// game stops there, and is the player's from then on.
+    fn play_back(&mut self) -> bool {
+        let (Some(p), Some(c)) = (&mut self.player, &mut self.shell.cart) else { return false };
+        if p.step(&mut c.rt) {
+            return true;
+        }
+        eprintln!("lumen: it looked {}", p.verdict());
+        self.player = None;
+        self.paused = true;
+        self.say("REPLAY OVER  (CTRL+P PLAYS ON FROM HERE)");
+        false
     }
 
     #[allow(unused_variables)]
@@ -292,6 +337,9 @@ impl Frontend {
         if ctrl && pressed(b'N') {
             actions.push("step");
         }
+        if ctrl && pressed(b'B') {
+            actions.push("mark");
+        }
         if ctrl && pressed(b'Q') {
             actions.push("quit");
         }
@@ -306,6 +354,8 @@ impl Frontend {
     pub fn action(&mut self, a: &str) {
         match a {
             "quit" => self.quit = true,
+            "reload" | "load" if self.player.is_some() => self.say("NOT DURING A REPLAY"),
+            "mark" => self.mark(""),
             "reload" => {
                 self.shell.reload();
                 if let Some((p, t)) = &mut self.watched {
@@ -347,6 +397,15 @@ impl Frontend {
         }
     }
 
+    /// Marks this moment in the replay, for finding it again.
+    fn mark(&mut self, what: &str) {
+        let m = self.shell.cart.as_mut().and_then(|c| c.rt.mark(what));
+        self.say(match m {
+            Some(m) => format!("{} MARK {} AT {}", m.replay.to_uppercase(), m.mark, clock(m.frame, m.fps)),
+            None => "NOTHING IS BEING RECORDED".into(),
+        });
+    }
+
     fn save_state(&mut self) {
         let slot = self.slot;
         let Some(c) = &self.shell.cart else {
@@ -385,7 +444,12 @@ impl Frontend {
         let stem = base.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let path = base.with_file_name(format!("{stem}-{ts}.png"));
         match crate::shot::save_png(self.shell.gfx(), &path, self.shot_scale) {
-            Ok(()) => self.say(format!("SCREENSHOT {}", path.file_name().unwrap_or_default().to_string_lossy())),
+            Ok(()) => {
+                let file = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                let m = self.shell.cart.as_mut().and_then(|c| c.rt.mark(&file));
+                let mark = m.map_or(String::new(), |m| format!("\n{} MARK {}", m.replay.to_uppercase(), m.mark));
+                self.say(format!("SCREENSHOT {file}{mark}"));
+            }
             Err(e) => self.say(format!("SCREENSHOT FAILED: {e}")),
         }
     }
@@ -413,6 +477,10 @@ impl Frontend {
         i.begin_frame();
         for (k, (dst, &src)) in i.keys.iter_mut().zip(&inp.keys).enumerate() {
             *dst = src && !host_key(k);
+        }
+        // Ctrl+B is a mark, and no key of the cart's.
+        if i.keys[key::CTRL as usize] {
+            i.keys[b'B' as usize] = false;
         }
         i.map_buttons();
         i.mouse_buttons = inp.mouse_buttons;
@@ -452,8 +520,9 @@ impl Frontend {
             if let Some(a) = &self.audio {
                 audio = format!("AUDIO {:.0}MS @{}", a.queued_ms(), a.device_rate);
             }
+            let replay = self.replay_line();
             let text = format!(
-                "{:.0} FPS  {:.1}MS\n{w}X{h} {mode}\nFUEL {}K\n{} {}\n{audio}",
+                "{:.0} FPS  {:.1}MS\n{w}X{h} {mode}\nFUEL {}K\n{} {}\n{audio}{replay}",
                 self.meter.2,
                 self.cart_ms,
                 self.shell.fuel_used() / 1000,
@@ -462,16 +531,24 @@ impl Frontend {
             );
             self.label(&text, 1, 1, 0x9be564);
         }
+        let playing = self.player.as_ref().map(|p| {
+            let fps = p.replay.start.fps;
+            format!("REPLAY {} / {}", clock(p.frame, fps), clock(p.replay.frames, fps))
+        });
         let badge = if self.paused {
-            Some("PAUSED")
+            Some("PAUSED".to_string())
         } else if self.fast {
-            Some(">> X4")
+            Some(">> X4".to_string())
         } else {
             None
         };
+        let badge = match (badge, playing) {
+            (Some(b), Some(p)) => Some(format!("{b}  {p}")),
+            (b, p) => b.or(p),
+        };
         if let Some(b) = badge {
-            let (tw, _) = font::measure(font::FONT_MICRO, b);
-            self.label(b, w as i32 - tw - 2, 1, 0xffd166);
+            let (tw, _) = font::measure(font::FONT_MICRO, &b);
+            self.label(&b, w as i32 - tw - 2, 1, 0xffd166);
         }
         match self.osd.clone() {
             Some((msg, t)) if t.elapsed() < Duration::from_millis(2200) => {
@@ -480,6 +557,12 @@ impl Frontend {
             }
             _ => self.osd = None,
         }
+    }
+
+    /// What is being recorded, and how far it has got.
+    fn replay_line(&self) -> String {
+        let Some(r) = self.shell.cart.as_ref().and_then(|c| c.rt.recorder()) else { return String::new() };
+        format!("\n{} {}", r.name().unwrap_or("REPLAY".into()).to_uppercase(), clock(r.frame, r.fps()))
     }
 
     /// Draw `text` on a black box at (x, y) of the screen.
@@ -521,7 +604,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let cart = dir.join("counter.wat");
         std::fs::write(&cart, crate::cart::tests::STATEFUL).unwrap();
-        let mut f = Frontend::new(&args(&cart), caps());
+        let mut f = Frontend::new(&args(&cart), caps()).unwrap();
         let mut inp = HostInput { window: (640.0, 360.0), ..Default::default() };
         let mut t = Instant::now();
         let frame = |f: &Frontend| f.shell.cart.as_ref().unwrap().rt.console().frame;
@@ -583,12 +666,61 @@ mod tests {
     }
 
     #[test]
+    fn plays_are_recorded_marked_and_played_back() {
+        let dir = std::env::temp_dir().join(format!("lumen-fe-r-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cart = dir.join("counter.wat");
+        std::fs::write(&cart, crate::cart::tests::STATEFUL).unwrap();
+        let mut f = Frontend::new(&args(&cart), caps()).unwrap();
+        let mut inp = HostInput { window: (640.0, 360.0), ..Default::default() };
+        let mut t = Instant::now();
+        let mut run = |f: &mut Frontend, inp: &HostInput, n: u32| {
+            for _ in 0..n {
+                t += Duration::from_nanos(16_666_667);
+                f.tick(inp, t);
+            }
+        };
+        run(&mut f, &inp, 100);
+        // Ctrl+B marks the moment, and the cart hears nothing of the B.
+        inp.keys[key::CTRL as usize] = true;
+        inp.keys[b'B' as usize] = true;
+        run(&mut f, &inp, 1);
+        assert!(!f.shell.cart.as_ref().unwrap().rt.console().input.keys[b'B' as usize]);
+        assert!(f.osd.as_ref().unwrap().0.contains("COUNTER-1 MARK 1 AT 0:01.6"), "{:?}", f.osd);
+        inp.keys = [false; 256];
+        run(&mut f, &inp, 50);
+        let look = |f: &Frontend| {
+            let mut v = Vec::new();
+            f.shell.gfx().to_rgb(&mut v);
+            (f.shell.cart.as_ref().unwrap().rt.console().frame, v)
+        };
+        let end = look(&f);
+        drop(f);
+
+        // From the mark on, in a window; then it stops, and can be played on.
+        let a = Args { cart: None, replay: Some(dir.join("replays/counter-1.replay")), from: Some("mark1".into()), ..args(&cart) };
+        let mut f = Frontend::new(&a, caps()).unwrap();
+        assert_eq!(look(&f).0, 100);
+        inp.keys[b'X' as usize] = true;
+        run(&mut f, &inp, 51);
+        assert_eq!(look(&f), end);
+        run(&mut f, &inp, 20);
+        assert_eq!(look(&f), end, "stopped where it ended");
+        assert!(f.paused && f.player.is_none());
+        f.action("pause");
+        run(&mut f, &inp, 10);
+        assert_eq!(look(&f).0, end.0 + 10);
+        assert!(!dir.join("replays/counter-2.replay").exists());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn mouse_maps_through_the_letterbox() {
         let dir = std::env::temp_dir().join(format!("lumen-fe-m-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let cart = dir.join("counter.wat");
         std::fs::write(&cart, crate::cart::tests::STATEFUL).unwrap();
-        let mut f = Frontend::new(&args(&cart), caps());
+        let mut f = Frontend::new(&args(&cart), caps()).unwrap();
         let (gw, gh) = (f.shell.gfx().w as f32, f.shell.gfx().h as f32);
         // A window twice as wide as the screen's aspect: bars left and right.
         let (ww, wh) = (gw * 4.0, gh * 2.0);
@@ -631,7 +763,7 @@ mod grab_tests {
         std::fs::write(&cart, GRABBER).unwrap();
         let a = Args { cart: Some(cart), seed: Some(3), mute: true, fuel: 10_000_000, ..Default::default() };
         let caps = Caps { name: "test", shaders: &Shader::ALL, default_shader: Shader::Sharp, fullscreen: true };
-        let mut f = Frontend::new(&a, caps);
+        let mut f = Frontend::new(&a, caps).unwrap();
         let mut t = Instant::now();
         let mut inp = HostInput { window: (640.0, 360.0), motion: (7.0, -2.0), ..Default::default() };
         let mut tick = |f: &mut Frontend, inp: &HostInput| {

@@ -77,7 +77,7 @@ pub fn check(path: &Path, fuel: u64, frames: u32, script: Option<Script>) -> Vec
         _ => {}
     }
     let code = read_code(&bytes).unwrap_or_default();
-    let mut rt = Runtime::listen(path, &Options { fuel, seed: 1, persist: false });
+    let mut rt = Runtime::listen(path, &Options { fuel, seed: 1, persist: false, record: false });
     for f in 0..frames {
         if rt.error.is_some() || rt.console().quit {
             break;

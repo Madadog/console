@@ -2,3 +2,4 @@ target/
 carts/target/
 carts/out/
 *.sav
+replays/

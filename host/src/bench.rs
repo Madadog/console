@@ -319,7 +319,7 @@ pub fn run(filter: Option<&str>, carts: Option<&Path>, scale: f64) -> Result<(),
     };
     println!("\n{:<26} {:>12} {:>12}", "cart (300 frames)", "per frame", "fuel/frame");
     for path in list {
-        let mut rt = Runtime::load(&path, &Options { fuel: 500_000_000, seed: 1, persist: false });
+        let mut rt = Runtime::load(&path, &Options { fuel: 500_000_000, seed: 1, persist: false, record: false });
         for _ in 0..30 {
             rt.frame();
         }

@@ -151,6 +151,41 @@ States from when the sound chip had four channels still load.
 While fast-forwarding, sound plays one frame in four, so the pitch stays the
 same.
 
+### Replays
+
+Every windowed run is recorded, so that a moment in it can be found and played
+again exactly: to talk about a bug, or to see what a change does to it.
+
+| Action | Keys |
+|---|---|
+| Mark this moment | Ctrl+B (a screenshot with F12 marks it too) |
+| See which replay it is, and how far along | F10 |
+
+The message says which one: `RUBBLE-7 MARK 2 AT 3:12.4`. Replays go to
+`replays/rubble-7.replay` next to the cart, with a copy of the cart, so they
+still play after it has been rebuilt. Lumen keeps the last 30 of each cart, and
+all with marks; delete those by hand. Runs under five seconds are only kept if
+they have marks or the cart halted. `--no-record` turns it off.
+
+```sh
+lumen --replays carts                               # what there is, with marks
+lumen --replay carts/out/replays/rubble-7.replay --from mark2      # watch it
+lumen --replay R --headless --from 3:00 --until mark2 --sheet s.png  # 24 moments
+lumen --replay R --headless --until 3:12.4 --screenshot shot.png --wav s.wav
+lumen --replay R --headless new.wasm                # with another build
+```
+
+A time is a frame (`900`), `3:12.4`, `62.5s` or `mark1`. In the window, pause,
+step and fast forward work as ever; when the replay ends the game is paused, and
+Ctrl+P plays on from there. The save file is left alone.
+
+A replay holds the random seed, the save file as it was, any states loaded, and
+the input of each frame; that is all a cart ever gets to see. It also has a
+hash of the screen for every second, so playing it back tells whether it went
+the same way. With another build of the cart it does until something changes
+what happens in the game. Adding `trace` calls changes nothing, which makes them
+good for looking into a moment.
+
 ### Cart browser
 
 Started without a cart file, lumen opens a browser that lists every `.wasm`
@@ -235,6 +270,7 @@ do". Exit status is non-zero only for errors.
 | | | | Fullscreen (gl) | F11 |
 | | | | Screenshot | F12 |
 | | | | Pause / step | Ctrl+P / Ctrl+N |
+| | | | Mark this moment in the replay | Ctrl+B |
 | | | | Fast forward | hold ` |
 | | | | Release a grabbed mouse, then open the browser over the cart (Esc again resumes) | Esc |
 | | | | Quit | Ctrl+Q |
@@ -609,6 +645,7 @@ host/     the console
   src/audio/echo.rs      the tape echo
   src/lint.rs      `--lint`
   src/cart.rs      cart loading, fuel limits, host API bindings, save states
+  src/replay.rs    recording runs and playing them back
   src/state.rs     save-state encoding and the wasm global-export patcher
   src/frontend.rs  backend-independent window logic: pacing, hotkeys, states, OSD
   src/backend_gl.rs, src/backend_minifb.rs   window backends
@@ -642,6 +679,7 @@ Run the tests with `cargo test`. They cover:
   the echo, and frame pacing; four-channel carts against hashes of the old
   chip's output; and carts that call everything with nonsense;
 * what `--lint` finds, and what it leaves alone;
+* replays: that they run as the game did, cut short or not, and which are kept;
 * the frontend: pause, step, fast forward, save slots, mouse mapping
   through the letterbox, and the pointer grab (motion, Esc, pause).
 

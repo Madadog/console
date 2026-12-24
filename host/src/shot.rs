@@ -6,7 +6,11 @@ use std::path::Path;
 pub fn save_png(g: &Gfx, path: &Path, scale: u32) -> Result<(), String> {
     let mut rgb = Vec::new();
     g.to_rgb(&mut rgb);
-    let (w, h) = (g.w as u32, g.h as u32);
+    save_rgb(&rgb, g.w as u32, g.h as u32, path, scale)
+}
+
+/// Saves a picture of 0x00RRGGBB pixels.
+pub fn save_rgb(rgb: &[u32], w: u32, h: u32, path: &Path, scale: u32) -> Result<(), String> {
     let (ow, oh) = (w * scale, h * scale);
     let mut bytes = Vec::with_capacity((ow * oh * 3) as usize);
     for y in 0..oh {
