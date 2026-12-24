@@ -19,6 +19,7 @@ pub enum Who {
     Priya,
     Ida,
     Paper,
+    Coroner,
 }
 use Who::*;
 
@@ -35,6 +36,7 @@ impl Who {
             Kofi => "KOFI OSEI",
             Priya => "PRIYA NAIR",
             Ida => "IDA COLE",
+            Coroner => "THE CORONER",
         }
     }
 }
@@ -110,13 +112,14 @@ pub const FIRST_WRITING: Scene = &[
 pub const READ_OVER: &str = "Read it over. Hold Z.";
 
 /// Said over the black when nights go by. One set per gap, in order.
-pub const NIGHTS: [&[&str]; 6] = [
+pub const NIGHTS: [&[&str]; 7] = [
     &["Wednesday. Same dream.", "Thursday. Same dream.", "Friday. Slept."],
     &["Monday. Same dream.", "Tuesday. No dream. Awake.", "Wednesday. Something else."],
     &["Thursday. Same dream.", "Friday. Same dream.", "Saturday. Same dream.", "Sunday. Slept till five."],
     &["Tuesday. Didn't write.", "Wednesday. Didn't write.", "Thursday. Wrote."],
     &["Monday. Same dream.", "Tuesday. Same dream, but shorter."],
     &["Friday. Slept.", "Saturday. Slept.", "Sunday. Same dream. Well."],
+    &["July. Nothing.", "August. Nothing. Beans.", "September. The phone."],
 ];
 
 /// Fran's one small study. After the first dream is finished.
@@ -349,7 +352,7 @@ pub const SIGNS: [&[&str]; 7] = [
         "A poster. ARE YOU FIT FOR DUTY? Somebody has written: YES, WHY",
     ],
     &[
-        "RETURNS. It's full. It's full of forms.",
+        "RETURNS. It's full of forms. PLEASE COMPLETE ALL THREE COPIES. Nobody has.",
         "SPEED AT BATHS CURVE. Dated June. Stamped RECEIVED.",
         "SPEED AT BATHS CURVE. Dated September. A different driver. Stamped RECEIVED.",
         "NEAR MISS, BATHS CURVE. Dated October. RECEIVED. They're all in different drawers.",
@@ -664,6 +667,257 @@ pub const CREDITS: &[&str] = &[
     "Thank you for staying.",
 ];
 
+// ------------------------------------------------------- what isn't in the log
+
+/// The places under the places. Nothing in the game says that they are there.
+pub const UNDER: [&str; 3] = ["LOWER GROUND", "THE EXCHANGE", "TRIPLICATE"];
+pub const UNDER_WHO: [&str; 3] = ["THE CARETAKER", "THE ENGAGED TONE", "THE EXAMINER"];
+
+pub const UNDER_FIRST: [Scene; 3] = [
+    &[
+        (None, "You don't wave an arm. You've never not waved an arm."),
+        (None, "It turns out the light was hiding a flight. The stairs only go down."),
+    ],
+    &[
+        (None, "You hold your breath, so there's only the one thing to listen to. The hiss opens."),
+        (None, "A room full of sockets. It's the depot, if the depot was only telephones."),
+        (None, "Every one of them has the sticker on it. You must have seen that sticker every day you worked there."),
+    ],
+    &[
+        (None, "The form's back. There are three of it, stuck together at the top. White, pink, yellow."),
+        (Paper, "PLEASE COMPLETE ALL THREE COPIES. DO NOT DETACH. PRESS HARD."),
+        (None, "You press hard."),
+    ],
+];
+
+/// Said on coming into a room: how it works, as it comes up, and no more.
+pub const UNDER_ROOMS: [[&str; 7]; 3] = [
+    [
+        "The light goes off if you stand still. This time that's what you want. Z puts it on again.",
+        "",
+        "TIMER SET SHORT TO SAVE CURRENT. You'll have to hurry. (A)",
+        "Two coats on hooks, where nobody could have hung them. In the dark they aren't coats.",
+        "One coat. Uniform issue. It's between you and wherever this goes. It steps down off its hook.",
+        "It picks itself up. It's going to watch its feet now. It won't follow on to nothing, if you wait there.",
+        "It's hung itself up twice. That isn't fair. Nobody says anything about fair.",
+    ],
+    [
+        "Z takes a cord up. Walk it to its other half. Back up and it winds in. X lets it go.",
+        "Nobody can step over a live line. You can't either.",
+        "",
+        "There's only so much cord. TRUNK CALLS WILL BE CUT OFF.",
+        "Engaged. Engaged. It can't cross a line that's been plugged in. Give it less and less room.",
+        "It's got quicker. It bends towards whoever's talking. In a socket it can't touch you.",
+        "Two of them. Of course. It takes two to be engaged.",
+    ],
+    [
+        "Z hands the sheet in, and it's all done again with you in it as you were. X tears this one up.",
+        "Three sheets to a set. Two of them can hold a door for you.",
+        "",
+        "",
+        "Somebody's coming with a red pen. In the box you're in order. It wants all three boxes at once.",
+        "It strikes out whoever's moving, and the nearest first. You could give it somebody to follow.",
+        "SIGN HERE. AND HERE. AND HERE.",
+    ],
+];
+
+/// Beaten: what each of them had on it.
+pub const UNDER_LAST: [Scene; 3] = [
+    &[
+        (None, "It lands three flights down, and this time it doesn't get up. It's only your coat."),
+        (None, "There's a label through the buttonhole, on string. It isn't your writing. It isn't Gran's."),
+        (Paper, "PROPERTY RETAINED. MARR, E. 1 coat. 1 glove, left. 1 radio handset, key stuck down."),
+        (None, "They sent you that list, the first spring. You signed for it. You read as far as 'coat'."),
+    ],
+    &[
+        (None, "It hasn't the room to be engaged. It thins out, and it's a dialling tone, and then it's a sticker."),
+        (Paper, "ALL CALLS ON THIS LINE, AND ALL RADIO TRAFFIC, ARE RECORDED AND KEPT."),
+        (None, "You must have leant on that every night you worked there."),
+    ],
+    &[
+        (None, "Three of you stand very still in three boxes. The pen goes along the row, and hasn't anything to add."),
+        (Paper, "NAME OF INTERESTED PERSON. MARR, E. DOCUMENT ASKED FOR."),
+        (None, "The rest is blank. White copy to the coroner. Pink to file. Yellow, retain."),
+        (None, "It came with the first letter, that word. Interested person. You thought they were being rude."),
+    ],
+];
+
+/// Inside the back cover, in pencil: written in the dark, on three nights.
+pub const BACK_COVER: [&str; 3] = [
+    "They kept the radio out of my cab. The key was stuck down.",
+    "All radio traffic is recorded and kept.",
+    "An interested person can ask for a document. I'm one.",
+];
+/// What stands on the shelf for each, under the keepsakes.
+pub const UNDER_SHELF: [&str; 3] = [
+    "A string label. You don't remember taking it off anything.",
+    "A brass plug on a bit of cord. It isn't plugged into anything.",
+    "A yellow slip, too faint to read. RETAIN, it says at the bottom.",
+];
+
+pub const SIDE_BY_SIDE: Scene = &[
+    (None, "You drop the log, and it lands on its face, open at the wrong end."),
+    (None, "Inside the back cover. Your writing, from three different nights. You'd never put them side by side."),
+];
+pub const ASKING: Scene = &[
+    (None, "If the key was down, it was sending."),
+    (None, "If it was sending, somebody has it. Not what happened. You know what happened. The sound of it."),
+    (None, "You don't have to. It might make things worse. Priya asked you a question, and you said you didn't know."),
+    (None, "One sheet, to the solicitor, for the coroner. You press hard."),
+];
+pub const JOAN_RINGS: Scene = &[
+    (Joan, "It's Joan. I'm ringing you, so that's me in trouble. They've been for the disc."),
+    (Joan, "Channel two. An open mic, from eighteen minutes to twelve. I logged it as a fault, Ellis. 'Stuck key'."),
+    (Joan, "It was making that noise over everybody. I had four crews to talk to. So I turned it down."),
+    (Ellis, "Did you listen to it?"),
+    (Joan, "I turned it down, love. It went on for forty-one minutes, and I turned it down."),
+    (Ellis, "You had four crews to talk to."),
+    (Joan, "Yes. Well. I'm just telling you it's there."),
+];
+pub const OFFICER: Scene = &[
+    (Paper, "From the coroner's officer. The recording is a document, and you may have it before the hearing."),
+    (Paper, "Mr Cole has been told of it. He asks that it be played once, in the room, with the doors shut."),
+    (Paper, "He has not asked who applied. He asks me to say that he will use the other door."),
+    (None, "You write back: in the room, then. Once."),
+];
+pub const FOURTEENTH: Scene = &[
+    (None, "Monday 14 September. Ten to seven. You look at it once."),
+    (None, "Shoes. Chain. Latch. Landing. Stairs. It's a thing you do now, on the way to other things."),
+    (None, "The tram goes round by the baths, slowly, with its new light on."),
+];
+
+/// The room.
+pub const COURT: Scene = &[
+    (None, "It's just a room. There's a jug. The chairs are the kind that stack."),
+    (None, "Priya has sat on the end of a row so that there's somewhere to go. Kofi's in a suit with soil on it."),
+    (None, "A man at the other side, by the other door, with his coat on his knee. You look at the jug."),
+    (Coroner, "This isn't a trial. We're here for who, and when, and where, and how. Nobody's to be blamed in here."),
+    (Coroner, "I've one question for the driver. I must say you needn't answer, if it might be used against you."),
+    (Coroner, "Had you ever had any difficulty at that curve?"),
+];
+pub const COURT_ANSWERS: [(&str, Scene); 2] = [
+    (
+        "Yes. I braked late, three weeks before.",
+        &[
+            (Ellis, "Yes. On the 27th of December I braked late there. I was tired. I took a form, and I didn't hand it in."),
+            (None, "It's quite short, out loud."),
+            (Coroner, "Thank you."),
+        ],
+    ),
+    (
+        "I'd rather not answer.",
+        &[
+            (Ellis, "I'd rather not answer that."),
+            (Coroner, "That's quite all right. I have your form. I'll read it, and you needn't add to it."),
+            (None, "She reads it. It's the same three sentences, in a better voice. It's still you that wrote it."),
+        ],
+    ),
+];
+pub const COURT_TAPE: Scene = &[
+    (Coroner, "There's a recording. It has not been played before. It has the last forty-one minutes of a radio."),
+    (Coroner, "Anybody may go out. Anybody may ask me to stop it, at any time, and I will."),
+    (None, "Nobody goes out."),
+];
+pub const COURT_HOLD: &str = "Hold X, and listen. Let go, and it stops.";
+pub const COURT_RISE: &str = "That's all there is. Let go when you like.";
+
+/// What is on it: the time, who, and what. `Song` is so many lines of the
+/// tune, by one of them or both.
+pub enum Heard {
+    Said(Who, &'static str),
+    Song { lines: usize, both: bool },
+}
+pub const TAPE: &[(&str, Heard)] = {
+    use Heard::*;
+    &[
+        ("23:42", Said(None, "(Glass. A long way off, a bell that has got stuck.)")),
+        ("23:43", Said(Ida, "Well. That was the corner, I suppose.")),
+        ("23:43", Said(Ida, "Don't shout, Ida. They're busy.")),
+        ("23:44", Said(Ellis, "(a long way off) Arms up. That's it. And the sledge. All right, and the sledge.")),
+        ("23:45", Said(None, "(Somebody walks away. It's uphill. You can hear that it's uphill.)")),
+        ("23:46", Said(Ida, "Oh. Well, I should think I would, too.")),
+        ("23:47", Said(None, "(Snow makes a sound, on glass. Nobody comes.)")),
+        ("23:48", Said(Ida, "Nobody's listening, so.")),
+        ("23:48", Song { lines: 2, both: false }),
+        ("23:52", Said(None, "(She goes back to the beginning. There's nobody to tell her to stop.)")),
+        ("23:54", Said(None, "(Somebody walks down.)")),
+        ("23:54", Said(Ellis, "Was somebody singing?")),
+        ("23:54", Said(Ida, "I shouldn't think so.")),
+        ("23:56", Said(Ellis, "On three.")),
+        ("23:56", Said(Priya, "That was two!")),
+        ("23:58", Said(Ida, "There you are. Sit down before you fall down. Is the little boy out?")),
+        ("23:58", Said(Ellis, "He's out. He's cross.")),
+        ("23:59", Said(Ida, "Good. Cross is very good.")),
+        ("00:02", Said(Ida, "There's a man has had 'Bees and How to Keep Them' since 1998. I see him in Boots.")),
+        ("00:02", Said(Ida, "We both look at the toothpaste.")),
+        ("00:06", Said(Ellis, "I think I was asleep.")),
+        ("00:06", Said(None, "(Four seconds. It's a long time, on a tape.)")),
+        ("00:06", Said(Ida, "Yes. I thought you might have been.")),
+        ("00:07", Said(Ellis, "I'm sorry.")),
+        ("00:07", Said(Ida, "I'm not going to do that one, dear. It's rather a big one, and I'm cold.")),
+        ("00:07", Said(Ida, "You could stay, though. I'd like it if somebody stayed.")),
+        ("00:08", Said(Ellis, "All right.")),
+        ("00:11", Said(Ida, "The girl who was counting. She's done all the others first. Quite right.")),
+        ("00:11", Said(Ida, "I'd have been cross if she hadn't. Somebody might tell her. She's got the face of a worrier.")),
+        ("00:11", Said(Ellis, "I'll tell her.")),
+        ("00:14", Said(Ida, "Do you know the second verse?")),
+        ("00:14", Said(Ellis, "No.")),
+        ("00:14", Said(Ida, "Nor do I. Off we go.")),
+        ("00:15", Song { lines: 4, both: true }),
+        ("00:19", Said(None, "(A man's voice. 'Driver. Can you move back for us?' They go on singing.)")),
+        ("00:20", Said(None, "('Driver?')")),
+        ("00:22", Said(Ida, "Go on, now. You've been very good company.")),
+        ("00:23", Said(None, "(A saw starts. Then the battery goes.)")),
+    ]
+};
+
+pub const COURT_AFTER: Scene = &[
+    (None, "Nobody moves the jug."),
+    (None, "Priya has got both hands over her mouth. She's laughing, or it isn't laughing. It's five rows away."),
+    (Priya, "I have not got the face of a worrier."),
+    (None, "It's all right to laugh, it turns out. The coroner does. She writes something down."),
+    (Coroner, "Does it help you to say why you came back down the hill?"),
+    (Ellis, "No. It might have been the singing. Probably."),
+    (Coroner, "Probably will do."),
+    (None, "It isn't over. There's a week of it, and none of it's this. Then they'll say how, and it won't say who."),
+    (None, "The man goes out by the other door, with his coat on. He doesn't look round. You didn't ask him to."),
+    (None, "He's humming. You don't think he knows. He's got the second verse wrong, too."),
+];
+pub const COURT_HOME: Scene = &[
+    (None, "You said you'd tell her. It took you twenty months, and she was in the room. But you did say."),
+    (None, "The log. There's one page left, on the right."),
+];
+/// The last page, in ink.
+pub const TOLD_AT_LAST: [&str; 5] = [
+    "She said to tell Priya. Priya's been told.",
+    "She didn't say it was all right.",
+    "She said stay, and I stayed.",
+    "I don't know why I came back. Probably.",
+    "It was both of us singing.",
+];
+pub const LAST_CREDITS: &[&str] = &[
+    "DREAMLOG",
+    "",
+    "Four people wrote in about a curve.",
+    "Three lines were in the back of a book.",
+    "Somebody has to put them side by side.",
+    "",
+    "An inquest doesn't say whose fault it",
+    "was. This one will take a week. The",
+    "beans are over. The shallots are in.",
+    "",
+    "If any of it is near to home, there",
+    "are people to ring:",
+    "",
+    "UK and Ireland: Samaritans, 116 123",
+    "US and Canada: 988",
+    "Elsewhere: findahelpline.com",
+    "",
+    "Thank you for listening.",
+];
+/// The radio, and the report, once it has been heard.
+pub const RADIO_AFTER: &str = "Six notes, and nobody under it. You turn it off, and it's just quiet. It's quite a nice quiet.";
+
 // ------------------------------------------------ added while building the game
 
 /// Where the save should be, a save from the game that was here before.
@@ -705,7 +959,11 @@ pub fn all_lines() -> Vec<&'static str> {
         FIVE_OH_FOUR, ROSTER, NO_CONTACT, PRIYA_ENVELOPE, FALSE_MORNING, FALSE_TRAM, FALSE_WAKING,
         JO_AT_THE_DOOR, CALLUMS_QUESTION.lead, CALLUMS_QUESTION.after, BLANK_FORM, LUCID, LAST_EVENING, OCTOBER, THE_FORM, FRAN_AGAIN,
         NOT_A_DREAM, PROBABLY, TOLD, CURVE, CURVE_WITH_IDA, PRIYA_ASKS, LAST_MORNING, KOFI_AT_THE_PLOT, TRAM_STOP,
+        SIDE_BY_SIDE, ASKING, JOAN_RINGS, OFFICER, FOURTEENTH, COURT, COURT_TAPE, COURT_AFTER, COURT_HOME,
     ];
+    v.extend(UNDER_FIRST.iter().chain(&UNDER_LAST).chain(COURT_ANSWERS.iter().map(|a| &a.1)).flat_map(|s| s.iter().map(|l| l.1)));
+    v.extend(UNDER_ROOMS.iter().flatten().chain(&BACK_COVER).chain(&UNDER_SHELF).chain(&TOLD_AT_LAST).chain([&COURT_HOLD, &COURT_RISE, &RADIO_AFTER]));
+    v.extend(TAPE.iter().filter_map(|t| if let Heard::Said(_, l) = &t.1 { Some(*l) } else { Option::None }));
     v.extend(scenes.iter().chain(MEETINGS.iter()).chain(CALLUMS_QUESTION.answers.iter().map(|a| &a.1)).flat_map(|s| s.iter().map(|l| l.1)));
     v.extend(DOOR_STEPS.iter().chain(KEEPSAKES.iter()).chain(TRAM_CHOICE.iter()).flat_map(|p| [p.0, p.1]));
     v.extend(REPORT.iter().chain(STREET.iter()).map(|p| p.1));
@@ -731,6 +989,6 @@ mod tests {
             assert!(l.len() <= MAX_LINE, "{} characters: {l}", l.len());
             assert!(l.is_ascii(), "not in the font: {l}");
         }
-        assert!(NOTE.iter().chain(CREDITS).chain(OLD_SAVE).chain(BAD_SAVE).all(|l| l.len() <= 39 && l.is_ascii()));
+        assert!(NOTE.iter().chain(CREDITS).chain(LAST_CREDITS).chain(OLD_SAVE).chain(BAD_SAVE).all(|l| l.len() <= 39 && l.is_ascii()));
     }
 }

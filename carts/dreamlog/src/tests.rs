@@ -712,3 +712,148 @@ fn a_game_put_down_in_the_middle_of_a_dream_is_picked_up_there() {
     assert_eq!((s2.lamp, s2.taken), (s.lamp, s.taken));
     assert_eq!(again.save.owned, d.save.owned);
 }
+
+// ------------------------------------------------- what isn't in the log
+
+/// Everything dreamt, and nothing found.
+fn june() -> Save {
+    Save { chapter: 9, order: [1, 2, 3, 4, 5, 6], owned: 0xffff, known: 0x7e, noted: true, ..Save::default() }
+}
+
+#[test]
+fn a_save_with_nothing_found_in_it_is_the_same_as_it_always_was() {
+    // They are kept in bytes that used to be written as nothing.
+    let none = june().to_bytes();
+    let some = Save { beaten: 5, under: 2, reached: [4, 2, 0], oath: 1, ..june() };
+    let b = some.to_bytes();
+    assert_eq!(none.len(), b.len());
+    assert!(none.iter().zip(&b).take(SAVE_LEN - 2).all(|(n, s)| n == s || *n == 0));
+    assert_eq!(Save::from_bytes(&b), Found::Good(Box::new(some)));
+}
+
+#[test]
+fn nothing_is_found_too_soon_or_twice() {
+    let mut d = Days::new(Save::default());
+    assert!((0..3).all(|n| !d.can_find(n)), "not before you know a dream for one");
+    d.save = june();
+    assert!((0..3).all(|n| d.can_find(n)));
+    d.save.beaten = 2;
+    assert_eq!([0, 1, 2].map(|n| d.can_find(n)), [true, false, true]);
+}
+
+#[test]
+fn the_way_down_is_somewhere_you_can_stand() {
+    let s = Sim::new(maps::dream(0), Days::new(june()).sleep(0));
+    let (w, h) = (s.map().w, s.map().h);
+    let by: Vec<_> = (0..w * h).map(|i| (i % w, i / w)).filter(|&t| maps::by_the_drop(t) && s.at.way(Feet::You, s.tile, t).is_some()).collect();
+    assert!(by.len() > 8, "{by:?}");
+    assert!(!maps::by_the_drop(s.tile), "but not where you come in");
+}
+
+#[test]
+fn the_form_comes_back_when_it_is_all_to_do_with_copies() {
+    let mut d = Days::new(june());
+    let taken = 1 << form_in_stacks();
+    assert!(d.in_triplicate(IN_TRIPLICATE, taken));
+    assert!(!d.in_triplicate(IN_TRIPLICATE, 0), "it has to have been taken");
+    assert!(!d.in_triplicate(maps::dream(3).page, taken));
+    d.save.beaten = 4;
+    assert!(!d.in_triplicate(IN_TRIPLICATE, taken));
+
+    // It can be written by a lamp once she has gone, and never while she's there.
+    for empty in [false, true] {
+        let mut s = Sim::new(maps::dream(3), Night { place: 3, page: maps::dream(3).page, lamp: Some(0), taken: 0, lucid: true, shifted: false, empty, gentle: false });
+        assert!(s.at_lamp().is_some());
+        for m in Manner::ALL {
+            assert_eq!(s.write(2, Word::Manner(m)).is_ok(), empty && m == Manner::Copies, "{m:?}, empty {empty}");
+        }
+        if empty {
+            for blank in 0..2 {
+                assert!(s.page.a == Matter::Paper && blank == 0 || s.write(blank, Word::Matter(Matter::Paper)).is_ok());
+            }
+            assert_eq!(s.page, IN_TRIPLICATE);
+            assert!(s.at.way(Feet::You, s.tile, maps::the_form()).is_some(), "and be walked to");
+        }
+    }
+}
+
+#[test]
+fn all_three_in_any_order_and_then_there_is_september() {
+    for order in [[0, 1, 2], [2, 1, 0], [1, 0, 2]] {
+        let mut d = Days::new(june());
+        for (i, n) in order.into_iter().enumerate() {
+            assert!(d.can_find(n) && d.save.chapter == 9);
+            let deep = d.go_under(n);
+            assert_eq!((deep.which, deep.room), (n, 0));
+            assert!(matches!(Save::from_bytes(&d.save.to_bytes()), Found::Good(_)));
+            assert_eq!(d.come_up(Some(n)), i == 2);
+        }
+        let mut been = Vec::new();
+        while d.save.chapter == 10 {
+            been.push(d.beat());
+            assert_eq!(Save::from_bytes(&d.save.to_bytes()), Found::Good(Box::new(d.save.clone())));
+            d.next();
+        }
+        assert!(been.contains(&Beat::BackCover) && been.contains(&Beat::Hearing) && been.last() == Some(&Beat::LastCredits));
+        assert!(d.save.chapter == 11 && matches!(d.beat(), Beat::Home(_)));
+        assert!((0..3).all(|n| !d.can_find(n)));
+    }
+}
+
+#[test]
+fn found_early_they_wait_for_the_credits() {
+    let mut b = Bot::new(false, false);
+    b.days.save.beaten = 7;
+    b.play();
+    assert_eq!(b.been.last().map(String::as_str), Some("Credits"));
+    assert_eq!(b.days.save.chapter, 10, "the ending there always was, and then the other");
+    // Without them there is only June.
+    let mut b = Bot::new(false, false);
+    b.days.save.beaten = 3;
+    b.play();
+    assert_eq!(b.days.save.chapter, 9);
+}
+
+#[test]
+fn coming_back_up_keeps_how_far_down_you_had_got() {
+    let mut d = Days::new(june());
+    let mut deep = d.go_under(1);
+    deep.room = 2;
+    d.got_to(&deep);
+    d.come_up(None);
+    assert_eq!((d.save.under, d.save.beaten), (0, 0));
+    assert_eq!(d.go_under(1).room, 2);
+    // The last of them is always begun at its beginning.
+    deep.room = 6;
+    d.got_to(&deep);
+    assert_eq!(d.go_under(1).room, 4);
+}
+
+#[test]
+fn the_recording_goes_on_only_while_you_hold_your_breath() {
+    use crate::hearing::*;
+    let mut h = Hearing::new();
+    h.said();
+    h.answer();
+    h.said();
+    assert_eq!(h.part, Part::Tape);
+    for _ in 0..600 {
+        h.update(false);
+    }
+    assert_eq!((h.at, h.k), (0, 0), "nobody is made to hear it");
+    let (mut frames, mut sung) = (0, 0);
+    while h.part == Part::Tape {
+        // Letting go as often as you like loses nothing.
+        h.update(frames % 7 != 0);
+        frames += 1;
+        sung += h.note.is_some() as usize;
+        assert!(frames < 60 * 60 * 6, "it ends");
+    }
+    let songs: usize = script::TAPE.iter().map(|t| if let script::Heard::Song { lines, .. } = t.1 { VERSES[lines] } else { 0 }).sum();
+    assert_eq!(sung, songs);
+    h.update(true);
+    assert_eq!(h.part, Part::Heard, "you let go when you like");
+    h.update(false);
+    h.said();
+    assert_eq!(h.part, Part::Over);
+}

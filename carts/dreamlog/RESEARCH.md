@@ -207,6 +207,31 @@ in full: check the wording before quoting any source. Matched to design v2.
   minutes beside Ida works if they work around Ellis for part of it. [B]
 * Nothing linked Alan Cole or Fran Doyle to a rail accident in one search.
 
+## September (the hearing)
+
+* An interested person can ask a coroner for documents before the hearing, and
+  the coroner should normally provide them, with exceptions. [S]
+  [Rule 13](https://www.legislation.gov.uk/uksi/2013/1616/article/13/made),
+  [Chief Coroner's guidance 44](https://www.judiciary.uk/guidance-and-resources/guidance-no44-disclosure/)
+* Interested persons may question witnesses, and a witness need not answer
+  anything that might incriminate them, and must be told so. [S]
+  [Rule 22](https://www.legislation.gov.uk/uksi/2013/1616/article/22/made)
+  So the coroner says it before asking, and declining is a real answer.
+* **Not confirmed:** that a sound recording counts as a "document" under those
+  rules. The officer's letter says it does. I believe the definition covers it [B],
+  but could not open the rule to check.
+* An inquest answers who, when, where and how. It does not decide blame. [B]
+  The Sandilands tram inquest is the nearest case; families there were unhappy at
+  what was left out. [S] [Leigh Day](https://www.leighday.co.uk/news/news/2021-news/croydon-tram-crash-families-to-challenge-limits-on-inquest-evidence-after-jury-returns-disappointing-verdict)
+* Transport control rooms record their radio, and a stuck key holds a channel
+  open. [S] for the recorders: [Airbus](https://www.criticalcommunications.airbus.com/en/ar-c-communications-recorder)
+  **I found no investigation that turned on a stuck key.** It is plausible, not a
+  precedent. It also stretches belief that nobody played it in fourteen months.
+  Joan's "I logged it as a fault" is the reason given.
+* Someone pinned can talk quite normally and be in great danger when freed. [S]
+  [JEMS](https://www.jems.com/ems-operations/rescue-operations/fdic-2024-preview-death-by-rescue-managing-crush-injuries/)
+  So Ida can be good company until the crew start cutting.
+
 ## Content note
 
 > This is about a fatal tram accident, guilt, nightmares, and being unable to

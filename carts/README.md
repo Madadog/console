@@ -478,6 +478,8 @@ DREAM=2 cargo test -p dreamlog --release --target x86_64-unknown-linux-gnu solve
   needs no word from later on, whichever order the dreams are taken in.
 * A bot plays the real simulation from the first telephone call to the last
   line, in two orders.
+
+There is more in it than it lets on. DESIGN.md says where, if you must.
 * The save survives being old, cut short or damaged.
 * Every line of the script (`script.rs`) fits its box.
 

@@ -18,6 +18,9 @@
 //! | 6 | the room: a loop | the place: a loop | rain: a loop | the air: a loop |
 //! | 7 | radio: a loop; or your heart (1) | your heart (1) | | the tram: a loop |
 //!
+//! Under the dreams it is as in a dream, and what lives there has 5 (1). The
+//! recording is on 0 (talk) and 3 and 5 (singing).
+//!
 //! While a page is read over, the chord has 1 to 5 and 7, a channel for every
 //! note, and the radio keeps out of it.
 //!
@@ -96,6 +99,19 @@ pub enum Cue {
     Post,
     TramBell,
     TramDoors,
+    // Under.
+    /// The timer's light, on or off.
+    Switch(bool),
+    /// Somebody, or their coat, going down.
+    Falls,
+    /// A cord: 0 picked up, 1 plugged in, 2 let go, 3 cut.
+    Plug(u8),
+    /// It isn't engaged any more.
+    DialTone,
+    /// A sheet torn across.
+    Tears,
+    /// A note of the tune, by one of them or both.
+    Sung { midi: u8, frames: u16, both: bool },
 }
 
 /// How things are, this frame.
@@ -138,6 +154,8 @@ pub struct SoundScene {
     /// sitting with Ida.
     pub told: usize,
     pub staying: bool,
+    /// Holding your breath by the radio: 0, up to 1 when it comes clear.
+    pub tuned: f32,
     /// The street's tram: how near, 0-1, and which side.
     pub tram: Option<(f32, f32)>,
 }
@@ -708,6 +726,59 @@ impl Sfx {
                 self.hit(THERE, Hit { env: (0.05, 0.4, 0.0, 0.2), rank: 3, ..puff(2100.0, 0.4, 0.17) }, 0.0);
                 self.then(26, THERE, Hit { rank: 3, ..thud(130.0, 0.26) }, 0.0);
             }
+
+            // A relay, and the tube after it.
+            Cue::Switch(on) => {
+                self.hit(HANDS, Hit { rank: 3, send: 0.5, ..thud(if on { 150.0 } else { 96.0 }, 0.30) }, 0.0);
+                if on {
+                    for at in [6, 11] {
+                        self.then(at, HANDS, Hit { rank: 3, send: 0.4, ..puff(3000.0, 0.02, 0.13) }, 0.0);
+                    }
+                }
+            }
+            Cue::Falls => {
+                self.hit(THERE, Hit { env: (0.05, 0.9, 0.0, 0.3), rank: 4, send: 0.6, src: Triangle, hz: note(57.0), to: note(36.0), secs: 0.8, vol: 0.2, ..HIT }, 0.0);
+                for (at, vol) in [(46, 0.34), (58, 0.2), (66, 0.12)] {
+                    self.then(at, THERE, Hit { rank: 4, send: 0.7, ..thud(70.0, vol) }, 0.0);
+                }
+            }
+            Cue::Plug(0) => self.hit(HANDS, Hit { rank: 2, ..puff(2400.0, 0.03, 0.24) }, 0.0),
+            Cue::Plug(1) => {
+                self.hit(HANDS, Hit { rank: 3, ..thud(210.0, 0.30) }, 0.0);
+                self.then(5, HANDS, key(note(69.0), 0.24), 0.0);
+                self.then(13, HANDS, key(note(74.0), 0.22), 0.0);
+            }
+            Cue::Plug(2) => self.hit(HANDS, Hit { rank: 2, env: (0.004, 0.2, 0.0, 0.05), ..puff(900.0, 0.18, 0.20) }, 0.0),
+            Cue::Plug(_) => self.hit(HANDS, Hit { rank: 4, src: Saw, hz: 700.0, to: 90.0, secs: 0.22, vol: 0.12, dirt: (0.5, 0.3), ..HIT }, 0.0),
+            Cue::DialTone => {
+                let h = Hit { src: Sine, hz: note(67.0), secs: 1.6, env: (0.3, 0.0, 1.0, 1.0), filter: (snd::LOWPASS, 1800.0, 0.0), vol: 0.10, send: 0.3, rank: 4, ..HIT };
+                self.hit(WHO, h, 0.0);
+                self.hit(NEAR, Hit { hz: note(72.0), ..h }, 0.0);
+            }
+            Cue::Tears => {
+                self.hit(HANDS, Hit { rank: 3, env: (0.02, 0.22, 0.0, 0.05), ..puff(2600.0, 0.2, 0.30) }, 0.0);
+                self.then(10, HANDS, Hit { rank: 3, ..puff(1700.0, 0.12, 0.24) }, 0.0);
+            }
+            Cue::Sung { midi, frames, both } => {
+                // She is small, and near the radio, and there is a lot of hiss.
+                let h = Hit {
+                    src: Tuned(VOICE),
+                    hz: note(midi as f32 + 12.0),
+                    secs: frames as f32 / 60.0 * 0.93,
+                    env: (0.10, 0.0, 1.0, 0.25),
+                    filter: (snd::BANDPASS, 1300.0, 0.1),
+                    vol: 0.34,
+                    send: 0.15,
+                    sway: Sway { lfo: (snd::SINE, 5.0), pitch: 0.03, ..STILL },
+                    rank: 2,
+                    ..HIT
+                };
+                self.hit(PIANO_1, h, -0.1);
+                if both {
+                    // And a bit behind, and not quite there.
+                    self.then(5, WHO, Hit { hz: note(midi as f32 - 0.12), vol: 0.30, filter: (snd::BANDPASS, 800.0, 0.1), ..h }, 0.15);
+                }
+            }
         }
     }
 
@@ -924,6 +995,7 @@ impl Sfx {
             self.whoever(s);
             self.body(s);
             self.sing(s);
+            self.under(s);
             self.june(s);
         }
         self.was = *s;
@@ -1020,7 +1092,8 @@ impl Sfx {
             return;
         }
         let was = self.beds[HEART].now;
-        self.bed(HEART, Loop::Radio, loud * if s.hushed { 0.5 } else { 1.0 }, 0.45);
+        // Listened to, it leans in.
+        self.bed(HEART, Loop::Radio, loud * (1.0 + 1.2 * s.tuned) * if s.hushed { 0.5 } else { 1.0 }, 0.45 * (1.0 - s.tuned));
         if self.beds[HEART].now != Loop::Radio {
             return;
         }
@@ -1214,6 +1287,48 @@ impl Sfx {
         self.verse += last as u32;
     }
 
+    /// Whatever lives under there: nothing but a beat, until it is near.
+    fn under(&mut self, s: &SoundScene) {
+        let Where::Under(n) = s.at else { return };
+        if s.it_near <= 0.0 {
+            return;
+        }
+        let near = s.it_near;
+        match n {
+            // It has the caretaker's keys on it, and goes down as it comes.
+            0 if s.hunted => {
+                let fast = (34.0 - 16.0 * near) as u32;
+                if self.t.is_multiple_of(fast) {
+                    let midi = [62, 60, 57, 55][(self.t / fast) as usize % 4];
+                    self.hit(WHO, Hit { src: Tuned(PIANO_LOW), hz: note(midi as f32 - 12.0), secs: 0.3, env: (0.001, 0.5, 0.0, 0.2), vol: 0.12 + 0.24 * near, send: 0.4, ..HIT }, 0.0);
+                }
+            }
+            0 => {
+                // A tube, humming to itself.
+                if self.t.is_multiple_of(96) {
+                    self.hit(WHO, Hit { src: Triangle, hz: note(43.0), secs: 1.4, env: (0.2, 0.0, 1.0, 0.3), filter: (snd::LOWPASS, 420.0, 0.1), vol: 0.10, ..HIT }, 0.0);
+                }
+            }
+            // On for as long as it's off.
+            1 => {
+                if self.t.is_multiple_of(44) {
+                    let h = Hit { src: Sine, hz: note(67.0), secs: 0.34, env: (0.01, 0.0, 1.0, 0.03), filter: (snd::LOWPASS, 1500.0, 0.0), vol: 0.03 + 0.10 * near, send: 0.2, dirt: (0.2, 0.2), ..HIT };
+                    self.hit(WHO, h, 0.0);
+                }
+            }
+            // A typewriter, that stops when it looks up at you.
+            _ => {
+                let gap = if s.hunted { 7 } else { 11 };
+                if self.t.is_multiple_of(gap) && hashed(self.t / gap) % 5 != 0 {
+                    self.hit(WHO, Hit { send: 0.15, ..puff(if s.hunted { 2300.0 } else { 1700.0 }, 0.02, 0.08 + 0.20 * near) }, 0.0);
+                }
+                if self.t.is_multiple_of(gap * 24) {
+                    self.hit(NEAR, Hit { src: Sine, hz: note(88.0), secs: 0.4, env: (0.004, 0.7, 0.0, 0.3), filter: (snd::LOWPASS, 5000.0, 0.0), vol: 0.07, ..HIT }, 0.2);
+                }
+            }
+        }
+    }
+
     /// The tram, and birds.
     fn june(&mut self, s: &SoundScene) {
         match s.tram {
@@ -1257,6 +1372,10 @@ impl Sfx {
     }
 }
 
+fn hashed(n: u32) -> u32 {
+    n.wrapping_mul(0x9E37_79B9) >> 13
+}
+
 /// The room everything is in: a flat, a stairwell, a pool.
 fn echo(at: Where) {
     let (time, back, tone, wobble, smear) = match at {
@@ -1268,6 +1387,10 @@ fn echo(at: Where) {
         Where::Dream(_) => (0.33, 0.50, 1500.0, 0.50, 0.6),
         Where::Curve => (0.10, 0.62, 1800.0, 0.10, 1.0),
         Where::Street => (0.08, 0.30, 3000.0, 0.0, 0.8),
+        Where::Under(0) => (0.23, 0.72, 1300.0, 0.30, 0.9),
+        Where::Under(1) => (0.09, 0.50, 2600.0, 0.10, 1.0),
+        Where::Under(_) => (0.04, 0.30, 3000.0, 0.0, 1.0),
+        Where::Hearing => (0.07, 0.45, 2200.0, 0.0, 1.0),
         _ => (0.13, 0.70, 2200.0, 0.10, 1.0),
     };
     snd::echo(time, back, tone, wobble, smear);

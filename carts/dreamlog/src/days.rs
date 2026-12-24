@@ -4,9 +4,12 @@
 //!
 //! The story is a list of **chapters**, each a list of **beats**. A chapter is
 //! named by how many dreams are finished, 0 to 6; then 7 is the last night, 8
-//! is June, and 9 is after the end. What a beat is depends only on the save
+//! is June, and 9 is after the end. 10 is September, which only comes to
+//! somebody who has been under all three of the places that aren't in the log
+//! (`deep.rs`), and 11 is after that. What a beat is depends only on the save
 //! ([`beats`]), so stopping anywhere and coming back picks up at the same beat.
 
+use crate::deep::{Deep, BEFORE};
 use crate::maps::{self, FlatSpot, Stop};
 use crate::script::*;
 use crate::sim::{rewrite, Input, Night, Sim, Walker, WALK};
@@ -84,6 +87,14 @@ pub struct Save {
     pub gentle: bool,
     /// The note at the front has been read.
     pub noted: bool,
+    /// Bit `n`: what lives in place `n` of `deep.rs` has been beaten.
+    pub beaten: u8,
+    /// One more than the one of them you are in, or 0.
+    pub under: u8,
+    /// The furthest room come to in each.
+    pub reached: [u8; 3],
+    /// What was said to the coroner.
+    pub oath: u8,
 }
 
 impl Default for Save {
@@ -120,6 +131,10 @@ impl Default for Save {
             speed: 1,
             gentle: false,
             noted: false,
+            beaten: 0,
+            under: 0,
+            reached: [0; 3],
+            oath: 0,
         }
     }
 }
@@ -182,6 +197,10 @@ impl Save {
         b.extend([self.margins, self.shifted, self.door, self.door_today as u8, self.door_tries]);
         b.extend([self.woken as u8, self.caught_up as u8, self.lucid_told as u8, self.next, self.read as u8, self.asleep]);
         b.extend([self.callum, self.tram, self.line, self.speed, self.gentle as u8, self.noted as u8]);
+        // These were spare, and nothing, before there was anything under it.
+        b.extend([self.beaten, self.under]);
+        b.extend(self.reached);
+        b.push(self.oath);
         b.resize(SAVE_LEN - 2, 0);
         let s = sum(&b);
         b.extend(s.to_le_bytes());
@@ -235,6 +254,9 @@ impl Save {
         (s.callum, s.tram, s.line, s.speed) = (byte()?, byte()?, byte()?, byte()?);
         s.gentle = byte()? != 0;
         s.noted = byte()? != 0;
+        (s.beaten, s.under) = (byte()?, byte()?);
+        s.reached = [byte()?, byte()?, byte()?];
+        s.oath = byte()?;
         Some(s)
     }
 
@@ -242,7 +264,12 @@ impl Save {
     fn makes_sense(&self) -> bool {
         let finished = self.order.iter().take_while(|&&o| o != 0).count();
         let all: u8 = self.order.iter().filter(|&&o| (1..=6).contains(&o)).fold(0, |m, &o| m | 1 << o);
-        self.chapter <= 9
+        self.chapter <= 11
+            && (self.chapter < 10 || self.all_beaten())
+            && self.beaten < 8
+            && self.under <= 3
+            && (0..3).all(|n| self.reached[n] as usize <= BEFORE[n])
+            && self.oath <= 2
             && (self.beat as usize) < beats(self).len()
             && finished == self.chapter.min(6) as usize
             && self.order[finished..].iter().all(|&o| o == 0)
@@ -268,6 +295,9 @@ impl Save {
     pub fn lucid(&self) -> bool {
         self.dreams() >= 2
     }
+    pub fn all_beaten(&self) -> bool {
+        self.beaten == 7
+    }
     pub fn owns(&self, w: Word) -> bool {
         self.owned & w.bit() != 0
     }
@@ -288,6 +318,13 @@ impl Save {
     pub fn keepsake(&self, place: usize) -> bool {
         self.taken[place] >> keepsake_in(place) & 1 != 0
     }
+}
+
+pub const IN_TRIPLICATE: Page = Page { a: Matter::Paper, b: Matter::Paper, it: Manner::Copies };
+/// Where in `map.things` the blank form is, in STACKS.
+pub fn form_in_stacks() -> usize {
+    static AT: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *AT.get_or_init(|| Map::read(maps::dream(3)).things.iter().position(|t| t.kind == Kind::Form).expect("the form"))
 }
 
 /// Where in `map.things` a dream's keepsake is. The flat asks for all of them
@@ -352,6 +389,13 @@ pub enum Beat {
     Street,
     LastLine,
     Credits,
+    /// Inside the back cover, all of it.
+    BackCover,
+    /// The fourteenth of September.
+    Hearing,
+    /// The last page.
+    InInk,
+    LastCredits,
 }
 
 const COVER: Scene = &[(Who::Paper, COVERING_LETTER)];
@@ -417,11 +461,24 @@ pub fn beats(s: &Save) -> Vec<Beat> {
             LastLine,
             Credits,
         ]),
+        10 => v.extend([
+            Talk(SIDE_BY_SIDE, Evening, Nothing),
+            BackCover,
+            Talk(ASKING, Evening, Letter(5)),
+            Nights(6),
+            Talk(JOAN_RINGS, Day, Phone),
+            Talk(OFFICER, Day, Letter(1)),
+            Talk(FOURTEENTH, Morning, Nothing),
+            Hearing,
+            Talk(COURT_HOME, Evening, Nothing),
+            InInk,
+            LastCredits,
+        ]),
         _ => {}
     }
     match n {
         0..=6 => v.push(Home(Evening)),
-        9 => v.push(Home(Morning)),
+        9 | 11 => v.push(Home(Morning)),
         _ => {}
     }
     v
@@ -449,6 +506,10 @@ impl Days {
     }
     fn chapter(&mut self) {
         self.save.chapter += 1;
+        // It was all there already, and only had to be June first.
+        if self.save.chapter == 9 && self.save.all_beaten() {
+            self.save.chapter = 10;
+        }
         self.save.beat = 0;
         self.save.door_today = false;
     }
@@ -553,6 +614,47 @@ impl Days {
         }
     }
 
+    // ------------------------------------------------- what isn't in the log
+
+    /// Whether anything is to be found: not until you know a dream for one.
+    pub fn can_find(&self, which: usize) -> bool {
+        let s = &self.save;
+        s.lucid() && s.beaten >> which & 1 == 0 && matches!(self.beat(), Beat::Home(_))
+    }
+    /// STACKS, after she has gone: the aisles, the lamps and who is there are
+    /// all to do with copies, so the form has two more under it.
+    pub fn in_triplicate(&self, page: Page, taken: u32) -> bool {
+        self.can_find(2) && self.save.done(3) && page == IN_TRIPLICATE && taken >> form_in_stacks() & 1 != 0
+    }
+    /// Down, or in, or under. Where you had got to.
+    pub fn go_under(&mut self, which: usize) -> Deep {
+        let s = &mut self.save;
+        // Got to by the radio, it isn't a night: the page stays read over.
+        s.read &= s.asleep == 0;
+        (s.asleep, s.under) = (0, which as u8 + 1);
+        Deep::new(which, s.reached[which] as usize, s.gentle)
+    }
+    /// Another room. The last three are always begun at the first of them.
+    pub fn got_to(&mut self, d: &Deep) {
+        self.save.reached[d.which] = self.save.reached[d.which].max(d.room.min(BEFORE[d.which]) as u8);
+    }
+    /// Back in the flat, having beaten it or not. True if that was the last.
+    pub fn come_up(&mut self, beaten: Option<usize>) -> bool {
+        let s = &mut self.save;
+        s.under = 0;
+        if s.done(s.next as usize) {
+            s.next = 0;
+        }
+        if let Some(n) = beaten {
+            s.beaten |= 1 << n;
+        }
+        let now = beaten.is_some() && s.all_beaten() && s.chapter == 9;
+        if now {
+            (s.chapter, s.beat) = (10, 0);
+        }
+        now
+    }
+
     // ----------------------------------------------------------------- the log
 
     /// Write a word at the desk. An error is what the pen says.
@@ -606,6 +708,7 @@ impl Days {
         match what {
             FlatSpot::Window => WINDOW[n],
             FlatSpot::Plant => PLANT[n],
+            FlatSpot::Radio if self.save.chapter == 11 => RADIO_AFTER,
             FlatSpot::Radio => RADIO[n],
             FlatSpot::Clock => if self.ticks() { CLOCK_LATER } else { CLOCK },
             FlatSpot::Phone => PHONE,

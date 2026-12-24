@@ -22,6 +22,10 @@ pub enum Where {
     Curve,
     Street,
     Credits,
+    /// Under the dreams: 0 the lower ground, 1 the exchange, 2 the form.
+    Under(usize),
+    /// A room with the doors shut.
+    Hearing,
 }
 
 /// What goes on until it is told not to.
@@ -94,6 +98,11 @@ pub fn place(at: Where, told: usize, staying: bool, evening: f32) -> (Loop, f32)
         Where::Curve => (Loop::Nothing, 0.0),
         Where::Street => (Loop::June, -31.5 - 3.0 * evening),
         Where::Credits => (Loop::June, -37.0),
+        Where::Under(0) => (Loop::Stairs, -34.0),
+        Where::Under(1) => (Loop::Wires, -34.0),
+        Where::Under(_) => (Loop::Stacks, -34.0),
+        // The hiss is the recording's: the room itself is only quiet.
+        Where::Hearing => (Loop::Room, if staying { -36.0 } else { -46.0 }),
     }
 }
 
@@ -122,6 +131,7 @@ pub fn voice(who: Who) -> Option<Voice> {
         Who::Kofi => v(104.0, 700.0, -18.9),
         Who::Priya => v(262.0, 1200.0, -18.5),
         Who::Ida => v(220.0, 2300.0, -18.1),
+        Who::Coroner => v(185.0, 1000.0, -18.5),
     }
 }
 
@@ -320,9 +330,10 @@ mod tests {
         assert!(frames(&TUNE) > 1000);
     }
 
-    const PLACES: [Where; 14] = [
+    const PLACES: [Where; 18] = [
         Where::Title, Where::Flat(0), Where::Flat(1), Where::Flat(2), Where::Flat(4), Where::Dream(0), Where::Dream(1),
         Where::Dream(2), Where::Dream(3), Where::Dream(4), Where::Dream(5), Where::Dream(6), Where::Street, Where::Credits,
+        Where::Under(0), Where::Under(1), Where::Under(2), Where::Hearing,
     ];
     /// The piano with its channel all the way up, and the low C: measured.
     const PIANO: f32 = -23.6;
@@ -345,7 +356,7 @@ mod tests {
             assert!(l.full() < 0.0, "{l:?} was never measured");
             assert!(amp(lufs - l.full()) <= 1.0, "{at:?}");
         }
-        for who in [Who::Ellis, Who::Fran, Who::Adeyemi, Who::Joan, Who::Jo, Who::Callum, Who::Kofi, Who::Priya, Who::Ida] {
+        for who in [Who::Ellis, Who::Fran, Who::Adeyemi, Who::Joan, Who::Jo, Who::Callum, Who::Kofi, Who::Priya, Who::Ida, Who::Coroner] {
             assert!(amp(SPEECH - voice(who).unwrap().full) <= 1.0, "{who:?}");
         }
     }

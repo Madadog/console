@@ -420,7 +420,9 @@ impl Sim {
         }
         match w {
             Word::Manner(m) => {
-                if self.inked {
+                // It says what she does. Once she has gone home it can be
+                // written that somebody copies: there is only you.
+                if self.inked && !(self.it.is_none() && m == Manner::Copies) {
                     return Err(Refusal::Inked);
                 }
                 self.page.it = m;
