@@ -300,6 +300,8 @@ fn run_headless(a: &Args) -> Result<(), String> {
     let mut warm = [0.0; 2];
     // Seconds in the cart, and which frame; the first has setting up to do.
     let mut slowest = (0.0, 0);
+    // The most fuel an update and a draw burnt, and on which frame.
+    let mut most = [(0, 0); 2];
     for f in 0..a.frames {
         if f == a.frames / 2 {
             warm = sh.spent();
@@ -310,11 +312,17 @@ fn run_headless(a: &Args) -> Result<(), String> {
         let inp = sh.input_mut();
         inp.begin_frame();
         scripted(a, f, inp);
-        let before = sh.spent();
+        let (before, burnt) = (sh.spent(), sh.burnt());
         sh.frame();
         let took: f64 = sh.spent().iter().zip(before).map(|(a, b)| a - b).sum();
         if f > 0 && took > slowest.0 {
             slowest = (took, f);
+        }
+        for i in 0..2 {
+            let used = sh.burnt()[i].saturating_sub(burnt[i]);
+            if f > 0 && used > most[i].0 {
+                most[i] = (used, f);
+            }
         }
         let s = sh.take_audio();
         if a.wav.is_some() {
@@ -335,6 +343,9 @@ fn run_headless(a: &Args) -> Result<(), String> {
     let what = sh.cart_path().map_or("browser".to_string(), |p| p.display().to_string());
     eprintln!("lumen: {what}, {}x{} {:?}, last callback used {} fuel", g.w, g.h, g.mode, sh.fuel_used());
     eprintln!("lumen: update {update:.2} ms, draw {draw:.2} ms per frame, over the last half; slowest frame {:.1} ms (number {})", slowest.0 * 1000.0, slowest.1);
+    let [(update, at), (draw, on)] = most;
+    let mean = sh.burnt().map(|b| b / a.frames.max(1) as u64 / 1000);
+    eprintln!("lumen: fuel per frame: update {}K, at most {}K (number {at}); draw {}K, at most {}K (number {on})", mean[0], update / 1000, mean[1], draw / 1000);
     match sh.error() {
         Some(e) => Err(e.clone()),
         None => Ok(()),

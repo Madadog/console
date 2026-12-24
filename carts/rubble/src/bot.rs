@@ -372,7 +372,7 @@ impl Bot {
                 _ => {}
             }
         }
-        for s in r.shots.iter().filter(|s| s.foe) {
+        for s in r.shots.iter().filter(|s| s.foe && s.id & BACK == 0) {
             let (dx, dy) = (x - s.x, y - s.y);
             let v = s.vx.hypot(s.vy).max(1.0);
             let ahead = (dx * s.vx + dy * s.vy) / v;

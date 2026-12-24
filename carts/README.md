@@ -515,17 +515,20 @@ and the Hollow King the last. `B` on the title screen has a bot play instead.
 | **STAFF** | 50 | Bolts of fire, frost, acid or sand, which stay behind | POUR: a stream of it, then on to the next element |
 | **PICK** | 76 | Weak, but eats through rock. Starts with bombs | DRILL: dash through rock and foes |
 
-| Action | Keys |
-|---|---|
-| Walk | A D or the arrows |
-| Jump, and again off a wall | Space, W or up |
-| Climb chains, vines and rails | W or up, held |
-| Drop through a platform or grating | S or down |
-| Strike / special | left / right mouse button, or J / K |
-| Dodge | Shift or L |
-| Use a tool / take out the next | F or middle mouse button / R |
-| Use the stairs, shops and shrines | E |
-| Map, pause | M, P |
+| Action | Keys | Pad |
+|---|---|---|
+| Walk | A D or the arrows | left / right |
+| Jump, and again off a wall | Space, W or up | A |
+| Climb chains, vines and rails | W or up, held | up, held |
+| Drop through a platform or grating | S or down | down |
+| Strike / special | left / right mouse button, or J / K | B / X |
+| Dodge | Shift or L | Y |
+| Use a tool / take out the next | F or middle mouse button / R | down and X / down and Y |
+| Use the stairs, shops and shrines / leave them | E | START / B |
+| Map, pause | M, P | SELECT, START away from any of those |
+
+The hints on the screen follow whichever was used last. Paused, G (B on a pad)
+twice gives the run up.
 
 Blows go towards the pointer, or straight ahead when the mouse isn't used.
 

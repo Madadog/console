@@ -201,7 +201,8 @@ impl Run {
             m.hp = m.max_hp;
         }
         self.seen = vec![false; self.world.floor.rooms.len()];
-        self.world.focus(x.max(192) as f32, y as f32);
+        let (vx, vy) = self.world.floor.first_view();
+        self.world.focus(vx, vy);
         self.world.warp_pawn(x as f32, y as f32 - 8.0);
     }
 
@@ -291,6 +292,7 @@ impl Run {
         }
         self.collect();
         self.bury();
+        self.settle();
         if self.p.hp <= 0.0 && !self.second_wind() {
             self.p.hp = 0.0;
             self.state = State::Dead;
@@ -407,7 +409,12 @@ impl Run {
                     if spare_thrown && w.bodies[s as usize].as_ref().is_none_or(|b| b.thrown > 0) {
                         continue;
                     }
-                    let (vx, vy) = w.velocity(s as usize);
+                    let (mut vx, mut vy) = w.velocity(s as usize);
+                    // What lands on the player has been stopped by now: go by
+                    // how fast it came.
+                    if let Some(v) = w.bodies[s as usize].as_ref().map(|b| b.before).filter(|v| spare_thrown && v.length() > vx.hypot(vy)) {
+                        (vx, vy) = (v.x, v.y);
+                    }
                     let (rx, ry) = (vx - a.vx, vy - a.vy);
                     // Only what is moving towards them counts, and not what they run into.
                     let (cx, cy) = a.mid();

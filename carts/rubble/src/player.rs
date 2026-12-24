@@ -421,8 +421,16 @@ impl Run {
             let (c, si) = (sw.angle.cos(), sw.angle.sin());
             self.strike(i, third, c * push, si * push * 0.5 - 50.0, true);
         }
-        // Shots can be batted away.
-        self.shots.retain(|t| !t.foe || (t.x - x).hypot(t.y - y) > reach.min(30.0) + 3.0);
+        // Shots can be batted back, the way the blow goes.
+        let (c, si) = (sw.angle.cos(), sw.angle.sin());
+        let near = |t: &Shot| t.foe && t.id & BACK == 0 && (t.x - x).hypot(t.y - y) <= reach.min(30.0) + 3.0;
+        self.shots.retain(|t| !(near(t) && t.id & STUCK != 0));
+        for t in self.shots.iter_mut().filter(|t| near(t)) {
+            let v = (t.vx.hypot(t.vy) * 1.2).max(180.0);
+            (t.vx, t.vy) = (c * v, si * v);
+            t.id |= BACK;
+            t.life = t.life.max(70);
+        }
     }
 
     /// The weapon's effect on the world, once per blow.

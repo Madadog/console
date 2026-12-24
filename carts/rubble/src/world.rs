@@ -10,7 +10,7 @@
 
 use crate::cells::*;
 use crate::chains::*;
-use crate::gen::{prop_cells, shade, Floor, Prop, Thing};
+use crate::gen::{prop_cells, shaded, Floor, Prop, Thing};
 use rapier2d::prelude::*;
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -24,9 +24,13 @@ pub const MAX_BODIES: usize = 180;
 /// Pieces smaller than this crumble into loose cells.
 const MIN_PIECE: usize = 14;
 /// Solid pieces up to this many cells, and this wide, can come loose.
-const MAX_PIECE: usize = 2600;
-const MAX_SPAN: i32 = 120;
+pub(crate) const MAX_PIECE: usize = 2600;
+pub(crate) const MAX_SPAN: i32 = 120;
 const MAX_PARTS: usize = 500;
+/// How deep loose stuff has to be to hold a body as well as it can, and how
+/// well that is.
+const DEEP: i32 = 8;
+const SAND_LIFT: f32 = 8.0;
 
 pub struct Body {
     pub w: i32,
@@ -46,7 +50,7 @@ pub struct Body {
     /// Points just outside the outline that feel for water and sand.
     feelers: Vec<Vector>,
     /// Share of feelers that were in something, last time it was looked at.
-    support: f32,
+    pub(crate) support: f32,
     density: f32,
     embers: u32,
     dirty: bool,
@@ -60,6 +64,9 @@ pub struct Body {
     pub tied: bool,
     /// Outside the window, and so held still.
     pub far: bool,
+    /// Ticks it has lain in one place, roughly, and where: see `settle.rs`.
+    pub(crate) lain: u16,
+    pub(crate) bed: Place,
 }
 
 /// A chunk's place, and its cells.
@@ -114,6 +121,17 @@ impl Body {
     fn set(&mut self, i: usize, c: u16) {
         self.cells[i] = c;
         self.px[i] = color((c >> 8) as Mat, c as u8);
+    }
+
+    /// Neither burning nor about to be mended.
+    pub(crate) fn whole(&self) -> bool {
+        self.embers == 0 && !self.dirty
+    }
+
+    /// Every cell it covers, and what lies there.
+    pub(crate) fn lying(&self) -> Vec<(i32, i32, u16)> {
+        let at = |&(x, y): &(i32, i32)| self.pixel_at(x, y).map(|i| (x, y, self.cells[i])).filter(|c| c.2 != 0);
+        self.stamped.iter().filter_map(at).map(|(x, y, c)| (x, y, cell((c >> 8) as Mat, c as u8 & 15))).collect()
     }
 
     pub fn count(&self) -> usize {
@@ -190,7 +208,7 @@ pub struct World {
     pub bodies: Vec<Option<Box<Body>>>,
     dormant: Vec<Dormant>,
     pub parts: Vec<Part>,
-    loose: VecDeque<(i32, i32)>,
+    pub(crate) loose: VecDeque<(i32, i32)>,
     booms: Vec<(f32, f32, f32)>,
     pub fx: Vec<Fx>,
     /// A body that follows the player so that things slide off them.
@@ -218,12 +236,18 @@ pub struct World {
     pub loaded_chunks: u32,
     /// Chains and bridges still to be hung, when their place is loaded.
     unhung: Vec<(Thing, i32, i32)>,
-    /// Chunks outside the window that were looked at: see `look`.
+    /// Chunks outside the window that were looked at, or that are about to be
+    /// needed: see `look` and `foresee`. Nothing changes them until they load.
     pub(crate) peeked: RefCell<Vec<Peek>>,
+    /// A cell of each piece of rubble that lies on sand alone.
+    pub(crate) perches: Vec<(i32, i32)>,
+    /// What the window was last asked to surround.
+    eye: (f32, f32),
 }
 
 impl World {
-    pub fn new(floor: Floor) -> World {
+    pub fn new(mut floor: Floor) -> World {
+        let ready = std::mem::take(&mut floor.ready);
         let mut phys = PhysicsWorld::new();
         phys.gravity = Vector::new(0.0, GRAVITY * floor.gravity());
         phys.integration_parameters.length_unit = 14.0;
@@ -257,7 +281,9 @@ impl World {
             live: Vec::new(),
             loaded_chunks: 0,
             unhung: Vec::new(),
-            peeked: RefCell::default(),
+            peeked: RefCell::new(ready),
+            eye: (0.0, 0.0),
+            perches: Vec::new(),
             floor,
         };
         w.grid.rng = w.floor.seed | 1;
@@ -280,18 +306,13 @@ impl World {
 
     /// Slides the loaded window so that it surrounds (`x`, `y`).
     pub fn focus(&mut self, x: f32, y: f32) {
-        let want = |v: f32, at: i32| {
-            // A little slack, so pacing over a border doesn't reload it.
-            let c = v as i32 - N / 2;
-            if (c - at).abs() > CHUNK / 2 + 8 { (c + CHUNK / 2).div_euclid(CHUNK) * CHUNK } else { at }
-        };
-        let (nx, ny) = (want(x, self.grid.x0), want(y, self.grid.y0));
+        let (nx, ny) = (corner(x, self.grid.x0), corner(y, self.grid.y0));
         let first = self.held[0].is_none();
+        let was = std::mem::replace(&mut self.eye, (x, y));
         if (nx, ny) == (self.grid.x0, self.grid.y0) && !first {
-            return;
+            return self.foresee(x - was.0, y - was.1);
         }
         let inside = |x0: i32, y0: i32, x1: i32, y1: i32| x0 >= nx && y0 >= ny && x1 < nx + N && y1 < ny + N;
-        self.peeked.get_mut().clear();
         // Bodies leave first, so their cells don't get saved with a chunk.
         for s in 0..self.bodies.len() {
             let Some(b) = self.bodies[s].as_ref().filter(|b| !b.tied) else { continue };
@@ -315,8 +336,14 @@ impl World {
                     self.unload(old);
                 }
                 self.held[slot] = Some(at);
-                let cells = self.fetch(at.0, at.1);
-                self.grid.load_chunk(at.0, at.1, &cells);
+                let peeked = self.peeked.get_mut();
+                match peeked.iter().position(|p| p.0 == at) {
+                    Some(k) => self.grid.load_chunk(at.0, at.1, &peeked.swap_remove(k).1),
+                    None => {
+                        let cells = self.fetch(at.0, at.1);
+                        self.grid.load_chunk(at.0, at.1, &cells);
+                    }
+                }
                 self.loaded_chunks += 1;
             }
         }
@@ -340,7 +367,9 @@ impl World {
                 _ => self.bridge(x, y, x + w, y),
             }
         }
-        self.peeked.get_mut().clear();
+        // Those left far behind are of no more use.
+        let near = |c: i32, n: i32| c >= n / CHUNK - 3 && c < n / CHUNK + SLOTS + 3;
+        self.peeked.get_mut().retain(|p| near(p.0 .0, nx) && near(p.0 .1, ny));
         self.rouse_chains();
         self.pin_far();
         let mut i = 0;
@@ -352,6 +381,32 @@ impl World {
                 self.bring_back(d);
             } else {
                 i += 1;
+            }
+        }
+    }
+
+    /// Gets one chunk ready that the window will want if it goes on the way
+    /// it is going, so that they needn't all be painted on the same tick.
+    fn foresee(&mut self, dx: f32, dy: f32) {
+        let next = |v: f32, d: f32, at: i32| {
+            let off = v as i32 - N / 2 - at;
+            // It has a third of the way to go, or more, when this starts.
+            if d > 0.0 && off > -8 { CHUNK } else if d < 0.0 && off < 8 { -CHUNK } else { 0 }
+        };
+        let (x0, y0) = (self.grid.x0, self.grid.y0);
+        let (sx, sy) = (next(self.eye.0, dx, x0), next(self.eye.1, dy, y0));
+        for (sx, sy) in [(sx, 0), (0, sy), (sx, sy)] {
+            if sx == 0 && sy == 0 {
+                continue;
+            }
+            let (cx, cy) = ((x0 + sx) / CHUNK, (y0 + sy) / CHUNK);
+            for i in 0..SLOTS * SLOTS {
+                let at = (cx + i % SLOTS, cy + i / SLOTS);
+                let here = at.0 >= x0 / CHUNK && at.0 < x0 / CHUNK + SLOTS && at.1 >= y0 / CHUNK && at.1 < y0 / CHUNK + SLOTS;
+                if !here && !self.peeked.get_mut().iter().any(|p| p.0 == at) {
+                    let cells = Box::new(self.fetch(at.0, at.1));
+                    return self.peeked.get_mut().push((at, cells));
+                }
             }
         }
     }
@@ -408,10 +463,7 @@ impl World {
             }
             None => self.floor.paint(cx, cy),
         };
-        std::array::from_fn(|i| match mats[i] {
-            EMPTY => 0,
-            m => cell(m, shade(m, cx * CHUNK + i as i32 % CHUNK, cy * CHUNK + i as i32 / CHUNK)),
-        })
+        shaded(&mats, cx, cy)
     }
 
     /// Bytes held for chunks that were changed and unloaded.
@@ -486,6 +538,8 @@ impl World {
             plank: false,
             tied: false,
             far: false,
+            lain: 0,
+            bed: place,
         };
         self.grid.lax[slot] = false;
         b.feelers = feelers(&b);
@@ -630,27 +684,46 @@ impl World {
             if b.feelers.is_empty() || (asleep && !(tick + s as u32).is_multiple_of(8)) {
                 continue;
             }
+            rb.reset_forces(false);
+            rb.reset_torques(false);
             let p = Place::of(rb);
             let n = b.feelers.len() as f32;
-            let g = rb.mass() * self.phys.gravity.y * DT;
+            let g = rb.mass() * self.phys.gravity.y;
             let (mut touching, mut wet, mut lift) = (0.0, 0.0, 0.0);
             let mut hot = None;
             let mut pushes = [(Vector::ZERO, 0.0); 12];
             for (i, f) in b.feelers.iter().enumerate() {
                 let (x, y) = p.out(f.x, f.y);
-                let m = self.grid.mat(x.floor() as i32, y.floor() as i32);
+                let (mut cx, mut cy) = (x.floor() as i32, y.floor() as i32);
+                if self.grid.mat(cx, cy) == EMPTY {
+                    // As it settles in, a body leaves a gap that sand has yet
+                    // to run into.
+                    let (x, y) = p.out(f.x + f.x.signum() * 1.5, f.y + f.y.signum() * 1.5);
+                    (cx, cy) = (x.floor() as i32, y.floor() as i32);
+                }
+                let m = self.grid.mat(cx, cy);
+                let mut part = 1.0;
                 let ratio = match info(m).kind {
-                    Kind::Liquid => {
+                    // Drops in the air are not.
+                    Kind::Liquid if !matches!(self.grid.kind(cx, cy + 1), Kind::Empty | Kind::Gas) => {
                         wet += 1.0;
                         info(m).density / b.density
                     }
-                    Kind::Powder => 4.0,
+                    Kind::Powder => {
+                        // The deeper it is, the firmer; the heavier the body,
+                        // the further it sinks in.
+                        part = self.grid.depth(cx, cy, DEEP) as f32 / DEEP as f32;
+                        part * SAND_LIFT / b.density
+                    }
                     _ => continue,
                 };
+                if part == 0.0 {
+                    continue;
+                }
                 if m == LAVA {
                     hot = Some((x as i32, y as i32));
                 }
-                touching += 1.0;
+                touching += part;
                 lift += ratio / n;
                 pushes[i] = (Vector::new(x, y), ratio / n);
             }
@@ -669,11 +742,20 @@ impl World {
             let sandy = 1.0 - wet / touching;
             let cap = if wet > 0.0 { f32::MAX } else { 1.0 };
             let k = g * (cap / lift).min(1.0);
-            for (at, r) in pushes.iter().filter(|p| p.1 > 0.0) {
-                rb.apply_impulse_at_point(Vector::new(0.0, -r * k), *at, false);
+            // Sand under most of a body keeps it level; under one end, tips it.
+            let arm = pushes.iter().map(|(at, r)| r * (at.x - p.x)).sum::<f32>() / lift;
+            let level = wet == 0.0 && arm.abs() < b.reach(&p).0 * 0.35;
+            // What sand can't hold up, but lies still, lies on something else.
+            let resting = wet == 0.0 && lift < 1.0 && rb.linvel().length() < 6.0;
+            for (at, r) in pushes.iter().filter(|p| p.1 > 0.0 && !resting) {
+                // A force, which works against gravity all through the tick: an
+                // impulse would let the body creep.
+                rb.add_force_at_point(Vector::new(0.0, -r * k), if level { Vector::new(p.x, p.y) } else { *at }, false);
             }
-            let slow = 1.0 - support * (0.05 + 0.3 * sandy);
+            // What is heavy ploughs on for longer, until it is all but still.
             let (v, a) = (rb.linvel(), rb.angvel());
+            let grip = if v.length() < 25.0 { (support * 2.0).min(1.0) * 0.6 } else { support * (0.5 / b.density).min(0.3) };
+            let slow = 1.0 - support * 0.05 - grip * sandy;
             rb.set_linvel(v * slow, false);
             rb.set_angvel(a * slow, false);
             if let Some((x, y)) = hot {
@@ -883,6 +965,10 @@ impl World {
         let mut anchored = 0;
         while let Some((x, y)) = self.loose.pop_front() {
             for (nx, ny) in [(x, y + 1), (x + 1, y), (x - 1, y), (x, y - 1)] {
+                // What burns goes in its own time.
+                if self.grid.mat(nx, ny) != EMBER {
+                    self.crumb(nx, ny);
+                }
                 let solid = self.grid.kind(nx, ny) == Kind::Solid;
                 match self.grid.island(nx, ny, MAX_PIECE, MAX_SPAN) {
                     Some(cells) => self.uproot(&cells),
@@ -891,6 +977,20 @@ impl World {
             }
             if anchored > 400 {
                 break;
+            }
+        }
+    }
+
+    /// Knocks a crumb of wall to loose bits, if (`x`, `y`) is part of one.
+    pub(crate) fn crumb(&mut self, x: i32, y: i32) {
+        let Some((cells, n)) = self.grid.speck(x, y) else { return };
+        for &(x, y) in &cells[..n] {
+            let c = self.grid.raw(x, y);
+            self.grid.set(x, y, 0);
+            let to = info((c >> 8) as Mat).debris;
+            let r = self.grid.rand();
+            if to != EMPTY && r & 1 == 0 {
+                self.throw(x, y, cell(to, c as u8 & 15), (r >> 3 & 63) as f32 - 32.0, -((r >> 9 & 63) as f32));
             }
         }
     }
@@ -1322,6 +1422,14 @@ impl Place {
     fn or(self, stamp: Place) -> Place {
         if self.x.is_finite() && self.y.is_finite() { self } else { stamp }
     }
+}
+
+/// Where the window should start, along one axis, to surround `v`, given where
+/// it does now.
+pub(crate) fn corner(v: f32, at: i32) -> i32 {
+    // A little slack, so pacing over a border doesn't reload it.
+    let c = v as i32 - N / 2;
+    if (c - at).abs() > CHUNK / 2 + 8 { (c + CHUNK / 2).div_euclid(CHUNK) * CHUNK } else { at }
 }
 
 pub(crate) fn pose(p: &Place) -> Pose {

@@ -94,6 +94,11 @@ impl Shell {
         self.cart.as_ref().map_or([0.0; 2], |c| c.rt.spent)
     }
 
+    /// Fuel the cart has burnt in `update` and in `draw`.
+    pub fn burnt(&self) -> [u64; 2] {
+        self.cart.as_ref().map_or([0; 2], |c| c.rt.burnt)
+    }
+
     /// Sound rendered since the last call (interleaved stereo, 48 kHz).
     pub fn take_audio(&mut self) -> Vec<f32> {
         self.cart.as_mut().map_or_else(Vec::new, |c| c.rt.console_mut().audio.take())

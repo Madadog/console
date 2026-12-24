@@ -129,6 +129,8 @@ pub struct Runtime {
     fuel: u64,
     /// Seconds spent in `update` and in `draw` since the start.
     pub spent: [f64; 2],
+    /// Fuel burnt in `update` and in `draw` since the start.
+    pub burnt: [u64; 2],
     pub error: Option<String>,
 }
 
@@ -160,6 +162,7 @@ impl Runtime {
             draw: None,
             fuel: opts.fuel,
             spent: [0.0; 2],
+            burnt: [0; 2],
             error: None,
         };
         if let Err(e) = rt.boot(&engine, path) {
@@ -213,6 +216,7 @@ impl Runtime {
                 let t = std::time::Instant::now();
                 let r = f.call(&mut self.store, ());
                 self.spent[i] += t.elapsed().as_secs_f64();
+                self.burnt[i] += self.fuel_used();
                 if let Err(e) = r {
                     self.fail(describe(&e, name));
                     return;

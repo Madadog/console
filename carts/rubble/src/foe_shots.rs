@@ -11,6 +11,8 @@ pub const STUCK: u32 = 2;
 /// Spit that is lava, not acid.
 pub const SLAG: u32 = 4;
 pub const COLD: u32 = 8;
+/// Batted back by the player: it hurts foes now.
+pub const BACK: u32 = 16;
 
 /// How fast each kind falls.
 pub fn shot_pull(k: ShotKind) -> f32 {
@@ -30,7 +32,7 @@ impl Run {
             // It falls out when what it stuck in goes.
             return !matches!(self.world.grid.kind(s.x as i32, s.y as i32), Kind::Solid | Kind::Powder | Kind::Body);
         }
-        if s.kind == ShotKind::Orb {
+        if s.kind == ShotKind::Orb && s.id & BACK == 0 {
             // Homes in, slowly.
             let (px, py) = self.quarry();
             let (dx, dy) = (px - s.x, py - s.y);
@@ -44,8 +46,18 @@ impl Run {
             s.vy += shot_pull(s.kind) * DT / N as f32;
             s.x += s.vx * DT / N as f32;
             s.y += s.vy * DT / N as f32;
+            if s.id & BACK != 0 {
+                let hit = self.mobs.iter().position(|m| {
+                    let a = &m.a;
+                    m.hp > 0.0 && !m.ghost() && !m.hidden() && s.x > a.x - 2.0 && s.y > a.y - 2.0 && s.x < a.x + a.w as f32 + 2.0 && s.y < a.y + a.h as f32 + 2.0
+                });
+                if let Some(i) = hit {
+                    self.wound_by(i, s.dmg * 2.0, s.vx.signum() * 90.0, -50.0, Blow::Blade);
+                    return true;
+                }
+            }
             let (px, py) = self.p.a.mid();
-            if (s.x - px).abs() < 6.0 && (s.y - py).abs() < 8.5 && self.p.safe == 0 {
+            if s.id & BACK == 0 && (s.x - px).abs() < 6.0 && (s.y - py).abs() < 8.5 && self.p.safe == 0 {
                 self.hit_player(s);
                 return true;
             }
