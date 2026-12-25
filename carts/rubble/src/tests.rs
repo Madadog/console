@@ -439,9 +439,10 @@ fn the_dungeon_can_be_played_through() {
 }
 
 /// How bots fare, for tuning: run with `--ignored --nocapture`. For each class,
-/// how each careless and each sharp run ended: the floor it died on, `L` and
-/// the floor for getting lost there, `W` for a win. Unkillable runs then show
-/// where bots lose their way, and how strong players get.
+/// how each careless and each sharp run ended: the floor it died on, with `b`
+/// for a boss and `t` for a trial, `L` and the floor for getting lost there, `W`
+/// for a win. Unkillable runs then show where bots lose their way, and how
+/// strong players get.
 #[test]
 #[ignore]
 fn survey() {
@@ -457,13 +458,13 @@ fn survey() {
             .map(|((sharp, immortal), class)| {
                 s.spawn(move || {
                     let (mut out, mut where_) = (String::new(), String::new());
-                    let (mut time, mut depth) = (0, 0);
+                    let (mut time, mut depth, mut relics) = (0, 0, 0);
                     for seed in 0..seeds {
                         let (r, t) = play_as(sharp, seed * 2 + 1, class, LAST_FLOOR + 1, immortal);
-                        (time, depth) = (time + t / 60, depth + r.depth);
+                        (time, depth, relics) = (time + t / 60, depth + r.depth, relics + r.p.relics.len());
                         out += &match r.state {
                             State::Won => " W".to_string(),
-                            State::Dead => format!(" {}", if r.boss().is_some_and(|m| m.awake) { format!("{}b", r.depth) } else { r.depth.to_string() }),
+                            State::Dead => format!(" {}", if r.boss().is_some_and(|m| m.awake) { format!("{}b", r.depth) } else if r.trial.is_some() { format!("{}t", r.depth) } else { r.depth.to_string() }),
                             _ => format!(" L{}", r.depth),
                         };
                         if !matches!(r.state, State::Won | State::Dead) {
@@ -474,7 +475,7 @@ fn survey() {
                         }
                     }
                     let name = if immortal { "unkillable" } else if sharp { "sharp" } else { "careless" };
-                    format!("{name:10} {class:?}:{out}  mean floor {:.1}, {}s{where_}", depth as f32 / seeds as f32, time / seeds)
+                    format!("{name:10} {class:?}:{out}  mean floor {:.1}, {}s, {relics} relics{where_}", depth as f32 / seeds as f32, time / seeds)
                 })
             })
             .collect();
@@ -563,19 +564,20 @@ fn trace() {
 }
 
 /// What each floor costs, for tuning: health lost on it, in bars, by careless
-/// and by sharp bots that cannot die, and how long its boss lasts.
+/// and by sharp bots that cannot die, how long its boss lasts, and what its
+/// trial costs.
 #[test]
 #[ignore]
 fn toll() {
     let seeds: u32 = std::env::var("SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(4);
     const F: usize = LAST_FLOOR as usize + 1;
     for sharp in [false, true] {
-        let mut all = [[0.0f32; 6]; F];
+        let mut all = [[0.0f32; 8]; F];
         std::thread::scope(|s| {
             let runs: Vec<_> = CLASSES
                 .map(|class| {
                     s.spawn(move || {
-                        let mut sum = [[0.0f32; 6]; F];
+                        let mut sum = [[0.0f32; 8]; F];
                         for seed in 0..seeds {
                             let mut r = Run::new(seed * 2 + 1, class);
                             let mut bot = crate::bot::Bot::new(sharp);
@@ -588,7 +590,8 @@ fn toll() {
                                 let lost = (r.p.max_hp - r.p.hp).max(0.0) / r.p.max_hp;
                                 // Hurt enough to act as if it were, but no more.
                                 r.p.hp = r.p.max_hp;
-                                sum[d][if boss { 1 } else { 0 }] += lost;
+                                sum[d][if boss { 1 } else if r.trial.is_some() { 6 } else { 0 }] += lost;
+                                sum[d][7] += r.cues.contains(&Cue::Say("YOU HELD OUT. CHOOSE A RELIC")) as i32 as f32;
                                 sum[d][2] += boss as i32 as f32 / 60.0;
                                 on_floor = if r.depth == depth { on_floor + 1 } else { 0 };
                                 if r.depth != depth || r.state == State::Won {
@@ -613,7 +616,7 @@ fn toll() {
         println!("{}", if sharp { "sharp" } else { "careless" });
         for (d, a) in all.iter().enumerate().skip(1) {
             let n = a[3].max(1.0);
-            println!("  floor {d}: {:.2} bars, boss {:.2} bars in {:.0}s; level {:.1}, {:.1} upgrades ({} runs)", a[0] / n, a[1] / n, a[2] / n, a[4] / n, a[5] / n, a[3]);
+            println!("  floor {d}: {:.2} bars, boss {:.2} bars in {:.0}s, trial {:.2} bars; level {:.1}, {:.1} upgrades ({} runs, {} trials)", a[0] / n, a[1] / n, a[2] / n, a[6] / a[7].max(1.0), a[4] / n, a[5] / n, a[3], a[7]);
         }
     }
 }

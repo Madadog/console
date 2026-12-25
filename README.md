@@ -667,6 +667,8 @@ carts/    example carts: showcase, plasma, dodge, sixfold, loopbox, relay, glean
   rubble/src/world.rs    chunk streaming, rigid bodies, breaking (native-testable)
   rubble/src/chains.rs   chains and bridges made of joined links
   rubble/src/bot.rs      the bot of the title's demo and the balance tests
+  rubble/src/relics.rs   relics that change the rules, won in `trial.rs`
+  rubble/src/save.rs     what is kept of a run, as bytes
 ```
 
 Run the tests with `cargo test`. They cover:

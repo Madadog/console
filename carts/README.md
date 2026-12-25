@@ -501,9 +501,14 @@ burned in turn. [Rapier](https://rapier.rs) moves the bodies, inside the cart.
 | ![](../docs/rubble-flooded.png) | ![](../docs/rubble-ossuary.png) |
 | ![](../docs/rubble-forge.png) | ![](../docs/rubble-boss.png) |
 
-Pick a class, then find the stairs down on each of seven floors. The Warden
-bars the way out of the first, the Brood Queen the third, the Smelter the fifth
-and the Hollow King the last. `B` on the title screen has a bot play instead.
+Pick a class, then find the stairs down on each of seven floors. A boss bars the
+way out of every other one: the Warden or the Glutton the first, the Brood Queen
+or the Dune Worm the third, the Smelter or the Engine the fifth, and the Hollow
+King the last. From there one can leave, or go on down for as long as it lasts.
+`B` on the title screen has a bot play instead.
+
+A run is kept each time it gets to another floor. `C` on the title screen goes
+on with it from the start of that floor, until it ends for good.
 
 | Class | Health | Blow | Special |
 |---|---|---|---|
@@ -514,6 +519,8 @@ and the Hollow King the last. `B` on the title screen has a bot play instead.
 | **BOW** | 54 | Hold to draw. Arrows drop, cut chains and catch fire | RAIN: arrows fall where you aim |
 | **STAFF** | 50 | Bolts of fire, frost, acid or sand, which stay behind | POUR: a stream of it, then on to the next element |
 | **PICK** | 76 | Weak, but eats through rock. Starts with bombs | DRILL: dash through rock and foes |
+| **FLAIL** | 80 | Hold to spin an iron ball, let go to let it fly through walls | HAUL: hook the ball to what it hit, and yank |
+| **MASON** | 74 | Tears blocks out of walls and floors, and throws them | WALL: raise one, which stays |
 
 | Action | Keys | Pad |
 |---|---|---|
@@ -527,8 +534,8 @@ and the Hollow King the last. `B` on the title screen has a bot play instead.
 | Use the stairs, shops and shrines / leave them | E | START / B |
 | Map, pause | M, P | SELECT, START away from any of those |
 
-The hints on the screen follow whichever was used last. Paused, G (B on a pad)
-twice gives the run up.
+The hints on the screen follow whichever was used last. Paused, L (Y on a pad)
+leaves the run for later, and G (B) twice gives it up.
 
 Blows go towards the pointer, or straight ahead when the mouse isn't used.
 
@@ -543,7 +550,13 @@ There are many ways through a floor. Chains can be climbed and cut, thin walls
 broken, and ten kinds of tool (a grapple, planks, a drill, a decoy and so on)
 get you past the rest. Weapons take 20 kinds of mod, up to three of each, from
 shops, armories and elites; levels bring boons. Between floors you choose where
-to go: each way down is one of seven biomes with a twist on it.
+to go: each way down is one of nine biomes with a twist on it, such as a tide
+that comes and goes, or tremors that bring the roof down.
+
+Floors without a boss have a trial. Its doors shut behind whoever begins it, and
+three waves of foes come. The prize is one of 13 relics, each of which changes a
+rule: the killed turn to gold, lava sets underfoot, walking into rock digs
+through it, or specials cost health and not time.
 
 How it works:
 
@@ -567,6 +580,8 @@ How it works:
 * **Foes** (`nav.rs`) find their way over a coarse map of where one can stand,
   with walks, jumps and drops between, platforms included. The bot
   (`bot.rs`) uses the same map.
+* **What is kept** (`save.rs`) of a run is its seed and what the player carries:
+  about a hundred bytes, as the floor follows from the seed.
 * **Floors** are made a couple of rooms per frame, behind a short curtain, as
   a whole one takes more than a frame's budget of CPU time.
 * **Drawing** (`game.rs`): bodies, weapons and foes are `Image::draw_xf`, the
