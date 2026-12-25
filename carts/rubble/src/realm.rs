@@ -78,7 +78,9 @@ pub struct Chart {
 impl Chart {
     pub fn of(f: &Floor) -> Chart {
         let plots = f.rooms.iter().map(Plot::of).collect();
-        Chart { route: f.route, plots, lit: false, stone: f.start_pos(), open: !f.sealed }
+        // The one at home is awake from the start: there is always a way back.
+        let lit = !f.lay.lone && f.lay.tract == Tract::START;
+        Chart { route: f.route, plots, lit, stone: f.start_pos(), open: !f.sealed }
     }
 }
 

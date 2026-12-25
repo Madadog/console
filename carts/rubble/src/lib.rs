@@ -82,6 +82,8 @@ mod clock_view;
 #[cfg(target_arch = "wasm32")]
 mod diary;
 #[cfg(target_arch = "wasm32")]
+mod map_view;
+#[cfg(target_arch = "wasm32")]
 mod feel;
 #[cfg(target_arch = "wasm32")]
 mod foe_view;

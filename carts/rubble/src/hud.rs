@@ -17,7 +17,7 @@ const CY: i32 = 52;
 const TILE: (i32, i32, i32) = (40, 44, 100);
 /// The title's offer to go on with a run: how high up, and half how wide.
 const AGAIN: (i32, i32) = (84, 112);
-const INK: u32 = 0x140E1CFF;
+pub(crate) const INK: u32 = 0x140E1CFF;
 const SKY: u32 = 0x7AC8FFFF;
 /// Lesser text over the picture, where `DIM` would be lost.
 const PALE: u32 = 0xC4BCD0FF;
@@ -158,7 +158,9 @@ impl Game {
                 rectfill(0, 0, W, H, 0x08040CD0);
                 return self.draw_pause(run);
             }
-            State::Down | State::Map => return,
+            State::Down => return,
+            State::Map => return self.draw_sheet(run),
+            State::Play if self.map => return self.draw_sheet(run),
             State::Play => {}
             State::Choose(pick) => return self.draw_pick(run, &pick),
             State::Dead | State::Won => return self.draw_end(run),
@@ -213,7 +215,7 @@ impl Game {
             y += 17;
         }
         self.draw_build(p, 6, y, 8);
-        if self.map {
+        if !self.map {
             self.draw_map(run);
         }
         if let Some(m) = run.boss() {
@@ -565,20 +567,6 @@ impl Game {
     }
 }
 
-fn biome_color(b: Biome) -> u32 {
-    match b {
-        Biome::Keep => 0xB8A8D0FF,
-        Biome::Caverns => 0xC8A070FF,
-        Biome::Sunken => 0x60A8F0FF,
-        Biome::Foundry => 0xFF8848FF,
-        Biome::Ossuary => 0xE0D8B8FF,
-        Biome::Glacial => 0x9CE0FFFF,
-        Biome::Fungal => 0xD080D8FF,
-        Biome::Clockworks => 0xE8C068FF,
-        Biome::Buried => 0xF0C890FF,
-    }
-}
-
 /// How far down that is, in words.
 pub(crate) fn depth_name(depth: i32) -> StrBuf<32> {
     let mut s = StrBuf::<32>::new();
@@ -670,7 +658,7 @@ pub fn text_wrapped(s: &str, x: i32, y: i32, cols: usize, c: u32) -> i32 {
 }
 
 /// The same, centred. Returns where it ends.
-fn text_block(s: &str, x: i32, y: i32, cols: usize, c: u32) -> i32 {
+pub(crate) fn text_block(s: &str, x: i32, y: i32, cols: usize, c: u32) -> i32 {
     y + 8 * wrap(s, cols, |l, n| {
         text_centered(l, x, y + n * 8, c);
     })

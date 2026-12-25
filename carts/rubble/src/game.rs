@@ -9,6 +9,7 @@ use crate::feel::Feel;
 use crate::gen::{Floor, Prop, Route, SiteKind, Works, BIOMES, FOES, ROOM_H, ROOM_W, TWISTS};
 use crate::sfx::{self, Sfx};
 use crate::hud::*;
+use crate::map_view::Sheet;
 use crate::room_art::RoomArt;
 use crate::room_view::ambient;
 use crate::save::{self, Best, Kept};
@@ -87,7 +88,9 @@ pub struct Game {
     pub light_at: (i32, i32),
     pub choice: usize,
     pub over: u32,
+    /// Whether the world's map is open, and how it lies.
     pub map: bool,
+    pub sheet: Sheet,
     /// Whether the mouse has been used to aim lately.
     pub mouse: bool,
     pub paused: bool,
@@ -201,7 +204,8 @@ impl Game {
             light_at: (i32::MIN / 2, 0),
             choice: 0,
             over: 0,
-            map: true,
+            map: false,
+            sheet: Sheet::default(),
             mouse: false,
             paused: false,
             best,
@@ -267,7 +271,7 @@ impl Game {
                 self.flashes.clear();
                 self.feel = Feel::on(&run);
                 self.air = air(&run);
-                (self.over, self.paused, self.sure) = (0, false, false);
+                (self.over, self.paused, self.map, self.sure) = (0, false, false, false);
                 self.diary = Diary::new();
                 self.screen = Screen::Run(Box::new(run));
             }
@@ -315,9 +319,11 @@ impl Game {
                 next = Some(Screen::Title);
             }
             Screen::Run(run) => {
-                if keyp(b'M' as u32) || btnp(SELECT) {
-                    self.map = !self.map;
+                let shut = self.map && (keyp(b'E' as u32) || btnp(BTN_B) || mouse_pressed() & MOUSE_RIGHT != 0);
+                if run.state == State::Play && !self.paused && self.demo.is_none() && (keyp(b'M' as u32) || btnp(SELECT) || shut) {
+                    (self.map, self.sheet, self.shake) = (!self.map, Sheet::on(run.tract()), 0.0);
                     self.sfx.play(2, sfx::MOVE);
+                    return;
                 }
                 // START on a pad uses what is there, and otherwise pauses.
                 let idle = run.near_site().is_none() && !(run.at_exit() && run.is_last());
@@ -333,7 +339,26 @@ impl Game {
                     State::Map if self.demo.is_some() => {
                         run.leave();
                     }
-                    State::Map => self.over += 1,
+                    State::Map => {
+                        self.over += 1;
+                        let ways = [(left, (-1, 0)), (right, (1, 0)), (btnp(UP_PAD) || keyp(b'W' as u32), (0, -1)), (btnp(DOWN_PAD) || keyp(b'S' as u32), (0, 1))];
+                        for (_, d) in ways.iter().filter(|w| w.0) {
+                            let went = self.sheet.step(run, *d);
+                            self.sfx.play(2, if went { sfx::MOVE } else { sfx::NO });
+                        }
+                        let over = self.sheet.under(run, mouse());
+                        if let Some(t) = over.filter(|t| *t != self.sheet.pick && (mouse_delta() != (0.0, 0.0) || click)) {
+                            self.sheet.pick = t;
+                            self.sfx.play(2, sfx::MOVE);
+                        }
+                        let out = keyp(b'E' as u32) || btnp(BTN_B) || mouse_pressed() & MOUSE_RIGHT != 0;
+                        if self.over > 8 && out && run.leave() {
+                            self.sfx.play(2, sfx::MOVE);
+                        } else if self.over > 20 && (ok || (click && over.is_some())) {
+                            let go = self.sheet.pick != run.tract() && run.travel(self.sheet.pick);
+                            self.sfx.play(2, if go { sfx::PICK } else { sfx::NO });
+                        }
+                    }
                     State::Choose(_) if self.demo.is_some() => {
                         self.over += 1;
                         let bot = self.demo.as_mut().unwrap();
@@ -412,6 +437,7 @@ impl Game {
                             next = Some(Screen::Title);
                         }
                     }
+                    State::Play if self.map => return,
                     State::Play if self.paused => {
                         let later = keyp(b'L' as u32) || (self.pad && btnp(BTN_Y));
                         if later && !self.sure && waits(&self.kept, run) && self.demo.is_none() {
@@ -459,6 +485,7 @@ impl Game {
                         run.tick(&inp);
                         if matches!(run.state, State::Choose(_) | State::Map) {
                             (self.over, self.choice) = (0, 0);
+                            self.sheet = Sheet::on(run.tract());
                         }
                         if self.demo.is_none() {
                             if run.cues.iter().any(|c| matches!(c, Cue::Enter | Cue::Stone)) {
@@ -786,6 +813,8 @@ fn first_floor() -> Works {
 
 const LEFT_PAD: u32 = lumen_sdk::LEFT;
 const RIGHT_PAD: u32 = lumen_sdk::RIGHT;
+const UP_PAD: u32 = lumen_sdk::UP;
+const DOWN_PAD: u32 = lumen_sdk::DOWN;
 
 /// Reads the controls: WASD and the mouse, or arrows and J K L, or the pad:
 /// A jumps, B strikes, X is the special and Y dodges; with down held, X uses

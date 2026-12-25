@@ -212,3 +212,29 @@ fn sizes() {
         }
     });
 }
+
+/// Writes the file of a run that a bot played: `FILE` says where to, `SEED` and
+/// `SECS` which and for how long, and `STONE=1`
+/// leaves it at the waystone. Next to the cart, it can be gone on with.
+#[test]
+#[ignore]
+fn a_file_to_play() {
+    let get = |k: &str, or: u32| std::env::var(k).ok().and_then(|s| s.parse().ok()).unwrap_or(or);
+    let mut r = Run::new(get("SEED", 1), Class::Hammer);
+    let mut bot = crate::bot::Bot::new(true);
+    for t in 0.. {
+        bot.play(&mut r);
+        r.p.hp = r.p.max_hp;
+        if t > get("SECS", 200) * 60 && r.at_peace() {
+            break;
+        }
+    }
+    if get("STONE", 0) > 0 {
+        let (x, y) = r.charts[&r.tract()].stone;
+        r.p.a = Actor::new(x as f32, y as f32, 8, 14);
+        r.p.picks = 0;
+        r.land();
+    }
+    while !r.world.jot() {}
+    std::fs::write(std::env::var("FILE").unwrap(), pack(&Best::default(), Some(&Kept::of(&r)))).unwrap();
+}
