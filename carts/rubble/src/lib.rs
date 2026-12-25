@@ -13,7 +13,8 @@
 //! `ragdoll.rs` has bodies that go limp, `figures.rs` cuts sprites up for it,
 //! and `limp.rs` says who falls down and when.
 //! `relics.rs` bends the rules for those who win a `trial.rs`, and `save.rs`
-//! turns a run into bytes.
+//! turns a run into bytes. `sky.rs` knows the hour and the weather, and
+//! `showers.rs` what they do to the open country.
 //! None of them call the console, so they build natively and are tested.
 //! `game.rs` draws and plays, and `feel.rs` says back what happened.
 
@@ -61,8 +62,10 @@ mod rooms_clock;
 pub mod save;
 mod settle;
 pub mod shots;
+mod showers;
 pub mod sim;
 pub mod sites;
+pub mod sky;
 pub mod status;
 mod squeeze;
 mod streams;
@@ -108,6 +111,12 @@ mod room_art;
 mod room_view;
 #[cfg(target_arch = "wasm32")]
 mod sfx;
+#[cfg(target_arch = "wasm32")]
+mod sky_view;
+#[cfg(target_arch = "wasm32")]
+mod vista;
+#[cfg(target_arch = "wasm32")]
+mod weather_view;
 
 #[cfg(test)]
 mod tests;
@@ -135,6 +144,8 @@ mod tests_relics;
 mod tests_settle;
 #[cfg(test)]
 mod tests_spin;
+#[cfg(test)]
+mod tests_sky;
 #[cfg(test)]
 mod tests_sleep;
 #[cfg(test)]

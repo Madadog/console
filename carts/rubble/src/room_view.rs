@@ -21,6 +21,10 @@ fn mood(b: Biome) -> (u32, [f32; 3]) {
     }
 }
 
+/// The light under the ground of the open country, where the sky's does not
+/// reach.
+pub(crate) const SOIL_LIGHT: [f32; 3] = [0.13, 0.13, 0.17];
+
 /// The light on a floor without any lamp.
 pub(crate) fn ambient(r: Route) -> [f32; 3] {
     let k = if r.twist == Twist::Dark { 0.28 } else { 1.0 };
@@ -32,13 +36,13 @@ impl Game {
     /// what hangs on it.
     pub(crate) fn draw_walls(&self, run: &Run, cx: i32, cy: i32) {
         let to_screen = Xform::translate(-cx as f32, -cy as f32);
+        self.sky.draw_ground();
         for (biome, r) in run.world.floors().flat_map(|f| f.rooms.iter().map(|r| (f.route.biome, r))) {
             let (x, y) = (r.x * ROOM_W, r.y * ROOM_H);
             if x > cx + W || x + ROOM_W < cx || y > cy + H || y + ROOM_H < cy {
                 continue;
             }
             if r.theme == Theme::Open {
-                rectfill(x - cx, y - cy, ROOM_W, ROOM_H, 0x7FB4E8FF);
                 continue;
             }
             let wall = image(&self.rooms.walls[biome as usize]);

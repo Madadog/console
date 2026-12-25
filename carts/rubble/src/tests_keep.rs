@@ -135,6 +135,24 @@ fn a_hole_far_away_is_still_there_two_sessions_later() {
 }
 
 #[test]
+fn a_file_says_nothing_of_the_weather() {
+    let mut r = Run::new(4, Class::Sword);
+    while !r.world.jot() {}
+    let (x, y) = r.p.a.cell();
+    let chunk = ((x + 20).div_euclid(CHUNK), (y - 30).div_euclid(CHUNK));
+    r.world.scars.of.clear();
+    let sky = |r: &mut Run, c: u16| {
+        for i in 0..40 {
+            r.world.grid.set(x + 1 + i, y - 30, c);
+        }
+        while !r.world.jot() {}
+        r.world.scars.of.contains_key(&chunk)
+    };
+    assert!(!sky(&mut r, cell(SNOW, 3) | FLEETING), "fallen snow was kept");
+    assert!(sky(&mut r, cell(SNOW, 3)), "other snow was not");
+}
+
+#[test]
 fn old_and_broken_files_are_read_for_what_is_in_them() {
     let mut old = b"RBL1".to_vec();
     for v in [5u32, 700, 1] {

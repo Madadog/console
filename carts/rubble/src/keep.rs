@@ -129,7 +129,7 @@ impl World {
         let Some(f) = self.floor_at(x0, y0) else { return };
         let made = f.paint(at.0, at.1);
         let runs = if self.is_held(at) {
-            differ(&made, (0..CHUNK * CHUNK).map(|i| self.grid.mat(x0 + i % CHUNK, y0 + i / CHUNK)))
+            differ(&made, (0..CHUNK * CHUNK).map(|i| self.grid.lasting(x0 + i % CHUNK, y0 + i / CHUNK)))
         } else if let Some(rle) = self.saved.get(&at) {
             differ(&made, rle.chunks_exact(2).flat_map(|r| std::iter::repeat_n(r[1], r[0] as usize)))
         } else {
