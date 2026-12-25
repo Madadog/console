@@ -1,5 +1,5 @@
-//! The game's rules: how things on foot move through a world of loose cells,
-//! the three classes and their weapons, the foes, and a run down the floors.
+//! The game's rules: a run through the world, tick by tick, and what the player
+//! and everyone else in it may do.
 //! Nothing here talks to the console, so all of it runs under test.
 
 use crate::art;

@@ -291,7 +291,7 @@ and what their tests cover.
 | [RELAY](carts/README.md#relay-the-example-shooter) | A first-person shooter |
 | [GLEAN](carts/README.md#glean-the-example-roguelike) | An action roguelike about stacking skills and runes |
 | [DREAMLOG](carts/README.md#dreamlog-the-example-adventure) | An adventure about a nightmare diary, in which rewriting the dream changes the place |
-| [RUBBLE](carts/README.md#rubble-the-falling-sand-dungeon) | A falling-sand dungeon crawler where anything solid can be broken off and becomes a rigid body |
+| [RUBBLE](carts/README.md#rubble-the-falling-sand-dungeon) | A falling-sand world of seven lands and the dungeons under them, where anything solid can be broken off and becomes a rigid body |
 | `c/hello.c`, `wat/bounce.wat` | The same ABI from C and from raw WebAssembly text |
 
 ## Writing a cart in Rust
@@ -668,7 +668,10 @@ carts/    example carts: showcase, plasma, dodge, sixfold, loopbox, relay, glean
   rubble/src/chains.rs   chains and bridges made of joined links
   rubble/src/bot.rs      the bot of the title's demo and the balance tests
   rubble/src/relics.rs   relics that change the rules, won in `trial.rs`
-  rubble/src/save.rs     what is kept of a run, as bytes
+  rubble/src/atlas.rs    where everything in RUBBLE's world is
+  rubble/src/lands.rs    the open country on top
+  rubble/src/ragdoll.rs  bodies gone limp
+  rubble/src/save.rs     what is kept of a run, as bytes, with `keep.rs`
 ```
 
 Run the tests with `cargo test`. They cover:

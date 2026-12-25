@@ -585,14 +585,19 @@ burned in turn. [Rapier](https://rapier.rs) moves the bodies, inside the cart.
 | ![](../docs/rubble-forge.png) | ![](../docs/rubble-boss.png) |
 | ![](../docs/rubble-clockworks.png) | ![](../docs/rubble-buried.png) |
 
-Pick a class, then find the stairs down on each of seven floors. A boss bars the
-way out of every other one: the Warden or the Glutton the first, the Brood Queen
-or the Worm the third, the Smelter or the Engine the fifth, and the Hollow King
-the last. From there one can leave, or go on down for as long as it lasts. `B` on
-the title screen has a bot play instead.
+The world is one piece, without loading screens or stairs. On top are seven lands
+side by side, from the Pale Peaks to the Cinders, and under each of them lies a
+dungeon, layer below layer. Pick a class and set out from the village in the
+Vale. Every land has a way down that looks like part of it: a well house, a
+barrow, a hollow tree. A boss bars the way out of every other layer: the Warden
+or the Glutton the first, the Brood Queen or the Worm the third, the Smelter or
+the Engine the fifth. The Hollow King sits on the seventh, under the Vale. From
+there one can leave, or go on down for as long as it lasts. `B` on the title
+screen has a bot play instead.
 
-A run is kept each time it gets to another floor. `C` on the title screen goes
-on with it from the start of that floor, until it ends for good.
+A run is kept all the time, along with what was dug, broken, killed and left
+lying. `C` on the title screen goes on with it from the very same spot, until it
+ends for good.
 
 | Class | Health | Blow | Special |
 |---|---|---|---|
@@ -615,7 +620,7 @@ on with it from the start of that floor, until it ends for good.
 | Strike / special | left / right mouse button, or J / K | B / X |
 | Dodge | Shift or L | Y |
 | Use a tool / take out the next | F or middle mouse button / R | down and X / down and Y |
-| Use the stairs, shops and shrines / leave them | E | START / B |
+| Talk, use waystones, shops and shrines / leave them | E | START / B |
 | Map, pause | M, P | SELECT, START away from any of those |
 
 The hints on the screen follow whichever was used last. Paused, L (Y on a pad)
@@ -632,12 +637,19 @@ more than blades, and the Warden's charge can be led into a wall. The Glutton
 swallows whatever lies about, lit kegs too, and the Engine's arms jam on a
 boulder.
 
-There are many ways through a floor. Chains can be climbed and cut, thin walls
+There are many ways through a layer. Chains can be climbed and cut, thin walls
 broken, and ten kinds of tool (a grapple, planks, a drill, a decoy and so on)
 get you past the rest. Weapons take 20 kinds of mod, up to three of each, from
-shops, armories and elites; levels bring boons. Between floors you choose where
-to go: each way down is one of nine biomes with a twist on it, such as a tide
+shops, armories and elites; levels bring boons. Every layer is one of nine biomes,
+the first of a kind with the land above it, and many have a twist, such as a tide
 that comes and goes, or tremors that bring the roof down.
+
+What is next door shows. Ice, bone or sandstone from the next layer runs through
+the rock between the two, and water, sand and rubble fall from one into the other.
+Besides the shafts there are fissures, holes where a floor has fallen in, and
+passages to the dungeon under the next land, and one can always dig: only what
+lies beside and under a boss's layer is too hard. Waystones that were lit are on
+the map (`M`), and take you to any other.
 
 Each biome has rooms, foes and materials of its own. In the Clockworks belts
 carry whatever lies on them, presses come down, and copper carries a shock to
@@ -645,7 +657,18 @@ everyone who touches it. In the Buried City quicksand swallows the slow, a cut
 pillar brings down the sand it carries, and husks get up again unless they are
 burned or broken up.
 
-Floors without a boss have a trial. Its doors shut behind whoever begins it, and
+The open country has its own days, nights and weather. Rain leaves puddles and
+puts out fires, snow and ash pile up, and lightning strikes whatever stands
+tallest. Trees can be felled and woods burn down. Wolves hunt in packs and by
+night, crows steal gold, trolls tear their boulders out of the ground, and a
+wight gets up again until its mound is dug apart. In the village there are jobs
+to take, a smith, a pot of broth and some gossip.
+
+Whoever dies goes limp and drops where they were struck. Limbs are joined at the
+hip, the neck and so on, so bodies tumble down stairs, hang over ledges, and lose
+an arm to a blade. A blast knocks lighter foes off their feet, alive.
+
+Layers without a boss have a trial. Its doors shut behind whoever begins it, and
 three waves of foes come. The prize is one of 13 relics, each of which changes a
 rule: the killed turn to gold, lava sets underfoot, walking into rock digs
 through it, or specials cost health and not time.
@@ -657,7 +680,10 @@ How it works:
   Only the dirty rectangle of each 64x64 chunk is visited, so a settled room
   costs nothing.
 * **Chunks** (`world.rs`): only the 8x8 chunks around the screen are loaded.
-  They are painted from the floor's plan (`gen.rs`) when they come near.
+  They are painted from the plan of that part of the world when they come near:
+  `gen.rs` for dungeon layers, `lands.rs` for the country on top. `atlas.rs` says
+  where everything is, and `streams.rs` gets the parts nearby ready, a couple of
+  rooms per frame, so one can walk or fall from any part into any other.
   Chunks that were changed are kept run-length encoded when they leave, and
   their bodies go dormant with them.
 * **Bodies** (`world.rs`): each is a small picture made of materials. Every
@@ -672,10 +698,16 @@ How it works:
 * **Foes** (`nav.rs`) find their way over a coarse map of where one can stand,
   with walks, jumps and drops between, platforms included. The bot
   (`bot.rs`) uses the same map.
-* **What is kept** (`save.rs`) of a run is its seed and what the player carries:
-  about a hundred bytes, as the floor follows from the seed.
-* **Floors** are made a couple of rooms per frame, behind a short curtain, as
-  a whole one takes more than a frame's budget of CPU time.
+* **Ragdolls** (`ragdoll.rs`): sprites are cut at the joints into limbs
+  (`figures.rs`), which are bodies like any other, held by hinges that turn only
+  so far and give when they are cut, pulled or knocked too hard.
+* **What is kept** (`save.rs`, `keep.rs`) of a run is its seed, what the player
+  carries, and how the world differs from what the seed makes: cells, loose
+  things, who is left, the map. An adaptive range coder (`squeeze.rs`) halves
+  that. A save file holds 64 KiB, so after a lot of digging the parts furthest
+  from the player are left out, and are as new the next time.
+* **Sky and weather** (`sky.rs`) follow from the seed, the place and the time, so
+  there is nothing to keep of them.
 * **Drawing** (`game.rs`): bodies, weapons and foes are `Image::draw_xf`, the
   back walls are repeating textured polygons, the streak behind a blade is a
   triangle mesh, and the darkness is a small `lightmap` stretched over the
@@ -683,8 +715,8 @@ How it works:
   batches with `points`.
 
 The rules make no console calls. The tests cover the materials, bodies,
-breaking, streaming, floor plans, foes and chains, and a bot that has to find
-its way down with each class. The ignored test `survey` tells how far the bot
+breaking, streaming, the plan of the world, saves, foes, ragdolls, weather and
+chains, and a bot that has to find its way down with each class. The ignored test `survey` tells how far the bot
 gets, played carelessly and played well, for balancing:
 
 ```sh

@@ -4,17 +4,20 @@
 //! levels out, oil burns, lava sets. Solid pixels that lose their hold on the
 //! walls become rigid bodies, which Rapier moves and blows break apart.
 //!
-//! `cells.rs` is the falling-sand grid, `gen.rs` lays out and paints floors,
-//! `world.rs` ties the grid to the rigid bodies and streams chunks, and
-//! `sim.rs` has the player, the foes and the rules; `nav.rs` finds the foes'
-//! way, and `wits.rs` and `bosses.rs` say what they do. `clockwork.rs` and
-//! `buried.rs` have the foes of those biomes, `glutton.rs`, `worm.rs` and
-//! `engine.rs` a boss each, and `flail.rs` and `mason.rs` a class each.
-//! `ragdoll.rs` has bodies that go limp, `figures.rs` cuts sprites up for it,
-//! and `limp.rs` says who falls down and when.
-//! `relics.rs` bends the rules for those who win a `trial.rs`, and `save.rs`
-//! turns a run into bytes. `sky.rs` knows the hour and the weather, and
-//! `showers.rs` what they do to the open country.
+//! The world is one piece: seven lands under the sky, and layers of dungeon under
+//! each. `atlas.rs` says what is where, `gen.rs` lays out and paints a layer and
+//! `lands.rs` a land, and `streams.rs` gets whatever is near ready in time.
+//!
+//! `cells.rs` is the falling-sand grid, `world.rs` ties it to the rigid bodies
+//! and streams chunks, and `sim.rs` has the player, the foes and the rules;
+//! `realm.rs` moves foes in and out as the player gets about. `nav.rs` finds the
+//! foes' way, and `wits.rs` and `bosses.rs` say what they do. `clockwork.rs` and
+//! `buried.rs` have the foes of those biomes, `beasts.rs` and `haunts.rs` those
+//! of the open country, `glutton.rs`, `worm.rs` and `engine.rs` a boss each, and
+//! `flail.rs` and `mason.rs` a class each. `folk.rs` and `town.rs` are the
+//! village, and `sky.rs` and `showers.rs` the weather. `limp.rs` and `ragdoll.rs`
+//! are what becomes of the dead. `relics.rs` bends the rules for those who win a
+//! `trial.rs`. `save.rs` turns a run into bytes, and `keep.rs` the world.
 //! None of them call the console, so they build natively and are tested.
 //! `game.rs` draws and plays, and `feel.rs` says back what happened.
 
