@@ -110,6 +110,7 @@ fn pressed(m: Mat) -> Mat {
         SNOW => ICE,
         SPLINT => WOOD,
         ASH => CLAY,
+        LOAM => DIRT,
         NITRE => KEG,
         _ => ROCK,
     }
@@ -684,7 +685,7 @@ impl Run {
         let mut found: Vec<(Mat, i32)> = Vec::new();
         for (cx, cy) in (0..WALL.0 * 4).map(|i| (x0 + i % WALL.0, y + i / WALL.0)) {
             let m = g.mat(cx, cy);
-            if matches!(m, ROCK | BRICK | STONE | SANDSTONE | WOOD | ICE | CLAY | MOSS) {
+            if matches!(m, ROCK | BRICK | STONE | SANDSTONE | WOOD | ICE | CLAY | MOSS | DIRT | TURF | BASALT | FIRN) {
                 match found.iter_mut().find(|f| f.0 == m) {
                     Some(f) => f.1 += 1,
                     None => found.push((m, 1)),

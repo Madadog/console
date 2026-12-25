@@ -127,8 +127,8 @@ const GROUND: [Ground; 256] = {
     let mut m = 0;
     while m < INFO.len() {
         t[m] = match INFO[m].kind {
-            // Webs and creepers tear, or let go.
-            Kind::Solid if m as Mat == WEB || m as Mat == VINE => Ground::Open,
+            // Webs and creepers tear, or let go, and trees are walked past.
+            Kind::Solid if m as Mat == WEB || m as Mat == VINE || is_plant(m as Mat) => Ground::Open,
             Kind::Solid if is_platform(m as Mat) => Ground::Plat,
             Kind::Solid | Kind::Powder => Ground::Hard,
             Kind::Body => Ground::Body,

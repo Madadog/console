@@ -139,7 +139,7 @@ impl Scout {
                         Load::Block(w, h, _) => (w, h),
                     };
                     // The ceiling right above, or below if this is inside it.
-                    let holds = |s: &Scout, y: i32| info(s.mat(x, y)).kind == Kind::Solid && !matches!(s.mat(x, y), VINE | WEB);
+                    let holds = |s: &Scout, y: i32| info(s.mat(x, y)).kind == Kind::Solid && !matches!(s.mat(x, y), VINE | WEB) && !is_flimsy(s.mat(x, y));
                     let mut y = y;
                     while y < ROOM_H - 60 && holds(self, y) {
                         y += 1;
@@ -199,7 +199,7 @@ impl Scout {
                 continue;
             }
             for y in 30..FLOOR + 26 {
-                let firm = |x: i32| self.blocks(x, y) && self.mat(x, y) != BODY || is_platform(self.mat(x, y)) && self.mat(x, y) != WEB && !is_platform(self.mat(x, y - 1));
+                let firm = |x: i32| self.blocks(x, y) && self.mat(x, y) != BODY || is_platform(self.mat(x, y)) && self.mat(x, y) != WEB && !is_plant(self.mat(x, y)) && !is_platform(self.mat(x, y - 1));
                 if !firm(x) || self.blocks(x, y - 1) || !self.is_open(x, y - 2) {
                     continue;
                 }

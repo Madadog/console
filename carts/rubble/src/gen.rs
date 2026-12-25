@@ -489,6 +489,9 @@ pub struct Floor {
     pub(crate) gaps: Vec<(i32, i32, i32, i32)>,
     /// The way down is shut, as its keeper stands.
     pub(crate) sealed: bool,
+    /// What there is to see behind the open country's cells.
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    pub(crate) backs: Vec<crate::yard::Back>,
 }
 
 /// How thick the bedrock around a floor is, and a seal.
@@ -805,7 +808,7 @@ impl Floor {
         }
         let sealed = lay.keeper.is_some();
         let arrive = (rooms[p.start].x * ROOM_W + lay.from.x, rooms[p.start].y * ROOM_H + FLOOR);
-        let mut f = Floor { route, depth, seed, lay, w, h, rooms, start: p.start, exit: p.exit, arrive, well: None, cracks: Vec::new(), secrets: Vec::new(), gaps: Vec::new(), sealed };
+        let mut f = Floor { route, depth, seed, lay, w, h, rooms, start: p.start, exit: p.exit, arrive, well: None, cracks: Vec::new(), secrets: Vec::new(), gaps: Vec::new(), sealed, backs: Vec::new() };
         links.dig(&mut r, &p, &mut f.rooms, biome);
         links.carve(&mut r, &mut f);
         f.open_up();
@@ -1250,6 +1253,7 @@ pub fn shade(m: Mat, x: i32, y: i32) -> u8 {
         SNOW => 9 + speck + (hash(x.div_euclid(6), y.div_euclid(3), 15) % 3) as i32,
         VINE => if (x + y / 3).rem_euclid(3) == 0 { 13 } else { 4 + speck },
         MOSS => 3 + (hash(x, 0, 9) % 8) as i32 + speck,
+        TURF.. => crate::soils::tone(m, x, y, speck),
         _ => (hash(x, y, 4) & 15) as i32,
     };
     s.clamp(0, 15) as u8

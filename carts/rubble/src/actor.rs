@@ -272,7 +272,8 @@ impl Actor {
             let (x0, y0) = self.cell();
             let feet = y0 + self.h - 1;
             let lead = if self.vx > 0.0 { x0 + self.w - 1 } else { x0 };
-            let top = |y: i32| is_platform(g.mat(lead, y + 1)) && !is_platform(g.mat(lead, y));
+            let deck = |y: i32| is_platform(g.mat(lead, y)) && !is_plant(g.mat(lead, y));
+            let top = |y: i32| deck(y + 1) && !deck(y);
             if let Some(up) = (1..=3).find(|up| top(feet - up) && !self.hits(g, x0, y0 - up, self.w, self.h)) {
                 self.y -= up as f32;
             }

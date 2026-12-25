@@ -29,6 +29,7 @@ mod buried;
 pub mod cells;
 pub mod chains;
 mod clockwork;
+mod delves;
 mod engine;
 mod flail;
 pub mod foe_shots;
@@ -41,10 +42,17 @@ pub mod nav;
 pub mod icons;
 mod lands;
 pub mod machines;
+mod marks;
+mod marks_dry;
+mod marks_green;
+mod marks_pale;
 mod mason;
 pub mod mods;
+mod mouths;
 mod ops;
+mod parts;
 mod people;
+mod plants;
 pub mod player;
 pub mod props;
 pub mod realm;
@@ -57,15 +65,18 @@ mod settle;
 pub mod shots;
 pub mod sim;
 pub mod sites;
+mod soils;
 pub mod status;
 mod streams;
 pub mod wits;
 pub mod tools;
 pub mod trial;
 mod twists;
+mod village;
 pub mod volley;
 pub mod world;
 mod worm;
+mod yard;
 
 #[cfg(target_arch = "wasm32")]
 mod boss_view;
@@ -110,6 +121,8 @@ mod tests_classes;
 mod tests_clock;
 #[cfg(test)]
 mod tests_foes;
+#[cfg(test)]
+mod tests_lands;
 #[cfg(test)]
 mod tests_realm;
 #[cfg(test)]

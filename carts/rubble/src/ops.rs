@@ -46,6 +46,26 @@ pub(crate) enum Op {
     Patch(i32, i32, i32, i32, Mat, Mat, u8, u8, u32),
     /// Open country: sky, and the ground under it.
     Land(std::sync::Arc<crate::lands::Ground>),
+    /// A hollow in level ground, and what fills it: middle, y of its rim, half
+    /// width, depth.
+    Bowl(i32, i32, i32, i32, Mat),
+    /// A trunk, a beam or a tunnel: something long, round at its ends.
+    Limb(Bough),
+    /// Leaves in a ragged round clump: middle, half its width and height, and a
+    /// seed. They leave some of the wood in it to be seen.
+    Crown(i32, i32, i32, i32, u32, Mat),
+}
+
+/// A stroke from one place to another, as thick at either end as it says.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Bough {
+    pub from: (i32, i32),
+    pub to: (i32, i32),
+    /// Half its thickness at either end.
+    pub thick: (f32, f32),
+    /// By how much its sides go in and out.
+    pub rough: f32,
+    pub m: Mat,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -98,6 +118,9 @@ impl Op {
             Web(x, y, r) => Web(x + dx, y + dy, r),
             Patch(x, y, w, h, a, b, n, s, seed) => Patch(x + dx, y + dy, w, h, a, b, n, s, seed),
             Land(_) => self,
+            Bowl(x, y, w, h, m) => Bowl(x + dx, y + dy, w, h, m),
+            Limb(l) => Limb(Bough { from: (l.from.0 + dx, l.from.1 + dy), to: (l.to.0 + dx, l.to.1 + dy), ..l }),
+            Crown(x, y, rx, ry, seed, m) => Crown(x + dx, y + dy, rx, ry, seed, m),
         }
     }
 
@@ -112,6 +135,14 @@ impl Op {
             Op::Web(x, y, r) => (x - r, y - r, r * 2 + 1, r * 2 + 1),
             Op::Cave(h) => (h.x, h.y, ROOM_W, ROOM_H),
             Op::Land(_) => (0, 0, ROOM_W, ROOM_H),
+            Op::Bowl(x, y, hw, h, _) => (x - hw, y, hw * 2 + 1, h),
+            Op::Limb(l) => {
+                let r = (l.thick.0.max(l.thick.1) + l.rough).ceil() as i32;
+                let (x, y) = (l.from.0.min(l.to.0) - r, l.from.1.min(l.to.1) - r);
+                (x, y, (l.from.0 - l.to.0).abs() + 2 * r + 1, (l.from.1 - l.to.1).abs() + 2 * r + 1)
+            }
+            // Leaves stick out by a fifth.
+            Op::Crown(x, y, rx, ry, ..) => (x - rx * 6 / 5, y - ry * 6 / 5, rx * 12 / 5 + 1, ry * 12 / 5 + 1),
         }
     }
 
@@ -176,8 +207,44 @@ impl Op {
                 }
             }),
             Op::Land(ref g) => g.paint(to),
+            Op::Bowl(mx, y, hw, h, m) => to.each(bx, by, bw, bh, |x, yy, c| {
+                let t = (x - mx) as f32 / hw as f32;
+                if ((yy - y) as f32) < h as f32 * (1.0 - t * t) {
+                    *c = m
+                }
+            }),
+            Op::Limb(l) => l.paint(to, (bx, by, bw, bh)),
+            Op::Crown(cx, cy, rx, ry, seed, m) => to.each(bx, by, bw, bh, |x, y, c| {
+                let (dx, dy) = ((x - cx) as f32 / rx as f32, (y - cy) as f32 / ry as f32);
+                let d = dx * dx + dy * dy;
+                // Only the rim is ragged, and only wood asks for more.
+                if d > 1.44 || *c != EMPTY && *c != TRUNK {
+                    return;
+                }
+                if d + if d > 0.5 { clouds(x - cx, y - cy, 6, seed) * 0.7 - 0.35 } else { 0.0 } < 1.0 && (*c == EMPTY || clouds(x - cx, y - cy, 5, seed ^ 3) > 0.45) {
+                    *c = m
+                }
+            }),
             Op::Cave(h) => h.paint(to),
         }
+    }
+}
+
+impl Bough {
+    fn paint(&self, to: &mut Canvas, (bx, by, bw, bh): (i32, i32, i32, i32)) {
+        let (dx, dy) = ((self.to.0 - self.from.0) as f32, (self.to.1 - self.from.1) as f32);
+        let long = (dx * dx + dy * dy).max(1.0);
+        to.each(bx, by, bw, bh, |x, y, c| {
+            let (px, py) = ((x - self.from.0) as f32, (y - self.from.1) as f32);
+            let t = ((px * dx + py * dy) / long).clamp(0.0, 1.0);
+            let off = (px - dx * t).powi(2) + (py - dy * t).powi(2);
+            let r = self.thick.0 + (self.thick.1 - self.thick.0) * t;
+            // Most cells are well inside or well outside.
+            let far = r + self.rough;
+            if off <= r * r || off <= far * far && off <= (r + self.rough * clouds(x - self.from.0, y - self.from.1, 7, 5)).powi(2) {
+                *c = self.m
+            }
+        });
     }
 }
 
