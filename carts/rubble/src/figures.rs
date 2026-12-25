@@ -207,6 +207,45 @@ pub(crate) fn of(f: Foe) -> Option<&'static Figure> {
         limb(&[(0, 23, 11, 8)], (8.5, 23.0), LEG),
         limb(&[(11, 23, 11, 8)], (13.5, 23.0), LEG),
     ]);
+    // Head, tail, and a pair of legs at either end.
+    static WOLF: Figure = figure(&[
+        limb(&[(13, 0, 7, 6)], (14.0, 5.5), NECK),
+        limb(&[(0, 3, 4, 4)], (3.5, 6.0), FREE),
+        limb(&[(0, 10, 8, 2)], (5.0, 9.5), LEG),
+        limb(&[(9, 10, 8, 2)], (12.5, 9.5), LEG),
+    ]);
+    static BOAR: Figure = figure(&[
+        limb(&[(15, 1, 7, 9)], (15.0, 6.5), STIFF),
+        limb(&[(0, 10, 8, 3)], (4.0, 10.0), LEG),
+        limb(&[(11, 10, 7, 3)], (13.5, 10.0), LEG),
+    ]);
+    static CROW: Figure = Figure { frame: 2, parts: &[limb(&[(9, 0, 5, 4)], (10.0, 4.0), NECK), limb(&[(0, 4, 5, 3)], (5.0, 5.0), FREE)] };
+    static LURKER: Figure = figure(&[
+        limb(&[(15, 2, 7, 7)], (15.0, 7.0), (-0.3, 0.5)),
+        limb(&[(0, 10, 5, 2)], (3.0, 10.0), LEG),
+        limb(&[(13, 10, 6, 2)], (15.0, 10.0), LEG),
+    ]);
+    static SKATE: Figure = figure(&[limb(&[(0, 3, 5, 2)], (5.0, 4.5), FREE), limb(&[(18, 3, 8, 4)], (18.0, 4.5), (-0.8, 0.8))]);
+    static TROLL: Figure = figure(&[
+        limb(&[(7, 1, 13, 7)], (13.0, 8.0), NECK),
+        limb(&[(0, 12, 5, 11), (5, 18, 1, 3)], (4.0, 13.0), ARM),
+        limb(&[(19, 12, 9, 11)], (19.5, 13.0), ARM),
+        limb(&[(5, 21, 8, 5)], (9.5, 21.0), LEG),
+        limb(&[(13, 21, 9, 5)], (15.5, 21.0), LEG),
+    ]);
+    static WIGHT: Figure = figure(&[
+        limb(&[(0, 0, 16, 8)], (7.5, 8.0), NECK),
+        limb(&[(0, 11, 4, 5)], (3.5, 11.0), ARM),
+        limb(&[(12, 10, 4, 5)], (12.0, 11.0), ARM),
+        limb(&[(0, 16, 8, 4)], (6.0, 16.0), LEG),
+        limb(&[(8, 16, 8, 4)], (9.5, 16.0), LEG),
+    ]);
+    static DEER: Figure = figure(&[
+        limb(&[(11, 0, 11, 8)], (12.5, 8.0), (-1.0, 1.2)),
+        limb(&[(0, 14, 7, 5)], (4.0, 13.5), LEG),
+        limb(&[(9, 14, 7, 5)], (11.5, 13.5), LEG),
+    ]);
+    static HARE: Figure = figure(&[limb(&[(6, 0, 6, 5)], (7.0, 5.5), NECK)]);
     Some(match f {
         Foe::Skeleton => &SKELETON,
         Foe::Archer => &ARCHER,
@@ -226,7 +265,16 @@ pub(crate) fn of(f: Foe) -> Option<&'static Figure> {
         Foe::Sentry => &SENTRY,
         Foe::Hound => &HOUND,
         Foe::Coil => &COIL,
-        Foe::Scarab => &THING,
+        Foe::Scarab | Foe::Bird => &THING,
+        Foe::Wolf => &WOLF,
+        Foe::Boar => &BOAR,
+        Foe::Crow => &CROW,
+        Foe::Lurker => &LURKER,
+        Foe::Skate => &SKATE,
+        Foe::Troll => &TROLL,
+        Foe::Wight => &WIGHT,
+        Foe::Deer => &DEER,
+        Foe::Hare => &HARE,
         Foe::Warden => &WARDEN,
         Foe::Queen => &QUEEN,
         Foe::Smelter => &SMELTER,

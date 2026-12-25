@@ -2,9 +2,10 @@
 
 use crate::atlas::*;
 use crate::cells::*;
-use crate::gen::Rng;
+use crate::gen::{Foe, Rng};
 use crate::save::*;
 use crate::sim::*;
+use crate::town::*;
 use crate::world::*;
 
 /// The run after closing the game and opening it again.
@@ -37,7 +38,13 @@ fn a_run_is_kept_and_goes_on_the_same() {
     r.p.relics.extend([Relic::Horn, Relic::Midas]);
     r.p.tools = vec![(Tool::Decoy, 2), (Tool::Grapple, 1)];
     (r.p.gold, r.p.level, r.p.xp, r.p.hp, r.p.curses, r.p.element) = (321, 5, 17, 33.5, 2, Element::Acid);
+    r.town.jobs[1] = Some(Job { task: Task::Cull(Foe::Wolf, 2), done: 3, need: 6, gold: 40, extra: Extra::Tool });
+    (r.town.honed, r.town.paid) = (2, 5);
+    let feet = (r.p.a.mid().0 + 60.0, r.p.a.y + 14.0);
+    r.loot = [Loot::Morsel, Loot::Keepsake].map(|l| (l, Actor::new(feet.0, feet.1, 7, 6))).into();
     let mut back = again(&mut r);
+    assert_eq!(back.town, r.town);
+    assert_eq!(back.loot.iter().map(|l| l.0).collect::<Vec<_>>(), [Loot::Morsel]);
     let p = |r: &Run| (r.p.boons.clone(), r.p.mods.clone(), r.p.relics.clone(), r.p.tools.clone(), (r.p.gold, r.p.level, r.p.xp, r.p.hp, r.p.curses, r.p.element));
     assert_eq!(p(&back), p(&r));
     assert_eq!((back.p.a.mid(), back.tract(), back.deepest), (r.p.a.mid(), r.tract(), r.deepest));

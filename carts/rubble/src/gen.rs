@@ -195,12 +195,34 @@ pub enum Foe {
     Worm,
     /// Fills its hall with belts, pistons and steam.
     Engine,
+    // Those of the open country.
+    /// Hunts in packs, from both sides. Shies from fire.
+    Wolf,
+    /// Charges, ploughs up the ground, and stuns itself on whatever is hard.
+    Boar,
+    /// Takes coins, and drops them again when it is shot down.
+    Crow,
+    /// Lies in a pool of mud of its own making and drags others in.
+    Lurker,
+    /// Swims through loose ground, and is stranded on anything harder.
+    Skate,
+    /// A flame that wanders. Sets the grass alight, and water puts it out.
+    Wisp,
+    /// Throws whatever it digs up. It heals, unless it burns.
+    Troll,
+    /// Sleeps in its mound by day, and gets up again while that stands.
+    Wight,
+    // Those who harm nobody.
+    Deer,
+    Hare,
+    Bird,
 }
 
-pub const FOES: [Foe; 29] = [
+pub const FOES: [Foe; 40] = [
     Foe::Slime, Foe::Skeleton, Foe::Bat, Foe::Imp, Foe::Brute, Foe::Archer, Foe::Spider, Foe::Bomber, Foe::Wraith, Foe::Golem,
     Foe::Burrower, Foe::Mimic, Foe::Guard, Foe::Shaman, Foe::Frost, Foe::Sporeling, Foe::Sentry, Foe::Hound, Foe::Coil, Foe::Scarab, Foe::Husk,
     Foe::Dervish, Foe::Warden, Foe::Queen, Foe::Smelter, Foe::King, Foe::Glutton, Foe::Worm, Foe::Engine,
+    Foe::Wolf, Foe::Boar, Foe::Crow, Foe::Lurker, Foe::Skate, Foe::Wisp, Foe::Troll, Foe::Wight, Foe::Deer, Foe::Hare, Foe::Bird,
 ];
 
 impl Foe {
@@ -1008,6 +1030,11 @@ impl Floor {
         let half = |s: &Shaft| 18 + (hash(s.x, s.col, seed) >> 9) as i32 % 7;
         // The roots hang from the end of a beam, which one can climb through.
         let root = |s: &Shaft| s.x - half(s) + 12;
+        // Nothing dangles in the way.
+        let clear = |r: &mut Room, s: &Shaft| {
+            let x = r.x * ROOM_W + s.x;
+            r.things.retain(|(what, at, _)| !matches!(what, Thing::Chain(..) | Thing::Bridge(_)) || (at - x).abs() > half(s) + 30);
+        };
         if let Some(s) = self.lay.sink {
             let (n, x) = (half(&s), root(&s));
             self.rooms[last + s.col as usize].ops.extend([
@@ -1016,6 +1043,7 @@ impl Floor {
                 Rect(x - 22, FLOOR, 27, 3, BEAM),
                 Fill(x, FLOOR, 2, ROOM_H - FLOOR, VINE),
             ]);
+            clear(&mut self.rooms[last + s.col as usize], &s);
             self.gaps.push((s.col * ROOM_W + s.x - n - 6, self.h * ROOM_H - RIM, 2 * n + 12, RIM));
         }
         if let Some(s) = self.lay.cave_in {
@@ -1029,6 +1057,7 @@ impl Floor {
                 Ellipse(s.x - 14, FLOOR - 2, 7, 5, from),
                 Fill(x, 0, 2, FLOOR - 24, VINE),
             ]);
+            clear(&mut self.rooms[s.col as usize], &s);
             self.gaps.push((s.col * ROOM_W + s.x - n - 6, 0, 2 * n + 12, RIM));
         }
     }

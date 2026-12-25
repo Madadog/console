@@ -293,6 +293,7 @@ pub fn foe(f: Foe) -> Vec<Pic> {
         Foe::Sentry | Foe::Hound | Foe::Coil => crate::art_clock::foe(f),
         Foe::Scarab | Foe::Husk | Foe::Dervish => crate::art_buried::foe(f),
         Foe::Glutton | Foe::Worm | Foe::Engine => crate::art_bosses::foe(f),
+        k if k.wild() => crate::art_wild::foe(k),
         _ => vec![draw(&["k"], none)],
     }
 }

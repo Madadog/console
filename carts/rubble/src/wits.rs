@@ -10,7 +10,7 @@ use rapier2d::prelude::Vector;
 impl Run {
     pub(crate) fn think(&mut self, m: &mut Mob, l: &Look) {
         m.t += 1;
-        let turns = !matches!(m.kind, Foe::Guard | Foe::Bat) && !m.kind.is_boss();
+        let turns = !matches!(m.kind, Foe::Guard | Foe::Bat | Foe::Crow) && !m.kind.is_boss() && !m.kind.tame();
         if m.act == Act::Roam && turns && (l.sees || l.d < 40.0) {
             m.a.face = l.toward;
         }
@@ -44,6 +44,15 @@ impl Run {
             Foe::Glutton => self.glutton(m, l),
             Foe::Worm => self.worm(m, l),
             Foe::Engine => self.engine(m, l),
+            Foe::Wolf => self.wolf(m, l),
+            Foe::Boar => self.boar(m, l),
+            Foe::Crow => self.crow(m, l),
+            Foe::Lurker => self.lurker(m, l),
+            Foe::Skate => self.skate(m, l),
+            Foe::Wisp => self.wisp(m, l),
+            Foe::Troll => self.troll(m, l),
+            Foe::Wight => self.wight(m, l),
+            Foe::Deer | Foe::Hare | Foe::Bird => self.shy(m, l),
         }
     }
 

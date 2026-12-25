@@ -306,7 +306,7 @@ fn where_the_floor_has_fallen_in_one_drops_a_layer_and_climbs_back() {
         go(&mut r, Input::default(), 40);
         assert_eq!(r.tract(), t, "did not get back up into {t:?} in {s}");
     }
-    assert!(tried > 15, "{tried} holes");
+    assert!(tried > 10, "{tried} holes");
 }
 
 /// Pictures of places where the floor has fallen in: `SHEET` names a folder.

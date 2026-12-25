@@ -236,7 +236,7 @@ impl Bot {
         let f = &r.world.floor;
         let hurt = r.p.hp < r.p.max_hp * 0.7;
         let sites = r.sites.iter().filter(|s| self.calls(r, s));
-        let loot = r.loot.iter().filter(|l| l.0 != Loot::Potion || hurt).map(|l| (l.1.mid().0 as i32, (l.1.y + l.1.h as f32) as i32));
+        let loot = r.loot.iter().filter(|l| !matches!(l.0, Loot::Potion | Loot::Morsel) || hurt).map(|l| (l.1.mid().0 as i32, (l.1.y + l.1.h as f32) as i32));
         let me = r.p.a.mid();
         let far = |p: &(i32, i32)| ((p.0 as f32 - me.0).abs() + (p.1 as f32 - me.1).abs()) as i32;
         // Loot gets knocked about; places stay put.
@@ -318,7 +318,7 @@ impl Bot {
         let (flail, mason) = (p.class == Class::Flail, p.class == Class::Mason);
         let far = if flail { 120.0 } else if shoots { 150.0 } else { 105.0 };
         let gap = |m: &Mob| (m.a.mid().0 - x).hypot((m.a.mid().1 - y) * 1.4);
-        let foe = r.mobs.iter().filter(|m| m.awake && m.act != Act::Hide && gap(m) < if m.kind.is_boss() { 400.0 } else { far });
+        let foe = r.mobs.iter().filter(|m| m.awake && !m.kind.tame() && m.act != Act::Hide && gap(m) < if m.kind.is_boss() { 400.0 } else { far });
         let foe = foe.filter(|m| gap(m) < 24.0 || r.clear_line(x, y, m.a.mid().0, m.a.mid().1)).min_by_key(|m| gap(m) as i32);
         let Some(m) = foe else { return false };
         // Some can't be got at, up on a ledge or behind a grate.
@@ -326,7 +326,7 @@ impl Bot {
             self.bout.2 -= 1;
             return false;
         }
-        let left: f32 = r.mobs.iter().filter(|m| m.awake).map(|m| m.hp).sum();
+        let left: f32 = r.mobs.iter().filter(|m| m.awake && !m.kind.tame()).map(|m| m.hp).sum();
         self.bout = if left == self.bout.0 { (left, self.bout.1 + 1, 0) } else { (left, 0, 0) };
         if self.bout.1 > 420 && !m.kind.is_boss() {
             self.bout = (left, 0, 480);

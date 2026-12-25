@@ -81,6 +81,7 @@ impl Game {
             Foe::Sentry | Foe::Hound | Foe::Coil => self.clock_pose(m, n, t),
             Foe::Scarab | Foe::Husk | Foe::Dervish => self.buried_pose(m, n, t),
             Foe::Glutton | Foe::Worm | Foe::Engine => self.boss_pose(m, n, t),
+            k if k.wild() => self.wild_pose(m, n, t),
             _ => (stride.min(n - 1), 1.0 - breath, 1.0 + breath, 0.0),
         }
     }
@@ -97,7 +98,7 @@ impl Game {
         let (frame, sx, sy, tilt) = self.pose(m, pics.len(), t);
         // Lean back to wind up, forward to strike.
         let lean = match m.act {
-            _ if matches!(m.kind, Foe::Spider | Foe::Queen | Foe::Sporeling | Foe::Shaman | Foe::Engine) => 0.0,
+            _ if matches!(m.kind, Foe::Spider | Foe::Queen | Foe::Sporeling | Foe::Shaman | Foe::Engine) || m.kind.wild() && m.kind != Foe::Wight => 0.0,
             Act::Wind => -0.22,
             Act::Strike if (0..14).contains(&m.t) => 0.35,
             Act::Charge if m.kind == Foe::Bomber || m.kind.is_boss() => 0.25,
@@ -142,6 +143,9 @@ impl Game {
             blend(Blend::Add);
             image(p).draw_xf(&at, if m.flash > 0 { WHITE_TINT } else { 0xFF805060 }, 0);
             blend(Blend::Alpha);
+        }
+        if m.sunk() {
+            self.cover(m);
         }
         self.marks(m, t);
     }
@@ -249,6 +253,7 @@ impl Game {
             Foe::Sentry | Foe::Hound | Foe::Coil => self.clock_arms(m, fx, fy, t),
             Foe::Scarab | Foe::Husk | Foe::Dervish => self.buried_arms(m, fx, fy, t),
             Foe::Glutton | Foe::Worm | Foe::Engine => self.boss_arms(m, fx, fy, t),
+            k if k.wild() => self.wild_arms(m, fx, fy, t),
             _ => {}
         }
     }
@@ -382,6 +387,7 @@ impl Game {
                 Foe::Sentry | Foe::Hound | Foe::Coil => self.clock_portents(run, m, t),
                 Foe::Scarab | Foe::Husk | Foe::Dervish => self.buried_portents(run, m, t),
                 Foe::Glutton | Foe::Worm | Foe::Engine => self.boss_portents(run, m, t),
+                k if k.wild() => self.wild_portents(run, m, t),
                 _ => {}
             }
         }

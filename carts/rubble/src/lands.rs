@@ -151,6 +151,7 @@ fn gaps(lay: &Lay) -> Vec<(i32, i32, i32, i32)> {
 
 /// Puts loose things where they fit.
 pub(crate) fn settle(f: &mut Floor, _r: &mut Rng, i: usize) {
+    crate::wilds::settle(f, i);
     let mut s = Scout::new(f, i);
     s.tidy(&mut f.rooms[i]);
 }

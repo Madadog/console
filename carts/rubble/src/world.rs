@@ -1469,9 +1469,16 @@ impl World {
         }
     }
 
-    /// Leaves a loose cell in the grid, if there is room for it.
-    fn settle(&mut self, x: i32, y: i32, c: u16) {
+    /// Leaves a loose cell in the grid, if there is room for it: what comes down
+    /// in one of the fallen, on top of them.
+    fn settle(&mut self, x: i32, mut y: i32, c: u16) {
         let k = info((c >> 8) as Mat).kind;
+        for _ in 0..16 {
+            if !self.limb_at(x, y) {
+                break;
+            }
+            y -= 1;
+        }
         if matches!(k, Kind::Powder | Kind::Liquid | Kind::Gas) && matches!(self.grid.kind(x, y), Kind::Empty | Kind::Gas) {
             self.grid.set(x, y, c);
         }
@@ -1479,8 +1486,12 @@ impl World {
 
     /// Whether something on its way out of a fallen body is still inside it.
     fn leaves(&self, x: f32, y: f32, nx: f32, ny: f32) -> bool {
-        let limb = |x: f32, y: f32| self.grid.body(x.floor() as i32, y.floor() as i32).is_some_and(|s| self.grid.limp[s as usize]);
+        let limb = |x: f32, y: f32| self.limb_at(x.floor() as i32, y.floor() as i32);
         limb(nx, ny) && limb(x, y)
+    }
+
+    fn limb_at(&self, x: i32, y: i32) -> bool {
+        self.grid.body(x, y).is_some_and(|s| self.grid.limp[s as usize])
     }
 
     fn fly(&mut self) {

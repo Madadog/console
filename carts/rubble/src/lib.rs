@@ -26,20 +26,24 @@ pub mod art_foes;
 mod art_bosses;
 mod art_buried;
 mod art_clock;
+mod art_wild;
 pub mod bosses;
 pub mod bot;
 mod buried;
+mod beasts;
 pub mod cells;
 pub mod chains;
 mod clockwork;
 mod engine;
 mod figures;
 mod flail;
+mod folk;
 pub mod foe_shots;
 pub mod foes;
 pub mod gen;
 mod glutton;
 mod halls;
+mod haunts;
 pub mod hang;
 pub mod limp;
 pub mod nav;
@@ -69,6 +73,8 @@ pub mod sky;
 pub mod status;
 mod squeeze;
 mod streams;
+mod town;
+mod wilds;
 pub mod wits;
 pub mod tools;
 pub mod trial;
@@ -79,6 +85,8 @@ mod worm;
 
 #[cfg(target_arch = "wasm32")]
 mod ambience;
+#[cfg(target_arch = "wasm32")]
+mod art_folk;
 #[cfg(target_arch = "wasm32")]
 mod boss_view;
 #[cfg(target_arch = "wasm32")]
@@ -97,6 +105,8 @@ mod map_view;
 mod feel;
 #[cfg(target_arch = "wasm32")]
 mod foe_view;
+#[cfg(target_arch = "wasm32")]
+mod folk_view;
 #[cfg(target_arch = "wasm32")]
 mod game;
 #[cfg(target_arch = "wasm32")]
@@ -117,6 +127,8 @@ mod sky_view;
 mod vista;
 #[cfg(target_arch = "wasm32")]
 mod weather_view;
+#[cfg(target_arch = "wasm32")]
+mod wild_view;
 
 #[cfg(test)]
 mod tests;
@@ -133,6 +145,8 @@ mod tests_clock;
 #[cfg(test)]
 mod tests_foes;
 #[cfg(test)]
+mod tests_folk;
+#[cfg(test)]
 mod tests_keep;
 #[cfg(test)]
 mod tests_ragdoll;
@@ -148,6 +162,8 @@ mod tests_spin;
 mod tests_sky;
 #[cfg(test)]
 mod tests_sleep;
+#[cfg(test)]
+mod tests_wilds;
 #[cfg(test)]
 mod tests_world;
 #[cfg(test)]

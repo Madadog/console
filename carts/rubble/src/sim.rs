@@ -89,6 +89,8 @@ pub enum Cue {
     Gulp(f32, f32),
     /// Lightning strikes here.
     Bolt(f32, f32),
+    /// A beast's call, or a villager's voice, and where along the world.
+    Cry(crate::beasts::Cry, f32),
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -151,6 +153,9 @@ pub struct Run {
     pub trial: Option<Trial>,
     /// The player's body, once they are dead.
     pub(crate) laid: Option<u32>,
+    /// Those of the village, and what is kept of their business.
+    pub folk: crate::folk::Folk,
+    pub town: crate::town::Town,
 }
 
 
@@ -209,6 +214,8 @@ impl Run {
             lure: None,
             trial: None,
             laid: None,
+            folk: Default::default(),
+            town: Default::default(),
         }
     }
 
@@ -285,6 +292,9 @@ impl Run {
             }
         }
         self.roam();
+        self.wander();
+        self.mind_folk();
+        self.mind_jobs();
         self.collect();
         self.bury();
         self.settle();
@@ -295,7 +305,7 @@ impl Run {
             self.drop_ball();
             self.drop_block();
             self.fall();
-        } else if inp.enter && self.use_site() {
+        } else if inp.enter && (self.use_site() || self.talk()) {
         } else if inp.enter && self.at_exit() && self.exit_open() && self.is_last() {
             self.threshold();
         }
@@ -316,9 +326,13 @@ impl Run {
                 continue;
             }
             let m = self.mobs.swap_remove(i);
-            let Some(m) = self.slump(m) else { continue };
+            let Some(m) = self.slump(m).and_then(|m| self.regrave(m)) else { continue };
             if m.link() {
                 self.burst_link(&m);
+                continue;
+            }
+            if m.kind.tame() {
+                self.game(&m);
                 continue;
             }
             let (x, y) = m.a.mid();
@@ -326,6 +340,7 @@ impl Run {
             self.cues.push(Cue::Kill(x, y));
             self.lay_out(&m);
             self.fell(&m);
+            self.tally(&m);
             self.passing(&m);
             // Of those that come by the handful, one has little on it.
             let tiny = m.kind == Foe::Scarab;

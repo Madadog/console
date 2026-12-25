@@ -3,6 +3,7 @@
 //! Channel 4 is the weather's, see `weather_view.rs`, and 5 to 7 belong to the
 //! places, see `ambience.rs`.
 
+use crate::beasts::Cry;
 use lumen_sdk::snd::{self, waves};
 
 #[derive(Clone, Copy)]
@@ -146,6 +147,39 @@ pub const WIN: Patch = Patch { rank: 6, ..arp(TRI, &[60, 64, 67, 72, 76, 79, 84,
 pub const THUD: Patch = Patch { env: (0.001, 0.14, 0.0, 0.05), filter: (snd::LOWPASS, 420.0, 0.4), ..sweep(NOISE, 1400.0, 200.0, 9, 0.6) };
 pub const CRACK: Patch = Patch { env: (0.001, 0.12, 0.0, 0.05), filter: (snd::BANDPASS, 1500.0, 0.3), rank: 2, ..sweep(NOISE, 5200.0, 700.0, 10, 0.6) };
 pub const BOOM: Patch = Patch { env: (0.001, 0.7, 0.0, 0.2), filter: (snd::LOWPASS, 900.0, 0.4), rank: 4, ..sweep(NOISE, 2600.0, 90.0, 40, 0.9) };
+
+/// Voices of the open country: high and long, low and short.
+const HOWL: Patch = Patch { env: (0.05, 0.5, 0.5, 0.3), filter: (snd::LOWPASS, 1500.0, 0.5), rank: 3, ..arp(TRI, &[62, 66, 69, 69, 69, 68, 66, 62], 7, 0.32) };
+const SNORT: Patch = Patch { env: (0.002, 0.16, 0.2, 0.08), filter: (snd::BANDPASS, 700.0, 0.6), rank: 2, ..sweep(SAW, 170.0, 70.0, 16, 0.4) };
+const CAW: Patch = Patch { env: (0.002, 0.08, 0.1, 0.04), filter: (snd::BANDPASS, 1900.0, 0.7), rank: 2, ..arp(SAW, &[69, 66, 1, 69, 65], 4, 0.26) };
+const CROAK: Patch = Patch { env: (0.002, 0.2, 0.3, 0.08), filter: (snd::LOWPASS, 800.0, 0.7), rank: 2, ..arp(SAW, &[38, 1, 38, 1, 40, 1, 41], 2, 0.4) };
+const FLARE: Patch = Patch { env: (0.01, 0.3, 0.1, 0.1), filter: (snd::BANDPASS, 1500.0, 0.4), rank: 2, ..sweep(NOISE, 900.0, 5200.0, 16, 0.36) };
+const MOAN: Patch = Patch { env: (0.08, 0.6, 0.4, 0.3), filter: (snd::LOWPASS, 900.0, 0.6), rank: 2, ..sweep(SAW, 82.0, 124.0, 44, 0.26) };
+const WINGS: Patch = Patch { env: (0.004, 0.05, 0.0, 0.03), filter: (snd::BANDPASS, 2400.0, 0.2), rank: 1, ..arp(NOISE, &[90, 1, 94, 1, 96, 1, 98], 2, 0.16) };
+const PAID: Patch = Patch { rank: 4, ..arp(TRI, &[67, 72, 76, 79, 76, 79, 84], 4, 0.4) };
+/// Those of the village, by number.
+const TALK: [Patch; 5] = [
+    Patch { env: (0.002, 0.05, 0.1, 0.03), ..arp(P25, &[66, 64, 69, 66], 4, 0.16) },
+    Patch { env: (0.002, 0.05, 0.1, 0.03), ..arp(P25, &[47, 45, 47, 43], 5, 0.22) },
+    Patch { env: (0.002, 0.05, 0.1, 0.03), ..arp(TRI, &[71, 74, 71, 76], 4, 0.24) },
+    Patch { env: (0.002, 0.05, 0.1, 0.03), ..arp(P12, &[52, 50, 54, 48], 5, 0.2) },
+    Patch { env: (0.002, 0.04, 0.1, 0.02), ..arp(P25, &[78, 81, 78, 83], 3, 0.15) },
+];
+
+pub fn cry(c: Cry) -> Patch {
+    match c {
+        Cry::Howl => HOWL,
+        Cry::Snort => SNORT,
+        Cry::Caw => CAW,
+        Cry::Croak => CROAK,
+        Cry::Flare => FLARE,
+        Cry::Roar => ROAR,
+        Cry::Moan => MOAN,
+        Cry::Wings => WINGS,
+        Cry::Paid => PAID,
+        Cry::Talk(who) => TALK[who as usize % TALK.len()],
+    }
+}
 
 #[derive(Clone, Copy, Default)]
 struct Voice {

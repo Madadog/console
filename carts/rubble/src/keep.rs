@@ -12,6 +12,7 @@ use crate::props::prop_cells;
 use crate::ragdoll::Limb;
 use crate::save::{In, Out};
 use crate::sim::*;
+use crate::town::Town;
 use crate::world::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::f32::consts::TAU;
@@ -24,6 +25,7 @@ const CHART: u8 = 1;
 const NOTE: u8 = 2;
 const STRAY: u8 = 3;
 const SCAR: u8 = 4;
+const TOWN: u8 = 5;
 
 /// Loose things are put back this many steps to a cell.
 const FINE: f32 = 16.0;
@@ -95,6 +97,7 @@ pub struct Past {
     bodies: Vec<Dormant>,
     scars: BTreeMap<Chunk, Vec<u8>>,
     pub(crate) charts: BTreeMap<Tract, Chart>,
+    pub(crate) town: Option<Town>,
 }
 
 impl World {
@@ -286,6 +289,9 @@ fn put_loot(o: &mut Out, l: &Loot) {
         Loot::Potion => o.0.extend([0, 0]),
         Loot::Tool(t) => (o.0.push(1), o.at(&TOOLS, t)).1,
         Loot::Mod(m) => (o.0.push(2), o.at(&MODS, m)).1,
+        Loot::Morsel => o.0.push(3),
+        // Laid out again for whoever is after it: see `town.rs`.
+        Loot::Keepsake => {}
     }
 }
 
@@ -293,6 +299,7 @@ fn get_loot(i: &mut In) -> Option<Loot> {
     Some(match i.byte()? {
         1 => Loot::Tool(i.at(&TOOLS)?),
         2 => Loot::Mod(i.at(&MODS)?),
+        3 => Loot::Morsel,
         _ => (i.byte()?, Loot::Potion).1,
     })
 }
@@ -390,7 +397,7 @@ impl Run {
                 put_price(&mut o, &p.prices[k]);
             }
         }
-        let loot: Vec<_> = self.loot.iter().filter(|l| mine(&l.1)).chain(&n.loot).take(255).collect();
+        let loot: Vec<_> = self.loot.iter().filter(|l| mine(&l.1)).chain(&n.loot).filter(|l| l.0 != Loot::Keepsake).take(255).collect();
         o.0.push(loot.len() as u8);
         for (l, a) in loot {
             put_loot(&mut o, l);
@@ -438,6 +445,7 @@ impl Run {
         let (px, py) = (me.0 as i32, me.1 as i32);
         // The map comes before all else, for the waystones on it.
         let mut out: Vec<Piece> = self.charts.iter().map(|(t, c)| (CHART, write_chart(t, c, self.world.opened.contains(t)))).collect();
+        out.push((TOWN, self.town.pack()));
         let all: BTreeSet<Tract> = self.world.known.iter().chain(self.world.past.notes.keys()).copied().collect();
         let mut near: Vec<Tract> = all.into_iter().collect();
         near.sort_by_key(|t| t.off(px, py, px, py));
@@ -576,6 +584,7 @@ fn read_piece(p: &mut Past, kind: u8, i: &mut In, seed: u32) -> Option<()> {
             let folk = (i.byte()? != 0).then(|| i.0.to_vec());
             p.notes.insert(t, Note { things: Some(things), folk });
         }
+        TOWN => p.town = Town::unpack(i.0),
         STRAY => p.bodies.push(read_stray(i)?),
         SCAR => drop(p.scars.insert((i.short()? as i32, i.short()? as i32), i.0.to_vec())),
         _ => {}

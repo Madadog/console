@@ -47,6 +47,7 @@ impl Mob {
             Foe::Burrower => Some(150.0),
             Foe::Scarab => Some(LURK),
             Foe::Husk => Some(WAKES),
+            Foe::Lurker | Foe::Skate | Foe::Wight => Some(150.0),
             _ => None,
         }
     }
@@ -54,7 +55,7 @@ impl Mob {
     /// Whether no body is left of it: a dervish is sand and wind, and a husk's
     /// heap has been burned or broken up by then.
     pub(crate) fn dust(&self) -> bool {
-        self.kind == Foe::Dervish || self.kind == Foe::Husk && self.phase == 2
+        matches!(self.kind, Foe::Dervish | Foe::Wisp) || self.kind == Foe::Husk && self.phase == 2
     }
 
     /// The share of a blow that gets through the sand a dervish has around it.
@@ -164,7 +165,7 @@ impl Run {
     }
 
     /// Kicks up the topmost grains around a place in the sand.
-    fn kick_up(&mut self, x: f32, y: f32, n: i32) {
+    pub(crate) fn kick_up(&mut self, x: f32, y: f32, n: i32) {
         for i in 0..n {
             let (cx, r) = (x as i32 + i - n / 2, self.world.grid.rand());
             let Some(cy) = (0..24).map(|d| y as i32 + 3 - d).find(|&cy| loose(self.world.grid.mat(cx, cy)) && self.world.grid.kind(cx, cy - 1) == Kind::Empty) else { continue };

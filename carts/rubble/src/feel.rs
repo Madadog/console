@@ -201,6 +201,7 @@ impl Game {
                     (self.sky.flash, self.sky.bolt) = (1.0, Some((x, y, 0)));
                 }
                 Cue::Gulp(x, _) => self.sfx.play_bent(1, sfx::GULP, 0.0, pan(x)),
+                Cue::Cry(c, x) => self.sfx.play_bent(1, sfx::cry(c), 0.0, pan(x)),
             }
         }
         let near = |x: f32, y: f32| (x - mid).abs() < 260.0 && (y - self.cam.1 - 108.0).abs() < 170.0;

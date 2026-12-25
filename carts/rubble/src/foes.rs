@@ -108,6 +108,17 @@ pub fn kit(f: Foe) -> Kit {
         Foe::Glutton => (30, 22, 660.0, 46.0, 0.0, 0.05),
         Foe::Worm => (18, 16, 2300.0, 90.0, 0.0, 0.03),
         Foe::Engine => (46, 48, 4200.0, 0.0, 0.0, 0.0),
+        Foe::Wolf => (15, 9, 26.0, 104.0, 0.0, 0.9),
+        Foe::Boar => (17, 11, 64.0, 42.0, 0.0, 0.45),
+        Foe::Crow => (9, 6, 8.0, 96.0, 0.0, 1.0),
+        Foe::Lurker => (16, 9, 46.0, 24.0, 0.0, 0.6),
+        Foe::Skate => (18, 6, 34.0, 84.0, 0.0, 0.8),
+        Foe::Wisp => (8, 9, 18.0, 54.0, 0.0, 1.0),
+        Foe::Troll => (15, 26, 130.0, 27.0, 0.0, 0.2),
+        Foe::Wight => (9, 16, 42.0, 40.0, 0.0, 0.7),
+        Foe::Deer => (15, 14, 20.0, 150.0, 0.0, 1.0),
+        Foe::Hare => (7, 5, 5.0, 128.0, 0.0, 1.0),
+        Foe::Bird => (5, 4, 3.0, 80.0, 0.0, 1.0),
     };
     Kit { w, h, hp, speed, touch, sway }
 }
@@ -144,6 +155,17 @@ impl Foe {
             Foe::Glutton => "THE GLUTTON",
             Foe::Worm => "THE WORM",
             Foe::Engine => "THE ENGINE",
+            Foe::Wolf => "WOLF",
+            Foe::Boar => "BOAR",
+            Foe::Crow => "CROW",
+            Foe::Lurker => "BOG LURKER",
+            Foe::Skate => "DUNE SKATE",
+            Foe::Wisp => "ASH WISP",
+            Foe::Troll => "TROLL",
+            Foe::Wight => "BARROW WIGHT",
+            Foe::Deer => "DEER",
+            Foe::Hare => "HARE",
+            Foe::Bird => "BIRD",
         }
     }
 }
@@ -337,12 +359,12 @@ impl Mob {
 
     /// Out of reach of blows.
     pub fn hidden(&self) -> bool {
-        matches!(self.kind, Foe::Burrower | Foe::Scarab | Foe::Husk) && self.act == Act::Hide || self.kind == Foe::King && self.act == Act::Back
+        matches!(self.kind, Foe::Burrower | Foe::Scarab | Foe::Husk | Foe::Lurker | Foe::Skate | Foe::Wight) && self.act == Act::Hide || self.kind == Foe::King && self.act == Act::Back
     }
 
     /// Goes through walls.
     pub fn ghost(&self) -> bool {
-        matches!(self.kind, Foe::Wraith | Foe::Worm) || self.hidden() || (self.kind == Foe::Burrower && (self.act == Act::Wind && self.pick == 9 || self.act == Act::Back))
+        matches!(self.kind, Foe::Wraith | Foe::Worm) || self.hidden() || self.sunk() || (self.kind == Foe::Burrower && (self.act == Act::Wind && self.pick == 9 || self.act == Act::Back))
     }
 
     /// Less than half there: a wraith that isn't striking.
@@ -361,6 +383,7 @@ impl Mob {
             Foe::Bat => if self.stun > 0 || self.status.frozen > 0 { 0.6 } else { 0.0 },
             Foe::Spider | Foe::Queen if matches!(self.act, Act::Hide | Act::Back) || self.act == Act::Wind && self.pick >= 8 => 0.0,
             Foe::Sentry if self.hung() => 0.0,
+            Foe::Crow | Foe::Bird | Foe::Wisp => self.wing(),
             Foe::Warden if self.act == Act::Charge && self.pick == 3 => 0.75,
             _ => 1.0,
         }
@@ -483,6 +506,9 @@ impl Run {
             }
         } else if sees && m.kind != Foe::Mimic {
             m.awake = true;
+            if m.kind.tame() {
+                return;
+            }
             // It calls the others around it.
             for o in &mut self.mobs {
                 let (ox, oy) = o.a.mid();
@@ -620,6 +646,7 @@ impl Run {
                     m.a.vx *= 0.8;
                 }
             }
+            k if k.wild() => self.idle(m, l),
             _ => m.a.vx *= 0.8,
         }
     }
@@ -996,6 +1023,7 @@ impl Run {
             Foe::Frost => self.world.spray(x, y, SNOW, 16, 90.0),
             Foe::Mimic => self.world.spray(x, y, COIN, 26, 130.0),
             Foe::Dervish => self.spill(m),
+            Foe::Crow => self.let_go(m),
             Foe::Bomber if m.act != Act::Charge => self.lit_keg(x, y - 4.0, 0.0, -90.0, 70),
             Foe::Glutton => self.burst_glutton(m),
             Foe::Engine => self.burst_engine(m),
@@ -1116,7 +1144,7 @@ pub(crate) const EGG: (i32, i32) = (9, 11);
 fn gore(f: Foe) -> Mat {
     match f {
         Foe::Slime | Foe::Spider | Foe::Queen | Foe::Glutton => ACID,
-        Foe::Skeleton | Foe::Archer | Foe::Guard | Foe::Wraith | Foe::King => ASH,
+        Foe::Skeleton | Foe::Archer | Foe::Guard | Foe::Wraith | Foe::King | Foe::Wisp | Foe::Wight => ASH,
         Foe::Golem | Foe::Smelter | Foe::Sentry | Foe::Hound | Foe::Coil | Foe::Engine => GRAVEL,
         Foe::Husk | Foe::Dervish => SAND,
         Foe::Mimic => SPLINT,

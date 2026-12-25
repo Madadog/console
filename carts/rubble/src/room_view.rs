@@ -135,7 +135,7 @@ impl Game {
         }
         for (what, a) in &run.loot {
             if seen(a.x as i32, a.y as i32) {
-                self.draw_loot(what, a);
+                self.draw_loot(run, what, a);
             }
         }
         self.draw_cracks(run, cx, cy);

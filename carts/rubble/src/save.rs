@@ -179,9 +179,9 @@ impl Kept {
 
     /// Goes on from here.
     pub fn resume(&self, mut world: World) -> Run {
-        let charts = std::mem::take(&mut world.past.charts);
+        let (charts, town) = (std::mem::take(&mut world.past.charts), world.past.town.take());
         let mut run = Run::bare(world, self.class);
-        (run.charts, run.deepest) = (charts, self.deepest);
+        (run.charts, run.deepest, run.town) = (charts, self.deepest, town.unwrap_or_default());
         run.arrive_at((self.at.0, self.at.1 + 7.0), self.at);
         (run.rng, run.kills, run.ticks) = (Rng(self.rng), self.kills, self.ticks);
         let p = &mut run.p;

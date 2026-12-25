@@ -8,6 +8,10 @@ pub enum Loot {
     Potion,
     Tool(Tool),
     Mod(Mod),
+    /// Something to eat: heals a little.
+    Morsel,
+    /// What someone in the village lost.
+    Keepsake,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -75,6 +79,8 @@ pub const DRAUGHT: (u32, f32) = (30, 40.0);
 const FOUNTAIN: f32 = 0.4;
 const BLOOD: f32 = 0.3;
 const PIETY: i32 = 14;
+/// What a morsel of game heals.
+const MORSEL: f32 = 10.0;
 /// What a mod and a boon cost on the first floor, by rarity.
 const MOD_PRICE: [u32; 3] = [50, 70, 95];
 /// Chances in 100 that an elite drops a mod, and a tool; and an ordinary foe a tool.
@@ -95,7 +101,7 @@ impl Run {
     }
 
     /// One thing out of a list, of about the rarity that comes up.
-    fn draw<T: Copy>(&mut self, pool: &mut Vec<T>, least: Rarity, of: impl Fn(T) -> Rarity) -> Option<T> {
+    pub(crate) fn draw<T: Copy>(&mut self, pool: &mut Vec<T>, least: Rarity, of: impl Fn(T) -> Rarity) -> Option<T> {
         let want = self.rarity(least);
         // Nothing left of that kind: the next best, then whatever there is.
         for r in [want, Rarity::Rare, Rarity::Common, Rarity::Epic] {
@@ -113,7 +119,7 @@ impl Run {
         BOONS.iter().copied().filter(|b| self.p.has(*b) < b.rank().1).collect()
     }
 
-    fn mod_pool(&self) -> Vec<Mod> {
+    pub(crate) fn mod_pool(&self) -> Vec<Mod> {
         MODS.iter().copied().filter(|m| self.p.fit(*m) < MOD_MAX).collect()
     }
 
@@ -122,7 +128,7 @@ impl Run {
     }
 
     /// A tool that suits: no second grapple.
-    fn some_tool(&mut self, but: &[Option<Card>]) -> Tool {
+    pub(crate) fn some_tool(&mut self, but: &[Option<Card>]) -> Tool {
         let pool: Vec<Tool> = TOOLS
             .iter()
             .copied()
@@ -382,7 +388,12 @@ impl Run {
                     self.p.heal(35.0);
                     self.cues.push(Cue::Heal);
                 }
-                Loot::Potion => return true,
+                Loot::Morsel if self.p.hp < self.p.max_hp => {
+                    self.p.heal(MORSEL);
+                    self.cues.push(Cue::Heal);
+                }
+                Loot::Potion | Loot::Morsel => return true,
+                Loot::Keepsake => self.found_it(),
                 Loot::Tool(t) => {
                     self.give(t);
                     self.cues.push(Cue::Found(t.text().0));

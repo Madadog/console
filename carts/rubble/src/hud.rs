@@ -46,10 +46,12 @@ impl Game {
     }
 
     /// Something to pick up, bobbing over a glow of its own colour.
-    pub(crate) fn draw_loot(&self, what: &Loot, a: &Actor) {
+    pub(crate) fn draw_loot(&self, run: &Run, what: &Loot, a: &Actor) {
         let y = a.y as i32 + (self.t / 20 % 2) as i32 - 1;
         let icon = match what {
             Loot::Potion => return image(&self.potion).draw(a.x as i32, y, 0),
+            Loot::Keepsake => return self.draw_keepsake(run, a),
+            Loot::Morsel => return image(&self.homely.morsel).draw(a.x as i32, a.y as i32 - 1, 0),
             Loot::Tool(t) => Icon::Tool(*t),
             Loot::Mod(m) => Icon::Mod(*m),
         };
@@ -237,6 +239,7 @@ impl Game {
             rectfill(0, 185, W, 31, 0x0A0612A0);
             self.draw_controls(188, PAPER);
         }
+        self.draw_news(run, if run.boss().is_some() || run.ticks < 900 { 176 } else { 205 });
         self.draw_feel(run);
     }
 
@@ -267,7 +270,8 @@ impl Game {
         font(FONT_MICRO, 1);
         centered!(W / 2, 28, DIM, "{}, LEVEL {}   {}: {}   {} KILLS   {}:{:02}", p.class.stats().name, p.level, run.tract().place().name(), depth_name(run.tract().depth).as_str(), run.kills, secs / 60, secs % 60);
         self.draw_list(p, 42);
-        self.draw_controls(174, DIM);
+        self.draw_jobs(run, 151);
+        self.draw_controls(176, DIM);
         let (on, up, later) = if self.pad { ("START", "B", "Y") } else { ("P", "G", "L") };
         if self.sure {
             centered!(W / 2, 204, BLOOD_RED, "{up} AGAIN: GIVE THIS RUN UP    {on}: GO ON");
@@ -638,7 +642,7 @@ fn shaded_centered(s: &str, x: i32, y: i32) {
 }
 
 /// Splits text into lines of at most `cols` letters, and at line breaks.
-fn wrap(s: &str, cols: usize, mut f: impl FnMut(&str, i32)) -> i32 {
+pub(crate) fn wrap(s: &str, cols: usize, mut f: impl FnMut(&str, i32)) -> i32 {
     let mut n = 0;
     for part in s.split('\n') {
         let mut rest = part;

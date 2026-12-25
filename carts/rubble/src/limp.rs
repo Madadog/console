@@ -78,7 +78,7 @@ impl Mob {
     /// Those a blow can knock off their feet: light, with limbs, and with
     /// nothing better to do in the air.
     fn topples(&self) -> bool {
-        let steady = matches!(self.kind, Foe::Bat | Foe::Burrower | Foe::Scarab) || self.kind.is_boss();
+        let steady = matches!(self.kind, Foe::Bat | Foe::Burrower | Foe::Scarab | Foe::Crow | Foe::Bird | Foe::Skate) || self.kind.is_boss();
         !steady && kit(self.kind).sway / self.size >= 0.6 && !self.hidden() && !self.ghost() && self.status.frozen == 0 && figures::of(self.kind).is_some()
     }
 }

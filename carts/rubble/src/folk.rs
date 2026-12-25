@@ -1,0 +1,364 @@
+//! The people of the village at home: where they are, and what they say. They
+//! can't be hurt, and they keep out of the way of whatever could.
+
+use crate::atlas::*;
+use crate::beasts::Cry;
+use crate::lands::{lots, Mark};
+use crate::sim::*;
+use crate::town::*;
+use crate::sky::is_night;
+
+/// How many of them there are, and each by number.
+pub const FOLK: usize = 5;
+pub(crate) const HESTER: usize = 0;
+pub(crate) const BRAM: usize = 1;
+pub(crate) const TILDA: usize = 2;
+pub(crate) const OSRIC: usize = 3;
+pub(crate) const PIP: usize = 4;
+
+/// How far from the village they are still up and about.
+const ABOUT: f32 = 460.0;
+/// How near one has to come to be talked to.
+const EARSHOT: f32 = 17.0;
+/// How near a foe scares them, and for how many ticks.
+const FEAR: f32 = 120.0;
+const SHAKEN: i32 = 200;
+const STEP: f32 = 26.0;
+const FLIGHT: f32 = 84.0;
+/// The share of all health in a bowl of broth, and ticks until the next.
+const BROTH: (f32, u32) = (0.4, 5400);
+
+#[derive(Clone, Copy, Debug)]
+pub struct Villager {
+    pub who: usize,
+    pub a: Actor,
+    /// Where they live, and stand about.
+    pub door: (i32, i32),
+    pub inside: bool,
+    /// Ticks of fear left.
+    pub scared: i32,
+    pub walk_t: f32,
+    /// Where they are off to, and ticks before they think of somewhere else.
+    goal: f32,
+    wait: i32,
+    stuck: i32,
+}
+
+/// Something one can say yes to.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Deal {
+    Job(Job),
+    /// A better edge, for so much gold.
+    Edge(u32),
+}
+
+/// What was said last, by whom, and how long ago.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Said {
+    pub who: usize,
+    pub text: String,
+    pub t: i32,
+    pub deal: Option<Deal>,
+}
+
+/// Everyone in the village, while the player is around.
+#[derive(Default)]
+pub struct Folk {
+    pub there: Vec<Villager>,
+    pub said: Option<Said>,
+    /// The job that got further last, and how long ago.
+    pub news: Option<(Job, i32)>,
+}
+
+impl Said {
+    /// Ticks it takes to read.
+    pub fn long(&self) -> i32 {
+        150 + self.text.len() as i32 * 4 + if self.deal.is_some() { 240 } else { 0 }
+    }
+}
+
+/// Places in the village to stand, one for each of them. Stands in for
+/// `lands::doorsteps` until there are doors.
+fn doorsteps(lay: &Lay) -> Vec<(i32, i32)> {
+    let Some(l) = lots(lay).into_iter().find(|l| l.what == Mark::Village) else { return Vec::new() };
+    [-62, 74, -112, 122, -150].map(|d| (l.x + d, l.y)).to_vec()
+}
+
+impl Run {
+    /// One tick of village life.
+    pub(crate) fn mind_folk(&mut self) {
+        if let Some((_, t)) = &mut self.folk.news {
+            *t += 1;
+        }
+        let lay = self.world.floor.lay;
+        let doors = if lay.lone || lay.tract != Tract::START { Vec::new() } else if self.folk.there.is_empty() { doorsteps(&lay) } else { self.folk.there.iter().map(|v| v.door).collect() };
+        let (px, py) = self.p.a.mid();
+        if doors.is_empty() || (doors[0].0 as f32 - px).abs() > ABOUT {
+            self.folk.there.clear();
+            self.folk.said = None;
+            return;
+        }
+        let night = is_night(self.ticks);
+        if self.folk.there.is_empty() {
+            for (who, &door) in doors.iter().enumerate().take(FOLK) {
+                let a = Actor::new(door.0 as f32, door.1 as f32, 8, if who == PIP { 10 } else { 14 });
+                let inside = night && !late(who);
+                self.folk.there.push(Villager { who, a, door, inside, scared: 0, walk_t: 0.0, goal: door.0 as f32, wait: who as i32 * 50, stuck: 0 });
+            }
+        }
+        if let Some(s) = &mut self.folk.said {
+            s.t += 1;
+            let gone = self.folk.there.iter().find(|v| v.who == s.who).is_none_or(|v| v.inside || (v.a.mid().0 - px).hypot(v.a.mid().1 - py) > 52.0);
+            if gone || s.t > s.long() {
+                self.hush();
+            }
+        }
+        let mut there = std::mem::take(&mut self.folk.there);
+        for v in &mut there {
+            self.live(v, night);
+        }
+        self.folk.there = there;
+    }
+
+    /// Ends a talk. A job that was not taken is off the board.
+    fn hush(&mut self) {
+        if let Some(Said { deal: Some(Deal::Job(_)), .. }) = self.folk.said.take() {
+            self.town.offered += 1;
+        }
+    }
+
+    fn live(&mut self, v: &mut Villager, night: bool) {
+        let (x, y) = v.a.mid();
+        let g = &self.world.grid;
+        if !g.holds(x as i32 - 10, y as i32 - 20, x as i32 + 10, y as i32 + 20, 10) {
+            return;
+        }
+        let danger = |m: &Mob| m.awake && !m.kind.tame() && !m.hidden() && m.hp > 0.0 && (m.a.mid().0 - x).hypot(m.a.mid().1 - y) < FEAR;
+        v.scared = if self.mobs.iter().any(danger) { SHAKEN } else { (v.scared - 1).max(0) };
+        let indoors = v.scared > 0 || night && !late(v.who);
+        let home = v.door.0 as f32;
+        if v.inside {
+            if !indoors && self.ticks.is_multiple_of(30) {
+                v.inside = false;
+                v.a = Actor::new(home, v.door.1 as f32, v.a.w, v.a.h);
+            }
+            return;
+        }
+        let talks = self.folk.said.as_ref().is_some_and(|s| s.who == v.who);
+        let speed = if v.scared > 0 { FLIGHT } else { STEP };
+        v.wait -= 1;
+        if indoors {
+            v.goal = home;
+            if (home - x).abs() < 4.0 {
+                v.inside = true;
+                return;
+            }
+        } else if v.wait <= 0 {
+            // A few steps this way or that, and a good while to look about. The
+            // smith and the keeper of the board stay where they are needed.
+            let far = if matches!(v.who, HESTER | BRAM) { 14 } else if v.who == PIP { 60 } else { 34 };
+            v.goal = home + self.rng.range(-far, far) as f32;
+            v.wait = self.rng.range(180, 620);
+        }
+        let way = if (v.goal - x).abs() < 3.0 || talks && v.scared == 0 { 0.0 } else { (v.goal - x).signum() };
+        v.a.vx += (way * speed - v.a.vx) * 0.2;
+        if way != 0.0 {
+            v.a.face = way;
+            v.stuck = if v.a.vx.abs() < 4.0 { v.stuck + 1 } else { 0 };
+        } else if talks {
+            v.a.face = if self.p.a.mid().0 < x { -1.0 } else { 1.0 };
+        }
+        if v.a.wall != 0 && v.a.ground && way != 0.0 {
+            (v.a.vy, v.a.ground) = (-170.0, false);
+        }
+        v.a.settle(&mut self.world);
+        v.a.fall(1.0);
+        v.a.go(&self.world, false);
+        v.walk_t += v.a.vx.abs() * DT;
+        // Down a hole, under rubble or at the foot of a wall: home by the
+        // back way.
+        if v.stuck > 120 || v.a.y > v.door.1 as f32 + 40.0 {
+            (v.stuck, v.inside) = (0, true);
+        }
+    }
+
+    // ------------------------------------------------------------------ talking
+
+    /// Whoever can be talked to from here: whoever is talking already, or the
+    /// nearest.
+    pub fn near_folk(&self) -> Option<&Villager> {
+        let (px, py) = self.p.a.mid();
+        let off = |v: &&Villager| {
+            let talks = self.folk.said.as_ref().is_some_and(|s| s.who == v.who);
+            (v.a.mid().0 - px).abs() as i32 - if talks { 20 } else { 0 }
+        };
+        let near = |v: &&Villager| !v.inside && (off(v) as f32) < EARSHOT && (v.a.mid().1 - py).abs() < 20.0;
+        self.folk.there.iter().filter(near).min_by_key(off)
+    }
+
+    /// Talks to whoever is there, or says yes to what they have to offer.
+    /// Returns whether there was anyone.
+    pub(crate) fn talk(&mut self) -> bool {
+        let Some((who, x)) = self.near_folk().map(|v| (v.who, v.a.mid().0)) else { return false };
+        let scared = self.folk.there.iter().any(|v| v.who == who && v.scared > 0);
+        let deal = self.folk.said.take_if(|s| s.who == who && !scared).and_then(|s| s.deal);
+        self.hush();
+        self.cues.push(Cue::Cry(Cry::Talk(who as u8), x));
+        let (text, deal) = if scared {
+            ("NOT NOW! BEHIND YOU!".to_string(), None)
+        } else if let Some(deal) = deal {
+            (self.agree(deal), None)
+        } else {
+            match who {
+                HESTER => self.board(),
+                BRAM => self.smithy(),
+                TILDA => (self.kitchen(), None),
+                _ => (self.chat(who), None),
+            }
+        };
+        self.folk.said = Some(Said { who, text, t: 0, deal });
+        true
+    }
+
+    fn agree(&mut self, deal: Deal) -> String {
+        match deal {
+            Deal::Job(j) => {
+                self.town.offered += 1;
+                match self.town.jobs.iter_mut().find(|k| k.is_none()) {
+                    Some(k) => *k = Some(j),
+                    None => return "YOU HAVE YOUR HANDS FULL AS IT IS.".into(),
+                }
+                self.folk.news = Some((j, 0));
+                "IT IS YOURS. COME BACK TO ME WHEN IT IS DONE.".into()
+            }
+            Deal::Edge(price) => {
+                if self.hone() {
+                    let more = (self.town.keen() * 100.0 - 100.0).round();
+                    format!("THERE. {more}% HARDER THAN WHEN YOU FIRST CAME.")
+                } else {
+                    format!("THAT IS {price} GOLD. YOU HAVE {}.", self.p.gold)
+                }
+            }
+        }
+    }
+
+    /// Hester: pay for what is done, and work for whoever has a hand free.
+    fn board(&mut self) -> (String, Option<Deal>) {
+        if let Some(j) = self.pay_out() {
+            return (format!("WELL DONE! {}, AS PROMISED.", j.pay()), None);
+        }
+        let free = self.town.jobs.iter().any(|j| j.is_none());
+        match self.next_task().filter(|_| free) {
+            Some(j) => (format!("{}. {}. WILL YOU?", j.text(), j.pay()), Some(Deal::Job(j))),
+            None => (self.chat(HESTER), None),
+        }
+    }
+
+    /// Bram: a better edge, dearer each time.
+    fn smithy(&mut self) -> (String, Option<Deal>) {
+        match self.town.next_edge() {
+            Some(price) if price <= self.p.gold => (format!("A BETTER EDGE ON THAT? {price} GOLD, AND IT HITS 6% HARDER."), Some(Deal::Edge(price))),
+            _ => (self.chat(BRAM), None),
+        }
+    }
+
+    /// Tilda: something hot for whoever is hurt.
+    fn kitchen(&mut self) -> String {
+        let (hurt, now) = (self.p.hp < self.p.max_hp * 0.95, self.ticks);
+        // A clock that was set back must not keep anyone hungry.
+        let ready = now >= self.town.broth || self.town.broth > now + BROTH.1;
+        if hurt && ready {
+            self.town.broth = now + BROTH.1;
+            self.p.heal(self.p.max_hp * BROTH.0);
+            self.cues.push(Cue::Heal);
+            return "SIT. EAT. THERE IS MORE IN A WHILE.".into();
+        }
+        self.chat(TILDA)
+    }
+
+    /// The next of the things that someone has to say just now.
+    fn chat(&mut self, who: usize) -> String {
+        let all = self.lines(who);
+        let n = self.town.chats[who] as usize;
+        self.town.chats[who] = self.town.chats[who].wrapping_add(1);
+        all[n % all.len()].clone()
+    }
+
+    /// Everything someone has to say, going by what the player has done.
+    pub(crate) fn lines(&self, who: usize) -> Vec<String> {
+        let deep = self.deepest;
+        let lands = self.charts.keys().filter(|t| t.depth == 0).count();
+        let lit = self.charts.values().filter(|c| c.lit).count();
+        let seed = self.seed;
+        let felled = self.charts.iter().filter(|(t, c)| c.open && t.keeper(seed).is_some()).count();
+        let mut v: Vec<String> = Vec::new();
+        let mut say = |when: bool, s: &str| {
+            if when {
+                v.push(s.to_string());
+            }
+        };
+        let night = is_night(self.ticks);
+        match who {
+            HESTER => {
+                say(night, "STAY BY THE LAMP. WOLVES WALK AT NIGHT, AND THEY COME IN PACKS.");
+                say(true, "THREE JOBS ARE ENOUGH FOR ANYONE. FINISH ONE FIRST.");
+                say(lit < 2, "WAKE EVERY WAYSTONE YOU FIND. FROM ONE YOU CAN GO TO ANY OTHER.");
+                say(lands < 3, "SEVEN LANDS LIE SIDE BY SIDE. THE FURTHER FROM HERE, THE HARDER.");
+                say(felled > 0, "YOU BROUGHT DOWN A KEEPER? I WILL WRITE THAT ON THE BOARD.");
+            }
+            BRAM => {
+                let class = match self.p.class {
+                    Class::Hammer | Class::Flail | Class::Pick => "WITH A WEIGHT LIKE THAT, HIT THE WALL AND LET THE WALL DO IT.",
+                    Class::Bow | Class::Staff => "I DO WHAT I CAN. IT IS NOT AS IF THAT HAD AN EDGE.",
+                    Class::Mason => "BLOCKS? YOU ARE HARDLY A WARRIOR. I LIKE YOU.",
+                    _ => "A BLADE WON'T MARK STONE. DROP SOMETHING HEAVY ON IT.",
+                };
+                say(self.town.next_edge().is_none(), "THAT IS AS KEEN AS STEEL GETS. I AM PROUD OF IT.");
+                say(true, class);
+                if let Some(price) = self.town.next_edge() {
+                    say(true, &format!("BRING ME {price} GOLD, AND I MAKE THAT HIT HARDER."));
+                }
+                say(true, "SHOOT AT A BARREL, NOT AT WHOEVER STANDS NEXT TO IT.");
+                say(deep >= 3, "THERE IS ORE DOWN THERE. BREAK IT, AND COINS FALL OUT.");
+            }
+            TILDA => {
+                say(night, "CAN'T YOU SLEEP EITHER?");
+                say(true, "WOLVES WILL NOT COME NEAR A FIRE. GRASS BURNS WELL.");
+                say(true, "A TROLL'S WOUNDS CLOSE WHILE YOU WATCH. BURN IT, AND THEY DON'T.");
+                say(true, "WATER PUTS OUT AN ASH WISP. SO DOES A HANDFUL OF SNOW.");
+                say(true, "THE LURKER IN THE MIRE HAS A LONG TONGUE. DODGE, AND IT LETS GO.");
+                say(self.town.broth > self.ticks, "THE POT IS EMPTY. COME BACK LATER.");
+                say(true, "A HARE MAKES A MEAL, IF YOU CAN CATCH ONE.");
+            }
+            OSRIC => {
+                let gate = self.world.floor.exit_pos().0 as f32 > self.folk.there.first().map_or(0.0, |v| v.door.0 as f32);
+                say(deep == 0, &format!("THE WAY DOWN IS TO THE {}. DROP THROUGH THE GRATE.", if gate { "RIGHT" } else { "LEFT" }));
+                say(deep > 0, "WHAT YOU CAN'T CUT, DROP THE ROOF ON.");
+                say(true, "EACH LAYER LIES RIGHT UNDER THE LAST, AND WHATEVER LIVES THERE IS STRONGER.");
+                say(true, "A WAYSTONE GIVES YOU THE BOONS YOU ARE OWED. ONE FOR EVERY LAYER.");
+                say(deep > 0, "SOME FLOORS HAVE A CRACK AT ONE END. THROUGH THERE YOU NEED NOT ASK THE KEEPER.");
+                if deep >= 4 {
+                    say(true, &format!("LAYER {deep}? I NEVER GOT PAST THE THIRD."));
+                }
+                say(felled > 0, "SO IT IS DEAD. I LOST TWO GOOD FRIENDS TO THAT KEEPER.");
+                say(true, "OIL, WOOD, WEBS, GRASS: IF IT BURNS, IT BURNS BOTH WAYS.");
+            }
+            _ => {
+                let class = format!("IS THAT YOUR {}? CAN I HOLD IT?", self.p.class.stats().name);
+                say(lands >= 4, &format!("YOU HAVE BEEN TO {lands} LANDS? TAKE ME ALONG!"));
+                say(true, "CROWS STEAL GOLD. HIT ONE, AND IT DROPS THE LOT!");
+                say(true, "A BOAR RAN INTO OUR TREE. IT JUST LAY THERE. I POKED IT.");
+                say(true, "SKATES SWIM IN SAND. THEY CAN'T SWIM IN ROCK. HA!");
+                say(true, "DEAD PEOPLE SLEEP IN THE MOUNDS. DIG THE MOUND UP AND THEY STAY DEAD.");
+                say(self.p.class.stats().name.len() < 12, &class);
+                say(deep >= 2, "OSRIC SAYS YOU ARE MAD. I WANT TO BE MAD TOO.");
+            }
+        }
+        v
+    }
+}
+
+/// Who stays out after dark, by the lamp and by the forge.
+pub(crate) fn late(who: usize) -> bool {
+    matches!(who, HESTER | BRAM)
+}
