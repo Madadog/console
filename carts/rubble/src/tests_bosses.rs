@@ -270,6 +270,18 @@ fn the_tail_of_the_worm_follows_it_and_feels_for_it() {
 }
 
 #[test]
+fn a_worm_frozen_in_the_air_falls_down() {
+    let mut r = burrow();
+    let i = whose(&r, Foe::Worm);
+    assert!(until(&mut r, 1500, |r| r.mobs[i].a.mid().1 < 210.0 && r.mobs[i].act == Act::Charge).is_some());
+    let link = r.mobs.iter().position(|m| m.link()).unwrap();
+    r.mobs[link].status.frozen = 90;
+    until(&mut r, 70, |_| false);
+    let (_, y) = r.mobs[i].a.mid();
+    assert!((240.0..285.0).contains(&y) && r.mobs[i].status.frozen > 0, "at {y}");
+}
+
+#[test]
 fn a_stunned_worm_comes_out_and_lies_there() {
     let mut r = burrow();
     let i = whose(&r, Foe::Worm);

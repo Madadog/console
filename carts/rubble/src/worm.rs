@@ -544,6 +544,12 @@ impl Run {
             let i = links.pop().unwrap();
             self.mobs[i].hp = 0.0;
         }
+        if m.status.frozen > 0 {
+            // A lump of ice: out in the open it drops.
+            let (x, y) = m.a.mid();
+            m.a.vx *= 0.9;
+            m.a.vy = if self.rests(x, y + 9.0) { 0.0 } else { (m.a.vy.max(m.a.vy * 0.8) + PULL * DT).min(300.0) };
+        }
         // Where its head will be when it has moved.
         let head = (m.a.mid().0 + m.a.vx * DT, m.a.mid().1 + m.a.vy * DT);
         let mut felt = 0.0f32;
@@ -581,6 +587,7 @@ impl Run {
             (o.flash, o.crushed) = ((o.flash - 1).max(0), (o.crushed - 1).max(0));
             m.awake |= o.hp < o.max_hp;
             felt = felt.max(o.max_hp - o.hp);
+            m.status.frozen = m.status.frozen.max(o.status.frozen);
             (o.hp, o.awake) = (o.max_hp, m.awake);
             if o.act == Act::Stagger && m.act != Act::Stagger && m.flinch == 0 {
                 m.flinch = 400;
