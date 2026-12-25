@@ -268,7 +268,7 @@ impl Game {
         font(FONT_MICRO, 1);
         centered!(W / 2, 28, DIM, "{}, LEVEL {}   {}: {}   {} KILLS   {}:{:02}", p.class.stats().name, p.level, run.tract().place().name(), depth_name(run.tract().depth).as_str(), run.kills, secs / 60, secs % 60);
         self.draw_list(p, 42);
-        self.draw_jobs(run, 154);
+        self.draw_jobs(run, 151);
         self.draw_controls(176, DIM);
         let (on, up, later) = if self.pad { ("START", "B", "Y") } else { ("P", "G", "L") };
         if self.sure {

@@ -263,12 +263,9 @@ impl Run {
         let charted = |t: Tract| self.charts.get(&t);
         let (task, need, gold, extra) = match r.range(0, 99) {
             0..=44 => {
-                let bands = hunters(place.place());
-                let f = bands[r.range(0, bands.len() as i32 - 1) as usize].who;
-                if f == Foe::Wight {
-                    // There is only the one, and it may be dead already.
-                    return None;
-                }
+                // Whoever is common there. Wights are not: they stay dead.
+                let common: Vec<Foe> = hunters(place.place()).iter().filter(|b| b.weight > 2 && b.who != Foe::Wight).map(|b| b.who).collect();
+                let f = common[r.range(0, common.len() as i32 - 1) as usize];
                 let n = enough(f);
                 (Task::Cull(f, l), n, 26 + n * 6 + 12 * far, if r.chance(20) { Extra::Tool } else { Extra::Nothing })
             }

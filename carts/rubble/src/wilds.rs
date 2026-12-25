@@ -19,7 +19,7 @@ pub(crate) fn is_night(ticks: u32) -> bool {
 pub(crate) struct Band {
     pub who: Foe,
     n: (i32, i32),
-    weight: u32,
+    pub weight: u32,
 }
 
 const fn band(who: Foe, least: i32, most: i32, weight: u32) -> Band {

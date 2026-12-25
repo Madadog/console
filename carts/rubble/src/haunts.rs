@@ -13,9 +13,10 @@ use rapier2d::prelude::Vector;
 const BEACHED: i32 = 120;
 /// How far across the ball is that a troll makes.
 const BALL: i32 = 10;
-/// Ticks for which fire keeps a troll from healing, and how much of its health
-/// comes back in a second.
+/// Ticks for which fire keeps a troll from healing, and any other blow, and how
+/// much of its health comes back in a second.
 const SEARED: f32 = 300.0;
+const SORE: f32 = 80.0;
 const MENDS: f32 = 0.025;
 /// A mound's half width and height, and how many of its cells have to be there
 /// for whoever lies in it to get up.
@@ -263,8 +264,8 @@ impl Run {
     /// Digs a ball out of the ground and throws it, or brings both fists down.
     /// Its wounds close while nothing burns them.
     pub(crate) fn troll(&mut self, m: &mut Mob, l: &Look) {
-        // `aim.1`: for how long fire still keeps it from healing.
-        m.aim.1 = if m.status.burn > 0 || m.a.hot > 0 { SEARED } else { (m.aim.1 - 1.0).max(0.0) };
+        // `aim.1`: for how long it still doesn't heal.
+        m.aim.1 = if m.status.burn > 0 || m.a.hot > 0 { SEARED } else { (m.aim.1 - 1.0).max(if m.flash > 0 { SORE } else { 0.0 }) };
         if m.aim.1 == 0.0 && m.hp < m.max_hp {
             m.hp = (m.hp + m.max_hp * MENDS * DT).min(m.max_hp);
         }

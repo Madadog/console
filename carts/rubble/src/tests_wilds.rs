@@ -462,17 +462,31 @@ fn others_come_along_but_never_more_and_more() {
     }
 }
 
+/// Starts a run at the end of a land that is furthest from its way down.
+fn from_the_edge(seed: u32, t: Tract, class: Class) -> Run {
+    let mut r = Run::start(World::open(seed, t), class);
+    let (x0, _, w, _) = t.bounds();
+    let gate = r.world.floor.exit_pos().0;
+    let x = if gate > x0 + w / 2 { x0 + 40 } else { x0 + w - 40 };
+    let ground = r.world.floor.rooms.iter().filter(|r| (r.x * ROOM_W..(r.x + 1) * ROOM_W).contains(&x));
+    let top = ground.flat_map(|r| &r.ops).find_map(|o| if let crate::ops::Op::Land(g) = o { Some(g.top(x)) } else { None });
+    r.p.a = Actor::new(x as f32, top.unwrap() as f32 - 2.0, 8, 14);
+    r.land();
+    r
+}
+
+/// All the way across, past everyone who lives there.
 #[test]
-fn a_bot_gets_from_the_grass_to_the_gate_in_every_land() {
+fn a_bot_gets_from_the_edge_to_the_gate_in_every_land() {
     std::thread::scope(|s| {
         for t in all_lands() {
             s.spawn(move || {
                 let mut lost = Vec::new();
                 for (seed, class) in [(2, Class::Sword), (9, Class::Staff), (14, Class::Hammer)] {
-                    let mut r = Run::start(World::open(seed, t), class);
+                    let mut r = from_the_edge(seed, t, class);
                     let mut bot = crate::bot::Bot::new(true);
                     let mut n = 0;
-                    while r.tract() == t && n < 60 * 150 {
+                    while r.tract().depth == 0 && n < 60 * 150 {
                         bot.play(&mut r);
                         r.p.hp = r.p.max_hp;
                         n += 1;
