@@ -30,14 +30,17 @@ pub struct Machine {
     pub beat: Beat,
     /// Ticks into what it is doing.
     pub t: i32,
-    /// How far out it is, for a piston; how many cells are left, for a spout;
-    /// how high the steam gets, for a vent.
+    /// How far out it is, for a piston; how many cells or darts are left, for a
+    /// spout or a trap; how high the steam gets, for a vent.
     pub out: i32,
     /// Whether it is there yet: it builds itself in when anyone first comes near.
     built: bool,
     /// Where a dynamo's charge is going to run.
     pub rail: Vec<(i32, i32)>,
 }
+
+/// Ticks after which a piston on its way up breaks what is in its way.
+const LONG: i32 = 260;
 
 /// Cells that a spout has in it.
 const SPOUT: i32 = 900;
@@ -60,10 +63,12 @@ pub const SCALD: i32 = 26;
 
 /// How far a dart trap sees, how long it takes to go off, and to load.
 const TRAP: (i32, i32, i32) = (170, 22, 84);
+/// How many darts there are in it.
+const QUIVER: i32 = 6;
 
 /// How long a dynamo is quiet, and winds up. Then what its shock does.
 const DYNAMO: (i32, i32) = (170, 75);
-const JOLT: f32 = 13.0;
+const JOLT: f32 = 9.0;
 /// The size of its coil.
 pub const COIL: (i32, i32) = (12, 26);
 
@@ -74,7 +79,11 @@ impl Machine {
             Gadget::Piston(_) => x.rem_euclid(ROOM_W) * 2 / 3,
             _ => (hash(x, y, 21) % 120) as i32,
         };
-        let out = if matches!(what, Gadget::Spout(_)) { SPOUT } else { 0 };
+        let out = match what {
+            Gadget::Spout(_) => SPOUT,
+            Gadget::Darts(_) => QUIVER,
+            _ => 0,
+        };
         Machine { what, x, y, beat: Beat::Rest, t, out, built: false, rail: Vec::new() }
     }
 
@@ -321,8 +330,9 @@ impl Run {
                 }
                 Kind::Body => {
                     let s = c as u8 as usize;
-                    if hits {
-                        self.world.break_at(x, row, 2, 0.0, 40.0);
+                    // Nor is it held down forever by what is wedged in over it.
+                    if hits || !down && m.t > LONG {
+                        self.world.break_at(x, row, if down { 2 } else { 4 }, 0.0, 40.0);
                     }
                     if x % 4 == 0 {
                         let k = self.world.mass(s).max(1.0);
@@ -330,7 +340,8 @@ impl Run {
                     }
                     clear &= self.world.grid.kind(x, row) != Kind::Body;
                 }
-                Kind::Solid => clear &= down && self.world.break_at(x, row, 2, 0.0, 40.0),
+                // On its way up that is rubble which has settled on it.
+                Kind::Solid => clear &= self.world.break_at(x, row, if down { 2 } else { 4 }, 0.0, 40.0),
             }
         }
         clear
@@ -487,7 +498,7 @@ impl Run {
             return false;
         }
         match m.beat {
-            Beat::Rest if m.t > TRAP.2 && m.t % 3 == 0 => {
+            Beat::Rest if m.out > 0 && m.t > TRAP.2 && m.t % 3 == 0 => {
                 let passes = |a: &Actor| {
                     let ax = (a.mid().0 - x) * dir as f32;
                     y > a.y - 1.0 && y < a.y + a.h as f32 && ax > 6.0 && ax < TRAP.0 as f32 && self.clear_line(x, y, a.mid().0, y)
@@ -500,6 +511,7 @@ impl Run {
             }
             Beat::Warn if m.t > TRAP.1 => {
                 m.turn_to(Beat::Rest);
+                m.out -= 1;
                 let v = 330.0;
                 self.shots.push(Shot { kind: ShotKind::Dart, x, y, vx: dir as f32 * v, vy: -6.0, life: 220, id: WILD, foe: true, dmg: 9.0 * self.sting() });
                 self.cues.push(Cue::Shoot);
@@ -534,19 +546,9 @@ impl Run {
                 m.rail = self.world.conduct(x, y).all();
                 self.cues.push(Cue::Hum(x, y));
             }
-            Beat::Warn => {
-                // It crackles along all of the metal that is about to carry it.
-                if m.t % 3 == 0 && !m.rail.is_empty() {
-                    let n = 1 + m.rail.len() / 260 * m.t as usize / DYNAMO.1 as usize;
-                    for _ in 0..n {
-                        let (x, y) = m.rail[(self.rng.next() >> 3) as usize % m.rail.len()];
-                        self.world.live.push((x, y, 5));
-                    }
-                }
-                if m.t > DYNAMO.1 {
-                    m.turn_to(Beat::Work);
-                    m.rail = self.discharge(x, y, JOLT, 90).all();
-                }
+            Beat::Warn if m.t > DYNAMO.1 => {
+                m.turn_to(Beat::Work);
+                m.rail = self.discharge(x, y, JOLT, 90).all();
             }
             // For as long as the flash lasts.
             Beat::Work if m.t > 12 => {

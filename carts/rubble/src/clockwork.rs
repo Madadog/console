@@ -60,6 +60,14 @@ impl Run {
         pool
     }
 
+    /// A charged blow that lands on metal goes through all of it.
+    pub(crate) fn earth(&mut self, x: f32, y: f32, dmg: f32) {
+        let near = [(0, 0), (4, 0), (-4, 0), (0, 4), (0, -4)].into_iter().map(|d| (x as i32 + d.0, y as i32 + d.1));
+        if let Some((x, y)) = near.into_iter().find(|&(x, y)| is_metal(self.world.grid.mat(x, y))) {
+            self.shock_foes(x as f32, y as f32, dmg, 60);
+        }
+    }
+
     // ------------------------------------------------------------- the sentry
 
     /// Hangs a sentry on the ceiling above it, if there is one near enough.
@@ -187,7 +195,7 @@ impl Run {
                 let (v, face) = (225.0 * self.pace(m).min(1.25), m.a.face);
                 m.aim.0 -= 1.0;
                 m.a.vx += (face * v - m.a.vx).clamp(-30.0, 30.0);
-                if m.pick == 0 && m.a.overlaps(&self.p.a, 2.0) && self.maul(m, 13.0, face * 210.0, -120.0) {
+                if m.pick == 0 && m.a.overlaps(&self.p.a, 2.0) && self.maul(m, 11.0, face * 210.0, -120.0) {
                     m.pick = 1;
                 }
                 if m.a.wall as f32 == face {
@@ -338,7 +346,7 @@ impl Run {
         let (px, py) = self.p.a.mid();
         if (px - x).hypot(py - y) < ARC && self.clear_line(x, y, px, py) {
             self.hunt.gleams.push((Gleam::Spark, (x, y), (px, py), 10));
-            if self.maul(m, 13.0, (px - x).signum() * 150.0, -90.0) {
+            if self.maul(m, 12.0, (px - x).signum() * 150.0, -90.0) {
                 self.afflict_player(Effect::Shock, 60);
             }
         }

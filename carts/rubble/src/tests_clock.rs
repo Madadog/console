@@ -4,6 +4,7 @@ use crate::cells::*;
 use crate::gen::*;
 use crate::sim::*;
 use crate::tests::{arena, block, count, steps};
+use crate::world::{Place, World};
 
 fn fill(g: &mut Grid, x: i32, y: i32, w: i32, h: i32, m: Mat) {
     for i in 0..w * h {
@@ -180,6 +181,21 @@ fn a_blow_on_a_shocked_foe_runs_along_the_rail_it_stands_on() {
 
 // -------------------------------------------------------------------- machines
 
+#[test]
+fn a_charged_weapon_that_strikes_a_rail_reaches_all_on_it() {
+    let mut r = hall(200.0);
+    fill(&mut r.world.grid, 180, 300, 200, 2, COPPER);
+    put(&mut r, Foe::Golem, 370.0, 300.0);
+    put(&mut r, Foe::Golem, 440.0, 300.0);
+    let hp = r.mobs[0].hp;
+    r.mark(212.0, 299.0, 0.0, 1.0);
+    assert_eq!(r.mobs[0].hp, hp, "plain steel does nothing");
+    r.p.mods = vec![crate::arms::Mod::Storm];
+    r.mark(212.0, 299.0, 0.0, 1.0);
+    assert!(r.mobs[0].hp < hp && r.mobs[1].hp == hp);
+    assert_eq!(r.p.hp, r.p.max_hp, "whoever holds it is spared");
+}
+
 /// A ceiling at y = 200 over the hall, with a machine in it at (`x`, `y`).
 fn with(what: Gadget, x: i32, y: i32, px: f32) -> Run {
     let mut r = hall(px);
@@ -259,6 +275,17 @@ fn a_piston_comes_down_with_the_ceiling_that_held_it() {
     assert!(r.machines.is_empty(), "it is a machine no more");
     assert!((180..320).any(|x| r.world.grid.body(x, 298).is_some()), "and has come down to the floor");
     assert_eq!(r.world.grid.mat(250, 230), EMPTY);
+}
+
+#[test]
+fn a_piston_goes_back_through_what_has_settled_on_it() {
+    let mut r = with(Gadget::Piston(60), 250, 200, 330.0);
+    until(&mut r, 400, |r| r.machines[0].beat == Beat::Hold).unwrap();
+    let head = r.machines[0].y + r.machines[0].out;
+    fill(&mut r.world.grid, 239, head - 5, 7, 5, STONE);
+    fill(&mut r.world.grid, 254, head - 3, 7, 3, WOOD);
+    until(&mut r, 400, |r| r.machines[0].beat == Beat::Rest).expect("it got back up");
+    assert_eq!(r.machines[0].out, 0);
 }
 
 #[test]
@@ -349,6 +376,7 @@ fn darts_go_off_at_whoever_passes() {
     r.mobs.clear();
     r.p.a = Actor::new(200.0, 300.0, 8, 14);
     until(&mut r, 200, |r| r.p.hp < r.p.max_hp).expect("hit the player");
+    assert!(r.machines[0].out < 6, "it has only so many");
     r.shots.clear();
     fill(&mut r.world.grid, 150, 280, 4, 20, STONE);
     idle(&mut r, 60);
@@ -369,7 +397,7 @@ fn a_dynamo_warns_and_then_shocks_the_rail_it_stands_on() {
     put(&mut r, Foe::Skeleton, 360.0, 300.0);
     put(&mut r, Foe::Skeleton, 420.0, 300.0);
     r.mobs.iter_mut().for_each(|m| (m.stun, m.hp) = (5000, 500.0));
-    let quiet = until(&mut r, 400, |r| !r.world.live.is_empty()).unwrap();
+    let quiet = until(&mut r, 400, |r| r.machines[0].beat == Beat::Warn).unwrap();
     assert!(r.p.hp == r.p.max_hp && quiet > 20);
     let warned = until(&mut r, 200, |r| r.p.hp < r.p.max_hp).unwrap();
     assert!(warned > 60, "there is time to jump off: {warned}");
@@ -392,6 +420,29 @@ fn machines_out_of_the_window_wait() {
     r.machines.push(Machine::new(Gadget::Dynamo, -4000, 60));
     idle(&mut r, 300);
     assert_eq!(r.machines.len(), 4);
+}
+
+#[test]
+fn a_piston_left_halfway_goes_on_when_somebody_comes_back() {
+    let mut r = with(Gadget::Piston(88), 250, 200, 330.0);
+    until(&mut r, 400, |r| r.machines[0].beat == Beat::Work && r.machines[0].out > 30).unwrap();
+    let away = |r: &mut Run, n: i32| {
+        for _ in 0..n {
+            r.p.a = Actor::new(1700.0, 300.0, 8, 14);
+            r.view = Some((1700.0, 256.0));
+            r.tick(&Input::default());
+        }
+        (r.machines[0].beat, r.machines[0].out)
+    };
+    let left = away(&mut r, 2);
+    assert!(r.world.grid.x0 > 300, "its chunk is put away");
+    assert_eq!(left.0, Beat::Work);
+    assert_eq!(away(&mut r, 200), left, "and it waits");
+    r.p.a = Actor::new(330.0, 300.0, 8, 14);
+    r.view = Some((256.0, 256.0));
+    until(&mut r, 400, |r| r.machines[0].beat == Beat::Rest).expect("it goes back up");
+    assert_eq!(r.machines[0].out, 0);
+    assert_eq!(count(&r.world.grid, BRASS) + count(&r.world.grid, IRON), 220, "it is all there");
 }
 
 // ------------------------------------------------------------------------ foes
@@ -532,4 +583,173 @@ fn striking_a_charged_coil_by_hand_stings_and_spends_the_charge() {
         r.strike(0, 1.0, 0.0, 0.0, true);
         assert_eq!(r.p.hp, r.p.max_hp);
     }
+}
+
+// ----------------------------------------------------------------------- rooms
+
+const HERE: Route = Route { biome: Biome::Clockworks, twist: Twist::Plain };
+
+/// Every cell of a floor, and its width.
+fn painted(f: &Floor) -> (Vec<Mat>, i32) {
+    let (cw, ch) = f.chunks();
+    let w = cw * CHUNK;
+    let mut px = vec![ROCK; (w * ch * CHUNK) as usize];
+    for (cx, cy) in (0..cw * ch).map(|c| (c % cw, c / cw)) {
+        for (i, m) in f.paint(cx, cy).into_iter().enumerate() {
+            px[((cy * CHUNK + i as i32 / CHUNK) * w + cx * CHUNK + i as i32 % CHUNK) as usize] = m;
+        }
+    }
+    (px, w)
+}
+
+#[test]
+fn rooms_of_the_clockworks_come_out_the_same_and_their_machines_fit() {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut n = [0; 4];
+    for seed in 0..60 {
+        let f = Floor::new(seed, 2 + (seed % 5) as i32, HERE);
+        let (px, w) = painted(&f);
+        let mat = |x: i32, y: i32| px[(y * w + x) as usize];
+        let solid = |x: i32, y: i32| info(mat(x, y)).kind == Kind::Solid;
+        let free = |x: i32, y: i32| !solid(x, y) || is_platform(mat(x, y));
+        if seed < 8 {
+            let again = Floor::new(seed, f.depth, HERE);
+            assert!(px == painted(&again).0);
+            assert!(f.rooms.iter().zip(&again.rooms).all(|(a, b)| format!("{:?}", a.things) == format!("{:?}", b.things)));
+        }
+        for r in &f.rooms {
+            if matches!(r.theme, Theme::Works | Theme::Boiler | Theme::Dynamo) {
+                seen.insert((format!("{:?}", r.theme), r.style));
+            }
+            for &(t, x, y) in &r.things {
+                let Thing::Gadget(g) = t else { continue };
+                let at = format!("seed {seed}: {g:?} in {:?} {} at {} {}", r.theme, r.style, x - r.x * ROOM_W, y - r.y * ROOM_H);
+                match g {
+                    Gadget::Piston(len) => {
+                        n[0] += 1;
+                        let (half, h) = HEAD;
+                        assert!((x - ROD / 2..x + ROD / 2).all(|x| solid(x, y - 1)), "{at}: held by nothing");
+                        assert!((x - half / 2..x + half / 2).all(|x| (y..y + h).all(|y| free(x, y))), "{at}: no room for it");
+                        let end = (y..y + len + h).take_while(|&y| free(x, y)).count() as i32;
+                        assert!(end >= 60, "{at}: goes down {end}");
+                    }
+                    Gadget::Vent => {
+                        n[1] += 1;
+                        assert!((x - VENT..x + VENT).all(|x| solid(x, y) && free(x, y - 1)), "{at}: not in a floor");
+                    }
+                    Gadget::Darts(dir) => {
+                        n[2] += 1;
+                        assert!(solid(x - dir, y) && solid(x - 2 * dir, y) && (0..40).all(|d| free(x + dir * d, y)), "{at}: shoots at a wall");
+                    }
+                    Gadget::Dynamo => {
+                        n[3] += 1;
+                        assert!((x - COIL.0 / 2..x + COIL.0 / 2).all(|x| is_metal(mat(x, y)) && free(x, y - 4)), "{at}: not on a rail");
+                    }
+                    Gadget::Spout(_) => {}
+                }
+            }
+        }
+    }
+    println!("pistons, vents, darts, dynamos: {n:?}");
+    assert_eq!(seen.len(), 9, "{seen:?}");
+    assert!(n.iter().all(|&n| n > 10), "{n:?}");
+}
+
+/// A floor with such a room in it, loaded, and the corner of that room.
+fn room_of(theme: Theme, style: i32) -> (World, i32, i32) {
+    for seed in 0.. {
+        let f = Floor::new(seed, 4, HERE);
+        if let Some(r) = f.rooms.iter().find(|r| (r.theme, r.style) == (theme, style) && r.closet == 0) {
+            let (x, y) = (r.x * ROOM_W, r.y * ROOM_H);
+            let mut w = World::new(f);
+            w.focus((x + 128) as f32, (y + 96) as f32);
+            return (w, x, y);
+        }
+    }
+    unreachable!()
+}
+
+/// Breaks all of a material in a room, and lets things take their course.
+fn unplug(w: &mut World, x0: i32, y0: i32, y1: i32, m: Mat) {
+    for (x, y) in (y0..y1).flat_map(|y| (x0..x0 + ROOM_W).map(move |x| (x, y))) {
+        if w.grid.mat(x, y) == m {
+            w.break_at(x, y, 3, 0.0, 0.0);
+        }
+    }
+    steps(w, 400);
+}
+
+#[test]
+fn a_boiler_that_leaks_puts_out_its_fire() {
+    let (mut w, x, y) = room_of(Theme::Boiler, 0);
+    // Lava with nothing over it but air.
+    let open = |w: &World| (0..ROOM_W * 24).map(|i| (x + i % ROOM_W, y + FLOOR + i / ROOM_W)).filter(|c| w.grid.mat(c.0, c.1) == LAVA && w.grid.mat(c.0, c.1 - 1) != LAVA && info(w.grid.mat(c.0, c.1 - 1)).kind != Kind::Solid).count();
+    let fire = open(&w);
+    unplug(&mut w, x, y + 60, y + 130, CLAY);
+    assert!(fire > 20 && open(&w) < fire / 4, "{fire} cells of it, then {}", open(&w));
+}
+
+#[test]
+fn a_tank_of_water_closes_the_gap_between_two_rails() {
+    let (mut w, x, y) = room_of(Theme::Dynamo, 2);
+    let rail = |w: &mut World| {
+        let near = (x + 20..x + 236).filter(|&x| w.grid.mat(x, y + FLOOR) == COPPER).collect::<Vec<_>>();
+        let live = w.conduct(near[0] as f32, (y + FLOOR) as f32).all();
+        near.iter().filter(|&&x| live.iter().any(|c| *c == (x, y + FLOOR))).count()
+    };
+    let before = rail(&mut w);
+    unplug(&mut w, x, y + 20, y + 60, BEAM);
+    let after = rail(&mut w);
+    assert!(before > 10 && after > before * 3 / 2, "{before} cells of rail, then {after}");
+}
+
+#[test]
+fn nobody_is_put_under_a_press_or_over_a_vent() {
+    for seed in 0..40 {
+        for r in &Floor::new(seed, 4, HERE).rooms {
+            let gadgets: Vec<i32> = r.things.iter().filter(|t| matches!(t.0, Thing::Gadget(_))).map(|t| t.1).collect();
+            for (t, x, _) in r.things.iter().filter(|t| matches!(t.0, Thing::Foe(k) | Thing::Elite(k, _) if !matches!(k, Foe::Bat | Foe::Spider | Foe::Sentry))) {
+                assert!(gadgets.iter().all(|g| (g - x).abs() > 14), "seed {seed}: {t:?} in {:?} {}", r.theme, r.style);
+            }
+        }
+    }
+}
+
+#[test]
+fn gears_roll() {
+    let mut w = arena();
+    for x in 0..80 {
+        fill(&mut w.grid, 100 + x, 260 + x / 2, 1, 40 - x / 2, STONE);
+    }
+    let (gw, gh, cells) = prop_cells(Prop::Gear, 1);
+    let place = Place { x: 112.0, y: 250.0, cos: 1.0, sin: 0.0 };
+    let i = w.add_body(gw, gh, cells, place, rapier2d::prelude::Vector::ZERO, 0.0, Some(Prop::Gear)).expect("room for it");
+    steps(&mut w, 240);
+    let at = w.bodies[i].as_ref().unwrap().pose.x;
+    assert!(at > 220.0, "over the foot of the slope and on: {at}");
+}
+
+#[test]
+fn the_clockworks_can_be_walked_through() {
+    let lost: Vec<u32> = std::thread::scope(|s| {
+        let runs = [1, 4, 8, 13, 21, 30, 34, 55].map(|seed: u32| {
+            s.spawn(move || {
+                let mut r = Run::new(seed, CLASSES[seed as usize % CLASSES.len()]);
+                (r.depth, r.route) = (2, HERE);
+                r.world = World::new(Floor::new(seed, 2, HERE));
+                r.arrive();
+                let mut bot = crate::bot::Bot::new(true);
+                for _ in 0..60 * 240 {
+                    bot.play(&mut r);
+                    r.p.hp = r.p.max_hp;
+                    if r.depth > 2 {
+                        return None;
+                    }
+                }
+                Some(seed)
+            })
+        });
+        runs.into_iter().filter_map(|r| r.join().unwrap()).collect()
+    });
+    assert!(lost.len() <= 1, "lost on {lost:?}");
 }

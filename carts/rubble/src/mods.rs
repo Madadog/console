@@ -224,6 +224,10 @@ impl Run {
         if n > 0 {
             self.world.freeze(x, y, 5.0 + 4.0 * n as f32);
         }
+        let n = self.p.fit(Mod::Storm);
+        if n > 0 {
+            self.earth(x + c * 2.0, y + si * 2.0, 5.0 * n as f32);
+        }
         let n = self.p.fit(Mod::Caustic);
         if n > 0 {
             self.world.spray(x - c * 2.0, y - si * 2.0, ACID, n as u32, 40.0);
