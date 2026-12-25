@@ -127,12 +127,14 @@ pub fn prop_cells(p: Prop, seed: u32) -> (i32, i32, Vec<u16>) {
                     else { (IRON, if y == 2 || y == 11 { 12 } else { 8 }) }
                 }
                 Prop::Gear => {
-                    // A rim with eight teeth, four spokes and a hub.
+                    // A rim with eight teeth, a hub, and four spokes in front of
+                    // a dark web: a full disc rolls, a pierced one would not.
                     let (cx, cy) = (x as f32 - 9.0, y as f32 - 9.0);
                     let (d, a) = (cx.hypot(cy), cy.atan2(cx));
                     let tooth = (a * 8.0 + (seed & 3) as f32).cos() > 0.1;
                     let spoke = cx.abs() < 1.6 || cy.abs() < 1.6;
-                    if d > 9.6 || d > 7.6 && !tooth || (3.4..5.2).contains(&d) && !spoke { (EMPTY, 0) }
+                    if d > 9.6 || d > 8.2 && !tooth { (EMPTY, 0) }
+                    else if (3.4..5.4).contains(&d) && !spoke { (BRASS, speck / 2) }
                     else { (BRASS, if d < 1.5 { 1 } else { 8 - (cx + cy) as i32 / 3 + speck }) }
                 }
                 Prop::Sarcophagus => {

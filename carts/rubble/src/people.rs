@@ -192,6 +192,10 @@ impl Scout {
             if (room.doors | room.open) & (UP | DOWN) != 0 && (100..156).contains(&x) {
                 continue;
             }
+            // Nor under a press, or over a vent.
+            if room.things.iter().any(|t| matches!(t.0, Thing::Gadget(_)) && (t.1 - self.x - x).abs() < 20) {
+                continue;
+            }
             for y in 30..FLOOR + 26 {
                 let firm = |x: i32| self.blocks(x, y) && self.mat(x, y) != BODY || is_platform(self.mat(x, y)) && self.mat(x, y) != WEB && !is_platform(self.mat(x, y - 1));
                 if !firm(x) || self.blocks(x, y - 1) || !self.is_open(x, y - 2) {
