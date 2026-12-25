@@ -108,6 +108,10 @@ impl Run {
         match s.kind {
             ShotKind::Crescent => return self.crescent(s, 9, 1.9) || spent,
             ShotKind::Sliver => return self.crescent(s, 4, s.dmg) || spent,
+            ShotKind::Shade => {
+                self.pierce(s, 5.0, s.dmg, 0);
+                return spent || kind == Kind::Solid && !is_platform(m);
+            }
             ShotKind::Borer => {
                 if first {
                     self.bore(s.x, s.y, 9.0, 3);

@@ -23,6 +23,9 @@ pub struct Tricks {
     pub fooled: bool,
     /// What sites have on offer, once looked at.
     pub offers: Vec<(usize, Pick)>,
+    /// The flail's ball, and what the mason has at work.
+    pub ball: crate::flail::Ball,
+    pub yard: crate::mason::Yard,
 }
 
 /// The spear, away from the hand and stuck in something.
@@ -64,6 +67,12 @@ impl Run {
     }
 
     pub(crate) fn smite(&mut self, i: usize, k: f32, vx: f32, vy: f32, weapon: bool, harm: Harm) -> bool {
+        self.smite_by(i, k, vx, vy, weapon, harm, Blow::Blade)
+    }
+
+    /// The same, with something blunt perhaps.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn smite_by(&mut self, i: usize, k: f32, vx: f32, vy: f32, weapon: bool, harm: Harm, how: Blow) -> bool {
         if self.mobs[i].hp <= 0.0 {
             return false;
         }
@@ -71,7 +80,7 @@ impl Run {
         self.freeze = self.freeze.max(if dmg > 0.12 * self.mobs[i].max_hp && dmg > 20.0 { 4 } else { 2 });
         self.cues.push(Cue::As(if crit { Harm::Crit } else { harm }));
         let hp = self.mobs[i].hp;
-        self.wound(i, dmg, vx, vy);
+        self.wound_by(i, dmg, vx, vy, how);
         let dealt = (hp - self.mobs[i].hp).clamp(0.0, hp);
         if weapon {
             self.imbue(i, dealt);
@@ -434,6 +443,8 @@ impl Run {
         }
         self.tricks.stuck.retain(|s| s.3 < 260);
         self.hold_lance();
+        self.swing_ball();
+        self.masonry();
         self.run_tools();
     }
 

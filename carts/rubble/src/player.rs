@@ -22,6 +22,7 @@ impl Run {
             _ if p.pour > 0 => 0.4,
             Class::Hammer if p.swing.is_some() && p.a.ground => 0.35,
             Class::Bow if p.swing.is_some() => 0.7,
+            Class::Flail | Class::Mason if p.swing.is_some() => 0.8,
             _ => 1.0,
         };
         let top = s.speed * (0.4 + 0.6 * p.quick()) * p.status.pace() * if swimming { 0.6 } else { slow };
@@ -319,6 +320,11 @@ impl Run {
         if p.dodge > 0 || p.step > 0 || p.quake {
             return;
         }
+        match p.class {
+            Class::Flail => return self.whirl(inp),
+            Class::Mason => return self.heave_block(inp),
+            _ => {}
+        }
         if p.class == Class::Spear && self.spear_out() {
             // Reaching for a spear that is stuck brings it back.
             if inp.attack && self.tricks.lance.as_ref().is_some_and(|l| l.t > 24) {
@@ -382,6 +388,11 @@ impl Run {
     pub(crate) fn haunt(&mut self, sw: &Swing) {
         let k = self.ghostly();
         self.cues.push(Cue::Echo(*sw));
+        match self.p.class {
+            Class::Flail => return self.haunt_flail(sw, k),
+            Class::Mason => return self.haunt_mason(sw, k),
+            _ => {}
+        }
         if self.p.class.shoots() {
             return self.fire(sw.angle, 1.0, k);
         }
@@ -390,7 +401,7 @@ impl Run {
     }
 
     /// Small flying cuts that come off a forked blade.
-    fn fork(&mut self, sw: &Swing) {
+    pub(crate) fn fork(&mut self, sw: &Swing) {
         let n = self.p.fit(Mod::Forked);
         for i in 0..n {
             let a = sw.angle + (i as f32 - (n - 1) as f32 / 2.0) * 0.3;
@@ -400,8 +411,12 @@ impl Run {
 
     /// Hurts the foes inside the arc, for `k` times the usual.
     pub(crate) fn land_blow(&mut self, sw: &Swing, k: f32) {
+        self.land_within(sw, k, self.p.reach(), self.p.class.stats().arc);
+    }
+
+    /// The same, for a blow that reaches less far than others, or round more.
+    pub(crate) fn land_within(&mut self, sw: &Swing, k: f32, reach: f32, arc: f32) {
         let s = self.p.class.stats();
-        let reach = self.p.reach();
         let shove = s.shove * (1.0 + 0.35 * self.p.fit(Mod::Heavy) as f32);
         let (x, y) = self.p.a.mid();
         for i in 0..self.mobs.len() {
@@ -414,7 +429,7 @@ impl Run {
             let size = (m.a.w.min(m.a.h)) as f32 / 2.0;
             let d = dx.hypot(dy);
             let off = angle_between(dy.atan2(dx), sw.angle);
-            if d > reach + size + 3.0 || (off > s.arc && d > size + 6.0) || !self.clear_line(x, y, mx, my) {
+            if d > reach + size + 3.0 || (off > arc && d > size + 6.0) || !self.clear_line(x, y, mx, my) {
                 continue;
             }
             self.mobs[i].note_hit(sw.id);

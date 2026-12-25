@@ -62,6 +62,8 @@ pub enum Cue {
     /// A blow's ghost follows it.
     Echo(Swing),
     Cast(Element),
+    /// The flail's ball comes round: how far spun up it is, out of 1.
+    Whirl(f32),
     /// Something sticks in a wall; the spear is back in the hand.
     Stick(f32, f32),
     Clink,
@@ -303,6 +305,8 @@ impl Run {
             self.p.hp = 0.0;
             self.state = State::Dead;
             self.cues.push(Cue::Die);
+            self.drop_ball();
+            self.drop_block();
             let (vx, vy) = (self.p.a.vx, self.p.a.vy);
             let pic = art::player(self.p.class).swap_remove(0);
             self.remains(&pic, FLESH, self.p.a, self.p.a.face, 1.0, vx, vy);
