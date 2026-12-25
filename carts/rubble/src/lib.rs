@@ -101,6 +101,10 @@ mod player_view;
 #[cfg(target_arch = "wasm32")]
 mod relic_view;
 #[cfg(target_arch = "wasm32")]
+mod land_art;
+#[cfg(target_arch = "wasm32")]
+mod land_view;
+#[cfg(target_arch = "wasm32")]
 mod room_art;
 #[cfg(target_arch = "wasm32")]
 mod room_view;
