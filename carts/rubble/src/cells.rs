@@ -134,6 +134,7 @@ mats! {
     THATCH:   Solid,  0.3,   1,   70,  0,  SPLINT, 0x6A4E24, 0xDCBA64;
     DAUB:     Solid,  1.6,   2,   0,   0,  SAND,   0x8E7F64, 0xE6DABA;
     RIB:      Solid,  1.0,   1,   0,   0,  ASH,    0x8C8571, 0xDCD4BC;
+    STRAW:    Solid,  0.2,   0,   90,  0,  STRAW,  0x7C5C26, 0xEAD07A;
 }
 
 pub fn info(m: Mat) -> &'static Info {
@@ -152,9 +153,9 @@ pub const fn is_plant(m: Mat) -> bool {
     matches!(m, TRUNK | RIB) || is_flimsy(m)
 }
 
-/// Leaves and blades of grass: they tear, and go up in one flame.
+/// Leaves, blades of grass and straw: they tear, and go up in one flame.
 pub const fn is_flimsy(m: Mat) -> bool {
-    matches!(m, LEAF | GRASS | PETAL)
+    matches!(m, LEAF | GRASS | PETAL | STRAW)
 }
 
 /// Ice and packed snow, which flames turn to water.
