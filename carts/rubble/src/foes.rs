@@ -434,7 +434,7 @@ impl Run {
         }
         let ghost = m.ghost();
         if ghost {
-            (m.a.wet, m.a.hot, m.a.sour, m.a.web, m.a.foul, m.a.icy) = (0, 0, 0, 0, 0, 0);
+            (m.a.wet, m.a.hot, m.a.sour, m.a.web, m.a.foul, m.a.icy, m.a.mire) = (0, 0, 0, 0, 0, 0, 0);
             (m.a.ground, m.a.wall, m.a.on) = (false, 0, None);
         } else {
             m.a.settle(&mut self.world);
@@ -643,7 +643,8 @@ impl Run {
             m.a.vy = -205.0;
             m.a.ground = false;
             m.stuck += 20;
-        } else if deep {
+        } else if deep && (m.a.mire == 0 || (self.ticks + (m.pick & 63)) % 48 < 20) {
+            // Out of quicksand it struggles by fits and starts.
             m.a.vy = m.a.vy.min(-30.0);
         }
         true

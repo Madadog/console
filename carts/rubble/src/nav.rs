@@ -27,6 +27,8 @@ const SLICE: usize = 8;
 /// Highest ledge a foe jumps to, and the widest gap, in columns.
 pub const LEAP: i32 = 44;
 const GAP: i32 = 6;
+/// What wading through a column of quicksand costs.
+const MIRE: u16 = 40;
 /// How fast it goes sideways in the air.
 pub const LEAP_SPEED: f32 = 120.0;
 /// Fall speed gained per second.
@@ -43,6 +45,8 @@ pub struct Spot {
     pub bad: bool,
     /// Under water.
     pub wet: bool,
+    /// Under quicksand.
+    pub mire: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -113,6 +117,7 @@ enum Ground {
     Lava,
     Acid,
     Water,
+    Mire,
     /// A piece of rubble, or the plank of a bridge.
     Body,
 }
@@ -130,6 +135,7 @@ const GROUND: [Ground; 256] = {
             Kind::Liquid => match m as Mat {
                 LAVA => Ground::Lava,
                 ACID => Ground::Acid,
+                QUICKSAND => Ground::Mire,
                 _ => Ground::Water,
             },
             _ => Ground::Open,
@@ -199,7 +205,7 @@ impl Nav {
         // Platforms count by their upper sides, or a shaft's rails would hide
         // the grates between them.
         let (mut was_plat, mut was_hard) = ([false; 3], true);
-        let (mut lava, mut acid, mut water) = (0, 0, 0);
+        let (mut lava, mut acid, mut water, mut mire) = (0, 0, 0, 0);
         for y in g.y0..=g.y0 + N {
             let (mut hard, mut plat, mut now) = (y == g.y0 + N, false, [false; 3]);
             let cells = xs.map(|x| GROUND[g.mat(x, y) as usize]);
@@ -209,7 +215,7 @@ impl Nav {
                 continue;
             }
             if was_hard && cells == [Ground::Hard; 3] {
-                (was_plat, top, lava, acid, water) = (now, y + 1, 0, 0, 0);
+                (was_plat, top, lava, acid, water, mire) = (now, y + 1, 0, 0, 0, 0);
                 continue;
             }
             for (k, c) in cells.into_iter().enumerate() {
@@ -223,17 +229,18 @@ impl Nav {
                     Ground::Lava => lava += 1,
                     Ground::Acid => acid += 1,
                     Ground::Water => water += 1,
+                    Ground::Mire => mire += 1,
                 }
                 plat |= now[k] && !was_plat[k];
             }
             if (hard && !was_hard || plat && !hard && !was_hard) && y - top >= 12 && n < DEEP {
-                self.spots[slot * DEEP + n] = Spot { y, top, plat: !hard, bad: lava > 0 || acid > 8, wet: water > 12 };
+                self.spots[slot * DEEP + n] = Spot { y, top, plat: !hard, bad: lava > 0 || acid > 8, wet: water > 12, mire: mire > 12 };
                 n += 1;
                 // What lies on this level is no matter to those below.
-                (lava, acid, water) = (0, 0, 0);
+                (lava, acid, water, mire) = (0, 0, 0, 0);
             }
             if hard {
-                (top, lava, acid, water) = (y + 1, 0, 0, 0);
+                (top, lava, acid, water, mire) = (y + 1, 0, 0, 0, 0);
             }
             (was_plat, was_hard) = (now, hard);
         }
@@ -301,11 +308,12 @@ impl Nav {
                         continue;
                     }
                     let a = self.spots[from];
-                    if from == to || a.bad || a.y - a.top < tall {
+                    // Out of quicksand, but not in.
+                    if from == to || a.bad || a.y - a.top < tall || b.mire && !a.mire {
                         continue;
                     }
                     let Some((how, cost)) = self.link(&a, ax, &b, bx, Legs { tall, high: LEAP, speed: LEAP_SPEED, spring: None }) else { continue };
-                    let cost = d + cost + a.wet as u16 * 5;
+                    let cost = d + cost + a.wet as u16 * 5 + a.mire as u16 * MIRE;
                     let field = &mut self.fields[f];
                     if cost < field.far[from] {
                         field.far[from] = cost;
@@ -423,7 +431,7 @@ impl Nav {
                         continue;
                     }
                     let Some((how, cost)) = self.link(&s, ax, &b, bx, Legs { tall: a.h, high: 40, speed, spring: Some(250.0) }) else { continue };
-                    let cost = d + cost + b.wet as u16 * 5;
+                    let cost = d + cost + b.wet as u16 * 5 + b.mire as u16 * MIRE;
                     if cost < r.far[to] {
                         r.far[to] = cost;
                         r.from[to] = (from as u16, how);
@@ -462,7 +470,7 @@ impl Nav {
         let mut k = 6.0;
         while k < dist + 6.0 {
             if let Some(s) = self.spot(x + dir * k, feet) {
-                if s.bad || s.y as f32 > feet + drop {
+                if s.bad || s.mire && a.mire == 0 || s.y as f32 > feet + drop {
                     return false;
                 }
                 feet = feet.max(s.y as f32);

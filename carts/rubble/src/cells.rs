@@ -118,6 +118,7 @@ mats! {
     BELT_R:   Solid,  3.0,   4,   0,   0,  EMPTY,  0x26242C, 0x5C5A66;
     SANDSTONE: Solid, 2.0,   2,   0,   0,  SAND,   0x6E5232, 0xDCB880;
     QUICKSAND: Liquid, 1.5,  0,   0,   0,  QUICKSAND, 0x8A6A3C, 0xC29A5E;
+    LINEN:    Solid,  0.5,   1,   90,  0,  ASH,    0x8A7E62, 0xDED0AA;
     BODY:     Body,   0.0,   9,   0,   0,  EMPTY,  0x000000, 0x000000;
 }
 
@@ -769,6 +770,14 @@ impl Grid {
                     return;
                 }
             }
+            QUICKSAND => {
+                if self.thin(x, y) {
+                    return;
+                }
+                if !self.tick.is_multiple_of(4) {
+                    return self.wake(x, y);
+                }
+            }
             _ => {}
         }
         if self.fall(x, y, c) {
@@ -785,7 +794,7 @@ impl Grid {
         }
         let d = if r & 16 == 0 { 1 } else { -1 };
         // Look along the surface for somewhere lower.
-        let far = if self.facts(x, y - 1) & F_OPEN != 0 { 40 } else { 6 };
+        let far = if self.facts(x, y - 1) & F_OPEN == 0 { 6 } else if m == QUICKSAND { 12 } else { 40 };
         for d in [d, -d] {
             for i in 1..=far {
                 if self.facts(x + d * i, y) & F_OPEN == 0 {
@@ -810,6 +819,25 @@ impl Grid {
         }
     }
 
+    /// Quicksand is sand that water holds apart. More water washes it out: what
+    /// is left settles as ordinary sand. Returns whether the cell changed.
+    fn thin(&mut self, x: i32, y: i32) -> bool {
+        for (dx, dy) in [(0, -1), (1, 0), (-1, 0), (0, 1)] {
+            if (self.cells[index(x + dx, y + dy)] >> 8) as Mat != WATER {
+                continue;
+            }
+            self.wake(x, y);
+            if self.chance(24) {
+                if self.chance(2) {
+                    self.set(x + dx, y + dy, 0);
+                }
+                self.set_mat(x, y, SAND);
+                return true;
+            }
+        }
+        false
+    }
+
     /// Lava meets water, wood and bodies. Returns whether the cell changed.
     fn react_lava(&mut self, x: i32, y: i32) -> bool {
         for (dx, dy) in [(0, -1), (1, 0), (-1, 0), (0, 1)] {
@@ -830,6 +858,8 @@ impl Grid {
                     }
                 }
                 ICE | SNOW => self.melt(nx, ny),
+                // It bakes to glass.
+                QUICKSAND if self.chance(8) => self.set_mat(nx, ny, GLASS),
                 m if info(m).burn > 0 => {
                     self.wake(x, y);
                     if self.chance(12) {

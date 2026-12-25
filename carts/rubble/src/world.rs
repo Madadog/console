@@ -693,7 +693,7 @@ impl World {
             let p = Place::of(rb);
             let n = b.feelers.len() as f32;
             let g = rb.mass() * self.phys.gravity.y;
-            let (mut touching, mut wet, mut lift) = (0.0, 0.0, 0.0);
+            let (mut touching, mut wet, mut lift, mut thick) = (0.0, 0.0, 0.0, 0.0);
             let mut hot = None;
             let mut pushes = [(Vector::ZERO, 0.0); 12];
             for (i, f) in b.feelers.iter().enumerate() {
@@ -711,6 +711,7 @@ impl World {
                     // Drops in the air are not.
                     Kind::Liquid if !matches!(self.grid.kind(cx, cy + 1), Kind::Empty | Kind::Gas) => {
                         wet += 1.0;
+                        thick += (m == QUICKSAND) as i32 as f32;
                         info(m).density / b.density
                     }
                     Kind::Powder => {
@@ -766,7 +767,7 @@ impl World {
             // What is heavy ploughs on for longer, until it is all but still.
             let (v, a) = (rb.linvel(), rb.angvel());
             let grip = if v.length() < 25.0 { (support * 2.0).min(1.0) * 0.6 } else { support * (0.5 / b.density).min(0.3) };
-            let slow = 1.0 - support * 0.05 - grip * sandy;
+            let slow = 1.0 - support * 0.05 - grip * sandy - thick / n * 0.22;
             rb.set_linvel(v * slow, false);
             // And it rubs off any spin, wherever it touches.
             rb.set_angvel(a * slow * (1.0 - (support * 3.0).min(1.0) * RUB), false);

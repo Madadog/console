@@ -4,6 +4,8 @@ use crate::cells::*;
 use crate::world::{World, GRAVITY};
 
 pub const DT: f32 = 1.0 / 60.0;
+/// How fast quicksand takes one down, in cells a second.
+const SWALLOW: f32 = 11.0;
 
 /// A box that walks: position is its top-left corner.
 #[derive(Clone, Copy, Debug)]
@@ -35,6 +37,8 @@ pub struct Actor {
     pub web: i32,
     pub foul: i32,
     pub icy: i32,
+    /// Cells of quicksand it is in.
+    pub mire: i32,
 }
 
 impl Actor {
@@ -60,6 +64,7 @@ impl Actor {
             web: 0,
             foul: 0,
             icy: 0,
+            mire: 0,
         }
     }
 
@@ -124,7 +129,7 @@ impl Actor {
     pub(crate) fn settle(&mut self, w: &mut World) {
         let (x0, y0) = self.cell();
         (self.wet, self.hot, self.sour) = (0, 0, 0);
-        (self.web, self.foul, self.icy) = (0, 0, 0);
+        (self.web, self.foul, self.icy, self.mire) = (0, 0, 0, 0);
         self.inside = [None; 4];
         let mut bodies: [Option<(u8, i32)>; 4] = [None; 4];
         for y in y0..y0 + self.h {
@@ -156,6 +161,7 @@ impl Actor {
                         self.wet += 1;
                         self.hot += (m == LAVA) as i32 * 4;
                         self.sour += (m == ACID) as i32;
+                        self.mire += (m == QUICKSAND) as i32;
                     }
                     Kind::Gas => {
                         self.hot += (m == FIRE) as i32;
@@ -203,9 +209,15 @@ impl Actor {
         if self.ground && self.icy * 2 > self.w { 0.14 } else { 1.0 }
     }
 
-    /// How much of its speed the webs around it leave it.
+    /// How much of its speed webs and quicksand leave it.
     fn drag(&self) -> f32 {
-        1.0 - 0.7 * (self.web as f32 / 24.0).min(1.0)
+        let sunk = self.mire as f32 / (self.w * self.h) as f32;
+        (1.0 - 0.7 * (self.web as f32 / 24.0).min(1.0)) * (1.0 - 0.75 * sunk)
+    }
+
+    /// Whether quicksand has hold of it.
+    pub fn mired(&self) -> bool {
+        self.mire * 4 > self.w * self.h
     }
 
     /// Moves by its velocity, one cell at a time, climbing small steps.
@@ -289,6 +301,11 @@ impl Actor {
     }
 
     pub(crate) fn fall(&mut self, scale: f32) {
+        // Quicksand swallows slowly, and any jump out of it is soon spent.
+        if self.mired() && scale > 0.0 {
+            self.vy += (SWALLOW - self.vy) * 0.18;
+            return;
+        }
         let (g, top): (f32, f32) = if self.wet > self.w * self.h / 3 { (0.35, 70.0) } else { (1.0, 380.0) };
         self.vy = (self.vy + GRAVITY * 1.15 * g * scale * DT).min(top.max(self.vy * 0.9));
     }
