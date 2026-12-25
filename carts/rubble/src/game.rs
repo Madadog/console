@@ -5,13 +5,15 @@ use crate::atlas::*;
 use crate::bot::{Bot, Choice};
 use crate::cells::*;
 use crate::feel::Feel;
-use crate::gen::{Floor, Prop, Route, SiteKind, Works, BIOMES, FOES, ROOM_H, ROOM_W, TWISTS};
+use crate::gen::{Floor, Prop, Route, SiteKind, Theme, Works, BIOMES, FOES, ROOM_H, ROOM_W, TWISTS};
 use crate::sfx::{self, Sfx};
 use crate::hud::*;
 use crate::room_art::RoomArt;
-use crate::room_view::ambient;
+use crate::room_view::{ambient, SOIL_LIGHT};
 use crate::save::{self, Best, Kept};
 use crate::sim::*;
+use crate::sky::*;
+use crate::sky_view::SkyView;
 use crate::world::World;
 use lumen_sdk::*;
 
@@ -24,8 +26,8 @@ pub const GOLD: u32 = 0xFFD35AFF;
 pub const BLOOD_RED: u32 = 0xD8434AFF;
 
 /// Light is worked out per block, a few blocks past the screen's edges.
-const LW: usize = (W / BLOCK) as usize + 8;
-const LH: usize = (H / BLOCK) as usize + 8;
+pub const LW: usize = (W / BLOCK) as usize + 8;
+pub const LH: usize = (H / BLOCK) as usize + 8;
 
 /// The memory of a slice of pixels, for the console to read.
 pub fn bytes(px: &[u32]) -> &[u8] {
@@ -108,6 +110,8 @@ pub struct Game {
     /// Asked to give the run up, and waiting for a second press.
     pub sure: bool,
     pub icons: Vec<Pic>,
+    /// The sky, and the light that falls from it.
+    pub sky: SkyView,
 }
 
 pub struct Pop {
@@ -212,6 +216,7 @@ impl Game {
             own: 0,
             sure: false,
             icons: crate::icons::all(),
+            sky: SkyView::new(),
         }
     }
 
@@ -220,6 +225,7 @@ impl Game {
     pub fn update(&mut self) {
         self.t += 1;
         self.sfx.tick();
+        self.hear_weather();
         let click = mouse_pressed() & MOUSE_LEFT != 0;
         self.watch_hands();
         let ok = btnp(BTN_A) || btnp(START) || keyp(keys::ENTER) || keyp(b'J' as u32);
@@ -247,6 +253,7 @@ impl Game {
                     None => Run::start(world, CLASSES[self.pick]),
                 };
                 run.patient = true;
+                run.ticks = first_tick(&run).unwrap_or(run.ticks);
                 for r in trying().iter().skip(5).filter_map(|&r| RELICS.get(r as usize)) {
                     run.bestow(*r);
                 }
@@ -537,8 +544,8 @@ impl Game {
         let (cx, cy) = ((self.cam.0 + jolt(1)).round() as i32, (self.cam.1 + jolt(2)).round() as i32);
         let t = self.t;
         let Screen::Run(run) = &self.screen else { return };
-        cls(0x0A0810FF);
-
+        let open = self.sky.follow(run, cx, cy);
+        cls(if open { self.sky.blank() } else { 0x0A0810FF });
         self.draw_walls(run, cx, cy);
         camera(cx, cy);
         let on_screen = |x: f32, y: f32, m: f32| x > cx as f32 - m && x < (cx + W) as f32 + m && y > cy as f32 - m && y < (cy + H) as f32 + m;
@@ -595,6 +602,10 @@ impl Game {
             points(&dots[..some.len()]);
         }
         self.shine(cx, cy);
+        if open {
+            self.draw_sky();
+        }
+        self.draw_beam();
         self.draw_lights(cx, cy);
     }
 
@@ -668,6 +679,7 @@ impl Game {
         }
         Self::lit_sites(run, &mut add);
         Self::lit_trial(run, &mut add);
+        self.sky.shine(run, bx, by, light);
         let [r, g, b] = self.air.map(|v| (v * 255.0) as u32);
         lightmap(light, &fade, &mut self.light_px, LW, r << 16 | g << 8 | b);
     }
@@ -733,7 +745,7 @@ impl Game {
 
 /// The light there is without any lamp where the player is.
 fn air(run: &Run) -> [f32; 3] {
-    ambient(run.route)
+    if run.theme() == Theme::Open { SOIL_LIGHT } else { ambient(run.route) }
 }
 
 /// Whether the kept run is this one.
@@ -762,6 +774,20 @@ fn finish(best: &mut Best, kept: &mut Option<Kept>, run: &Run) {
 /// `FOES` and `RELICS`.
 fn trying() -> Vec<u32> {
     option_env!("RUBBLE_AT").map_or(Vec::new(), |s| s.split(':').filter_map(|n| n.parse().ok()).collect())
+}
+
+/// The tick a run starts at, for trying things out: built with
+/// `RUBBLE_HOUR=18.5`, at that hour; with `RUBBLE_HOUR=18.5:3`, on the first
+/// day on which there is that weather then, a place in `SPELLS`.
+fn first_tick(run: &Run) -> Option<u32> {
+    let mut say = option_env!("RUBBLE_HOUR")?.split(':');
+    let from = tick_at(say.next()?.parse().ok()?);
+    let kind = say.next().and_then(|n| SPELLS.get(n.parse::<usize>().ok()?));
+    let suits = |t: &u32| {
+        let w = weather(run.seed, run.tract().land, *t);
+        kind.is_none_or(|k| w.kind == *k && (w.strength > 0.6 || *k == Spell::Clear))
+    };
+    (0..400).map(|day| from + day * DAY).find(suits)
 }
 
 /// Where a new run starts, to be made bit by bit.

@@ -1,5 +1,6 @@
 //! Sound: channel 0 is the player, 1 hits and foes, 2 pickups and menus, 3
 //! the rubble itself. A patch only cuts off one of the same or lower rank.
+//! Channel 4 is the weather's: see `weather_view.rs`.
 
 use lumen_sdk::snd::{self, waves};
 

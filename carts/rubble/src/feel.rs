@@ -89,6 +89,7 @@ impl Game {
     pub(crate) fn react(&mut self) {
         let Screen::Run(run) = &self.screen else { return };
         self.shake *= 0.86;
+        self.sky.tick();
         let mid = self.cam.0 + W as f32 / 2.0;
         let pan = |x: f32| ((x - mid) / 220.0).clamp(-0.8, 0.8);
         let class = run.p.class as usize;
@@ -193,6 +194,12 @@ impl Game {
                 Cue::Hiss(x, _) => self.sfx.play_bent(3, sfx::HISS, 0.0, pan(x)),
                 Cue::Click(x, _) => self.sfx.play_bent(1, sfx::CLICK, 0.0, pan(x)),
                 Cue::Hum(x, _) => self.sfx.play_bent(3, sfx::HUM, 0.0, pan(x)),
+                Cue::Bolt(x, y) => {
+                    self.sfx.play_bent(1, sfx::ZAP, -6.0, pan(x));
+                    self.sfx.play_bent(3, sfx::BOOM, 0.0, pan(x));
+                    self.shake = 7.0;
+                    (self.sky.flash, self.sky.bolt) = (1.0, Some((x, y, 0)));
+                }
                 Cue::Gulp(x, _) => self.sfx.play_bent(1, sfx::GULP, 0.0, pan(x)),
             }
         }

@@ -474,6 +474,7 @@ impl Bot {
                     Omen::Shock if (ox - x).abs() < 26.0 && t < 8 => i.jump = p.a.ground,
                     Omen::Fall if (ox - x).abs() < 22.0 => flee(ox, t < 6, i),
                     Omen::Burst(size) if (ox - x).abs() < size + 16.0 => flee(ox, t < 14, i),
+                    Omen::Bolt if (ox - x).abs() < 40.0 => flee(ox, t < 6, i),
                     _ => {}
                 }
             }

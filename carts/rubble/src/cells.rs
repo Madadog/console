@@ -257,6 +257,8 @@ const DUST: i32 = 4;
 const EVEN: u16 = 0x40;
 const ODD: u16 = 0x80;
 const MOVED: u16 = EVEN | ODD;
+/// Marks what the weather left, which goes again by itself: see `showers.rs`.
+pub const FLEETING: u16 = 0x10;
 
 /// Things the rules can't settle on their own.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -311,6 +313,9 @@ pub struct Grid {
     rides: Vec<Ride>,
     seen: Box<[u16; AREA]>,
     stamp: u16,
+    /// How often gas is blown sideways, in eighths of the time, to the left if
+    /// negative, and the row from which on down the air is still.
+    pub wind: (i32, i32),
 }
 
 /// A row of loose cells on a belt, from `x0` to `x1`.
@@ -367,6 +372,7 @@ impl Grid {
             rides: Vec::new(),
             seen: zeroed(),
             stamp: 0,
+            wind: (0, 0),
         }
     }
 
@@ -621,13 +627,14 @@ impl Grid {
     }
 
     /// The materials of a loaded chunk, run-length encoded as (count, material).
-    /// Bodies are kept elsewhere, so the cells they cover are saved empty.
+    /// Bodies are kept elsewhere, so the cells they cover are saved empty, as
+    /// is what the weather left.
     pub fn pack_chunk(&self, cx: i32, cy: i32) -> Vec<u8> {
         let mut out: Vec<u8> = Vec::new();
         for i in 0..CHUNK * CHUNK {
             let c = self.cells[index(cx * CHUNK + i % CHUNK, cy * CHUNK + i / CHUNK)];
             let mut m = (c >> 8) as u8;
-            if m == BODY {
+            if m == BODY || c & FLEETING != 0 {
                 m = EMPTY;
             }
             match out.len() {
@@ -1078,7 +1085,8 @@ impl Grid {
                 return self.wake(x, y);
             }
         }
-        let d = ((r >> 16) % 3) as i32 - 1;
+        let blown = y < self.wind.1 && r >> 24 & 7 < self.wind.0.unsigned_abs();
+        let d = if blown { self.wind.0.signum() } else { ((r >> 16) % 3) as i32 - 1 };
         for (nx, ny) in [(x + d, y - 1), (x, y - 1), (x + d, y)] {
             if (nx, ny) != (x, y) && self.cells[index(nx, ny)] >> 8 == 0 {
                 // Flames flicker: a fresh shade as they climb.

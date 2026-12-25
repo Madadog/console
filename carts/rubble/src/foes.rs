@@ -247,6 +247,8 @@ pub enum Omen {
     Burst(f32),
     /// The floor jumps, and whoever stands there with it.
     Shock,
+    /// Lightning strikes.
+    Bolt,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -1040,6 +1042,7 @@ impl Run {
             match *o {
                 Omen::Burst(r) => self.world.explode(*x, *y, r),
                 Omen::Fall => self.cave_in(*x, *y),
+                Omen::Bolt => self.thunderbolt(*x, *y),
                 Omen::Shock => {
                     self.world.shatter(*x, *y + 3.0, 7.0, 2, 0.0, -140.0);
                     self.fx.push(Fx::Thud(*x, *y, 260.0));

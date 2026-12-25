@@ -414,6 +414,7 @@ impl Game {
                     }
                     circfill(x as i32, y as i32, 2 + (32 - left).max(0) / 5, 0xFFB050FF);
                 }
+                Omen::Bolt => self.draw_charge(x, y, left),
                 Omen::Shock => line(x as i32 - 8, y as i32 - 1, x as i32 + 8, y as i32 - 1, 0xFFB060A0),
             }
         }

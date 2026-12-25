@@ -86,6 +86,8 @@ pub enum Cue {
     Hum(f32, f32),
     /// Something was swallowed whole.
     Gulp(f32, f32),
+    /// Lightning strikes here.
+    Bolt(f32, f32),
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -252,6 +254,7 @@ impl Run {
         self.run_machines();
         self.run_trial();
         self.weather();
+        self.open_air();
         self.tricks();
         let (px, py) = self.p.a.mid();
         let (vx, vy) = self.view.unwrap_or((px, py));
