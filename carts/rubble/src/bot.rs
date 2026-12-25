@@ -27,6 +27,8 @@ pub struct Bot {
     errand: Option<((i32, i32), u32)>,
     /// The room it is making for, and since when.
     bound: Option<(usize, u32)>,
+    /// Which way that is, for when there is no telling how to get there.
+    ahead: f32,
     depth: i32,
     /// Ticks in the air, and left of climbing.
     aloft: u32,
@@ -45,7 +47,7 @@ pub enum Choice {
 
 impl Bot {
     pub fn new(sharp: bool) -> Bot {
-        Bot { sharp, t: 0, search: Search::default(), step: None, mark: (0.0, 0.0), stuck: 0, shut: Vec::new(), done: Vec::new(), errand: None, bound: None, depth: 0, aloft: 0, climb: 0, bout: (0.0, 0, 0) }
+        Bot { sharp, t: 0, search: Search::default(), step: None, mark: (0.0, 0.0), stuck: 0, shut: Vec::new(), done: Vec::new(), errand: None, bound: None, ahead: 0.0, depth: 0, aloft: 0, climb: 0, bout: (0.0, 0, 0) }
     }
 
     /// What it is up to, in words.
@@ -131,6 +133,10 @@ impl Bot {
             }
             self.climb = 0;
         }
+        // No way from here that it knows of, as on a heap of debris: just on.
+        if self.step.is_none() && self.stuck > 30 && self.ahead.abs() > 6.0 {
+            i.walk = self.ahead.signum() as i32;
+        }
         // Something is in the way: jump at it, hack at it, then try elsewhere.
         if self.stuck > 70 {
             i.jump |= r.p.a.ground && self.t.is_multiple_of(26);
@@ -187,6 +193,7 @@ impl Bot {
         } else {
             None
         };
+        self.ahead = goal.map(|g| g.0 as f32).or(self.bound.map(|(n, _)| (f.rooms[n].x * ROOM_W + ROOM_W / 2) as f32)).map_or(0.0, |to| to - r.p.a.mid().0);
         let there = goal.is_some_and(|(gx, gy)| (r.p.a.mid().0 - gx as f32).abs() < 12.0 && (r.p.a.y + r.p.a.h as f32 - gy as f32).abs() < 20.0);
         // A prize it fought for is worth digging its way out to.
         let won = r.trial_won() && self.errand.is_some_and(|e| r.sites.iter().any(|s| s.kind == SiteKind::Trial && (s.x, s.y) == e.0));

@@ -256,8 +256,8 @@ impl Run {
     pub fn at_exit(&self) -> bool {
         let (x, y) = self.world.floor.exit_pos();
         let (px, py) = self.p.a.mid();
-        // Rubble may lie in the doorway.
-        (px - x as f32).abs() < 14.0 && (-30.0..16.0).contains(&(py - y as f32 + 8.0))
+        // Rubble may lie in the doorway: on top of it or right beside it will do.
+        (px - x as f32).abs() < 19.0 && (-44.0..16.0).contains(&(py - y as f32 + 8.0))
     }
 
     /// Whether the hidden well is in reach.
