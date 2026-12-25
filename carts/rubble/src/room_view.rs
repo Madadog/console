@@ -100,7 +100,17 @@ impl Game {
                     }
                 }
                 SiteKind::Cache => at(&self.rooms.cache, 0),
-                SiteKind::Trial => at(&self.rooms.plinth, 0),
+                SiteKind::Trial => {
+                    at(&self.rooms.plinth, 0);
+                    // Three relics turn over it, once they are won.
+                    if let Some(o) = run.tricks.offers.iter().find(|o| !s.used && run.sites[o.0].kind == SiteKind::Trial) {
+                        for (k, c) in o.1.cards.iter().flatten().enumerate() {
+                            let Card::Relic(r) = c else { continue };
+                            let a = self.t as f32 * 0.03 + k as f32 * 2.1;
+                            self.icon(crate::icons::Icon::Relic(*r), s.x + (math::cos(a) * 13.0) as i32 - 3, s.y - 27 + (math::sin(a) * 3.0) as i32, 1.0, WHITE_TINT);
+                        }
+                    }
+                }
             }
         }
         if let Some((x, y)) = run.world.floor.well.filter(|&(x, y)| seen(x, y)) {

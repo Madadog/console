@@ -56,8 +56,8 @@ pub(crate) fn common(r: &mut Rng, b: Biome, depth: i32, wide: bool) -> Theme {
 pub fn styles(t: Theme) -> i32 {
     match t {
         Theme::Hall | Theme::Cave | Theme::Forge => 4,
-        Theme::Start | Theme::Trial => 1,
-        Theme::Shop | Theme::Armory | Theme::Shrine | Theme::Quarry | Theme::Bog | Theme::Barracks | Theme::Chasm | Theme::Library | Theme::Gallows => 2,
+        Theme::Start => 1,
+        Theme::Trial | Theme::Shop | Theme::Armory | Theme::Shrine | Theme::Quarry | Theme::Bog | Theme::Barracks | Theme::Chasm | Theme::Library | Theme::Gallows => 2,
         _ => 3,
     }
 }

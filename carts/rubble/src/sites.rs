@@ -25,6 +25,10 @@ pub enum Card {
     Mod(Mod),
     Tool(Tool),
     Route(Route),
+    Relic(Relic),
+    /// At the last way out: up and away with what there is, or further down.
+    Out,
+    Deeper,
     /// Heals `DRAUGHT.1`.
     Draught,
 }
@@ -45,6 +49,8 @@ pub enum Price {
 pub enum Why {
     Stairs,
     Route,
+    /// The way out is open.
+    End,
     /// A site, by index.
     Site(usize),
 }
@@ -130,6 +136,11 @@ impl Run {
         self.next_step();
     }
 
+    /// At the last floor's way out, and at every one after it.
+    pub(crate) fn threshold(&mut self) {
+        self.state = State::Choose(Pick::free(Why::End, [Some(Card::Out), Some(Card::Deeper), None]));
+    }
+
     /// The next choice on the stairs.
     fn next_step(&mut self) {
         let pick = if self.p.picks > 0 {
@@ -193,7 +204,17 @@ impl Run {
             Card::Boon(b) => self.bless(b),
             Card::Mod(m) => self.fit(m),
             Card::Tool(t) => self.give(t),
+            Card::Relic(r) => self.bestow(r),
             Card::Draught => self.p.heal(DRAUGHT.1),
+            Card::Out => {
+                self.state = State::Won;
+                self.cues.push(Cue::Won);
+                return true;
+            }
+            Card::Deeper => {
+                self.stairs();
+                return true;
+            }
             Card::Route(r) => {
                 self.descend(r);
                 return true;
@@ -214,7 +235,7 @@ impl Run {
                 }
             }
             Why::Site(s) => self.close(s),
-            Why::Route => self.state = State::Play,
+            Why::Route | Why::End => self.state = State::Play,
         }
         true
     }
@@ -255,7 +276,7 @@ impl Run {
 
     /// Buys a draught of health, between floors.
     pub fn buy_draught(&mut self) -> bool {
-        let State::Choose(Pick { why: Why::Stairs | Why::Route, .. }) = self.state else { return false };
+        let State::Choose(Pick { why: Why::Stairs | Why::Route | Why::End, .. }) = self.state else { return false };
         let price = self.cost(DRAUGHT.0);
         let ok = self.p.gold >= price && self.p.hp < self.p.max_hp;
         if ok {
@@ -292,7 +313,7 @@ impl Run {
                 return true;
             }
             SiteKind::Trial => {
-                self.close(s);
+                self.begin_trial(s);
                 return true;
             }
             SiteKind::Armory => {

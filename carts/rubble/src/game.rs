@@ -9,6 +9,7 @@ use crate::sfx::{self, Sfx};
 use crate::hud::*;
 use crate::room_art::RoomArt;
 use crate::room_view::ambient;
+use crate::save::{self, Best, Kept};
 use crate::sim::*;
 use lumen_sdk::*;
 
@@ -83,6 +84,10 @@ pub struct Game {
     pub mouse: bool,
     pub paused: bool,
     pub best: Best,
+    /// The run to go on with, as it was on arriving at its floor, and whether
+    /// it is the one about to start.
+    pub kept: Option<Kept>,
+    pub going: Option<Kept>,
     /// Damage numbers in the air.
     pub pops: Vec<Pop>,
     /// Sparks and blasts still fading.
@@ -112,39 +117,6 @@ pub struct Flash {
     pub what: Cue,
     pub t: i32,
     pub life: i32,
-}
-
-/// What is kept between sessions.
-#[derive(Clone, Copy, Default)]
-pub struct Best {
-    pub depth: u32,
-    pub gold: u32,
-    pub wins: u32,
-}
-
-impl Best {
-    fn load() -> Best {
-        let mut b = [0u8; 16];
-        if load(&mut b) != Some(16) || &b[..4] != b"RBL1" {
-            return Best::default();
-        }
-        let n = |i: usize| u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
-        Best { depth: n(4), gold: n(8), wins: n(12) }
-    }
-    /// Keeps what a finished run got to.
-    fn count(&mut self, run: &Run) {
-        self.depth = self.depth.max(run.depth as u32);
-        self.gold = self.gold.max(run.p.gold);
-        self.wins += (run.state == State::Won) as u32;
-        self.save();
-    }
-    fn save(&self) {
-        let mut b = *b"RBL1............";
-        for (i, v) in [self.depth, self.gold, self.wins].into_iter().enumerate() {
-            b[4 + i * 4..8 + i * 4].copy_from_slice(&v.to_le_bytes());
-        }
-        save(&b);
-    }
 }
 
 const LETTERS: [[u8; 5]; 5] = [
@@ -177,6 +149,9 @@ fn title_sand() -> Box<Grid> {
 
 impl Game {
     pub fn new() -> Game {
+        let mut file = [0u8; 4096];
+        let n = load(&mut file).unwrap_or(0).min(file.len());
+        let (best, kept) = save::unpack(&file[..n]);
         let streak = (0..64).map(|i| {
             let (u, v) = (i % 16, i / 16);
             texel(rgba(255, 255, 255, (u * u * 255 / 225 * [2, 5, 9, 14][v as usize] / 14) as u8))
@@ -215,7 +190,9 @@ impl Game {
             map: true,
             mouse: false,
             paused: false,
-            best: Best::load(),
+            best,
+            kept,
+            going: None,
             pops: Vec::new(),
             flashes: Vec::new(),
             feel: Feel::default(),
@@ -240,8 +217,15 @@ impl Game {
         // A run about to start waits for its first floor.
         if let Some(works) = &mut self.works {
             if works.go_on() || works.go_on() {
-                let mut run = Run::on(self.works.take().unwrap().finish(), CLASSES[self.pick]);
+                let floor = self.works.take().unwrap().finish();
+                let mut run = match self.going.take() {
+                    Some(k) => k.resume(floor),
+                    None => Run::on(floor, CLASSES[self.pick]),
+                };
                 run.patient = true;
+                for r in trying().iter().skip(5).filter_map(|&r| RELICS.get(r as usize)) {
+                    run.bestow(*r);
+                }
                 if let Some(&kind) = trying().get(4).and_then(|&k| FOES.get(k as usize)) {
                     let (x, y) = run.world.floor.start_pos();
                     run.mobs.push(Mob::new(kind, None, run.depth, x as f32 + 90.0, y as f32));
@@ -275,7 +259,14 @@ impl Game {
                     self.sfx.play(2, sfx::MOVE);
                 }
                 let watch = keyp(b'B' as u32) || btnp(SELECT) || (click && on_watch(mouse()));
-                if watch || ok || (click && over.is_some()) {
+                let again = keyp(b'C' as u32) || (self.pad && btnp(BTN_X)) || (click && on_again(mouse()));
+                if let Some(k) = self.kept.clone().filter(|_| again) {
+                    self.pick = CLASSES.iter().position(|c| *c == k.class).unwrap_or(0);
+                    self.sfx.play(2, sfx::PICK);
+                    self.mouse = mouse_inside();
+                    self.works = Some(k.floor());
+                    self.going = Some(k);
+                } else if watch || ok || (click && over.is_some()) {
                     self.demo = watch.then(|| Bot::new(true));
                     self.own = self.pick;
                     self.sfx.play(2, sfx::PICK);
@@ -374,12 +365,16 @@ impl Game {
                             self.flashes.clear();
                             self.feel = Feel::on(run);
                             self.over = 0;
+                            if self.demo.is_none() {
+                                self.kept = Some(Kept::of(run));
+                                store(&self.best, &self.kept);
+                            }
                         }
                     }
                     State::Dead | State::Won => {
                         self.over += 1;
                         if self.over == 1 && self.demo.is_none() {
-                            self.best.count(run);
+                            finish(&mut self.best, &mut self.kept, run);
                         }
                         run.tick(&Input::default());
                         if self.over > 300 && self.demo.is_some() {
@@ -392,12 +387,18 @@ impl Game {
                         }
                     }
                     State::Play if self.paused => {
+                        let later = keyp(b'L' as u32) || (self.pad && btnp(BTN_Y));
+                        if later && !self.sure && same_run(&self.kept, run) && self.demo.is_none() {
+                            self.sfx.play(2, sfx::PICK);
+                            self.screen = Screen::Title;
+                            return;
+                        }
                         // Giving up takes two presses.
                         if keyp(b'G' as u32) || (self.pad && btnp(BTN_B)) {
                             self.sfx.play(2, sfx::MOVE);
                             if self.sure {
                                 if self.demo.take().is_none() {
-                                    self.best.count(run);
+                                    finish(&mut self.best, &mut self.kept, run);
                                 } else {
                                     self.pick = self.own;
                                 }
@@ -475,6 +476,11 @@ impl Game {
             }
         }
         g.step();
+    }
+
+    /// Whether this run can be left and gone on with later.
+    pub(crate) fn can_wait(&self, run: &Run) -> bool {
+        self.demo.is_none() && same_run(&self.kept, run)
     }
 
     // ------------------------------------------------------------------ draw
@@ -630,6 +636,7 @@ impl Game {
             });
         }
         Self::lit_sites(run, &mut add);
+        Self::lit_trial(run, &mut add);
         let [r, g, b] = ambient(run.route).map(|v| (v * 255.0) as u32);
         lightmap(light, &fade, &mut self.light_px, LW, r << 16 | g << 8 | b);
     }
@@ -656,6 +663,7 @@ impl Game {
         }
         self.draw_portents(run);
         self.glow_sites(run, &halo);
+        self.draw_wonders(run, &halo);
         for s in &run.shots {
             if s.foe {
                 self.draw_foe_shot(s);
@@ -692,9 +700,29 @@ impl Game {
     }
 }
 
+/// Whether the kept run is this one.
+fn same_run(kept: &Option<Kept>, run: &Run) -> bool {
+    kept.as_ref().is_some_and(|k| (k.seed, k.class, k.depth) == (run.seed, run.p.class, run.depth))
+}
+
+/// Writes down everything there is to keep.
+fn store(best: &Best, kept: &Option<Kept>) {
+    save(&save::pack(best, kept.as_ref()));
+}
+
+/// A run is over: it counts, and can't be gone on with.
+fn finish(best: &mut Best, kept: &mut Option<Kept>, run: &Run) {
+    best.count(run);
+    if same_run(kept, run) {
+        *kept = None;
+    }
+    store(best, kept);
+}
+
 /// For trying things out: built with `RUBBLE_AT=seed:depth:biome:twist`, every
-/// run starts on that floor, and with one more number, next to that foe. The
-/// numbers are places in `BIOMES`, `TWISTS` and `FOES`.
+/// run starts on that floor; with one more number, next to that foe, and any
+/// after it are relics to have. The numbers are places in `BIOMES`, `TWISTS`,
+/// `FOES` and `RELICS`.
 fn trying() -> Vec<u32> {
     option_env!("RUBBLE_AT").map_or(Vec::new(), |s| s.split(':').filter_map(|n| n.parse().ok()).collect())
 }

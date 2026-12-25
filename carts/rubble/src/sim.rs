@@ -6,7 +6,7 @@ use crate::art;
 use crate::cells::*;
 use crate::gen::*;
 use crate::world::*;
-pub use crate::{actor::*, arms::*, foe_shots::*, foes::*, hang::*, machines::*, mods::*, shots::*, sites::*, status::*};
+pub use crate::{actor::*, arms::*, foe_shots::*, foes::*, hang::*, machines::*, mods::*, relics::*, shots::*, sites::*, status::*, trial::*};
 use rapier2d::prelude::Vector;
 
 
@@ -72,6 +72,8 @@ pub enum Cue {
     Swap,
     /// Nothing to use, or it did not work.
     Empty,
+    /// Something the player should know.
+    Say(&'static str),
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -120,6 +122,7 @@ pub struct Run {
     pub tricks: Tricks,
     /// Where foes think the player is, while a decoy stands.
     pub lure: Option<(f32, f32)>,
+    pub trial: Option<Trial>,
 }
 
 
@@ -163,6 +166,7 @@ impl Run {
             blows: 0,
             tricks: Tricks::default(),
             lure: None,
+            trial: None,
         };
         run.arrive();
         run
@@ -183,7 +187,8 @@ impl Run {
         self.loot.clear();
         self.sites.clear();
         self.machines.clear();
-        (self.tricks, self.lure) = (Tricks::default(), None);
+        (self.tricks, self.lure, self.trial) = (Tricks::default(), None, None);
+        self.p.wonders = Wonders::default();
         (self.p.echo, self.p.pour, self.p.winded) = (None, 0, false);
         for room in &self.world.floor.rooms {
             for &(t, x, y) in &room.things {
@@ -278,6 +283,8 @@ impl Run {
         self.foes();
         self.fly();
         self.run_machines();
+        self.run_trial();
+        self.weather();
         self.tricks();
         let (px, py) = self.p.a.mid();
         let (vx, vy) = self.view.unwrap_or((px, py));
@@ -312,9 +319,8 @@ impl Run {
             let biome = BIOMES[self.rng.range(0, BIOMES.len() as i32 - 1) as usize];
             self.descend(Route { biome, twist: Twist::Rich });
         } else if inp.enter && self.at_exit() && self.exit_open() {
-            if self.depth == LAST_FLOOR {
-                self.state = State::Won;
-                self.cues.push(Cue::Won);
+            if self.depth >= LAST_FLOOR {
+                self.threshold();
             } else {
                 self.stairs();
             }
@@ -339,7 +345,7 @@ impl Run {
             self.kills += 1;
             self.cues.push(Cue::Kill(x, y));
             let pic = art::foe(m.kind).swap_remove(0);
-            let stuff = if m.status.frozen > 0 { ICE } else { art::stuff(m.kind) };
+            let stuff = if m.status.frozen > 0 { ICE } else if self.p.owns(Relic::Midas) { BRASS } else { art::stuff(m.kind) };
             self.remains(&pic, stuff, m.a, m.a.face, m.size, m.a.vx, m.a.vy);
             self.fell(&m);
             self.passing(&m);
@@ -366,6 +372,8 @@ impl Run {
                 let c = pic.px[((y as f32 / scale) as i32 * pic.w + sx) as usize].to_le_bytes();
                 // Keep the sprite's light and dark in the material's shades.
                 let lum = (c[0] as u32 * 3 + c[1] as u32 * 5 + c[2] as u32 * 2) / 10;
+                // What is turned to gold has some real gold in it.
+                let m = if m == BRASS && (i * 7 + y) % 9 == 0 && self.p.owns(Relic::Midas) { ORE } else { m };
                 if c[3] == 0 { 0 } else { cell(m, (lum / 16) as u8) }
             })
             .collect();

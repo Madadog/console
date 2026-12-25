@@ -249,6 +249,9 @@ impl Run {
             } else {
                 let (x, y) = d.a.mid();
                 self.world.spray(x, y, SMOKE, 14, 40.0);
+                if self.p.owns(Relic::Shadow) {
+                    self.burst(x, y, 32.0 * self.p.sapper(), 1.2, Harm::Shock, None);
+                }
             }
         }
     }

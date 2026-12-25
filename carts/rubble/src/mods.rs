@@ -23,6 +23,9 @@ pub struct Tricks {
     pub fooled: bool,
     /// What sites have on offer, once looked at.
     pub offers: Vec<(usize, Pick)>,
+    /// Ticks on this floor, and cells of water that its tide has let in.
+    pub clock: i32,
+    pub poured: i32,
 }
 
 /// The spear, away from the hand and stuck in something.
@@ -381,7 +384,7 @@ impl Run {
         let p = &self.p;
         let dmg = dmg * worth::ARMOUR.powi(p.has(Boon::Armour)) * (1.0 + 0.15 * p.curses as f32);
         self.tricks.thorn += worth::THORNS * p.has(Boon::Thorns) as f32;
-        dmg
+        self.ward_off(dmg)
     }
 
     /// Whether death is put off this once.
@@ -477,6 +480,7 @@ impl Run {
             self.burst(x, y, 24.0 + 8.0 * n as f32, 0.45 + 0.25 * n as f32, Harm::Bleed, None);
         }
         self.drop_loot(m, x, y);
+        self.kindle(x, y);
     }
 }
 

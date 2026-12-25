@@ -15,6 +15,17 @@ pub fn toughness(depth: i32) -> f32 {
     1.15 * 1.36f32.powi(depth - 1)
 }
 
+/// How much more health a boss has this far past the floor it belongs to.
+pub fn seasoned(f: Foe, depth: i32) -> f32 {
+    let home = match f {
+        Foe::Warden | Foe::Glutton => 1,
+        Foe::Queen | Foe::Worm => 3,
+        Foe::Smelter | Foe::Engine => 5,
+        _ => LAST_FLOOR,
+    };
+    (toughness(depth) / toughness(home)).max(1.0)
+}
+
 /// How many times their base damage foes do at a depth.
 pub fn sting(depth: i32) -> f32 {
     1.6 * 1.215f32.powi(depth - 1)
@@ -285,7 +296,7 @@ impl Mob {
         // Further down, some slimes are big ones.
         let big = kind == Foe::Slime && hash(x as i32, y as i32, depth as u32) % 100 < 14 * depth as u32;
         let size = if big { 1.5 } else { 1.0 };
-        let hp = k.hp * if kind.is_boss() { 1.0 } else { toughness(depth) } * elite.map_or(1.0, elite_health) * if big { 1.8 } else { 1.0 };
+        let hp = k.hp * if kind.is_boss() { seasoned(kind, depth) } else { toughness(depth) } * elite.map_or(1.0, elite_health) * if big { 1.8 } else { 1.0 };
         let mut m = Mob { kind, elite, hp, max_hp: hp, size, ..blank() };
         m.a = Actor::new(x, y, (k.w as f32 * size) as i32, (k.h as f32 * size) as i32);
         m.pick = hash(x as i32, y as i32, 5) >> 4;
@@ -378,6 +389,10 @@ impl Run {
         self.hunt.nav.tick(&self.world.grid, px, py + 7.0, big);
         self.hunt.winding = self.mobs.iter().filter(|m| m.act == Act::Wind).count() as i32;
         self.portents();
+        // Time runs slower for them.
+        if self.lags() {
+            return;
+        }
         for i in 0..self.mobs.len() {
             let a = &self.mobs[i].a;
             // Only foes in loaded chunks are up and about.

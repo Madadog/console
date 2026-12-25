@@ -85,6 +85,22 @@ impl Bot {
     // ------------------------------------------------------------- getting on
 
     fn travel(&mut self, r: &Run, i: &mut Input) {
+        if let Some(t) = &r.trial {
+            // Shut in: up to whoever keeps away, or nothing to do but wait.
+            (self.errand, self.bound) = (None, None);
+            let near = |m: &Mob| (m.a.mid().0 - r.p.a.mid().0).hypot(m.a.mid().1 - r.p.a.mid().1) as i32;
+            if self.t.is_multiple_of(8) {
+                self.step = r.mobs.iter().filter(|m| m.awake && t.holds(m.a.mid())).min_by_key(|m| near(m)).and_then(|m| {
+                    let (gx, gy) = (m.a.mid().0, m.a.y + m.a.h as f32);
+                    r.hunt.nav.route(&r.p.a, r.p.class.stats().speed * 0.92, &|x, y| (x - gx).abs() < 20.0 && (y - gy).abs() < 24.0, (gx, gy), &mut self.search).map(|w| w.0)
+                });
+            }
+            match self.step {
+                Some(s) => self.follow(r, s, i),
+                None => self.stuck = 0,
+            }
+            return;
+        }
         let f = &r.world.floor;
         let (x, y) = r.p.a.mid();
         let here = f.room_at(x as i32, y as i32).unwrap_or(f.start);
@@ -97,7 +113,7 @@ impl Bot {
         if let Some(s) = self.step {
             self.follow(r, s, i);
         }
-        i.enter = self.t.is_multiple_of(6) && (r.at_exit() && r.exit_open() || r.near_site().is_some_and(|k| !self.done.contains(&(r.sites[k].x, r.sites[k].y))));
+        i.enter = self.t.is_multiple_of(6) && (r.at_exit() && r.exit_open() || r.near_site().is_some_and(|k| self.wants(r, k)));
         // A grate is missing overhead: up by the rail.
         let up = self.step.is_none_or(|s| s.how == How::Jump && s.y < y);
         if self.climb == 0 && up && self.stuck % 160 == 60 {
@@ -170,12 +186,19 @@ impl Bot {
         } else {
             None
         };
-        if let (Some(e), Some((_, false)) | None) = (self.errand, &found) {
+        let there = goal.is_some_and(|(gx, gy)| (r.p.a.mid().0 - gx as f32).abs() < 12.0 && (r.p.a.y + r.p.a.h as f32 - gy as f32).abs() < 20.0);
+        if let (Some(e), Some((_, false)) | None, false) = (self.errand, &found, there) {
             // Not within reach.
             self.done.push(e.0);
             self.errand = None;
         }
         self.step = found.map(|f| f.0);
+    }
+
+    /// Whether to use a place it stands at. A trial only if it came for that.
+    fn wants(&self, r: &Run, k: usize) -> bool {
+        let s = &r.sites[k];
+        !self.done.contains(&(s.x, s.y)) && (s.kind != SiteKind::Trial || self.errand.is_some_and(|e| e.0 == (s.x, s.y)))
     }
 
     /// Something in this room worth a detour.
@@ -186,6 +209,7 @@ impl Bot {
             SiteKind::Fountain => hurt,
             SiteKind::Shop => r.p.gold > 40,
             SiteKind::Shrine => self.sharp && !hurt,
+            SiteKind::Trial => self.sharp && (r.p.hp > r.p.max_hp * 0.8 || r.trial_won()),
             _ => true,
         });
         let loot = r.loot.iter().filter(|l| l.0 != Loot::Potion || hurt).map(|l| (l.1.mid().0 as i32, (l.1.y + l.1.h as f32) as i32));
@@ -429,6 +453,8 @@ impl Bot {
             Card::Boon(_) => 4,
             Card::Mod(m) => 6 + (r.p.fit(m) > 0) as i32,
             Card::Tool(_) => 3,
+            Card::Relic(_) | Card::Out => 9,
+            Card::Deeper => 1,
             Card::Route(t) => match t.twist {
                 Twist::Rich => 8,
                 Twist::Plain => 6,

@@ -14,6 +14,7 @@ impl Run {
         }
         let s = self.p.class.stats();
         self.upkeep(inp);
+        self.wonders(inp);
         let p = &mut self.p;
 
         // Walking.
@@ -25,7 +26,7 @@ impl Run {
             _ => 1.0,
         };
         let top = s.speed * (0.4 + 0.6 * p.quick()) * p.status.pace() * if swimming { 0.6 } else { slow };
-        let grip = if p.a.ground { 900.0 } else { 560.0 } * p.a.grip() * DT;
+        let grip = if p.a.ground { 900.0 } else { 560.0 } * if p.owns(Relic::Tread) { 1.0 } else { p.a.grip() } * DT;
         let want = inp.walk as f32 * top;
         p.a.vx += (want - p.a.vx).clamp(-grip, grip);
 
@@ -82,7 +83,9 @@ impl Run {
             p.a.face = d;
             p.step_dir = (d, 0.0);
             self.cues.push(Cue::Dodge);
+            self.cast_shadow();
         }
+        let p = &mut self.p;
         if p.dodge > 0 {
             p.dodge -= 1;
             p.a.vx = p.step_dir.0 * 215.0;
@@ -182,6 +185,7 @@ impl Run {
             self.recall();
         } else if inp.special && p.special_wait == 0 && p.dodge == 0 && p.step == 0 && p.pour == 0 && (p.class.shoots() || p.swing.is_none_or(|w| w.t > 4)) && !self.spear_out() {
             self.p.special_wait = self.p.special_cooldown();
+            self.bleed_for_special();
             self.special(inp);
         }
         if inp.swap {

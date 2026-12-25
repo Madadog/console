@@ -48,6 +48,10 @@ impl Run {
     pub(crate) fn fly(&mut self) {
         let shots = std::mem::take(&mut self.shots);
         for mut s in shots {
+            if s.foe && self.lags() {
+                self.shots.push(s);
+                continue;
+            }
             s.life -= 1;
             let mut gone = s.life <= 0;
             if s.foe {

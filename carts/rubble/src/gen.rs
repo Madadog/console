@@ -228,6 +228,9 @@ pub fn bosses_of(depth: i32) -> &'static [Foe] {
         3 => &[Foe::Queen, Foe::Worm],
         5 => &[Foe::Smelter, Foe::Engine],
         LAST_FLOOR => &[Foe::King],
+        // Past the end, whoever is left; now and then the king again.
+        d if d > LAST_FLOOR && d % LAST_FLOOR == 0 => &[Foe::King],
+        d if d > LAST_FLOOR && d % 2 == 1 => &[Foe::Warden, Foe::Glutton, Foe::Queen, Foe::Worm, Foe::Smelter, Foe::Engine],
         _ => &[],
     }
 }
@@ -706,6 +709,10 @@ impl Floor {
         let mut free = p.aside();
         free.extend((0..n).filter(|&i| p.path[i] && themes[i].is_none() && p.dist[i] > 1));
         let mut wanted = vec![Theme::Armory];
+        // Where no boss is in the way, something else tests the player.
+        if depth > 1 && p.arena.is_empty() {
+            wanted.push(Theme::Trial);
+        }
         if depth > 1 {
             wanted.push(Theme::Shop);
         }
@@ -934,9 +941,26 @@ impl Links {
             Some(Foe::King) => false,
             Some(_) => depth > 1 && r.chance(35),
         };
-        let fits = |i: usize, d: u8| !is_quiet(rooms[i].theme) && (rooms[i].doors | busy[i] | rooms[i].high) & d == 0 && !(rooms[i].theme == Theme::Chasm && rooms[i].open & DOWN != 0);
-        let mut spots: Vec<(usize, u8)> = (0..rooms.len()).flat_map(|i| [(i, LEFT), (i, RIGHT)]).filter(|&(i, d)| fits(i, d)).collect();
-        // Room for the well above all, away from the exit.
+        let walls = |rooms: &[Room], busy: &[u8]| -> Vec<(usize, u8)> {
+            let fits = |i: usize, d: u8| !is_quiet(rooms[i].theme) && (rooms[i].doors | busy[i] | rooms[i].high) & d == 0 && !(rooms[i].theme == Theme::Chasm && rooms[i].open & DOWN != 0);
+            (0..rooms.len()).flat_map(|i| [(i, LEFT), (i, RIGHT)]).filter(|&(i, d)| fits(i, d)).collect()
+        };
+        let mut spots = walls(rooms, &busy);
+        // The well comes first: a wall is kept whole for it if there is no other.
+        while l.well && spots.is_empty() {
+            if let Some(i) = l.high.pop() {
+                rooms[i].high &= !RIGHT;
+                rooms[i + 1].high &= !LEFT;
+            } else if let Some((i, _)) = l.thin.pop() {
+                for (i, d) in [(i, RIGHT), (i + 1, LEFT)] {
+                    busy[i] &= !d;
+                    rooms[i].ways &= !d;
+                }
+            } else {
+                break;
+            }
+            spots = walls(rooms, &busy);
+        }
         let mut want = 1 + l.well as usize + (depth > 2) as usize + r.chance(50) as usize;
         while want > 0 && !spots.is_empty() {
             let (i, d) = spots.swap_remove(r.range(0, spots.len() as i32 - 1) as usize);

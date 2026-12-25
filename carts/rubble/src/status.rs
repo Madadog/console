@@ -113,6 +113,12 @@ impl Run {
             self.afflict_player(Effect::Poison, 4);
         }
         let p = &mut self.p;
+        if p.owns(Relic::Salamander) {
+            p.status.burn = 0;
+            if p.a.hot > 0 && p.has(Boon::FireHeart) > 0 {
+                p.heal(5.0 * DT);
+            }
+        }
         if p.status.burn > 0 {
             // A heart of fire feeds on flames, but not on lava.
             if p.a.hot <= 12 && p.has(Boon::FireHeart) > 0 {

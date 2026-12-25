@@ -41,9 +41,11 @@ mod ops;
 mod people;
 pub mod player;
 pub mod props;
+pub mod relics;
 mod rooms;
 mod rooms_buried;
 mod rooms_clock;
+pub mod save;
 mod settle;
 pub mod shots;
 pub mod sim;
@@ -51,7 +53,8 @@ pub mod sites;
 pub mod status;
 pub mod wits;
 pub mod tools;
-mod trial;
+pub mod trial;
+mod twists;
 pub mod volley;
 pub mod world;
 mod worm;
@@ -77,6 +80,8 @@ mod hud;
 #[cfg(target_arch = "wasm32")]
 mod player_view;
 #[cfg(target_arch = "wasm32")]
+mod relic_view;
+#[cfg(target_arch = "wasm32")]
 mod room_art;
 #[cfg(target_arch = "wasm32")]
 mod room_view;
@@ -97,6 +102,8 @@ mod tests_classes;
 mod tests_clock;
 #[cfg(test)]
 mod tests_foes;
+#[cfg(test)]
+mod tests_relics;
 #[cfg(test)]
 mod tests_settle;
 #[cfg(test)]

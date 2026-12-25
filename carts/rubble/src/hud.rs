@@ -3,7 +3,7 @@
 use crate::game::*;
 use crate::gen::*;
 use crate::gen::{DOWN, LEFT, RIGHT, UP};
-use crate::icons::{rarity_color, Icon};
+use crate::icons::{rarity_color, Icon, GOLDEN};
 use crate::sim::*;
 use core::fmt::Write;
 use lumen_sdk::*;
@@ -13,7 +13,9 @@ const CW: i32 = 116;
 const CH: i32 = 98;
 const CY: i32 = 52;
 /// The title's row of classes.
-const TILE: (i32, i32, i32) = (50, 44, 100);
+const TILE: (i32, i32, i32) = (40, 44, 100);
+/// The title's offer to go on with a run: how high up, and half how wide.
+const AGAIN: (i32, i32) = (84, 92);
 const INK: u32 = 0x140E1CFF;
 const SKY: u32 = 0x7AC8FFFF;
 /// Lesser text over the picture, where `DIM` would be lost.
@@ -62,7 +64,14 @@ impl Game {
         gradient(0, 0, W, H, rgb(24, 18, 34), rgb(52, 32, 42), true);
         blit_window(&self.sand, TX, TY, 0, 0, W, 92);
         font(FONT_MICRO, 1);
-        text_centered("A DUNGEON MADE OF SAND, WATER, FIRE AND THINGS THAT FALL", W / 2, 88, DIM);
+        if let Some(k) = &self.kept {
+            let on = on_again(mouse());
+            rrectfill(W / 2 - AGAIN.1, AGAIN.0, AGAIN.1 * 2, 12, 3, if on { 0x3A2C4CFF } else { 0x211A2EFF });
+            rrect(W / 2 - AGAIN.1, AGAIN.0, AGAIN.1 * 2, 12, 3, if on { GOLD } else { 0x6A5A80FF });
+            centered!(W / 2, AGAIN.0 + 4, if on { GOLD } else { SKY }, "{}: GO ON AS {}, LEVEL {}, FLOOR {}", if self.pad { "X" } else { "C" }, k.class.stats().name, k.level, k.depth);
+        } else {
+            text_centered("A DUNGEON MADE OF SAND, WATER, FIRE AND THINGS THAT FALL", W / 2, 88, DIM);
+        }
         for (i, c) in CLASSES.iter().enumerate() {
             let on = i == self.pick;
             let (x, y) = tile(i);
@@ -73,9 +82,9 @@ impl Game {
             let dull = if on { WHITE_TINT } else { 0x9090A0FF };
             let pic = &self.weapons[i];
             let turn = if on { 0.6 + math::sin(self.t as f32 * 0.07) * 0.35 } else { 0.6 };
-            let m = Xform::translate(-pic.w as f32 / 2.0, -pic.h as f32 / 2.0).rotate(turn).then_translate(x as f32 + 35.0, y as f32 + 18.0);
+            let m = Xform::translate(-pic.w as f32 / 2.0, -pic.h as f32 / 2.0).rotate(turn).then_translate(x as f32 + 30.0, y as f32 + 18.0);
             image(pic).draw_xf(&m, dull, 0);
-            let m = Xform::translate(-6.0, -14.0).scale(2.0, 2.0).then_translate(x as f32 + 17.0, y as f32 + 33.0 - bob);
+            let m = Xform::translate(-6.0, -14.0).scale(2.0, 2.0).then_translate(x as f32 + 14.0, y as f32 + 33.0 - bob);
             image(&self.players[i][0]).draw_xf(&m, dull, 0);
             text_centered(c.stats().name, x + w / 2, y + 36, if on { GOLD } else { DIM });
         }
@@ -107,7 +116,7 @@ impl Game {
     /// Hides the game while a floor is made.
     pub(crate) fn draw_stairs(&self) {
         let (depth, place) = match &self.screen {
-            _ if self.works.is_some() => (1, FIRST.biome),
+            _ if self.works.is_some() => self.going.as_ref().map_or((1, FIRST.biome), |k| (k.depth, k.route.biome)),
             Screen::Run(run) if run.state == State::Down => (run.depth, run.route.biome),
             _ => return,
         };
@@ -176,7 +185,11 @@ impl Game {
         shaded("LV", 6, 25, PALE);
         shadedf!(16, 25, if p.shine > 0 { GOLD } else { PAPER }, "{}", p.level);
         shadedf!(28, 25, GOLD, "{} GOLD", p.gold);
-        shadedf!(6, 33, PALE, "FLOOR {}/{}", run.depth, LAST_FLOOR);
+        if run.depth > LAST_FLOOR {
+            shadedf!(6, 33, PALE, "FLOOR {}", run.depth);
+        } else {
+            shadedf!(6, 33, PALE, "FLOOR {}/{}", run.depth, LAST_FLOOR);
+        }
         // The tool in hand, and the one behind it.
         let mut y = 42;
         if let Some(&(t, n)) = p.tools.first() {
@@ -210,6 +223,10 @@ impl Game {
             for k in crate::bosses::PHASES {
                 rectfill(93 + full(k * m.max_hp), 203, 1, 6, INK);
             }
+        } else if let Some(t) = &run.trial {
+            let mut s = StrBuf::<32>::new();
+            let _ = if t.wave == 0 { write!(s, "THE TRIAL BEGINS") } else { write!(s, "WAVE {} OF {}", t.wave, WAVES) };
+            shaded_centered(s.as_str(), W / 2, 203);
         } else if run.depth == 1 && run.theme() == Theme::Start && self.demo.is_none() {
             rectfill(0, 185, W, 31, 0x0A0612A0);
             self.draw_controls(188, PAPER);
@@ -245,9 +262,11 @@ impl Game {
         centered!(W / 2, 28, DIM, "{}, LEVEL {}   FLOOR {}: {}   {} KILLS   {}:{:02}", p.class.stats().name, p.level, run.depth, run.route.biome.text().0, run.kills, secs / 60, secs % 60);
         self.draw_list(p, 42);
         self.draw_controls(174, DIM);
-        let (on, up) = if self.pad { ("START", "B") } else { ("P", "G") };
+        let (on, up, later) = if self.pad { ("START", "B", "Y") } else { ("P", "G", "L") };
         if self.sure {
             centered!(W / 2, 204, BLOOD_RED, "{up} AGAIN: GIVE THIS RUN UP    {on}: GO ON");
+        } else if self.can_wait(run) {
+            centered!(W / 2, 204, PAPER, "{on}: GO ON    {later}: LEAVE, AND START THIS FLOOR AGAIN LATER    {up}: GIVE UP");
         } else {
             centered!(W / 2, 204, PAPER, "{on}: GO ON    {up}: GIVE UP");
         }
@@ -262,6 +281,12 @@ impl Game {
     /// Mods, with a pip for each level, and boons, with how many: `cols` to a
     /// row. Returns where it ends.
     fn draw_build(&self, p: &Player, x: i32, mut y: i32, cols: usize) -> i32 {
+        for (k, r) in p.relics.iter().enumerate() {
+            let (ix, iy) = (x + (k % cols) as i32 * 11, y + (k / cols) as i32 * 12);
+            self.badge(Icon::Relic(*r), ix, iy, WHITE_TINT);
+            rect(ix - 1, iy - 1, 11, 11, with_alpha(GOLDEN, 150));
+        }
+        y += p.relics.len().div_ceil(cols) as i32 * 12;
         let mut n = 0;
         for m in MODS.iter().filter(|m| p.fit(**m) > 0) {
             let (ix, iy) = (x + (n % cols) as i32 * 11, y + (n / cols) as i32 * 13);
@@ -290,11 +315,12 @@ impl Game {
     fn draw_list(&self, p: &Player, y0: i32) {
         let mods = MODS.iter().filter(|m| p.fit(**m) > 0).map(|m| (Icon::Mod(*m), m.text().0, p.fit(*m)));
         let boons = BOONS.iter().filter(|b| p.has(**b) > 0).map(|b| (Icon::Boon(*b), b.text().0, p.has(*b)));
-        let n = mods.clone().count() + boons.clone().count();
+        let relics = p.relics.iter().map(|r| (Icon::Relic(*r), r.text().0, 1));
+        let n = mods.clone().count() + boons.clone().count() + relics.clone().count();
         let rows = n.div_ceil(4).max(10) as i32;
         let cols = n.div_ceil(rows as usize).max(1) as i32;
         let x0 = W / 2 - cols * 43;
-        for (k, (i, name, times)) in mods.chain(boons).enumerate() {
+        for (k, (i, name, times)) in relics.chain(mods).chain(boons).enumerate() {
             let (x, y) = (x0 + k as i32 / rows * 86, y0 + k as i32 % rows * 11);
             self.icon(i, x, y, 1.0, WHITE_TINT);
             if times > 1 {
@@ -316,10 +342,14 @@ impl Game {
             return;
         }
         font(FONT_8X8, 2);
-        text_centered(if won { "YOU GOT OUT" } else { "BURIED" }, W / 2, 18, if won { GOLD } else { BLOOD_RED });
+        text_centered(if won && run.depth > LAST_FLOOR { "OUT, AT LAST" } else if won { "YOU GOT OUT" } else { "BURIED" }, W / 2, 18, if won { GOLD } else { BLOOD_RED });
         font(FONT_MICRO, 1);
         let secs = run.ticks / 60;
-        centered!(W / 2, 42, PAPER, "{}, LEVEL {}, ON FLOOR {} OF {}", p.class.stats().name, p.level, run.depth, LAST_FLOOR);
+        if run.depth > LAST_FLOOR {
+            centered!(W / 2, 42, PAPER, "{}, LEVEL {}, ON FLOOR {}, {} PAST THE END", p.class.stats().name, p.level, run.depth, run.depth - LAST_FLOOR);
+        } else {
+            centered!(W / 2, 42, PAPER, "{}, LEVEL {}, ON FLOOR {} OF {}", p.class.stats().name, p.level, run.depth, LAST_FLOOR);
+        }
         centered!(W / 2, 51, DIM, "{} KILLS   {} GOLD   {}:{:02}", run.kills, p.gold, secs / 60, secs % 60);
         self.draw_list(p, 68);
         if self.over > 70 {
@@ -338,6 +368,7 @@ impl Game {
         rectfill(0, 0, W, H, 0x0A0612E0);
         let site = if let Why::Site(s) = pick.why { Some(run.sites[s].kind) } else { None };
         let (head, sub) = match (pick.why, site) {
+            (Why::End, _) => ("THE WAY OUT", "DAYLIGHT, OR WHAT LIES UNDER EVERYTHING"),
             (Why::Route, _) => ("WHERE TO?", "EACH WAY DOWN IS A PLACE, AND A TWIST ON IT"),
             (_, Some(SiteKind::Armory)) => ("ARMORY", "FIT ONE TO YOUR WEAPON"),
             (_, Some(SiteKind::Shrine)) => ("SHRINE", "IT GIVES, AND IT TAKES"),
@@ -386,7 +417,7 @@ impl Game {
             let can = p.gold >= price && p.hp < p.max_hp;
             let drink = if self.pad { "B" } else { "H" };
             centered!(W / 2, 197, if can { GOLD } else { DIM }, "{drink}: DRINK A DRAUGHT, +{} HEALTH FOR {} GOLD", DRAUGHT.1 as i32, price);
-            centered!(W / 2, 206, PAPER, "{take}: {}", if pick.why == Why::Route { "GO THERE" } else { "TAKE" });
+            centered!(W / 2, 206, PAPER, "{take}: {}", if matches!(pick.why, Why::Route | Why::End) { "GO THERE" } else { "TAKE" });
         }
     }
 
@@ -407,6 +438,9 @@ impl Game {
             Card::Mod(m) => (Icon::Mod(*m), m.text(), Some(m.rarity())),
             Card::Tool(t) => (Icon::Tool(*t), t.text(), None),
             Card::Draught => (Icon::Potion, ("DRAUGHT", "HEALS 40"), None),
+            Card::Relic(r) => (Icon::Relic(*r), r.text(), None),
+            Card::Out => (Icon::Sky, ("OUT", "UP THE LAST STAIRS, WITH\nALL YOU CARRY"), None),
+            Card::Deeper => (Icon::Stairs, ("DEEPER", "NO END TO IT. IT ONLY\nGETS WORSE, AND RICHER"), None),
             Card::Route(_) => return,
         };
         let edge = rarity.map_or(icon.color(), rarity_color);
@@ -428,6 +462,9 @@ impl Game {
                 let n = t.bundle() + p.has(Boon::Pockets);
                 write!(s, "TOOL, {} USE{}", n, if n > 1 { "S" } else { "" })
             }
+            Card::Relic(_) => write!(s, "RELIC"),
+            Card::Out => write!(s, "A WIN"),
+            Card::Deeper => write!(s, "FLOOR {}", run.depth + 1),
             _ => Ok(()),
         };
         text_centered(s.as_str(), mid, y + 49, edge);
@@ -488,12 +525,14 @@ impl Game {
                 SiteKind::Fountain if run.p.hp >= run.p.max_hp => ("", "YOU ARE NOT HURT"),
                 SiteKind::Fountain => (key, "DRINK"),
                 SiteKind::Cache => (key, "TAKE A TOOL"),
-                SiteKind::Trial => (key, "BEGIN THE TRIAL"),
+                SiteKind::Trial if run.trial.is_some() => ("", "HOLD OUT"),
+                SiteKind::Trial if run.trial_won() => (key, "TAKE A RELIC"),
+                SiteKind::Trial => (key, "BEGIN THE TRIAL: 3 WAVES, THEN A RELIC"),
             };
             say(s.x, s.y - 44, key, what);
         } else if run.at_exit() {
             let (x, y) = run.world.floor.exit_pos();
-            let (key, what) = if !run.exit_open() { ("", "SEALED WHILE ITS KEEPER STANDS") } else if run.depth == LAST_FLOOR { (key, "ESCAPE") } else { (key, "GO DOWN") };
+            let (key, what) = if !run.exit_open() { ("", "SEALED WHILE ITS KEEPER STANDS") } else if run.depth >= LAST_FLOOR { (key, "THE WAY OUT") } else { (key, "GO DOWN") };
             say(x, y - 46, key, what);
         } else if let Some((x, y)) = run.world.floor.well.filter(|_| run.at_well()) {
             say(x, y - 48, key, "CLIMB DOWN THE WELL");
@@ -514,6 +553,7 @@ impl Game {
             let c = match r.theme {
                 Theme::Exit => 0x7A9AFFFF,
                 Theme::Vault => GOLD,
+                Theme::Trial => 0xC080FFFF,
                 Theme::Start => 0xA8A0B8FF,
                 _ => 0x6A6280FF,
             };
@@ -563,7 +603,7 @@ fn danger(r: &Route, depth: i32) -> i32 {
 
 /// How many cards wide a choice is laid out.
 pub fn slots(p: &Pick) -> i32 {
-    if p.why == Why::Route { 2 } else { 3 }
+    if matches!(p.why, Why::Route | Why::End) { 2 } else { 3 }
 }
 
 /// Top-left corner of card `i` of `n`.
@@ -581,7 +621,12 @@ pub fn card_at((x, y): (i32, i32), n: i32) -> Option<usize> {
 /// Top-left corner of a class on the title screen.
 fn tile(i: usize) -> (i32, i32) {
     let n = CLASSES.len() as i32;
-    (W / 2 - (n * (TILE.0 + 3) - 3) / 2 + i as i32 * (TILE.0 + 3), TILE.2)
+    (W / 2 - (n * (TILE.0 + 2) - 2) / 2 + i as i32 * (TILE.0 + 2), TILE.2)
+}
+
+/// Whether the pointer is on the title's offer to go on.
+pub fn on_again((x, y): (i32, i32)) -> bool {
+    (x - W / 2).abs() < AGAIN.1 && y >= AGAIN.0 && y < AGAIN.0 + 12
 }
 
 const HELP: &str = "A D OR MOUSE: CHOOSE    CLICK OR ENTER: GO DOWN    ";

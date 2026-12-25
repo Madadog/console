@@ -5,6 +5,7 @@
 use crate::actor::*;
 use crate::gen::Foe;
 use crate::hang::Grip;
+use crate::relics::*;
 use crate::status::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -675,6 +676,9 @@ pub struct Player {
     pub echo: Option<(i32, Swing)>,
     /// Shows that a level was just gained.
     pub shine: i32,
+    /// Rules it has changed, and what they keep track of.
+    pub relics: Vec<Relic>,
+    pub wonders: Wonders,
 }
 
 impl Player {
@@ -722,6 +726,8 @@ impl Player {
             count: 0,
             echo: None,
             shine: 0,
+            relics: Vec::new(),
+            wonders: Wonders::default(),
         }
     }
 

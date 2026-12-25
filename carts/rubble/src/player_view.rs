@@ -35,7 +35,8 @@ impl Game {
 
     pub(crate) fn draw_player(&self, run: &Run) {
         let p = &run.p;
-        if p.safe > 0 && p.dodge == 0 && p.step == 0 && self.t / 3 % 2 == 0 {
+        let stone = p.stony();
+        if p.safe > 0 && !stone && p.dodge == 0 && p.step == 0 && self.t / 3 % 2 == 0 {
             return;
         }
         let pics = &self.players[p.class as usize];
@@ -67,7 +68,7 @@ impl Game {
             }
         }
         let at = m.then_translate(fx, fy);
-        img.draw_xf(&at, if p.status.frozen > 0 { 0x90D0FFFF } else { WHITE_TINT }, 0);
+        img.draw_xf(&at, if p.status.frozen > 0 { 0x90D0FFFF } else if stone { 0x8C8C94FF } else { WHITE_TINT }, 0);
         if p.flash > 0 || p.shine > 40 {
             blend(Blend::Add);
             img.draw_xf(&at, if p.flash > 0 { 0xFF6060FF } else { 0xFFE080FF }, 0);

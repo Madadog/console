@@ -179,6 +179,10 @@ impl Game {
                 Cue::Tool(Tool::Blink) => self.sfx.play(0, sfx::WARP),
                 Cue::Tool(_) => self.sfx.play(0, sfx::TOSS),
                 Cue::Empty => self.sfx.play(2, sfx::NO),
+                Cue::Say(s) => {
+                    self.sfx.play(2, sfx::REEL);
+                    self.feel.tell(Say::Text(s));
+                }
             }
         }
         let near = |x: f32, y: f32| (x - mid).abs() < 260.0 && (y - self.cam.1 - 108.0).abs() < 170.0;
@@ -260,7 +264,7 @@ impl Game {
             f.boss_lag = (f.boss_lag - m.max_hp * 0.004).max(m.hp);
         } else if f.boss.is_some() && !f.beaten && run.exit_open() {
             f.beaten = true;
-            f.tell(Say::Text(if run.depth == LAST_FLOOR { "THE WAY OUT IS OPEN" } else { "THE WAY DOWN IS OPEN" }));
+            f.tell(Say::Text(if run.depth >= LAST_FLOOR { "THE WAY OUT IS OPEN" } else { "THE WAY DOWN IS OPEN" }));
             self.sfx.play(2, sfx::OPEN);
         }
         f.banner = f.banner.and_then(|(b, t)| (t < BANNER).then_some((b, t + 1)));
@@ -409,5 +413,6 @@ fn card_for(name: &str) -> Option<(Icon, &'static str)> {
     let mods = MODS.iter().map(|m| (m.text(), Icon::Mod(*m)));
     let tools = TOOLS.iter().map(|t| (t.text(), Icon::Tool(*t)));
     let boons = BOONS.iter().map(|b| (b.text(), Icon::Boon(*b)));
-    mods.chain(tools).chain(boons).find(|c| c.0 .0 == name).map(|(t, i)| (i, t.1))
+    let relics = RELICS.iter().map(|r| (r.text(), Icon::Relic(*r)));
+    mods.chain(tools).chain(boons).chain(relics).find(|c| c.0 .0 == name).map(|(t, i)| (i, t.1))
 }

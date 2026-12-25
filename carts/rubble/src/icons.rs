@@ -13,8 +13,11 @@ pub enum Icon {
     Boon(Boon),
     Tool(Tool),
     Effect(Effect),
+    Relic(Relic),
     Potion,
     Stairs,
+    /// The open sky.
+    Sky,
 }
 
 // Seven rows of seven, end to end.
@@ -86,7 +89,23 @@ const TOOL_ICONS: [&str; TOOLS.len()] = [
     "..###....###.....#...#######..###....#.#...##.##.", // decoy
 ];
 #[rustfmt::skip]
-const OTHER_ICONS: [&str; 8] = [
+const RELIC_ICONS: [&str; RELICS.len()] = [
+    "..#.#....#.#.##.#.#.###.####.#ooo##..#o##...###..", // midas
+    "##.....##.....##.....###....######.oooooo.#.#.#.#", // tread
+    "#..#..##..#..##..#..###.##.#.#####..#ooo#...###..", // mole
+    "##.....###..#..###..#..o##.#.##o##.#..##....#....", // salamander
+    "########ooooo#.#ooo#...#o#...#.o.#.#..o..########", // hourglass
+    "...#.....#.#....#.#...#o.o#.#oo#oo##ooooo#.#####.", // pact
+    ".#####.##...####...##.......oo...oo##...##.......", // lodestone
+    "..###...#####.##############.oo.oo...o..o..o..o..", // cloud
+    ".#####.##.#.###########ooo##.#####...###...#####.", // idol
+    "..###...#...#.#######.#.o.#..#ooo#..#.o.#.#######", // lantern
+    "..#.#....###....#o#...#ooo#.#oo#oo##ooooo#.#####.", // purse
+    ".##.....##.oo.####oo..##oooo.##.oo.#..#oo.#..o..o", // shadow
+    "......#.....##....###..#o##..#oo##.#o###...##....", // horn
+];
+#[rustfmt::skip]
+const OTHER_ICONS: [&str; 9] = [
     "...#.....##....###.#..#####.##oo##.##oo##..####..", // burn
     ".#.#.#...###..#.#.#.#.##o##.#.#.#.#..###...#.#.#.", // chill
     "..###...#####.#.###.##.###.#.##.##...#.#....###..", // poison
@@ -95,6 +114,7 @@ const OTHER_ICONS: [&str; 8] = [
     "########o...o##.o.o.##..#..##.o.o.##o...o########", // frozen
     "..###.....#.....#.#...#...#..#ooo#..#ooo#...###..", // potion
     "##.....o#......###.....o#......###.....o#......##", // stairs
+    "...#...#..#..#..###..##ooo##..###..#..#..#...#...", // sky
 ];
 
 impl Icon {
@@ -104,8 +124,10 @@ impl Icon {
             Icon::Boon(b) => BOON_ICONS[b as usize],
             Icon::Tool(t) => TOOL_ICONS[t as usize],
             Icon::Effect(e) => OTHER_ICONS[e as usize],
+            Icon::Relic(r) => RELIC_ICONS[r as usize],
             Icon::Potion => OTHER_ICONS[6],
             Icon::Stairs => OTHER_ICONS[7],
+            Icon::Sky => OTHER_ICONS[8],
         }
     }
 
@@ -119,6 +141,8 @@ impl Icon {
             Icon::Effect(x) => m + b + t + x as usize,
             Icon::Potion => m + b + t + 5,
             Icon::Stairs => m + b + t + 6,
+            Icon::Sky => m + b + t + 7,
+            Icon::Relic(x) => m + b + t + 8 + x as usize,
         }
     }
 
@@ -156,9 +180,22 @@ impl Icon {
             },
             Icon::Potion => 0xF0606AFF,
             Icon::Stairs => 0x90B0FFFF,
+            Icon::Sky => 0xFFE9A0FF,
+            Icon::Relic(r) => match r {
+                Relic::Midas | Relic::Purse => GOLDEN,
+                Relic::Tread | Relic::Cloud => 0xA8E4FFFF,
+                Relic::Salamander | Relic::Pact => 0xFF7858FF,
+                Relic::Lantern | Relic::Shadow => 0xC8A0FFFF,
+                Relic::Idol | Relic::Mole => 0xD0C0A8FF,
+                Relic::Hourglass | Relic::Horn => 0xF0C890FF,
+                Relic::Lodestone => 0xF07890FF,
+            },
         }
     }
 }
+
+/// Relics' names and edges are written in this.
+pub const GOLDEN: u32 = 0xFFD35AFF;
 
 pub fn rarity_color(r: Rarity) -> u32 {
     [0xD8D0C0FF, 0x70B8FFFF, 0xD890FFFF][r as usize]
@@ -173,7 +210,8 @@ pub fn all() -> Vec<Pic> {
         .chain(BOONS.map(Icon::Boon))
         .chain(TOOLS.map(Icon::Tool))
         .chain(effects.map(Icon::Effect))
-        .chain([Icon::Potion, Icon::Stairs]);
+        .chain([Icon::Potion, Icon::Stairs, Icon::Sky])
+        .chain(RELICS.map(Icon::Relic));
     list.map(|i| {
         let (c, dim) = (i.color(), (i.color() >> 1 & 0x7F7F7F00) | 255);
         let px = i.rows().bytes().map(|b| match b {
