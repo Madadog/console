@@ -1,5 +1,5 @@
 //! Sound: channel 0 is the player, 1 hits and foes, 2 pickups and menus, 3
-//! the rubble itself. A patch only cuts off one of the same or lower rank.
+//! the rubble itself; 5 to 7 are for places, see `ambience.rs`. A patch only cuts off one of the same or lower rank.
 
 use lumen_sdk::snd::{self, waves};
 

@@ -1,5 +1,6 @@
 //! What the player sees and hears: screens, camera, light, sprites and sound.
 
+use crate::ambience::{Ambience, Place};
 use crate::art::{self, Pic};
 use crate::atlas::*;
 use crate::bot::{Bot, Choice};
@@ -64,6 +65,7 @@ pub struct Game {
     pub cam: (f32, f32),
     pub shake: f32,
     pub sfx: Sfx,
+    ambience: Ambience,
     /// The title's sandbox.
     pub sand: Box<Grid>,
     pub players: Vec<Vec<Pic>>,
@@ -188,6 +190,7 @@ impl Game {
             cam: (0.0, 0.0),
             shake: 0.0,
             sfx: Sfx::default(),
+            ambience: Ambience::default(),
             sand: title_sand(),
             players: CLASSES.iter().map(|&c| art::player(c)).collect(),
             weapons: CLASSES.iter().map(|&c| art::weapon(c)).collect(),
@@ -227,6 +230,7 @@ impl Game {
     pub fn update(&mut self) {
         self.t += 1;
         self.sfx.tick();
+        self.ambience.tick(self.around());
         let click = mouse_pressed() & MOUSE_LEFT != 0;
         self.watch_hands();
         let ok = btnp(BTN_A) || btnp(START) || keyp(keys::ENTER) || keyp(b'J' as u32);
@@ -519,6 +523,22 @@ impl Game {
         if let Some(s) = next {
             self.screen = s;
         }
+    }
+
+    /// What there is to hear.
+    fn around(&self) -> Option<Place> {
+        let Screen::Run(run) = &self.screen else { return None };
+        if self.paused || matches!(run.state, State::Dead | State::Won) {
+            return None;
+        }
+        let t = run.tract();
+        Some(if t.depth == 0 {
+            Place::Open(t.place(), false)
+        } else if run.boss().is_some_and(|b| b.awake) {
+            Place::Fight(run.route.biome)
+        } else {
+            Place::Under(run.route.biome)
+        })
     }
 
     fn sand_rain(&mut self) {

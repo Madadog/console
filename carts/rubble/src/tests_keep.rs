@@ -188,7 +188,8 @@ fn a_file_is_never_too_long_and_leaves_out_what_is_far() {
     assert!(back.world[..] == kept.world[..back.world.len()]);
 }
 
-/// How big files get, and what is in them: `SEEDS` runs of ten minutes.
+/// How big files get, what is in them, and how long it takes to look, to write
+/// and to pack: `SEEDS` runs of ten minutes.
 #[test]
 #[ignore]
 fn sizes() {
@@ -202,8 +203,25 @@ fn sizes() {
                     bot.play(&mut r);
                     r.p.hp = r.p.max_hp;
                     if t % 7200 == 0 {
-                        while !r.world.jot() {}
+                        // The slowest step of looking, and then writing it all.
+                        let mut slow = 0;
+                        loop {
+                            let at = std::time::Instant::now();
+                            let done = r.world.jot();
+                            slow = slow.max(at.elapsed().as_micros());
+                            if done {
+                                break;
+                            }
+                        }
+                        let at = std::time::Instant::now();
                         let kept = Kept::of(&r);
+                        let wrote = at.elapsed().as_micros();
+                        let mut p = Packer::new(&Best::default(), Some(&kept));
+                        let (at, mut bits) = (std::time::Instant::now(), 0);
+                        while p.go_on(2500) {
+                            bits += 1;
+                        }
+                        print!("[{slow} us, {wrote} us, {} us x {bits}] ", at.elapsed().as_micros() / (bits + 1));
                         let all: usize = kept.world.iter().map(|p| p.1.len()).sum();
                         println!("{seed}: {}s depth {} {all} bytes in {}: {}", t / 60, r.tract().depth, pack(&Best::default(), Some(&kept)).len(), r.weigh());
                     }

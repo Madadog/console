@@ -70,6 +70,8 @@ pub mod world;
 mod worm;
 
 #[cfg(target_arch = "wasm32")]
+mod ambience;
+#[cfg(target_arch = "wasm32")]
 mod boss_view;
 #[cfg(target_arch = "wasm32")]
 mod buried_view;
