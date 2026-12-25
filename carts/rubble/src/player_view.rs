@@ -1,6 +1,7 @@
 //! Drawing the player, what they hold, and what they let fly.
 
 use crate::art::Pic;
+use crate::class_view::ghost_sweep;
 use crate::game::*;
 use crate::icons::Icon;
 use crate::sim::*;
@@ -124,8 +125,8 @@ impl Game {
                 };
                 self.draw_bow(w, hand(a, 5.0), a, pull, nocked);
             }
-            Class::Flail => self.draw_flail(run, hand(p.aim, 3.0)),
-            Class::Mason => self.draw_mason(run, hand(p.aim, 3.0)),
+            Class::Flail => self.draw_flail(run),
+            Class::Mason => self.draw_mason(run, hand),
             Class::Staff => {
                 let raise = p.swing.map_or(0.0, |s| (s.t as f32 / p.timing().0 as f32).min(1.0));
                 let a = if p.pour > 0 || p.swing.is_some() { p.aim } else { turned(-1.2) };
@@ -159,7 +160,7 @@ impl Game {
     }
 
     /// The colour of the player's trail: their class's, or a fitted element's.
-    fn trail_tint(&self, p: &Player) -> u32 {
+    pub(crate) fn trail_tint(&self, p: &Player) -> u32 {
         let hot = [Mod::Flaming, Mod::Frost, Mod::Venom, Mod::Storm, Mod::Caustic].into_iter().filter(|m| p.mods.contains(m));
         let n = hot.clone().count();
         // Several take turns.
@@ -249,6 +250,10 @@ impl Game {
             let (x, y) = (d.a.x as i32 + 4, d.a.y as i32 - 5);
             text_centered("!", x, y - (self.t / 10 % 2) as i32, GOLD);
         }
+        if run.state != State::Dead {
+            self.draw_ball(run);
+            self.draw_block(run);
+        }
     }
 
     /// The player's shot, over the darkness, with blending set to add.
@@ -298,6 +303,7 @@ impl Game {
                 blend(Blend::Add);
                 self.halo(s.x, s.y, 9.0, (Icon::Tool(t).color() & !255) | 70);
             }
+            ShotKind::Shade => self.draw_shade(s),
             ShotKind::Borer => {
                 blend(Blend::Alpha);
                 let shake = math::sin(self.t as f32 * 1.7) * 1.2;
@@ -310,7 +316,7 @@ impl Game {
     }
 
     /// A fading streak behind a shot. Meant for additive blending.
-    fn streak_behind(&self, s: &Shot, long: f32, half: f32, tint: u32) {
+    pub(crate) fn streak_behind(&self, s: &Shot, long: f32, half: f32, tint: u32) {
         let v = s.vx.hypot(s.vy).max(1.0);
         let (c, si) = (s.vx / v, s.vy / v);
         let at = |d: f32, side: f32, u: f32, w: f32| Vertex { x: s.x - c * d - si * side, y: s.y - si * d + c * side, u, v: w };
@@ -355,10 +361,9 @@ impl Game {
                     circ(x as i32, y as i32, ring, c | (200.0 * (1.0 - k)) as u32);
                 }
                 Cue::Echo(s) => {
-                    let p = &run.p;
-                    if !p.class.shoots() {
+                    if let Some((reach, arc)) = ghost_sweep(run) {
                         let k = -1.0 + 2.0 * (f.t as f32 / f.life as f32);
-                        self.trail(p.reach(), p.class.stats().arc.max(0.3), 0xB090FF90, &s, p.a.mid(), k);
+                        self.trail(reach, arc, 0xB090FF90, &s, run.p.a.mid(), k);
                         blend(Blend::Add);
                     }
                 }

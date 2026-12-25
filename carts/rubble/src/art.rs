@@ -62,7 +62,7 @@ const HEADS: [[&str; 5]; 9] = [
     ["....oooo.w..", "...oooooyyw.", "..ooooooo...", "...sskskS...", "....mmmm...."],
     // An iron mask, and a flat cap over a scarf.
     ["....HHHH....", "...HhhhhH...", "...HhkhkH...", "...HhhhhH...", "....HkHk...."],
-    ["............", "...cccccc...", "..ccccccccc.", "...sskskS...", "...ccccSs..."],
+    ["............", "...mmmmmM...", "..mmmmmMMMM.", "...sskskS...", "...rrrrRs..."],
 ];
 
 const TORSO: [&str; 5] = ["...cccccc...", "..cccccccc..", "..sdccccds..", "..sdyyyyds..", "....dddd...."];
@@ -85,7 +85,7 @@ pub fn cloth(c: Class) -> (u32, u32) {
         Class::Staff => (0x8A54D0, 0x4E2E84),
         Class::Pick => (0x3E8A9A, 0x24505E),
         Class::Flail => (0x8A8F9C, 0x4A4E5A),
-        Class::Mason => (0xC8875A, 0x7A4A30),
+        Class::Mason => (0xD6CCB4, 0x86745C),
     }
 }
 
