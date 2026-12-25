@@ -400,6 +400,9 @@ impl Run {
             b.turn = sw.angle + sw.side * ROUND * (2.0 * k - 1.0);
             let far = SHORT * self.p.reach() / self.p.class.stats().reach;
             self.ball_to(b, far - SIZE);
+            if b.t == 0 {
+                b.trace = [(b.x, b.y); TRACE];
+            }
             self.land_within(&sw, 0.8, far, ROUND);
             if b.t == swing / 2 {
                 self.echo(&sw);
