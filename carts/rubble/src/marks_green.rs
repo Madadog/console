@@ -36,7 +36,7 @@ pub(crate) fn hut(yard: &mut Yard, r: &mut Rng, x: i32, y: i32) {
 pub(crate) fn toadstools(yard: &mut Yard, r: &mut Rng, x: i32, y: i32) {
     let side = if r.chance(50) { -1 } else { 1 };
     let mut cap = |yard: &mut Yard, x: i32, tall: i32, half: i32| {
-        yard.limb((x, y + 3), (x + r.range(-3, 3), y - tall - 3), (2.6, 1.8), BEAM);
+        yard.limb((x, y + 3), (x + r.range(-3, 3), y - tall - 3), (2.6, 1.8), RIB);
         yard.heap(x, y - tall, half, half * 6 / 10, FUNGUS);
         // Gills.
         yard.fill(x - half * 7 / 10, y - tall, half * 14 / 10, 2, BONE);
