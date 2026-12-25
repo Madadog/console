@@ -179,6 +179,7 @@ impl Game {
                 Cue::Tool(Tool::Blink) => self.sfx.play(0, sfx::WARP),
                 Cue::Tool(_) => self.sfx.play(0, sfx::TOSS),
                 Cue::Empty => self.sfx.play(2, sfx::NO),
+                Cue::Gulp(x, _) => self.sfx.play_bent(1, sfx::GULP, 0.0, pan(x)),
             }
         }
         let near = |x: f32, y: f32| (x - mid).abs() < 260.0 && (y - self.cam.1 - 108.0).abs() < 170.0;

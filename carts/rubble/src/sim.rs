@@ -72,6 +72,8 @@ pub enum Cue {
     Swap,
     /// Nothing to use, or it did not work.
     Empty,
+    /// Something was swallowed whole.
+    Gulp(f32, f32),
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]

@@ -6,6 +6,7 @@ use crate::gen::*;
 use crate::nav::*;
 use crate::sim::*;
 use crate::bosses::smelter_armour;
+use crate::glutton::Belly;
 use crate::world::*;
 
 // ---------------------------------------------------------------- the numbers
@@ -257,6 +258,8 @@ pub struct Hunt {
     pub gleams: Vec<(Gleam, (f32, f32), (f32, f32), i32)>,
     /// How many are about to strike.
     winding: i32,
+    /// What the glutton has swallowed.
+    pub belly: Belly,
 }
 
 /// How things stand between a foe and the player.
@@ -783,6 +786,9 @@ impl Run {
         if m.kind == Foe::Smelter {
             dmg *= smelter_armour(m, blunt);
         }
+        if m.kind == Foe::Glutton {
+            dmg *= self.hunt.belly.hide();
+        }
         if m.elite == Some(Elite::Armored) && m.poise > 0.0 {
             m.poise -= if heavy { dmg * 2.0 } else { dmg };
             dmg *= 0.45;
@@ -900,6 +906,7 @@ impl Run {
             Foe::Frost => self.world.spray(x, y, SNOW, 16, 90.0),
             Foe::Mimic => self.world.spray(x, y, COIN, 26, 130.0),
             Foe::Bomber if m.act != Act::Charge => self.lit_keg(x, y - 4.0, 0.0, -90.0, 70),
+            Foe::Glutton => self.burst_glutton(m),
             _ => {}
         }
         if m.kind.is_boss() {

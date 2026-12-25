@@ -321,7 +321,7 @@ impl Game {
         }
     }
 
-    fn fuse(&self, x: f32, y: f32, t: u32) {
+    pub(crate) fn fuse(&self, x: f32, y: f32, t: u32) {
         let r = hash(t as i32 / 2, 0, 5);
         for i in 0..3 {
             pset(x as i32 + (r >> (i * 4) & 3) as i32 - 1, y as i32 - (r >> (i * 4 + 2) & 3) as i32, [0xFFF0A0FF, 0xFFA030FF, 0xFF5020FF][i as usize]);
