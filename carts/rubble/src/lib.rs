@@ -31,6 +31,7 @@ pub mod chains;
 mod clockwork;
 mod delves;
 mod engine;
+mod felling;
 mod flail;
 pub mod foe_shots;
 pub mod foes;

@@ -1,13 +1,17 @@
 //! Tests of the open country: that it can be walked from end to end, that what
-//! stands there is where it says.
+//! stands there is where it says, and that trees come down.
 
 use crate::atlas::*;
 use crate::cells::*;
 use crate::gen::*;
 use crate::lands::*;
+use crate::ops::*;
+use crate::plants;
+use crate::sim::*;
 use crate::tests::*;
 use crate::tests_rooms::Reach;
 use crate::world::*;
+use crate::yard::*;
 
 /// The cells of a whole land, and where its corner is.
 struct Whole {
@@ -211,7 +215,99 @@ fn villagers_have_room_to_stand() {
     }
 }
 
-// ------------------------------------------------------------------- materials
+// ----------------------------------------------------------------------- trees
+
+/// Plants something at a column of an arena, whose floor is at y = 300.
+fn plant(w: &mut World, x: i32, draw: fn(&mut Yard, &mut Rng, i32, i32)) {
+    let ground = Ground { x: 0, y: 0, seed: 0, lots: Vec::new() };
+    let mut yard = Yard::new(Lay::of(1, Tract { land: 2, depth: 0 }), &ground);
+    draw(&mut yard, &mut Rng::new(x as u32), x, 300);
+    let mut px = vec![EMPTY; (N * 300) as usize];
+    for i in 0..N * 300 {
+        px[i as usize] = w.grid.mat(i % N, i / N);
+    }
+    yard.ops.iter().for_each(|op| op.paint(&mut Canvas { px: &mut px, x: 0, y: 0, w: N, h: 300 }));
+    for i in 0..N * 300 {
+        if px[i as usize] != w.grid.mat(i % N, i / N) {
+            w.grid.set_mat(i % N, i / N, px[i as usize]);
+        }
+    }
+}
+
+fn saw(w: &mut World, x: i32, y: i32) {
+    for i in 0..3 * 40 {
+        w.break_at(x - 20 + i % 40, y + i / 40, 3, 0.0, 0.0);
+    }
+}
+
+fn within(w: &World, m: Mat, x0: i32, x1: i32) -> usize {
+    (x0..x1).map(|x| (20..300).filter(|&y| w.grid.mat(x, y) == m).count()).sum()
+}
+
+#[test]
+fn a_tree_that_is_cut_through_falls_and_loses_its_leaves() {
+    for draw in [plants::oak, plants::giant, plants::pine, plants::willow] {
+        let mut w = arena();
+        w.focus(240.0, 280.0);
+        plant(&mut w, 260, draw);
+        steps(&mut w, 30);
+        let (wood, leaves) = (count(&w.grid, TRUNK), count(&w.grid, LEAF));
+        assert!(wood > 100 && leaves > 300 && w.stats().0 == 0, "it stands: {wood} {leaves}");
+        saw(&mut w, 260, 286);
+        steps(&mut w, 2);
+        assert_eq!(w.stats().0, 1, "all of it comes off in one piece");
+        assert!(count(&w.grid, TRUNK) < wood / 3 && count(&w.grid, LEAF) < 60);
+        steps(&mut w, 400);
+        assert_eq!(count(&w.grid, LEAF), 0);
+        let highest = w.bodies.iter().flatten().flat_map(|b| b.stamped.iter().map(|c| c.1)).min().unwrap_or(300);
+        assert!(highest > 240, "it lies: {highest}");
+        // Away from where the camera, and whoever swung the axe, is.
+        assert!(w.bodies.iter().flatten().all(|b| b.pose.x > 260.0));
+    }
+}
+
+#[test]
+fn a_crown_does_not_hang_on_to_the_next_one() {
+    let mut w = arena();
+    plant(&mut w, 230, plants::giant);
+    plant(&mut w, 262, plants::giant);
+    let there = within(&w, TRUNK, 245, 400);
+    saw(&mut w, 230, 286);
+    steps(&mut w, 200);
+    assert!(within(&w, TRUNK, 100, 245) < 400, "one is down");
+    assert!(within(&w, TRUNK, 245, 400) > there * 8 / 10 && within(&w, LEAF, 245, 400) > 500, "the other stands");
+}
+
+#[test]
+fn leaves_without_a_twig_blow_away() {
+    let mut w = arena();
+    plant(&mut w, 260, |yard, _, x, y| yard.leaves(x, y - 60, 14, 9));
+    assert!(count(&w.grid, LEAF) > 200);
+    w.break_at(260, 240, 1, 0.0, 0.0);
+    steps(&mut w, 200);
+    assert_eq!(count(&w.grid, LEAF), 0);
+}
+
+#[test]
+fn fire_goes_through_a_wood_and_goes_out() {
+    let mut w = arena();
+    for k in 0..4 {
+        plant(&mut w, 90 + k * 52, plants::giant);
+    }
+    steps(&mut w, 30);
+    let (wood, leaves) = (count(&w.grid, TRUNK), count(&w.grid, LEAF));
+    for i in 0..60 {
+        w.grid.set_mat(84 + i % 12, 292 - i / 12, FIRE);
+    }
+    let mut most = 0;
+    for _ in 0..4500 {
+        w.step();
+        most = most.max(w.grid.visited);
+    }
+    assert!(count(&w.grid, LEAF) < leaves / 4 && count(&w.grid, TRUNK) < wood / 2, "{leaves} leaves, now {}; {wood} wood, now {}", count(&w.grid, LEAF), count(&w.grid, TRUNK));
+    assert!(most < 40_000, "{most} cells at once");
+    assert_eq!(count(&w.grid, FIRE) + count(&w.grid, EMBER), 0, "it is out");
+}
 
 #[test]
 fn snow_melts_into_water() {
@@ -261,4 +357,25 @@ fn lands_are_at_rest() {
             });
         }
     });
+}
+
+#[test]
+fn a_sword_fells_a_tree_in_a_few_blows() {
+    let mut r = Run::start(arena(), Class::Sword);
+    r.mobs.clear();
+    plant(&mut r.world, 260, plants::giant);
+    r.p.a = Actor::new(278.0, 299.0, 8, 14);
+    r.land();
+    let mut blows = 0;
+    while r.world.stats().0 == 0 {
+        assert!(blows < 12, "it stands");
+        r.tick(&Input { attack: true, aim: Some((240.0, 288.0)), ..Default::default() });
+        for _ in 0..30 {
+            r.tick(&Input { aim: Some((240.0, 288.0)), ..Default::default() });
+        }
+        blows += 1;
+    }
+    assert!(blows > 1, "not in one");
+    // It goes down on the far side.
+    assert!(r.world.bodies.iter().flatten().all(|b| b.pose.x < 262.0));
 }

@@ -55,7 +55,7 @@ pub struct Body {
     pub prop: Option<Prop>,
     pub(crate) rb: RigidBodyHandle,
     pub(crate) collider: ColliderHandle,
-    stamped: Vec<(i32, i32)>,
+    pub(crate) stamped: Vec<(i32, i32)>,
     /// Where it was last stamped.
     pub pose: Place,
     /// Points just outside the outline that feel for water and sand.
@@ -64,7 +64,7 @@ pub struct Body {
     pub(crate) support: f32,
     density: f32,
     embers: u32,
-    dirty: bool,
+    pub(crate) dirty: bool,
     cool: u8,
     pub(crate) before: Vector,
     /// Ticks for which it counts as thrown by the player.
@@ -507,7 +507,7 @@ impl World {
 
     // ---------------------------------------------------------------- bodies
 
-    fn free_slot(&self) -> Option<usize> {
+    pub(crate) fn free_slot(&self) -> Option<usize> {
         self.bodies.iter().position(|b| b.is_none())
     }
 
@@ -669,13 +669,13 @@ impl World {
                 let (ix, iy) = (lx.floor() as i32, ly.floor() as i32);
                 lx += p.cos;
                 ly -= p.sin;
-                if ix < 0 || iy < 0 || ix >= b.w || iy >= b.h || b.cells[(iy * b.w + ix) as usize] == 0 || !self.grid.inside(x, y) {
+                if ix < 0 || iy < 0 || ix >= b.w || iy >= b.h || !is_dense(b.cells[(iy * b.w + ix) as usize]) || !self.grid.inside(x, y) {
                     continue;
                 }
                 let there = self.grid.raw(x, y);
                 match info((there >> 8) as Mat).kind {
-                    // Webs tear.
-                    Kind::Solid if (there >> 8) as Mat == WEB => {}
+                    // Webs and leaves tear.
+                    Kind::Solid if (there >> 8) as Mat == WEB || is_flimsy((there >> 8) as Mat) => {}
                     Kind::Solid | Kind::Body => continue,
                     Kind::Powder | Kind::Liquid => self.displace(x, y, there, (p.x - rx).floor() as i32 - 1, (p.x + rx).ceil() as i32 + 1),
                     _ => {}
@@ -1033,6 +1033,9 @@ impl World {
         let mut anchored = 0;
         while let Some((x, y)) = self.loose.pop_front() {
             for (nx, ny) in [(x, y + 1), (x + 1, y), (x - 1, y), (x, y - 1)] {
+                if self.loosen(nx, ny) {
+                    continue;
+                }
                 // What burns goes in its own time.
                 if self.grid.mat(nx, ny) != EMBER {
                     self.crumb(nx, ny);
@@ -1473,6 +1476,8 @@ impl World {
             self.fx.push(Fx::Thud(hx, hy, jolt));
             let hard = b.cells.iter().find(|c| is_solid(**c)).map_or(3, |&c| info((c >> 8) as Mat).hard);
             let limit = 120.0 + 75.0 * hard as f32;
+            self.shed(s);
+            let Some(b) = &mut self.bodies[s] else { continue };
             if b.prop == Some(Prop::Keg) && jolt > 300.0 {
                 b.dirty = true;
                 b.cool = 0;
@@ -1560,12 +1565,19 @@ fn boxes_shape(boxes: &[(i32, i32, i32, i32)], cx: f32, cy: f32) -> Option<Share
     (!boxes.is_empty()).then(|| SharedShape::compound(boxes.iter().map(part).collect()))
 }
 
+/// Whether a body's cell is there to be run into. Leaves, and vines that
+/// hang from a branch, are only seen.
+fn is_dense(c: u16) -> bool {
+    let m = (c >> 8) as Mat;
+    m != EMPTY && m != VINE && !is_flimsy(m)
+}
+
 /// The collision shape of a picture: its convex hull if it nearly fills it
 /// (cheaper, and it rolls), otherwise rectangles that cover it exactly.
 fn outline(cells: &[u16], w: i32, h: i32, cx: f32, cy: f32) -> Option<SharedShape> {
     let mut rows = vec![0u128; h as usize];
     let mut n = 0;
-    for (i, _) in cells.iter().enumerate().filter(|(_, c)| **c != 0) {
+    for (i, _) in cells.iter().enumerate().filter(|(_, c)| is_dense(**c)) {
         rows[i / w as usize] |= 1 << (i % w as usize);
         n += 1;
     }

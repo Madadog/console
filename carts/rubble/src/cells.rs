@@ -1189,13 +1189,54 @@ impl Grid {
 
     // ---------------------------------------------------------- connectivity
 
-    /// Starts a group of `island` searches that share what they learn.
+    /// Starts a group of `island` and `patch` searches that share what they
+    /// learn.
     pub fn begin_search(&mut self) {
-        if self.stamp > u16::MAX - 4 {
+        if self.stamp > u16::MAX - 8 {
             self.seen.fill(0);
             self.stamp = 0;
         }
-        self.stamp += 2;
+        self.stamp += 4;
+    }
+
+    /// The cells joined to (`x`, `y`) that are of a kind, if none of them is
+    /// next to one that holds them. `None` as well if there are more than `max`,
+    /// or if they have been looked at.
+    pub(crate) fn patch(&mut self, x: i32, y: i32, max: usize, of: impl Fn(Mat) -> bool, holds: impl Fn(Mat) -> bool) -> Option<Vec<(i32, i32)>> {
+        let held = self.stamp + 3;
+        if self.seen[index(x, y)] == held || !self.claim(x, y) {
+            return None;
+        }
+        let mut cells = vec![(x, y)];
+        let mut i = 0;
+        while i < cells.len() && cells.len() <= max {
+            let (cx, cy) = cells[i];
+            i += 1;
+            for (nx, ny) in [(cx, cy + 1), (cx + 1, cy), (cx - 1, cy), (cx, cy - 1)] {
+                let m = self.mat(nx, ny);
+                if of(m) && self.seen[index(nx, ny)] != held {
+                    if self.claim(nx, ny) {
+                        cells.push((nx, ny));
+                    }
+                } else if of(m) || holds(m) {
+                    i = usize::MAX;
+                }
+            }
+        }
+        if i < usize::MAX && cells.len() <= max {
+            return Some(cells);
+        }
+        cells.iter().for_each(|&(x, y)| self.seen[index(x, y)] = held);
+        None
+    }
+
+    /// Notes that a cell belongs to what is being gathered. `false` if it did
+    /// already.
+    pub(crate) fn claim(&mut self, x: i32, y: i32) -> bool {
+        let i = index(x, y);
+        let new = self.seen[i] != self.stamp + 2;
+        self.seen[i] = self.stamp + 2;
+        new
     }
 
     /// The solid cells joined to (`x`, `y`), if there are at most `max` of
