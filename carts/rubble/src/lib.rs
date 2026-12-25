@@ -7,8 +7,11 @@
 //! `cells.rs` is the falling-sand grid, `gen.rs` lays out and paints floors,
 //! `world.rs` ties the grid to the rigid bodies and streams chunks, and
 //! `sim.rs` has the player, the foes and the rules; `nav.rs` finds the foes'
-//! way, and `wits.rs` and `bosses.rs` say what they do. `relics.rs` bends the
-//! rules for those who win a `trial.rs`, and `save.rs` turns a run into bytes.
+//! way, and `wits.rs` and `bosses.rs` say what they do. `clockwork.rs` and
+//! `buried.rs` have the foes of those biomes, `glutton.rs`, `worm.rs` and
+//! `engine.rs` a boss each, and `flail.rs` and `mason.rs` a class each.
+//! `relics.rs` bends the rules for those who win a `trial.rs`, and `save.rs`
+//! turns a run into bytes.
 //! None of them call the console, so they build natively and are tested.
 //! `game.rs` draws and plays, and `feel.rs` says back what happened.
 

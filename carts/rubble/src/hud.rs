@@ -84,6 +84,10 @@ impl Game {
             let turn = if on { 0.6 + math::sin(self.t as f32 * 0.07) * 0.35 } else { 0.6 };
             let m = Xform::translate(-pic.w as f32 / 2.0, -pic.h as f32 / 2.0).rotate(turn).then_translate(x as f32 + 30.0, y as f32 + 18.0);
             image(pic).draw_xf(&m, dull, 0);
+            if *c == Class::Flail {
+                let swing = if on { math::sin(self.t as f32 * 0.07 + 0.8) * 2.0 } else { 0.0 };
+                self.draw_hanging(x as f32 + 33.0, y as f32 + 16.0, swing, dull);
+            }
             let m = Xform::translate(-6.0, -14.0).scale(2.0, 2.0).then_translate(x as f32 + 14.0, y as f32 + 33.0 - bob);
             image(&self.players[i][0]).draw_xf(&m, dull, 0);
             text_centered(c.stats().name, x + w / 2, y + 36, if on { GOLD } else { DIM });

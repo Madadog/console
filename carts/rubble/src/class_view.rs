@@ -66,6 +66,15 @@ impl Game {
         }
     }
 
+    /// The ball on a short chain from (`x`, `y`), for the title.
+    pub(crate) fn draw_hanging(&self, x: f32, y: f32, swing: f32, tint: u32) {
+        for i in 0..3 {
+            let k = i as f32 / 3.0;
+            pset((x + swing * k) as i32, (y + 1.0 + 6.0 * k) as i32, if i % 2 == 0 { 0xC4CEDAFF } else { 0x7A8494FF });
+        }
+        self.draw_iron(x + swing, y + 11.0, swing * 0.3, tint);
+    }
+
     /// A ball at a place, turned by `roll`.
     fn draw_iron(&self, x: f32, y: f32, roll: f32, tint: u32) {
         let mut spikes = [Point::default(); 12];
