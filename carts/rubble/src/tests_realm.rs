@@ -36,7 +36,7 @@ fn both_sides_of_a_way_agree_where_it_is() {
             assert!((0..WIDE).contains(&l.gate.col) && GATES.contains(&l.gate.x));
             if let Some(under) = t.beside(0, 1) {
                 let u = Lay::of(seed, under);
-                assert_eq!((u.from, u.crack), (l.gate, l.rift));
+                assert_eq!((u.from, u.crack, u.cave_in), (l.gate, l.rift, l.sink));
                 assert!((u.from.col - u.gate.col).abs() >= 2, "{t:?}: straight through");
             }
             if let Some(next) = t.beside(1, 0) {
@@ -244,21 +244,89 @@ fn one_can_dig_from_layer_to_layer_except_past_a_keeper() {
         let t = Tract { land, depth };
         let f = Floor::of(seed, t).finish();
         let (x0, y0, w, h) = t.bounds();
-        // The last rows of cells, along the bottom but for the ends.
-        let y = y0 + h - 3;
-        let rock = (1..w / CHUNK - 1).filter(|c| {
-            let m = f.paint(x0 / CHUNK + c, y.div_euclid(CHUNK));
-            m[(y.rem_euclid(CHUNK) * CHUNK) as usize..][..CHUNK as usize].contains(&BEDROCK)
-        });
+        // The outermost rows of cells, but for their ends.
+        let bedrock = |y: i32| {
+            (1..w / CHUNK - 1).filter(|c| {
+                let m = f.paint(x0 / CHUNK + c, y.div_euclid(CHUNK));
+                m[(y.rem_euclid(CHUNK) * CHUNK) as usize..][..CHUNK as usize].contains(&BEDROCK)
+            }).count()
+        };
+        if t.beside(0, -1).unwrap().keeper(seed).is_none() {
+            assert_eq!(bedrock(y0 + 2), 0, "over {t:?} in {seed}");
+        }
+        let rock = bedrock(y0 + h - 3);
         if t.keeper(seed).is_some() {
-            assert!(rock.count() > 18, "a way round the keeper of {t:?} in {seed}");
+            assert!(rock > 18, "a way round the keeper of {t:?} in {seed}");
             kept += 1;
         } else {
-            assert_eq!(rock.count(), 0, "{t:?} in {seed}");
+            assert_eq!(rock, 0, "{t:?} in {seed}");
             dug += 1;
         }
     }
     assert!(dug > 3 && kept > 3);
+}
+
+#[test]
+fn where_the_floor_has_fallen_in_one_drops_a_layer_and_climbs_back() {
+    let mut tried = 0;
+    for (s, t) in (0..40).flat_map(|s| tracts(7).map(move |t| (s, t))) {
+        let Some(hole) = t.sink(s).filter(|_| (s as i32 + t.land + t.depth) % 29 == 0) else { continue };
+        tried += 1;
+        let mut r = Run::start(World::open(s, t), Class::Sword);
+        let (x0, y0, _, h) = t.bounds();
+        let (x, floor) = (x0 + hole.col * ROOM_W + hole.x, y0 + h - ROOM_H + FLOOR);
+        while !r.world.prepare(x as f32, floor as f32) {}
+        r.world.focus(x as f32, floor as f32);
+        r.p.a = Actor::new(x as f32 + 8.0, floor as f32 - 6.0, 8, 14);
+        let go = |r: &mut Run, inp: Input, n: usize| {
+            for _ in 0..n {
+                r.mobs.clear();
+                r.shots.clear();
+                (r.p.hp, r.p.safe) = (r.p.max_hp, 60);
+                r.tick(&inp);
+            }
+        };
+        go(&mut r, Input::default(), 150);
+        let below = t.beside(0, 1).unwrap();
+        assert_eq!(r.tract(), below, "did not get through under {t:?} in {s}");
+        // Back up by the root, which is on the left, and off it onto the ledge.
+        let root = (x - ROOM_W / 2..x).find(|&x| (0..20).all(|i| r.world.grid.mat(x, floor + 8 + i) == VINE));
+        let root = root.unwrap_or_else(|| panic!("no root under {t:?} in {s}")) as f32 + 1.0;
+        for i in 0..900 {
+            if r.p.a.y + 14.0 <= floor as f32 + 1.0 {
+                break;
+            }
+            let off = root - r.p.a.mid().0;
+            let hangs = r.p.hang.is_some();
+            let walk = if hangs || off.abs() < 1.5 { 0 } else { off.signum() as i32 };
+            go(&mut r, Input { up: true, walk, jump: !hangs && i % 40 == 0, jump_held: !hangs, ..Input::default() }, 1);
+        }
+        go(&mut r, Input { walk: -1, jump: true, jump_held: true, ..Input::default() }, 1);
+        go(&mut r, Input { walk: -1, jump_held: true, ..Input::default() }, 30);
+        go(&mut r, Input::default(), 40);
+        assert_eq!(r.tract(), t, "did not get back up into {t:?} in {s}");
+    }
+    assert!(tried > 15, "{tried} holes");
+}
+
+/// Pictures of places where the floor has fallen in: `SHEET` names a folder.
+#[test]
+#[ignore]
+fn holes() {
+    let dir = std::env::var("SHEET").unwrap();
+    for (n, (s, t)) in (0..9).flat_map(|s| tracts(5).map(move |t| (s, t))).filter(|(s, t)| t.sink(*s).is_some()).step_by(5).take(8).enumerate() {
+        let mut r = Run::start(World::open(s, t), Class::Sword);
+        let (hole, (x0, y0, _, h)) = (t.sink(s).unwrap(), t.bounds());
+        let (x, y) = ((x0 + hole.col * ROOM_W + hole.x) as f32, (y0 + h + 10) as f32);
+        while !r.world.prepare(x, y) {}
+        r.world.focus(x, y);
+        r.p.a = Actor::new(x, y, 8, 14);
+        for _ in 0..90 {
+            r.world.step();
+        }
+        crate::tests_rooms::snap(&r, &format!("{dir}/hole{n}.ppm"), 384, 384);
+        println!("{n}: {s} {t:?} {:?} over {:?}", t.route(s).biome, t.beside(0, 1).unwrap().route(s).biome);
+    }
 }
 
 #[test]

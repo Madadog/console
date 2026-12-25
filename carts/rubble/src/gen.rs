@@ -728,9 +728,9 @@ impl Floor {
         themes[p.exit] = Some(Theme::Exit);
         let mut free = p.aside();
         free.extend((0..n).filter(|&i| p.path[i] && themes[i].is_none() && p.dist[i] > 1));
-        // Nobody drops in on them, or has a fissure in the floor.
-        let rifts = [lay.rift.map(|c| (h - 1) * w + c), lay.crack];
-        free.retain(|&i| !rifts.contains(&Some(i as i32)));
+        // Nobody drops in on them, or has a hole in the floor.
+        let holes = [lay.rift.map(|c| (h - 1) * w + c), lay.crack, lay.sink.map(|s| (h - 1) * w + s.col), lay.cave_in.map(|s| s.col)];
+        free.retain(|&i| !holes.contains(&Some(i as i32)));
         let mut wanted = vec![Theme::Armory];
         // Where no boss is in the way, something else tests the player.
         if depth > 1 && p.arena.is_empty() {
@@ -992,10 +992,44 @@ impl Floor {
             room.put(Thing::Prop(Prop::Chest), if col == 0 { 78 } else { ROOM_W - 78 }, FLOOR);
             self.gaps.push((col * ROOM_W + x, 0, 2 * RIFT.1, RIM));
         }
+        self.fall_in();
         for (row, x) in [(lay.left, 0), (lay.right, self.w * ROOM_W - RIM)] {
             if let Some(row) = row {
                 self.gaps.push((x, row * ROOM_H + DOOR_TOP, RIM, FLOOR - DOOR_TOP));
             }
+        }
+    }
+
+    /// Makes the holes where the floor or the roof has fallen in, with what came
+    /// down, and roots to climb by.
+    fn fall_in(&mut self) {
+        use Op::*;
+        let (t, seed, last) = (self.lay.tract, self.lay.world, (self.w * (self.h - 1)) as usize);
+        let half = |s: &Shaft| 18 + (hash(s.x, s.col, seed) >> 9) as i32 % 7;
+        // The roots hang from the end of a beam, which one can climb through.
+        let root = |s: &Shaft| s.x - half(s) + 12;
+        if let Some(s) = self.lay.sink {
+            let (n, x) = (half(&s), root(&s));
+            self.rooms[last + s.col as usize].ops.extend([
+                Rect(s.x - n, FLOOR - 30, 2 * n, 30, EMPTY),
+                Tear(s.x, FLOOR, n, ROOM_H - FLOOR, seed),
+                Rect(x - 22, FLOOR, 27, 3, BEAM),
+                Fill(x, FLOOR, 2, ROOM_H - FLOOR, VINE),
+            ]);
+            self.gaps.push((s.col * ROOM_W + s.x - n - 6, self.h * ROOM_H - RIM, 2 * n + 12, RIM));
+        }
+        if let Some(s) = self.lay.cave_in {
+            let (n, x) = (half(&s), root(&s));
+            let from = t.beside(0, -1).map_or(ROCK, |o| vein(o.route(seed).biome).0);
+            self.rooms[s.col as usize].ops.extend([
+                Tear(s.x, 0, n, CEIL + 26, seed),
+                Rect(s.x - n, CEIL + 26, 2 * n, FLOOR - CEIL - 60, EMPTY),
+                Heap(s.x, FLOOR, n + 24, 20, GRAVEL),
+                Ellipse(s.x + 9, FLOOR - 5, 9, 7, from),
+                Ellipse(s.x - 14, FLOOR - 2, 7, 5, from),
+                Fill(x, 0, 2, FLOOR - 24, VINE),
+            ]);
+            self.gaps.push((s.col * ROOM_W + s.x - n - 6, 0, 2 * n + 12, RIM));
         }
     }
 

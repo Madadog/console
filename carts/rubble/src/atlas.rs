@@ -199,6 +199,17 @@ impl Tract {
         rift(self.depth, self.keeper(seed), self.gate(seed).col, self.roll(seed, 4))
     }
 
+    /// Where its floor has fallen into the layer below, if it has: never in the
+    /// way of a shaft or a fissure, and never where a keeper would mind.
+    pub fn sink(self, seed: u32) -> Option<Shaft> {
+        let r = self.roll(seed, 6);
+        if self.depth == 0 || self.keeper(seed).is_some() || r % 100 >= 75 {
+            return None;
+        }
+        let at: Vec<i32> = (1..WIDE - 1).filter(|c| *c != self.gate(seed).col).collect();
+        Some(Shaft { col: at[(r / 100) as usize % at.len()], x: 112 + r / 700 % 33 })
+    }
+
     /// The row of the passage to the tract on its right, counted from the top
     /// of both. On top there are no walls between them.
     pub fn passage(self, seed: u32) -> Option<i32> {
@@ -260,23 +271,23 @@ pub struct Lay {
     /// Columns with a fissure in the floor, and in the roof.
     pub rift: Option<i32>,
     pub crack: Option<i32>,
+    /// Where the floor has fallen in, and where the roof has: a hole that
+    /// anyone can see.
+    pub sink: Option<Shaft>,
+    pub cave_in: Option<Shaft>,
     /// Rows with a passage out on the left and on the right.
     pub left: Option<i32>,
     pub right: Option<i32>,
     /// The sides, as door bits, that nobody digs through: the world's ends, and
-    /// all of them round a keeper.
+    /// what is beside and under a keeper.
     pub hard: u8,
 }
 
 impl Lay {
     pub fn of(seed: u32, t: Tract) -> Lay {
         let ((x, y), over) = (t.corner(), t.beside(0, -1));
-        let hard = if t.keeper(seed).is_some() {
-            LEFT | RIGHT | UP | DOWN
-        } else {
-            let end = |at: bool, side: u8| if at { side } else { 0 };
-            end(t.land == 0, LEFT) | end(t.land == LANDS - 1, RIGHT) | end(over.is_none_or(|o| o.keeper(seed).is_some()), UP)
-        };
+        let end = |at: bool, sides: u8| if at { sides } else { 0 };
+        let hard = end(t.land == 0, LEFT) | end(t.land == LANDS - 1, RIGHT) | end(t.keeper(seed).is_some(), LEFT | RIGHT | DOWN) | end(over.is_none_or(|o| o.keeper(seed).is_some()), UP);
         Lay {
             tract: t,
             lone: false,
@@ -291,6 +302,8 @@ impl Lay {
             keeper: t.keeper(seed),
             rift: t.rift(seed),
             crack: over.and_then(|o| o.rift(seed)),
+            sink: t.sink(seed),
+            cave_in: over.and_then(|o| o.sink(seed)),
             left: t.beside(-1, 0).and_then(|l| l.passage(seed)),
             right: t.passage(seed),
             hard,
@@ -303,6 +316,6 @@ impl Lay {
         let keeper = boss_of(depth, seed);
         let from = Shaft { col: r / 16 % WIDE, x: GATES[0] };
         let gate = Shaft::away(from.col, keeper.is_some(), r / 3);
-        Lay { tract: Tract { land: HOME, depth }, lone: true, world: seed, depth, x: 0, y: 0, w: WIDE, h: rows(depth.max(1)), from, gate, keeper, rift: rift(depth, keeper, gate.col, r / 7), crack: None, left: None, right: None, hard: LEFT | RIGHT | UP | DOWN }
+        Lay { tract: Tract { land: HOME, depth }, lone: true, world: seed, depth, x: 0, y: 0, w: WIDE, h: rows(depth.max(1)), from, gate, keeper, rift: rift(depth, keeper, gate.col, r / 7), crack: None, sink: None, cave_in: None, left: None, right: None, hard: LEFT | RIGHT | UP | DOWN }
     }
 }

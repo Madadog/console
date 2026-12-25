@@ -41,6 +41,8 @@ pub(crate) enum Op {
     Slope(i32, i32, i32, i32, Mat),
     /// A spider's web: middle and radius.
     Web(i32, i32, i32),
+    /// A hole with ragged sides: its middle, top, half width, height and seed.
+    Tear(i32, i32, i32, i32, u32),
     /// Turns patches of one material in a box into another: box, from, to,
     /// percent, size of the patches, seed.
     Patch(i32, i32, i32, i32, Mat, Mat, u8, u8, u32),
@@ -96,6 +98,7 @@ impl Op {
             Spike(x, y, w, h, m) => Spike(x + dx, y + dy, w, h, m),
             Slope(x, y, w, h, m) => Slope(x + dx, y + dy, w, h, m),
             Web(x, y, r) => Web(x + dx, y + dy, r),
+            Tear(x, y, half, h, seed) => Tear(x + dx, y + dy, half, h, seed),
             Patch(x, y, w, h, a, b, n, s, seed) => Patch(x + dx, y + dy, w, h, a, b, n, s, seed),
             Land(_) => self,
         }
@@ -110,6 +113,7 @@ impl Op {
             Op::Spike(x, y, hw, len, _) => (x - hw, y.min(y + len), hw * 2 + 1, len.abs()),
             Op::Slope(x, y, w, h, _) => (x, y - h.abs(), w, h.abs()),
             Op::Web(x, y, r) => (x - r, y - r, r * 2 + 1, r * 2 + 1),
+            Op::Tear(x, y, half, h, _) => (x - half - 6, y, 2 * half + 12, h),
             Op::Cave(h) => (h.x, h.y, ROOM_W, ROOM_H),
             Op::Land(_) => (0, 0, ROOM_W, ROOM_H),
         }
@@ -168,6 +172,13 @@ impl Op {
                 let ring = d * (1.0 - 0.3 * off);
                 if off * d * 0.785 < 0.7 || ring % 7.0 < 1.0 {
                     *c = WEB
+                }
+            }),
+            Op::Tear(x, y, half, _, seed) => to.each(bx, by, bw, bh, |xx, yy, c| {
+                // Broken stone by stone, so its sides go in steps.
+                let side = (xx > x) as u32;
+                if (xx - x).abs() < half + (clouds(xx, (yy - y).div_euclid(5) * 5, 11, seed ^ side) * 9.0) as i32 - 2 {
+                    *c = EMPTY
                 }
             }),
             Op::Patch(x, y, .., from, m, pct, size, seed) => to.each(bx, by, bw, bh, |xx, yy, c| {
