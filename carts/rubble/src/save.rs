@@ -9,6 +9,7 @@ use crate::relics::RELICS;
 use crate::sim::*;
 use crate::squeeze::*;
 use crate::world::World;
+use std::collections::VecDeque;
 
 /// The furthest anyone got.
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
@@ -192,61 +193,134 @@ impl Kept {
     }
 }
 
-/// Everything as bytes.
-pub fn pack(best: &Best, run: Option<&Kept>) -> Vec<u8> {
-    let mut p = Packer::new(best, run);
-    while p.go_on(usize::MAX) {}
-    p.finish()
+/// A run as it is on file: who is in it, and all of it, packed. To pack and
+/// unpack is slow, so that both are done a little at a time.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Filed {
+    /// Without what became of the world.
+    pub who: Kept,
+    packed: Vec<u8>,
 }
 
-/// Packs a run a little at a time, since that is slow.
+/// The whole file: the best, and the run if there is one.
+pub fn write(best: &Best, run: Option<&Filed>) -> Vec<u8> {
+    let mut o = Out(TAG.to_vec());
+    for v in [best.depth, best.gold, best.wins] {
+        o.n(v);
+    }
+    if let Some(f) = run {
+        o.n(RUN);
+        // A file that was cut short or bent is no use.
+        o.n(seal(&f.packed));
+        o.0.extend(&f.packed);
+    }
+    o.0
+}
+
+/// And back. What can't be read is left out.
+pub fn read(b: &[u8]) -> (Best, Option<Filed>) {
+    if b.len() < 16 || (&b[..4] != TAG && &b[..4] != OLD) {
+        return (Best::default(), None);
+    }
+    let mut i = In(&b[4..]);
+    let mut n = || i.n().unwrap_or(0);
+    let best = Best { depth: n(), gold: n(), wins: n() };
+    let run = if &b[..4] == TAG { read_run(&mut i) } else { None };
+    (best, run)
+}
+
+fn read_run(i: &mut In) -> Option<Filed> {
+    if i.n()? != RUN || i.n()? != seal(i.0) {
+        return None;
+    }
+    let packed = i.0.to_vec();
+    // The player comes first.
+    let (kind, me) = next_piece(&mut Swell::new(packed.clone()))?;
+    let who = read_me(&mut In(&me)).filter(|_| kind == ME)?;
+    Some(Filed { who, packed })
+}
+
+/// Bytes in front of the run.
+const HEAD: usize = 24;
+
+/// Packs a run, bit by bit.
 pub struct Packer {
-    head: Vec<u8>,
-    run: Option<(Squeeze, std::collections::VecDeque<Piece>)>,
+    who: Kept,
+    to: Squeeze,
+    left: VecDeque<Piece>,
 }
 
 impl Packer {
-    pub fn new(best: &Best, run: Option<&Kept>) -> Packer {
-        let mut head = Out(TAG.to_vec());
-        for v in [best.depth, best.gold, best.wins] {
-            head.n(v);
-        }
-        let run = run.map(|k| (Squeeze::new(), std::iter::once((ME, write_me(k))).chain(k.world.iter().cloned()).collect()));
-        Packer { head: head.0, run }
+    pub fn new(mut run: Kept) -> Packer {
+        let world = std::mem::take(&mut run.world);
+        let left = std::iter::once((ME, write_me(&run))).chain(world).collect();
+        Packer { who: run, to: Squeeze::new(), left }
     }
 
     /// Packs about so many bytes more. `false` once there are none, or no more
     /// would fit.
     pub fn go_on(&mut self, bytes: usize) -> bool {
-        let Some((s, left)) = &mut self.run else { return false };
         let mut n = 0;
         while n < bytes {
-            let Some((kind, b)) = left.pop_front() else { return false };
+            let Some((kind, b)) = self.left.pop_front() else { return false };
             // A piece may come out a little longer than it went in.
-            if b.len() > 0xFFFF || self.head.len() + 8 + s.len() + b.len() + b.len() / 16 + 32 > ROOM {
-                left.clear();
+            if b.len() > 0xFFFF || HEAD + self.to.len() + b.len() + b.len() / 16 + 32 > ROOM {
+                self.left.clear();
                 return false;
             }
             let len = (b.len() as u16).to_le_bytes();
-            s.put(&[kind, len[0], len[1]]);
-            s.put(&b);
+            self.to.put(&[kind, len[0], len[1]]);
+            self.to.put(&b);
             n += b.len();
         }
         true
     }
 
-    pub fn finish(self) -> Vec<u8> {
-        let mut o = Out(self.head);
-        if let Some((mut s, _)) = self.run {
-            s.put(&[END, 0, 0]);
-            let b = s.finish();
-            o.n(RUN);
-            // A file that was cut short or bent is no use.
-            o.n(seal(&b));
-            o.0.extend(b);
-        }
-        o.0
+    pub fn finish(mut self) -> Filed {
+        self.to.put(&[END, 0, 0]);
+        Filed { who: self.who, packed: self.to.finish() }
     }
+}
+
+/// Unpacks a run, bit by bit.
+pub struct Opener {
+    run: Kept,
+    from: Swell,
+}
+
+impl Opener {
+    pub fn new(f: Filed) -> Opener {
+        let mut from = Swell::new(f.packed);
+        next_piece(&mut from);
+        Opener { run: f.who, from }
+    }
+
+    /// Unpacks about so many bytes more. `false` once that was all.
+    pub fn go_on(&mut self, bytes: usize) -> bool {
+        let mut n = 0;
+        while n < bytes {
+            let Some(p) = next_piece(&mut self.from) else { return false };
+            n += p.1.len();
+            self.run.world.push(p);
+        }
+        true
+    }
+
+    pub fn finish(mut self) -> Kept {
+        while self.go_on(usize::MAX) {}
+        self.run
+    }
+}
+
+/// Unpacks one more piece, unless that was the last.
+fn next_piece(s: &mut Swell) -> Option<Piece> {
+    if s.is_empty() {
+        return None;
+    }
+    s.piece();
+    let (kind, len) = (s.byte(), u16::from_le_bytes([s.byte(), s.byte()]));
+    s.piece();
+    (kind != END).then(|| (kind, (0..len).map(|_| s.byte()).collect()))
 }
 
 /// The player, and where they are.
@@ -274,36 +348,7 @@ fn seal(b: &[u8]) -> u32 {
     b.iter().fold(0x811C_9DC5, |h, c| (h ^ *c as u32).wrapping_mul(0x0100_0193))
 }
 
-/// And back. What can't be read is left out.
-pub fn unpack(b: &[u8]) -> (Best, Option<Kept>) {
-    if b.len() < 16 || (&b[..4] != TAG && &b[..4] != OLD) {
-        return (Best::default(), None);
-    }
-    let mut i = In(&b[4..]);
-    let mut n = || i.n().unwrap_or(0);
-    let best = Best { depth: n(), gold: n(), wins: n() };
-    let run = if &b[..4] == TAG { read_run(&mut i) } else { None };
-    (best, run)
-}
-
-fn read_run(i: &mut In) -> Option<Kept> {
-    if i.n()? != RUN || i.n()? != seal(i.0) {
-        return None;
-    }
-    let mut s = Swell::new(i.0);
-    let mut pieces = Vec::new();
-    while !s.is_empty() || pieces.is_empty() {
-        s.piece();
-        let (kind, len) = (s.byte(), u16::from_le_bytes([s.byte(), s.byte()]));
-        if kind == END {
-            break;
-        }
-        s.piece();
-        pieces.push((kind, (0..len).map(|_| s.byte()).collect::<Vec<u8>>()));
-    }
-    let me = pieces.iter().position(|p| p.0 == ME)?;
-    let me = pieces.remove(me).1;
-    let i = &mut In(&me);
+fn read_me(i: &mut In) -> Option<Kept> {
     let k = Kept {
         class: i.at(&CLASSES)?,
         tract: i.tract()?,
@@ -325,7 +370,7 @@ fn read_run(i: &mut In) -> Option<Kept> {
         mods: i.list(&MODS)?,
         relics: i.list(&RELICS)?,
         tools: (0..i.byte()?).map(|_| Some((i.at(&TOOLS)?, i.n()? as i32))).collect::<Option<_>>()?,
-        world: pieces,
+        world: Vec::new(),
     };
     // An xorshift never leaves zero, and the player has to be where they say.
     let there = Tract::at(k.at.0 as i32, k.at.1 as i32) == Some(k.tract);

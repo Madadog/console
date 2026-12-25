@@ -322,6 +322,10 @@ pub struct World {
     pub(crate) dolls: Dolls,
     /// What the window was last asked to surround.
     pub(crate) eye: (f32, f32),
+    /// Whether everything has to wait for a part of the world to be ready.
+    pub(crate) late: bool,
+    /// Rooms made ready so far.
+    pub(crate) laid: usize,
 }
 
 impl World {
@@ -382,6 +386,8 @@ impl World {
             left: BTreeMap::new(),
             peeked: RefCell::default(),
             eye: (0.0, 0.0),
+            late: false,
+            laid: 0,
             perches: Vec::new(),
             dolls: Dolls::default(),
             floor,

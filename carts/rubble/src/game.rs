@@ -5,7 +5,7 @@ use crate::art::{self, Pic};
 use crate::atlas::*;
 use crate::bot::{Bot, Choice};
 use crate::cells::*;
-use crate::diary::{store, Diary};
+use crate::diary::{store, Diary, LOT};
 use crate::feel::Feel;
 use crate::gen::{Floor, Prop, Route, SiteKind, Theme, Works, BIOMES, FOES, ROOM_H, ROOM_W, TWISTS};
 use crate::sfx::{self, Sfx};
@@ -14,7 +14,7 @@ use crate::map_view::Sheet;
 use crate::land_art::LandArt;
 use crate::room_art::RoomArt;
 use crate::room_view::{ambient, SOIL_LIGHT};
-use crate::save::{self, Best, Kept};
+use crate::save::{self, Best, Filed, Kept, Opener};
 use crate::sim::*;
 use crate::sky::*;
 use crate::sky_view::{SkyView, READY};
@@ -104,8 +104,12 @@ pub struct Game {
     pub best: Best,
     /// The run to go on with, as it was not long ago, and whether it is the one
     /// about to start.
-    pub kept: Option<Kept>,
+    pub kept: Option<Filed>,
     pub going: Option<Kept>,
+    /// The file of the run that is about to go on.
+    opening: Option<Opener>,
+    /// Whether the run is being written down, to be left.
+    pub leaving: bool,
     diary: Diary,
     /// Damage numbers in the air.
     pub pops: Vec<Pop>,
@@ -175,7 +179,7 @@ impl Game {
     pub fn new() -> Game {
         let mut file = vec![0u8; save::ROOM];
         let n = load(&mut file).unwrap_or(0).min(file.len());
-        let (best, kept) = save::unpack(&file[..n]);
+        let (best, kept) = save::read(&file[..n]);
         let streak = (0..64).map(|i| {
             let (u, v) = (i % 16, i / 16);
             texel(rgba(255, 255, 255, (u * u * 255 / 225 * [2, 5, 9, 14][v as usize] / 14) as u8))
@@ -223,6 +227,8 @@ impl Game {
             best,
             kept,
             going: None,
+            opening: None,
+            leaving: false,
             diary: Diary::default(),
             pops: Vec::new(),
             flashes: Vec::new(),
@@ -248,7 +254,14 @@ impl Game {
         let left = btnp(LEFT_PAD) || keyp(b'A' as u32);
         let right = btnp(RIGHT_PAD) || keyp(b'D' as u32);
         let mut next = None;
-        // A run about to start waits for the place it starts in.
+        // A run about to start waits for its file, then for the place it starts
+        // in.
+        if let Some(o) = &mut self.opening {
+            if !o.go_on(LOT) {
+                self.going = self.opening.take().map(Opener::finish);
+            }
+            return;
+        }
         if let Some(works) = &mut self.works {
             if !(0..HASTE).all(|_| works.go_on()) {
                 let floor = self.works.take().unwrap().finish();
@@ -315,11 +328,12 @@ impl Game {
                 let watch = keyp(b'B' as u32) || btnp(SELECT) || (click && on_watch(mouse()));
                 let again = keyp(b'C' as u32) || (self.pad && btnp(BTN_X)) || (click && on_again(mouse()));
                 if let Some(k) = self.kept.clone().filter(|_| again) {
-                    self.pick = CLASSES.iter().position(|c| *c == k.class).unwrap_or(0);
+                    self.pick = CLASSES.iter().position(|c| *c == k.who.class).unwrap_or(0);
                     self.sfx.play(2, sfx::PICK);
                     self.mouse = mouse_inside();
-                    self.works = Some(k.place());
-                    self.going = Some(k);
+                    self.works = Some(k.who.place());
+                    self.going = Some(k.who.clone());
+                    self.opening = Some(Opener::new(k));
                 } else if watch || ok || (click && over.is_some()) {
                     self.demo = watch.then(|| Bot::new(true));
                     self.own = self.pick;
@@ -334,6 +348,11 @@ impl Game {
                 self.pick = self.own;
                 self.sfx.play(2, sfx::MOVE);
                 next = Some(Screen::Title);
+            }
+            Screen::Run(run) if self.leaving => {
+                if self.diary.close(run, &self.best, &mut self.kept) {
+                    (self.leaving, next) = (false, Some(Screen::Title));
+                }
             }
             Screen::Run(run) => {
                 let shut = self.map && (keyp(b'E' as u32) || btnp(BTN_B) || mouse_pressed() & MOUSE_RIGHT != 0);
@@ -464,9 +483,8 @@ impl Game {
                     State::Play if self.paused => {
                         let later = keyp(b'L' as u32) || (self.pad && btnp(BTN_Y));
                         if later && !self.sure && waits(&self.kept, run) && self.demo.is_none() {
-                            self.diary.close(run, &self.best, &mut self.kept);
+                            self.leaving = true;
                             self.sfx.play(2, sfx::PICK);
-                            self.screen = Screen::Title;
                             return;
                         }
                         // Giving up takes two presses.
@@ -823,17 +841,17 @@ fn air(run: &Run) -> [f32; 3] {
 }
 
 /// Whether the kept run is this one.
-fn same_run(kept: &Option<Kept>, run: &Run) -> bool {
-    kept.as_ref().is_some_and(|k| (k.seed, k.class) == (run.seed, run.p.class))
+fn same_run(kept: &Option<Filed>, run: &Run) -> bool {
+    kept.as_ref().is_some_and(|k| (k.who.seed, k.who.class) == (run.seed, run.p.class))
 }
 
 /// Whether there is something to go on from later.
-fn waits(kept: &Option<Kept>, run: &Run) -> bool {
+fn waits(kept: &Option<Filed>, run: &Run) -> bool {
     run.at_peace() || same_run(kept, run)
 }
 
 /// A run is over: it counts, and can't be gone on with.
-fn finish(best: &mut Best, kept: &mut Option<Kept>, run: &Run) {
+fn finish(best: &mut Best, kept: &mut Option<Filed>, run: &Run) {
     best.count(run);
     if same_run(kept, run) {
         *kept = None;

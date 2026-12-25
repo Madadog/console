@@ -8,6 +8,21 @@ use crate::sim::*;
 use crate::town::*;
 use crate::world::*;
 
+/// The whole file at once, and what is in it.
+fn pack(best: &Best, run: Option<&Kept>) -> Vec<u8> {
+    let filed = run.map(|k| {
+        let mut p = Packer::new(k.clone());
+        while p.go_on(usize::MAX) {}
+        p.finish()
+    });
+    write(best, filed.as_ref())
+}
+
+fn unpack(b: &[u8]) -> (Best, Option<Kept>) {
+    let (best, filed) = read(b);
+    (best, filed.map(|f| Opener::new(f).finish()))
+}
+
 /// The run after closing the game and opening it again.
 fn again(r: &mut Run) -> Run {
     while !r.world.jot() {}
@@ -213,6 +228,31 @@ fn a_file_is_never_too_long_and_leaves_out_what_is_far() {
     assert!(back.world[..] == kept.world[..back.world.len()]);
 }
 
+/// The console stops a cart that takes too long over anything, so a long file
+/// has to be read and written in many short steps.
+#[test]
+fn a_long_file_is_packed_and_unpacked_a_little_at_a_time() {
+    let mut r = Run::new(6, Class::Sword);
+    let mut rng = Rng::new(4);
+    let (x0, ..) = Tract::START.bounds();
+    for c in 0..100 {
+        r.world.scars.of.insert((x0 / CHUNK + c % 20, c / 20), (0..400).map(|_| (rng.next() >> 9) as u8 % 40).collect());
+    }
+    let kept = Kept::of(&r);
+    let (mut p, mut packs) = (Packer::new(kept.clone()), 1);
+    while p.go_on(1000) {
+        packs += 1;
+    }
+    let filed = p.finish();
+    assert_eq!(write(&Best::default(), Some(&filed)), pack(&Best::default(), Some(&kept)));
+    let (mut o, mut opens) = (Opener::new(filed), 1);
+    while o.go_on(1000) {
+        opens += 1;
+    }
+    assert!(o.finish() == kept);
+    assert!(packs > 25 && opens > 25, "{packs} steps to pack, {opens} to unpack");
+}
+
 /// How big files get, what is in them, and how long it takes to look, to write
 /// and to pack: `SEEDS` runs of ten minutes.
 #[test]
@@ -241,7 +281,7 @@ fn sizes() {
                         let at = std::time::Instant::now();
                         let kept = Kept::of(&r);
                         let wrote = at.elapsed().as_micros();
-                        let mut p = Packer::new(&Best::default(), Some(&kept));
+                        let mut p = Packer::new(kept.clone());
                         let (at, mut bits) = (std::time::Instant::now(), 0);
                         while p.go_on(2500) {
                             bits += 1;

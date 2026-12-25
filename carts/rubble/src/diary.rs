@@ -8,19 +8,24 @@ use lumen_sdk::save;
 /// Frames between one time and the next, and until the first.
 const OFTEN: u32 = 60 * 15;
 const SOON: u32 = 60 * 3;
-/// Bytes to pack in a frame.
+/// Bytes to pack in a frame: of a game, and when there is nothing else to do.
 const BIT: usize = 2500;
+pub const LOT: usize = 12_000;
+/// Chunks to look at in a frame, on leaving.
+const LOOKS: usize = 6;
 
 #[derive(Default)]
 pub struct Diary {
     page: Option<Packer>,
     left: u32,
+    /// Whether this is the last time.
+    closing: bool,
 }
 
 impl Diary {
     /// For a run that begins now.
     pub fn new() -> Diary {
-        Diary { page: None, left: SOON }
+        Diary { left: SOON, ..Diary::default() }
     }
 
     /// Something has happened that is worth writing down soon.
@@ -29,32 +34,48 @@ impl Diary {
     }
 
     /// Another frame of the run went by.
-    pub fn tick(&mut self, run: &mut Run, best: &Best, kept: &mut Option<Kept>) {
+    pub fn tick(&mut self, run: &mut Run, best: &Best, kept: &mut Option<Filed>) {
         self.left = self.left.saturating_sub(1);
-        if let Some(p) = &mut self.page {
-            if !p.go_on(BIT) {
-                save(&self.page.take().unwrap().finish());
-            }
+        if self.page.is_some() {
+            self.pack(BIT, best, kept);
         } else if self.left == 0 && run.at_peace() && run.world.jot() {
-            let k = Kept::of(run);
-            self.page = Some(Packer::new(best, Some(&k)));
-            (*kept, self.left) = (Some(k), OFTEN);
+            self.page = Some(Packer::new(Kept::of(run)));
+            self.left = OFTEN;
         }
     }
 
-    /// Writes all of it at once, on leaving. In the middle of a fight that
-    /// isn't kept, what was written last has to do.
-    pub fn close(&mut self, run: &mut Run, best: &Best, kept: &mut Option<Kept>) {
-        self.page = None;
-        if run.at_peace() {
-            while !run.world.jot() {}
-            *kept = Some(Kept::of(run));
+    /// Goes on with the page. `true` once it is on file.
+    fn pack(&mut self, bytes: usize, best: &Best, kept: &mut Option<Filed>) -> bool {
+        if self.page.as_mut().is_some_and(|p| p.go_on(bytes)) {
+            return false;
         }
+        *kept = self.page.take().map(Packer::finish);
         store(best, kept);
+        true
+    }
+
+    /// Writes all of it, on leaving: a frame's worth, while the run stands
+    /// still. `true` once that is done. In the middle of a fight that isn't
+    /// kept, what was written last has to do.
+    pub fn close(&mut self, run: &mut Run, best: &Best, kept: &mut Option<Filed>) -> bool {
+        if !self.closing {
+            (self.closing, self.page) = (true, None);
+        }
+        if self.page.is_some() {
+            return self.pack(LOT, best, kept);
+        }
+        if !run.at_peace() {
+            store(best, kept);
+            return true;
+        }
+        if (0..LOOKS).any(|_| run.world.jot()) {
+            self.page = Some(Packer::new(Kept::of(run)));
+        }
+        false
     }
 }
 
 /// Writes down everything there is to keep.
-pub fn store(best: &Best, kept: &Option<Kept>) {
-    save(&pack(best, kept.as_ref()));
+pub fn store(best: &Best, kept: &Option<Filed>) {
+    save(&write(best, kept.as_ref()));
 }

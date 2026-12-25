@@ -390,7 +390,7 @@ impl Boon {
             Boon::Eye => ("KEEN EYE", "+10% CRITICAL HITS,\nAND THEY HURT MORE"),
             Boon::Thorns => ("THORNS", "WHOEVER HURTS YOU\nIS HURT BACK"),
             Boon::Armour => ("ARMOUR", "BLOWS HURT\n13% LESS"),
-            Boon::SecondWind => ("SECOND WIND", "ONCE A FLOOR, DEATH\nIS PUT OFF"),
+            Boon::SecondWind => ("SECOND WIND", "ONCE A LAYER, DEATH\nIS PUT OFF"),
             Boon::Dash => ("FLEET", "+1 DODGE BEFORE\nYOU NEED A REST"),
             Boon::Pockets => ("DEEP POCKETS", "TOOLS COME WITH\n+1 USE, EACH TIME"),
             Boon::Gilt => ("GILDED HAND", "COINS CARRIED ADD\nDAMAGE, UP TO 35%"),

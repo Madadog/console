@@ -329,7 +329,7 @@ impl Run {
                 say(deep > 0, "WHAT YOU CAN'T CUT, DROP THE ROOF ON.");
                 say(true, "EACH LAYER LIES RIGHT UNDER THE LAST, AND WHATEVER LIVES THERE IS STRONGER.");
                 say(true, "A WAYSTONE GIVES YOU THE BOONS YOU ARE OWED. ONE FOR EVERY LAYER.");
-                say(deep > 0, "SOME FLOORS HAVE A CRACK AT ONE END. THROUGH THERE YOU NEED NOT ASK THE KEEPER.");
+                say(deep > 0, "SOME LAYERS HAVE A CRACK AT ONE END. THROUGH THERE YOU NEED NOT ASK THE KEEPER.");
                 if deep >= 4 {
                     say(true, &format!("LAYER {deep}? I NEVER GOT PAST THE THIRD."));
                 }

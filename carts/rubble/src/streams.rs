@@ -11,6 +11,13 @@ use crate::world::*;
 /// is looked at from this far.
 const MARGIN: i32 = 3 * CHUNK;
 
+/// Rooms to settle in one tick at most when the window waits for them. More of
+/// them could take longer than a frame has.
+const AT_ONCE: usize = 4;
+/// How far the window's middle may be from what is looked at, while it waits:
+/// what is on the screen still has to be in it.
+const SLACK: (f32, f32) = (56.0, 120.0);
+
 /// The parts of the world around a place, and the one it is in.
 fn near(x: i32, y: i32) -> impl Iterator<Item = Tract> {
     let at = Tract::at(x, y.max(0));
@@ -81,7 +88,9 @@ impl World {
             return;
         }
         let works = self.works.take_if(|w| w.tract() == t).unwrap_or_else(|| Floor::of(self.seed, t));
-        self.take_in(works.finish());
+        let f = works.finish();
+        self.laid += f.rooms.len();
+        self.take_in(f);
     }
 
     /// The parts that a window with this corner is close to.
@@ -98,6 +107,26 @@ impl World {
         for t in self.touching(nx, ny) {
             self.need(t);
         }
+    }
+
+    /// Whether the window can move to surround a place. If it can't yet, this
+    /// gets on with what is missing, and `late` says whether that can wait.
+    pub(crate) fn ready_for(&mut self, x: f32, y: f32) -> bool {
+        let (nx, ny) = (corner(x, self.grid.x0), corner(y, self.grid.y0));
+        self.late = false;
+        if (nx, ny) == (self.grid.x0, self.grid.y0) {
+            return true;
+        }
+        let missing = |w: &World| w.touching(nx, ny).into_iter().filter(|t| !w.has(*t)).collect::<Vec<_>>();
+        for _ in 0..AT_ONCE {
+            let Some(t) = self.first_of(&missing(self), nx, ny) else { break };
+            self.further(t);
+        }
+        let ready = missing(self).is_empty();
+        let half = N as f32 / 2.0;
+        let off = (x - self.grid.x0 as f32 - half, y - self.grid.y0 as f32 - half);
+        self.late = !ready && (off.0.abs() > SLACK.0 || off.1.abs() > SLACK.1);
+        ready
     }
 
     /// Gets a place ready bit by bit: what is around it, then the picture of
@@ -124,8 +153,16 @@ impl World {
         true
     }
 
+    /// Which of these to go on with, for a window with this corner: the one that
+    /// was begun, or else the closest.
+    fn first_of(&self, missing: &[Tract], nx: i32, ny: i32) -> Option<Tract> {
+        let begun = self.works.as_ref().map(|w| w.tract()).filter(|t| missing.contains(t));
+        begun.or_else(|| missing.iter().copied().min_by_key(|t| t.off(nx, ny, nx + N, ny + N)))
+    }
+
     /// Goes on with a part: one more room, or whatever comes first.
     fn further(&mut self, t: Tract) {
+        self.laid += 1;
         match &mut self.works {
             Some(w) if w.tract() == t => {
                 if !w.go_on() {
@@ -146,14 +183,21 @@ impl World {
         let (x0, y0) = (self.grid.x0, self.grid.y0);
         let off = |t: &Tract| t.off(x0, y0, x0 + N, y0 + N);
         let (x, y) = (self.eye.0 as i32, self.eye.1 as i32);
-        if let Some(t) = near(x, y).filter(|t| !self.has(*t)).min_by_key(off) {
+        let missing: Vec<Tract> = near(x, y).filter(|t| !self.has(*t)).collect();
+        if let Some(t) = self.first_of(&missing, x0, y0) {
+            self.further(t);
+            if off(&t) < MARGIN + 2 * CHUNK {
+                self.further(t);
+            }
+        } else if let Some(t) = Tract::at(x, y.max(0)).and_then(|t| t.beside(0, 2)).filter(|t| !self.has(*t)) {
+            // One may well fall straight through the next one.
             self.further(t);
         }
         self.jot_stale();
         let here = self.floor.lay.tract;
         let far = |f: &Floor| {
             let t = f.lay.tract;
-            (t.land - here.land).abs() > 1 || (t.depth - here.depth).abs() > 1
+            (t.land - here.land).abs() > 1 || !(-1..=2).contains(&(t.depth - here.depth))
         };
         // Not before it is known what became of it.
         let left = |w: &World, f: &Floor| far(f) && off(&f.lay.tract) > 2 * MARGIN && !w.scars.stale.iter().any(|c| f.holds(c.0 * CHUNK, c.1 * CHUNK));

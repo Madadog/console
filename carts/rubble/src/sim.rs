@@ -268,6 +268,11 @@ impl Run {
             }
             _ => return,
         }
+        let (vx, vy) = self.view.unwrap_or(self.p.a.mid());
+        if self.world.late && !self.world.ready_for(vx, vy) {
+            // Nothing moves until there is something to move into.
+            return;
+        }
         self.ticks += 1;
         self.player(inp);
         self.foes();
@@ -279,7 +284,9 @@ impl Run {
         self.tricks();
         let (px, py) = self.p.a.mid();
         let (vx, vy) = self.view.unwrap_or((px, py));
-        self.world.focus(vx, vy);
+        if self.world.ready_for(vx, vy) {
+            self.world.focus(vx, vy);
+        }
         self.world.set_pawn(px, py - 1.0);
         self.world.step();
         self.crush();

@@ -67,7 +67,7 @@ impl Game {
         gradient(0, 0, W, H, rgb(24, 18, 34), rgb(52, 32, 42), true);
         blit_window(&self.sand, TX, TY, 0, 0, W, 92);
         font(FONT_MICRO, 1);
-        if let Some(k) = &self.kept {
+        if let Some(k) = self.kept.as_ref().map(|k| &k.who) {
             let on = on_again(mouse());
             rrectfill(W / 2 - AGAIN.1, AGAIN.0, AGAIN.1 * 2, 12, 3, if on { 0x3A2C4CFF } else { 0x211A2EFF });
             rrect(W / 2 - AGAIN.1, AGAIN.0, AGAIN.1 * 2, 12, 3, if on { GOLD } else { 0x6A5A80FF });
@@ -116,7 +116,7 @@ impl Game {
             text(WATCH, watch_x(), 199, if on_watch(mouse()) { GOLD } else { SKY });
         }
         if self.best.depth > 0 {
-            centered!(W / 2, 207, GOLD, "DEEPEST: FLOOR {}   MOST GOLD: {}   ESCAPES: {}", self.best.depth, self.best.gold, self.best.wins);
+            centered!(W / 2, 207, GOLD, "DEEPEST: LAYER {}   MOST GOLD: {}   ESCAPES: {}", self.best.depth, self.best.gold, self.best.wins);
         }
     }
 
@@ -267,7 +267,7 @@ impl Game {
     fn draw_pause(&self, run: &Run) {
         let (p, secs) = (&run.p, run.ticks / 60);
         font(FONT_8X8, 1);
-        text_centered("PAUSED", W / 2, 16, PAPER);
+        text_centered(if self.leaving { "WRITING IT ALL DOWN" } else { "PAUSED" }, W / 2, 16, PAPER);
         font(FONT_MICRO, 1);
         centered!(W / 2, 28, DIM, "{}, LEVEL {}   {}: {}   {} KILLS   {}:{:02}", p.class.stats().name, p.level, run.tract().place().name(), depth_name(run.tract().depth).as_str(), run.kills, secs / 60, secs % 60);
         self.draw_list(p, 42);

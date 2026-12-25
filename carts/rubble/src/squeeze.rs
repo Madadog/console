@@ -83,16 +83,18 @@ impl Squeeze {
 }
 
 /// The way back.
-pub struct Swell<'a> {
+pub struct Swell {
     guess: Guess,
     range: (u32, u32),
     at: u32,
-    from: &'a [u8],
+    from: Vec<u8>,
+    /// How many of those bytes were looked at.
+    read: usize,
 }
 
-impl<'a> Swell<'a> {
-    pub fn new(from: &'a [u8]) -> Swell<'a> {
-        let mut s = Swell { guess: Guess::new(), range: (0, u32::MAX), at: 0, from };
+impl Swell {
+    pub fn new(from: Vec<u8>) -> Swell {
+        let mut s = Swell { guess: Guess::new(), range: (0, u32::MAX), at: 0, from, read: 0 };
         for _ in 0..4 {
             s.pull();
         }
@@ -100,8 +102,8 @@ impl<'a> Swell<'a> {
     }
 
     fn pull(&mut self) {
-        let (b, rest) = self.from.split_first().map_or((0, self.from), |(b, r)| (*b, r));
-        (self.at, self.from) = (self.at << 8 | b as u32, rest);
+        let b = self.from.get(self.read).copied().unwrap_or(0);
+        (self.at, self.read) = (self.at << 8 | b as u32, self.read + 1);
     }
 
     pub fn piece(&mut self) {
@@ -127,6 +129,6 @@ impl<'a> Swell<'a> {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.from.is_empty()
+        self.read >= self.from.len()
     }
 }

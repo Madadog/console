@@ -328,7 +328,9 @@ impl Run {
         let a = &mut self.p.a;
         (a.x, a.y) = (at.x - a.w as f32 / 2.0, at.y - a.h as f32 / 2.0);
         let (x, y) = self.view.unwrap_or(a.mid());
-        self.world.focus(x, y);
+        if self.world.ready_for(x, y) {
+            self.world.focus(x, y);
+        }
     }
 }
 

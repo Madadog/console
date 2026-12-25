@@ -349,3 +349,35 @@ fn no_rock_comes_down_on_the_way_between_layers() {
     }
     assert!(fell > 0, "nothing came down at all");
 }
+
+/// However fast one falls, or runs, no tick has more to do than there is time
+/// for: the console stops a cart that takes too long.
+#[test]
+fn the_world_ahead_is_made_a_little_at_a_time() {
+    for (seed, vx, vy) in [(1, 0.0, 420.0), (2, 0.0, 900.0), (3, 500.0, 500.0), (4, -900.0, 300.0), (5, 700.0, 0.0), (6, -300.0, 900.0)] {
+        let mut r = Run::new(seed, Class::Sword);
+        r.patient = true;
+        let (mut waits, mut most, mut in_a_row, mut long) = (0, 0, 0, 0);
+        let (mut x, mut y) = r.p.a.mid();
+        while y < 7000.0 && (300.0..10_400.0).contains(&x) {
+            // Through everything, as if there were nothing there.
+            r.p.a = Actor { vx, vy, ..Actor::new(x, y + 7.0, 8, 14) };
+            (r.p.hp, r.freeze, r.view) = (1e6, 0, Some((x, y)));
+            r.mobs.clear();
+            let (was, ticks) = (r.world.laid, r.ticks);
+            r.tick(&Input::default());
+            most = most.max(r.world.laid - was);
+            if r.ticks == ticks {
+                (waits, in_a_row) = (waits + 1, in_a_row + 1);
+                long = long.max(in_a_row);
+                continue;
+            }
+            in_a_row = 0;
+            let g = &r.world.grid;
+            assert!(g.holds(x as i32 - 180, y as i32 - 100, x as i32 + 180, y as i32 + 100, 0), "out of the window at {x} {y}");
+            (x, y) = (x + vx / 60.0, y + vy / 60.0);
+        }
+        println!("{vx} {vy}: at most {most} rooms in a tick, {waits} ticks waited, {long} at a time");
+        assert!(most <= 6 && long < 30);
+    }
+}
