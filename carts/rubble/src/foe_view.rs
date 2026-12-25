@@ -332,6 +332,7 @@ impl Game {
     /// darkness, with blending set to add.
     pub(crate) fn draw_portents(&self, run: &Run) {
         let t = self.t;
+        self.machine_lights(run, t);
         blend(Blend::Alpha);
         for m in &run.mobs {
             match m.kind {

@@ -1,7 +1,7 @@
 //! How things on foot move through a world of loose cells.
 
 use crate::cells::*;
-use crate::world::{World, GRAVITY};
+use crate::world::{World, BELT, GRAVITY};
 
 pub const DT: f32 = 1.0 / 60.0;
 
@@ -208,6 +208,15 @@ impl Actor {
         1.0 - 0.7 * (self.web as f32 / 24.0).min(1.0)
     }
 
+    /// How fast the belt underfoot takes it along. Whoever walks against a belt
+    /// leans into it, and gets on however slow they are.
+    fn belted(&self, g: &Grid) -> f32 {
+        let (x0, y0) = self.cell();
+        let n: i32 = (x0..x0 + self.w).map(|x| belt(g.mat(x, y0 + self.h))).sum();
+        let v = BELT * n as f32 / self.w as f32;
+        if v * self.vx < 0.0 { v.clamp(-self.vx.abs() * 0.5, self.vx.abs() * 0.5) } else { v }
+    }
+
     /// Moves by its velocity, one cell at a time, climbing small steps.
     pub(crate) fn go(&mut self, w: &World, drop: bool) {
         let g = &w.grid;
@@ -218,7 +227,8 @@ impl Actor {
         (self.wall, self.push) = (0, None);
         let was_ground = self.ground;
         // Across.
-        let mut left = (self.vx * self.drag() + if self.ground { carried.0 } else { 0.0 }) * DT;
+        let along = if self.ground { carried.0 + self.belted(g) } else { 0.0 };
+        let mut left = (self.vx * self.drag() + along) * DT;
         while left != 0.0 {
             let step = left.clamp(-1.0, 1.0);
             left -= step;
@@ -233,7 +243,10 @@ impl Actor {
                     let climb = up <= 5 && !self.hits(g, to, y0 - up, self.w, self.h);
                     if !climb {
                         self.wall = if to > x0 { 1 } else { -1 };
-                        self.push = (y0..y0 + self.h).find_map(|y| g.body(edge, y));
+                        // Carried into something is not leaning on it.
+                        if self.vx * step > 0.0 {
+                            self.push = (y0..y0 + self.h).find_map(|y| g.body(edge, y));
+                        }
                         self.vx = 0.0;
                         break;
                     }

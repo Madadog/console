@@ -125,6 +125,11 @@ pub const OPEN: Patch = Patch { rank: 5, ..arp(TRI, &[55, 62, 67, 71, 74, 79], 5
 /// The heart, when there is little health left. Gives way to anything.
 pub const PULSE: Patch = Patch { env: (0.002, 0.12, 0.0, 0.05), filter: (snd::LOWPASS, 400.0, 0.2), rank: 0, ..sweep(SINE, 78.0, 46.0, 9, 0.4) };
 
+/// What the clockworks say before they go off.
+pub const HISS: Patch = Patch { env: (0.02, 0.4, 0.2, 0.2), filter: (snd::BANDPASS, 5200.0, 0.2), rank: 0, ..sweep(NOISE, 7000.0, 11000.0, 26, 0.2) };
+pub const CLICK: Patch = Patch { env: (0.001, 0.03, 0.0, 0.02), rank: 2, ..arp(SQ, &[88, 76], 2, 0.16) };
+pub const HUM: Patch = Patch { env: (0.2, 0.6, 0.6, 0.1), filter: (snd::LOWPASS, 1300.0, 0.6), rank: 1, ..sweep(SAW, 55.0, 220.0, 70, 0.2) };
+
 pub const COIN: Patch = Patch { env: (0.001, 0.04, 0.0, 0.03), ..sweep(SQ, 1320.0, 1760.0, 3, 0.12) };
 pub const HEAL: Patch = Patch { rank: 2, ..arp(TRI, &[72, 79, 84], 3, 0.4) };
 pub const MOVE: Patch = Patch { rank: 5, ..sweep(TRI, 660.0, 660.0, 3, 0.3) };

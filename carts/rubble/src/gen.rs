@@ -373,6 +373,8 @@ pub enum Gadget {
     Darts(i32),
     /// Pours this out, a little at a time, while anyone is near.
     Spout(Mat),
+    /// A coil on the floor that lets shocks go into the metal under it.
+    Dynamo,
 }
 
 /// What hangs on a chain.
@@ -1144,7 +1146,7 @@ pub fn shade(m: Mat, x: i32, y: i32) -> u8 {
             let (px, py) = (x.rem_euclid(16), y.rem_euclid(10));
             if px == 0 || py == 0 { 2 } else if (px == 2 || px == 14) && (py == 2 || py == 8) { 15 } else { 6 + (py == 1) as i32 * 4 + speck / 2 }
         }
-        BELT_L | BELT_R => if x.rem_euclid(6) < 2 { 3 } else { 8 + speck },
+        BELT_L | BELT_R => 3 + ((x + y) & 1) + speck / 2,
         SANDSTONE => {
             // Big blocks in courses, weathered in bands.
             let row = y.div_euclid(11);

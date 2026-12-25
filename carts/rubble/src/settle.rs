@@ -39,7 +39,8 @@ fn plain(m: Mat) -> bool {
 /// Whether what lies at a cell bears the weight of what is on it.
 fn bears(g: &Grid, x: i32, y: i32) -> bool {
     match g.kind(x, y) {
-        Kind::Solid => !is_platform(g.mat(x, y)),
+        // What lies on a belt goes on with it.
+        Kind::Solid => !is_platform(g.mat(x, y)) && belt(g.mat(x, y)) == 0,
         // More rubble, which may settle later on, but nothing that has a use.
         Kind::Body => !g.lax[g.raw(x, y) as u8 as usize],
         Kind::Powder => g.depth(x, y, 3) == 3 || g.kind(x, y + 1) == Kind::Solid || g.kind(x, y + 2) == Kind::Solid,

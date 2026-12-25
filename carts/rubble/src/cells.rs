@@ -133,8 +133,25 @@ pub const fn is_platform(m: Mat) -> bool {
 
 /// Whether a shock runs through it.
 pub fn conducts(m: Mat) -> bool {
-    matches!(m, WATER | BLOOD | ACID)
+    matches!(m, WATER | BLOOD | ACID | COPPER | BRASS)
 }
+
+/// Metal that carries a shock.
+pub const fn is_metal(m: Mat) -> bool {
+    matches!(m, COPPER | BRASS)
+}
+
+/// Metal cells that one shock runs through: rails and plates go on for longer
+/// than any pool, and it has to come to an end somewhere.
+const METAL: usize = 1400;
+
+/// Which way a belt runs: 1 or -1, or 0 for whatever is no belt.
+pub const fn belt(m: Mat) -> i32 {
+    (m == BELT_R) as i32 - (m == BELT_L) as i32
+}
+
+/// Cells of a heap that a belt takes along, from the belt up.
+const HEAP: i32 = 12;
 
 // Facts the rules need in the inner loop, packed into one table lookup.
 const F_SOLID: u8 = 1;
@@ -288,8 +305,18 @@ pub struct Grid {
     pub budget: u32,
     /// Slots of bodies that are walked on but not into: a bridge's planks.
     pub lax: [bool; 256],
+    /// What lies on belts, for `run_belts`.
+    rides: Vec<Ride>,
     seen: Box<[u16; AREA]>,
     stamp: u16,
+}
+
+/// A row of loose cells on a belt, from `x0` to `x1`.
+struct Ride {
+    x0: i32,
+    x1: i32,
+    y: i32,
+    way: i32,
 }
 
 fn zeroed<T: Copy + Default, const K: usize>() -> Box<[T; K]> {
@@ -335,6 +362,7 @@ impl Grid {
             visited: 0,
             budget: 60_000,
             lax: [false; 256],
+            rides: Vec::new(),
             seen: zeroed(),
             stamp: 0,
         }
@@ -658,6 +686,7 @@ impl Grid {
                 }
             }
         }
+        self.run_belts();
     }
 
     #[inline(always)]
@@ -724,10 +753,61 @@ impl Grid {
         ny > y
     }
 
+    /// Makes a note of a loose cell that lies on a belt.
+    #[inline(always)]
+    fn ride(&mut self, x: i32, y: i32) {
+        let way = belt((self.cells[index(x, y + 1)] >> 8) as Mat);
+        if way != 0 {
+            self.note_ride(x, y, way);
+        }
+    }
+
+    #[inline(never)]
+    fn note_ride(&mut self, x: i32, y: i32, way: i32) {
+        let near = |r: &&mut Ride| r.y == y && r.way == way && x >= r.x0 - 4 && x <= r.x1 + 4;
+        if let Some(r) = self.rides.iter_mut().rev().find(near) {
+            (r.x0, r.x1) = (r.x0.min(x), r.x1.max(x));
+        } else if self.rides.len() < 40 {
+            self.rides.push(Ride { x0: x, x1: x, y, way });
+        }
+    }
+
+    /// Belts carry what lies on them, and what lies on that, by one cell every
+    /// second tick. What can't go on is not woken, and so costs nothing.
+    fn run_belts(&mut self) {
+        if self.tick & 1 == 1 {
+            return;
+        }
+        let loose = |g: &Grid, x: i32, y: i32| g.facts(x, y) & (F_POWDER | F_LIQUID) != 0;
+        for r in std::mem::take(&mut self.rides) {
+            let (front, span) = (if r.way > 0 { r.x1 } else { r.x0 }, r.x1 - r.x0);
+            // From the front to the back, and on through what lay still behind.
+            for i in 0..span + 200 {
+                let x = front - r.way * i;
+                if i > span && !loose(self, x, r.y) || !self.holds(x, r.y, x, r.y, EDGE) {
+                    break;
+                }
+                if belt(self.mat(x, r.y + 1)) == r.way {
+                    for y in (r.y - HEAP..=r.y).rev() {
+                        // Water makes way for sand.
+                        let gives = if self.facts(x, y) & F_POWDER != 0 { F_OPEN | F_LIQUID } else { F_OPEN };
+                        if !loose(self, x, y) || self.facts(x + r.way, y) & gives == 0 {
+                            break;
+                        }
+                        let (c, there) = (self.cells[index(x, y)], self.cells[index(x + r.way, y)]);
+                        self.put(x + r.way, y, c & !MOVED);
+                        self.put(x, y, there & !MOVED);
+                    }
+                }
+            }
+        }
+    }
+
     fn powder(&mut self, x: i32, y: i32, c: u16) {
         if self.fall(x, y, c) {
             return;
         }
+        self.ride(x, y);
         let r = self.rand();
         let below = self.facts(x, y + 1);
         if below & F_LIQUID != 0 {
@@ -784,6 +864,7 @@ impl Grid {
             return self.wake(x, y);
         }
         let d = if r & 16 == 0 { 1 } else { -1 };
+        self.ride(x, y);
         // Look along the surface for somewhere lower.
         let far = if self.facts(x, y - 1) & F_OPEN != 0 { 40 } else { 6 };
         for d in [d, -d] {
@@ -1021,21 +1102,23 @@ impl Grid {
         }
     }
 
-    /// The liquid cells a shock would run through from (`x`, `y`), up to `max`
-    /// of them. Empty if there is no liquid close to there.
+    /// The cells of liquid and metal that a shock would run through from (`x`,
+    /// `y`), up to `max` of them. Empty if there are none close to there.
     pub fn conduct(&mut self, x: i32, y: i32, max: usize) -> Vec<(i32, i32)> {
         let start = (0..=10).flat_map(|d| [(0, d), (d, 0), (-d, 0), (0, -d)]).map(|(dx, dy)| (x + dx, y + dy)).find(|&(x, y)| conducts(self.mat(x, y)));
         let Some(start) = start else { return Vec::new() };
         self.begin_search();
         let mut cells = vec![start];
         self.seen[index(start.0, start.1)] = self.stamp;
-        let mut i = 0;
+        let (mut i, mut metal) = (0, 0);
         while i < cells.len() && cells.len() < max {
             let (x, y) = cells[i];
             i += 1;
             for (nx, ny) in [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)] {
-                if conducts(self.mat(nx, ny)) && self.seen[index(nx, ny)] != self.stamp {
+                let m = self.mat(nx, ny);
+                if conducts(m) && self.seen[index(nx, ny)] != self.stamp && (metal < METAL || !is_metal(m)) {
                     self.seen[index(nx, ny)] = self.stamp;
+                    metal += is_metal(m) as usize;
                     cells.push((nx, ny));
                 }
             }

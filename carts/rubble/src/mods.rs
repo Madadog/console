@@ -75,6 +75,7 @@ impl Run {
         let dealt = (hp - self.mobs[i].hp).clamp(0.0, hp);
         if weapon {
             self.imbue(i, dealt);
+            self.sting_back(i);
         }
         self.mobs[i].hp <= 0.0
     }

@@ -72,6 +72,10 @@ pub enum Cue {
     Swap,
     /// Nothing to use, or it did not work.
     Empty,
+    /// Steam, a trap or a spring being wound, and a charge building up.
+    Hiss(f32, f32),
+    Click(f32, f32),
+    Hum(f32, f32),
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -99,7 +103,7 @@ pub struct Run {
     /// Things lying about to be picked up.
     pub loot: Vec<(Loot, Actor)>,
     pub sites: Vec<Site>,
-    /// Pistons, vents, dart traps and spouts.
+    /// Pistons, vents, dart traps, dynamos and spouts.
     pub machines: Vec<Machine>,
     pub route: Route,
     pub cues: Vec<Cue>,
