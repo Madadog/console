@@ -33,7 +33,7 @@ const MAX_PERCH: usize = MAX_PIECE / 3;
 /// What rubble may be made of. Metal grates are never to be cut loose again,
 /// platforms let people through, and what glows would light up the grid.
 fn plain(m: Mat) -> bool {
-    info(m).kind == Kind::Solid && info(m).glow == 0 && !is_platform(m) && !matches!(m, FLESH | SLIME | KEG | BEDROCK)
+    info(m).kind == Kind::Solid && info(m).glow == 0 && !is_platform(m) && !matches!(m, FLESH | SLIME | KEG | BEDROCK | LINEN)
 }
 
 /// Whether what lies at a cell bears the weight of what is on it.

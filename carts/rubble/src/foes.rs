@@ -94,9 +94,9 @@ pub fn kit(f: Foe) -> Kit {
         Foe::Sentry => (10, 8, 24.0, 0.0, 0.0, 0.0),
         Foe::Hound => (14, 9, 34.0, 96.0, 0.0, 0.8),
         Foe::Coil => (10, 15, 44.0, 36.0, 0.0, 0.6),
-        Foe::Scarab => (8, 5, 9.0, 82.0, 5.0, 1.0),
-        Foe::Husk => (8, 14, 34.0, 32.0, 0.0, 0.9),
-        Foe::Dervish => (10, 16, 34.0, 62.0, 0.0, 0.5),
+        Foe::Scarab => (8, 5, 9.0, 82.0, 0.0, 1.0),
+        Foe::Husk => (8, 14, 38.0, 34.0, 0.0, 0.9),
+        Foe::Dervish => (10, 16, 38.0, 74.0, 0.0, 0.5),
         Foe::Warden => (20, 29, 620.0, 40.0, 0.0, 0.05),
         Foe::Queen => (30, 18, 2300.0, 58.0, 0.0, 0.05),
         Foe::Smelter => (24, 34, 4200.0, 30.0, 0.0, 0.02),
@@ -204,6 +204,8 @@ pub struct Mob {
     pub phase: u8,
     /// Called up by a boss; it goes when they go.
     pub thrall: bool,
+    /// The loose stuff a dervish holds.
+    pub load: Vec<u16>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -268,6 +270,8 @@ pub struct Hunt {
     pub gleams: Vec<(Gleam, (f32, f32), (f32, f32), i32)>,
     /// How many are about to strike.
     winding: i32,
+    /// Husks that will get up again.
+    pub heaps: Vec<crate::buried::Heap>,
 }
 
 /// How things stand between a foe and the player.
@@ -311,7 +315,7 @@ impl Mob {
 
     /// Out of reach of blows.
     pub fn hidden(&self) -> bool {
-        self.kind == Foe::Burrower && self.act == Act::Hide || self.kind == Foe::King && self.act == Act::Back
+        matches!(self.kind, Foe::Burrower | Foe::Scarab | Foe::Husk) && self.act == Act::Hide || self.kind == Foe::King && self.act == Act::Back
     }
 
     /// Goes through walls.
@@ -377,6 +381,7 @@ fn blank() -> Mob {
         stuck: 0,
         phase: 0,
         thrall: false,
+        load: Vec::new(),
     }
 }
 
@@ -423,7 +428,7 @@ impl Run {
         let far = if m.awake { 260.0 } else if self.route.twist == Twist::Dark { 90.0 } else { 185.0 };
         let near = (px - x).abs() < far && (py - y).abs() < far * 0.6;
         // Those underground feel steps instead.
-        let sees = near && if m.kind == Foe::Burrower && m.act == Act::Hide { (px - x).hypot(py - y) < 150.0 } else { self.clear_line(x, y, px, py) };
+        let sees = near && m.senses().map_or_else(|| self.clear_line(x, y, px, py), |far| (px - x).hypot(py - y) < far);
         let m = &mut self.mobs[i];
         if m.awake {
             m.lost = if sees { 0 } else { m.lost + 10 };
@@ -449,9 +454,12 @@ impl Run {
         }
         let ghost = m.ghost();
         if ghost {
-            (m.a.wet, m.a.hot, m.a.sour, m.a.web, m.a.foul, m.a.icy) = (0, 0, 0, 0, 0, 0);
+            (m.a.wet, m.a.hot, m.a.sour, m.a.web, m.a.foul, m.a.icy, m.a.mire) = (0, 0, 0, 0, 0, 0, 0);
             (m.a.ground, m.a.wall, m.a.on) = (false, 0, None);
         } else {
+            if m.kind == Foe::Scarab {
+                self.pelted(m);
+            }
             m.a.settle(&mut self.world);
         }
         let (x, y) = m.a.mid();
@@ -538,6 +546,11 @@ impl Run {
                     m.act = Act::Hide;
                 }
             }
+            Foe::Scarab | Foe::Husk if m.act == Act::Hide => (m.a.vx, m.a.vy) = (0.0, 0.0),
+            Foe::Scarab => {
+                m.a.vx *= 0.8;
+                self.dig_in(m);
+            }
             Foe::Burrower | Foe::Wraith => {
                 m.a.vx = 0.0;
                 if m.kind == Foe::Wraith {
@@ -546,7 +559,7 @@ impl Run {
                     m.a.vy = 0.0;
                 }
             }
-            Foe::Skeleton | Foe::Archer | Foe::Guard | Foe::Imp | Foe::Bomber | Foe::Sporeling => {
+            Foe::Skeleton | Foe::Archer | Foe::Guard | Foe::Imp | Foe::Bomber | Foe::Sporeling | Foe::Husk | Foe::Dervish => {
                 m.act = Act::Roam;
                 let beat = (self.ticks + (m.pick & 255)) % 420;
                 let dir = if beat < 90 { 1.0 } else if (210..300).contains(&beat) { -1.0 } else { 0.0 };
@@ -658,7 +671,8 @@ impl Run {
             m.a.vy = -205.0;
             m.a.ground = false;
             m.stuck += 20;
-        } else if deep {
+        } else if deep && (m.a.mire == 0 || (self.ticks + (m.pick & 63)) % 48 < 20) {
+            // Out of quicksand it struggles by fits and starts.
             m.a.vy = m.a.vy.min(-30.0);
         }
         true
@@ -793,6 +807,7 @@ impl Run {
             Foe::Mimic if m.act == Act::Hide => 1.5,
             Foe::Wraith if m.faint() && !blunt => 0.25,
             _ if m.act == Act::Stagger => 2.0,
+            Foe::Dervish => m.padding(),
             _ => 1.0,
         };
         if m.kind == Foe::Smelter {
@@ -842,6 +857,9 @@ impl Run {
         self.world.spray(x, y, if shattered { SNOW } else { gore }, if gore == ACID { n / 2 } else { n }, 90.0);
         if shocked && how != Blow::Spark {
             self.spark(i, dmg * 0.35, wet);
+        }
+        if self.mobs[i].kind == Foe::Dervish {
+            self.shed(i, dmg / scale, vx);
         }
     }
 
@@ -898,6 +916,8 @@ impl Run {
                 o.max_hp = m.max_hp * 0.4;
                 (o.hp, o.awake, o.act) = (o.max_hp, true, Act::Roam);
                 (o.a.vx, o.a.vy, o.stun, o.flinch) = (side * 90.0, -120.0, 14, 40);
+                // Husks have got up once by now.
+                o.phase = (m.kind == Foe::Husk) as u8;
                 self.mobs.push(o);
             }
         }
@@ -914,6 +934,7 @@ impl Run {
             Foe::Sporeling => self.world.spray(x, y, SPORE, 60, 90.0),
             Foe::Frost => self.world.spray(x, y, SNOW, 16, 90.0),
             Foe::Mimic => self.world.spray(x, y, COIN, 26, 130.0),
+            Foe::Dervish => self.spill(m),
             Foe::Bomber if m.act != Act::Charge => self.lit_keg(x, y - 4.0, 0.0, -90.0, 70),
             _ => {}
         }

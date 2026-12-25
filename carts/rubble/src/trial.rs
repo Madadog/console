@@ -16,7 +16,7 @@ pub struct Trial {
     y: i32,
     pub wave: i32,
     /// Ticks into this wave, or until the next while it is negative.
-    t: i32,
+    pub(crate) t: i32,
     pub coming: Vec<Arrival>,
     /// Boxes that shut the doors: x, y, width, height.
     seal: Vec<(i32, i32, i32, i32)>,
@@ -147,7 +147,8 @@ impl Run {
             self.sites[t.site].used = true;
             return self.open_doors(&t.seal);
         }
-        let left = self.mobs.iter().any(|m| m.hp > 0.0 && t.holds(m.a.mid()));
+        // A husk that lies in a heap is not done yet.
+        let left = self.mobs.iter().any(|m| m.hp > 0.0 && t.holds(m.a.mid())) || self.hunt.heaps.iter().any(|h| t.holds((h.x, h.y)));
         t.t += 1;
         for a in &mut t.coming {
             a.t -= 1;
@@ -226,7 +227,11 @@ impl Run {
             let Some((ax, ay)) = (0..30).find_map(|_| self.landing(x, y, c.foe).filter(|p| !taken(p.0))) else { break };
             let elite = (n == WAVES && all.is_empty()).then(|| ELITES[self.rng.range(0, ELITES.len() as i32 - 1) as usize]);
             left -= c.cost;
-            all.push(Arrival { foe: c.foe, elite, x: ax, y: ay, t: HERALD + all.len() as i32 * 9 });
+            // Scarabs come by the handful here too.
+            for k in 0..if c.foe == Foe::Scarab { 3 } else { 1 } {
+                let elite = elite.filter(|_| k == 0);
+                all.push(Arrival { foe: c.foe, elite, x: ax + [0.0, 7.0, -7.0][k], y: ay, t: HERALD + all.len() as i32 * 9 });
+            }
         }
         for a in &all {
             self.cues.push(Cue::Warn(a.x, a.y));
@@ -242,7 +247,8 @@ impl Run {
             return None;
         }
         let (g, top) = (&self.world.grid, y + 44);
-        (top..y + FLOOR + 1).find_map(|feet| {
+        // The lowest there is: up on a hanging block nobody could get at them.
+        (top..y + FLOOR + 1).rev().find_map(|feet| {
             let a = Actor::new(at, feet as f32, k.w, k.h);
             let (x0, y0) = a.cell();
             (y0 > y + CEIL && !a.hits(g, x0, y0, a.w, a.h) && a.footing(g, x0, y0 + a.h - 1, false)).then_some((at, feet as f32))

@@ -136,13 +136,16 @@ pub fn prop_cells(p: Prop, seed: u32) -> (i32, i32, Vec<u16>) {
                     else { (BRASS, if d < 1.5 { 1 } else { 8 - (cx + cy) as i32 / 3 + speck }) }
                 }
                 Prop::Sarcophagus => {
-                    // A long lid with a painted face; whoever is in it is bone.
-                    let half = [4, 5, 6, 6, 6, 5, 6, 7, 8, 8][(y as usize).min(9)] - (y > 26) as i32;
-                    let d = if x < 8 { 8 - x } else { x - 7 };
-                    if d > half { (EMPTY, 0) }
-                    else if (2..6).contains(&y) && d < 4 { if y == 3 && (d == 2) { (CLAY, 0) } else { (CLAY, 13) } }
-                    else if y > 10 && d < half - 2 && y < h - 3 { if y % 5 == 0 { (BONE, 4) } else { (BONE, 9 + speck) } }
-                    else { (SANDSTONE, if y % 6 == 1 { 4 } else { 9 + speck - x / 6 }) }
+                    // A long lid, cut and painted in the likeness of whoever is in it.
+                    match crate::art_buried::COFFIN[y as usize].as_bytes()[x as usize] {
+                        b's' => (SANDSTONE, 10 + speck - x / 5),
+                        b'S' => (SANDSTONE, 3 + speck / 2),
+                        b'c' => (CLAY, 11 + speck / 2),
+                        b'C' => (CLAY, 4 + speck / 2),
+                        b'b' => (BONE, 11 + speck / 2),
+                        b'k' => (CLAY, 0),
+                        _ => (EMPTY, 0),
+                    }
                 }
                 Prop::Plank => (WOOD, if y == 0 { 12 } else { 5 + (hash(x / 11, y, seed) % 4) as i32 + speck / 2 }),
             };

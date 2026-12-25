@@ -332,6 +332,33 @@ fn a_trial_shuts_its_doors_until_three_waves_are_beaten() {
 }
 
 #[test]
+fn a_wave_lasts_until_its_husks_lie_still() {
+    let (mut r, _) = on_trial(4);
+    r.tick(&Input { enter: true, ..Default::default() });
+    // The last wave, with one husk left of it.
+    let (x, y) = r.trial.as_ref().unwrap().corner();
+    let t = r.trial.as_mut().unwrap();
+    (t.wave, t.t, t.coming) = (WAVES, HERALD + 1, Vec::new());
+    r.mobs.clear();
+    r.mobs.push(Mob::new(Foe::Husk, None, 2, (x + 120) as f32, (y + FLOOR) as f32));
+    r.wound(0, r.mobs[0].hp + 1.0, 0.0, 0.0);
+    for _ in 0..100 {
+        r.tick(&Input::default());
+    }
+    assert!(r.mobs.is_empty() && r.hunt.heaps.len() == 1, "it lies in a heap");
+    assert!(r.trial.is_some(), "it isn't over yet");
+    while r.mobs.is_empty() {
+        r.tick(&Input::default());
+        assert!(r.ticks < 1500, "it gets up");
+    }
+    r.wound(0, 1e6, 0.0, 0.0);
+    for _ in 0..60 {
+        r.tick(&Input::default());
+    }
+    assert!(r.trial.is_none() && r.trial_won());
+}
+
+#[test]
 fn whoever_leaves_a_trial_has_lost_it() {
     let (mut r, s) = on_trial(4);
     r.tick(&Input { enter: true, ..Default::default() });

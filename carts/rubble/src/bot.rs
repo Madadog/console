@@ -187,7 +187,9 @@ impl Bot {
             None
         };
         let there = goal.is_some_and(|(gx, gy)| (r.p.a.mid().0 - gx as f32).abs() < 12.0 && (r.p.a.y + r.p.a.h as f32 - gy as f32).abs() < 20.0);
-        if let (Some(e), Some((_, false)) | None, false) = (self.errand, &found, there) {
+        // A prize it fought for is worth digging its way out to.
+        let won = r.trial_won() && self.errand.is_some_and(|e| r.sites.iter().any(|s| s.kind == SiteKind::Trial && (s.x, s.y) == e.0));
+        if let (Some(e), Some((_, false)) | None, false, false) = (self.errand, &found, there, won) {
             // Not within reach.
             self.done.push(e.0);
             self.errand = None;
@@ -215,7 +217,10 @@ impl Bot {
         let loot = r.loot.iter().filter(|l| l.0 != Loot::Potion || hurt).map(|l| (l.1.mid().0 as i32, (l.1.y + l.1.h as f32) as i32));
         let me = r.p.a.mid();
         let far = |p: &(i32, i32)| ((p.0 as f32 - me.0).abs() + (p.1 as f32 - me.1).abs()) as i32;
-        sites.map(|s| (s.x, s.y)).chain(loot).filter(|p| f.room_at(p.0, p.1 - 4) == Some(here)).filter(|p| !self.done.iter().any(|d| (d.0 - p.0).abs() < 14 && (d.1 - p.1).abs() < 24)).min_by_key(far)
+        // Loot gets knocked about; places stay put.
+        let sites = sites.map(|s| (s.x, s.y)).filter(|p| !self.done.contains(p));
+        let loot = loot.filter(|p| !self.done.iter().any(|d| (d.0 - p.0).abs() < 14 && (d.1 - p.1).abs() < 24));
+        sites.chain(loot).filter(|p| f.room_at(p.0, p.1 - 4) == Some(here)).min_by_key(far)
     }
 
     /// The next room on the way to the stairs.

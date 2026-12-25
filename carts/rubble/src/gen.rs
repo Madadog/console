@@ -1175,6 +1175,8 @@ pub fn shade(m: Mat, x: i32, y: i32) -> u8 {
             let bx = x + row * 13;
             if y.rem_euclid(11) == 0 || bx.rem_euclid(26) == 0 { 2 + speck / 2 } else { 7 + (hash(0, y.div_euclid(2), 16) % 4) as i32 + (hash(bx.div_euclid(26), row, 17) % 3) as i32 + speck / 2 }
         }
+        // Drums, one on the other, with flutes cut in them.
+        PILLAR => if y.rem_euclid(18) == 0 { 1 } else { [4, 9, 12, 7][x.rem_euclid(4) as usize] + speck / 2 + (y.rem_euclid(18) == 1) as i32 * 2 },
         OBSIDIAN => 1 + (hash((x + y).div_euclid(6), (x - y).div_euclid(9), 12) % 9) as i32 + speck,
         FUNGUS => 5 + (hash(x.div_euclid(3), y.div_euclid(4), 13) % 5) as i32 + speck - (hash(x.div_euclid(4), y.div_euclid(3), 14).is_multiple_of(9)) as i32 * 5,
         SNOW => 9 + speck + (hash(x.div_euclid(6), y.div_euclid(3), 15) % 3) as i32,

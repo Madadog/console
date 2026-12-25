@@ -205,6 +205,7 @@ impl Run {
                 }
             }
         }
+        self.entomb();
         let weak = tamed(self.route.twist).0;
         for m in self.mobs.iter_mut().filter(|m| !m.kind.is_boss()) {
             m.max_hp *= weak;
@@ -334,6 +335,7 @@ impl Run {
 
     /// Clears away the dead, leaving their pieces as rigid bodies.
     pub(crate) fn bury(&mut self) {
+        self.mind_heaps();
         let mut i = 0;
         while i < self.mobs.len() {
             if self.mobs[i].hp > 0.0 {
@@ -341,21 +343,26 @@ impl Run {
                 continue;
             }
             let m = self.mobs.swap_remove(i);
+            let Some(m) = self.slump(m) else { continue };
             let (x, y) = m.a.mid();
             self.kills += 1;
             self.cues.push(Cue::Kill(x, y));
             let pic = art::foe(m.kind).swap_remove(0);
             let stuff = if m.status.frozen > 0 { ICE } else if self.p.owns(Relic::Midas) { BRASS } else { art::stuff(m.kind) };
-            self.remains(&pic, stuff, m.a, m.a.face, m.size, m.a.vx, m.a.vy);
+            if !m.dust() {
+                self.remains(&pic, stuff, m.a, m.a.face, m.size, m.a.vx, m.a.vy);
+            }
             self.fell(&m);
             self.passing(&m);
-            let coins = if m.kind.is_boss() { 120 } else { 2 + (kit(m.kind).hp / 12.0) as u32 + self.rng.range(0, 3) as u32 } * if m.elite.is_some() { 2 } else { 1 };
+            // Of those that come by the handful, one has little on it.
+            let tiny = m.kind == Foe::Scarab;
+            let coins = if m.kind.is_boss() { 120 } else if tiny { 1 } else { 2 + (kit(m.kind).hp / 12.0) as u32 + self.rng.range(0, 3) as u32 } * if m.elite.is_some() { 2 } else { 1 };
             self.world.spray(x, y, COIN, coins, 110.0);
             let heal = worth::LEECH * self.p.has(Boon::Leech) as f32;
             if heal > 0.0 && self.p.hp > 0.0 {
                 self.p.heal(heal);
             }
-            if self.rng.chance(9) {
+            if self.rng.chance(if tiny { 2 } else { 9 }) {
                 self.loot.push((Loot::Potion, Actor::new(x, y, 6, 8)));
             }
         }
