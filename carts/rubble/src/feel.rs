@@ -178,7 +178,7 @@ impl Game {
                 Cue::Clink | Cue::Swap => self.sfx.play(0, sfx::CLINK),
                 Cue::Level => {
                     self.sfx.play(2, sfx::LEVEL);
-                    self.feel.tell(Say::Text("LEVEL UP: ONE MORE BOON AT THE STAIRS"));
+                    self.feel.tell(Say::Text("LEVEL UP: ONE MORE BOON AT A WAYSTONE"));
                 }
                 Cue::Found(name) => {
                     self.sfx.play(2, sfx::FOUND);

@@ -194,7 +194,8 @@ impl Game {
         shaded("LV", 6, 25, PALE);
         shadedf!(16, 25, if p.shine > 0 { GOLD } else { PAPER }, "{}", p.level);
         shadedf!(28, 25, GOLD, "{} GOLD", p.gold);
-        shaded(depth_name(run.tract().depth).as_str(), 6, 33, PALE);
+        let (t, deep) = (run.tract(), depth_name(run.tract().depth));
+        shaded(if t.depth == 0 { t.place().name() } else { deep.as_str() }, 6, 33, PALE);
         if p.picks > 0 {
             shadedf!(6, 41, if self.t / 24 % 3 > 0 { GOLD } else { PAPER }, "{} BOON{} WAIT{} AT A WAYSTONE", p.picks, if p.picks > 1 { "S" } else { "" }, if p.picks > 1 { "" } else { "S" });
         }
@@ -249,13 +250,13 @@ impl Game {
             [
                 "PAD: WALK   A: JUMP, AGAIN OFF WALLS   DOWN: DROP   UP: CLIMB   Y: DODGE",
                 "B: STRIKE   X: SPECIAL   DOWN AND X: USE TOOL   DOWN AND Y: NEXT TOOL",
-                "START: USE STAIRS AND PLACES, ELSEWHERE PAUSE   SELECT: MAP",
+                "START: TALK, USE PLACES, ELSEWHERE PAUSE   SELECT: MAP",
             ]
         } else {
             [
                 "A D: WALK   SPACE: JUMP, AGAIN OFF WALLS   S: DROP   W: CLIMB   SHIFT: DODGE",
                 "LEFT MOUSE: STRIKE   RIGHT MOUSE OR Q: SPECIAL   F: USE TOOL   R: NEXT TOOL",
-                "E: USE STAIRS AND PLACES   M: MAP   P: PAUSE",
+                "E: TALK, USE PLACES   M: MAP   P: PAUSE",
             ]
         };
         for (k, l) in lines.into_iter().enumerate() {
@@ -448,7 +449,7 @@ impl Game {
             Card::Tool(t) => (Icon::Tool(*t), t.text(), None),
             Card::Draught => (Icon::Potion, ("DRAUGHT", "HEALS 40"), None),
             Card::Relic(r) => (Icon::Relic(*r), r.text(), None),
-            Card::Out => (Icon::Sky, ("OUT", "UP THE LAST STAIRS, WITH\nALL YOU CARRY"), None),
+            Card::Out => (Icon::Sky, ("OUT", "HOME INTO THE LIGHT, WITH\nALL YOU CARRY"), None),
             Card::Deeper => (Icon::Stairs, ("NOT YET", "THE SHAFT GOES ON DOWN.\nIT ONLY GETS WORSE"), None),
         };
         let edge = rarity.map_or(icon.color(), rarity_color);
