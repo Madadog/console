@@ -89,8 +89,8 @@ impl Game {
         if m.hidden() || m.link() {
             return;
         }
-        if m.kind == Foe::Worm {
-            // `draw_boss_works` has drawn it.
+        if m.kind == Foe::Worm || m.limp.lies() {
+            // `draw_boss_works` has drawn it, or its limbs lie about.
             return self.marks(m, t);
         }
         let pics = &self.foes[m.kind as usize];
@@ -109,7 +109,7 @@ impl Game {
         let at = Xform::translate(-p.w as f32 / 2.0, -p.h as f32);
         // Upside down on a ceiling: the feet are up.
         let fy = if sy < 0.0 { m.a.y } else { fy };
-        let at = at.scale(m.a.face * m.size * sx, m.size * sy).rotate(tilt + lean).then_translate(fx, fy);
+        let at = at.scale(m.a.face * m.size * sx, m.size * sy).rotate(tilt + lean + m.limp.lean()).then_translate(fx, fy);
         if let Some(e) = m.elite.filter(|_| m.act != Act::Hide || m.kind != Foe::Mimic) {
             // A coloured rim that breathes.
             blend(Blend::Add);

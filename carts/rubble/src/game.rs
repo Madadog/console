@@ -431,7 +431,13 @@ impl Game {
                         if self.over == 1 && self.demo.is_none() {
                             finish(&mut self.best, &mut self.kept, run);
                         }
+                        run.view = Some((self.cam.0 + W as f32 / 2.0, self.cam.1 + H as f32 / 2.0));
                         run.tick(&Input::default());
+                        // Wherever the body falls, the camera goes along.
+                        let (x, y) = run.p.a.mid();
+                        let to = frame_on(run, x, y);
+                        self.cam.0 += (to.0 - self.cam.0) * 0.1;
+                        self.cam.1 += (to.1 - self.cam.1) * 0.1;
                         if self.over > 300 && self.demo.is_some() {
                             // On with the next class.
                             self.pick = (self.pick + 1) % CLASSES.len();

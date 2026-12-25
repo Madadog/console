@@ -6,6 +6,7 @@ use crate::art;
 use crate::atlas::Tract;
 use crate::cells::*;
 use crate::gen::*;
+use crate::limp::gilt;
 use crate::world::*;
 pub use crate::{actor::*, arms::*, foe_shots::*, foes::*, hang::*, machines::*, mods::*, realm::*, relics::*, shots::*, sites::*, status::*, trial::*};
 use rapier2d::prelude::Vector;
@@ -146,6 +147,8 @@ pub struct Run {
     /// Where foes think the player is, while a decoy stands.
     pub lure: Option<(f32, f32)>,
     pub trial: Option<Trial>,
+    /// The player's body, once they are dead.
+    pub(crate) laid: Option<u32>,
 }
 
 
@@ -203,6 +206,7 @@ impl Run {
             tricks: Tricks::default(),
             lure: None,
             trial: None,
+            laid: None,
         }
     }
 
@@ -249,6 +253,7 @@ impl Run {
             State::Dead => {
                 // The dust goes on settling.
                 self.world.step();
+                self.mourn();
                 self.fx.append(&mut self.world.fx);
                 return;
             }
@@ -286,9 +291,7 @@ impl Run {
             self.cues.push(Cue::Die);
             self.drop_ball();
             self.drop_block();
-            let (vx, vy) = (self.p.a.vx, self.p.a.vy);
-            let pic = art::player(self.p.class).swap_remove(0);
-            self.remains(&pic, FLESH, self.p.a, self.p.a.face, 1.0, vx, vy);
+            self.fall();
         } else if inp.enter && self.use_site() {
         } else if inp.enter && self.at_exit() && self.exit_open() && self.is_last() {
             self.threshold();
@@ -318,11 +321,7 @@ impl Run {
             let (x, y) = m.a.mid();
             self.kills += 1;
             self.cues.push(Cue::Kill(x, y));
-            let pic = art::foe(m.kind).swap_remove(0);
-            let stuff = if m.status.frozen > 0 { ICE } else if self.p.owns(Relic::Midas) { BRASS } else { art::stuff(m.kind) };
-            if !m.dust() {
-                self.remains(&pic, stuff, m.a, m.a.face, m.size, m.a.vx, m.a.vy);
-            }
+            self.lay_out(&m);
             self.fell(&m);
             self.passing(&m);
             // Of those that come by the handful, one has little on it.
@@ -351,8 +350,11 @@ impl Run {
                 // Keep the sprite's light and dark in the material's shades.
                 let lum = (c[0] as u32 * 3 + c[1] as u32 * 5 + c[2] as u32 * 2) / 10;
                 // What is turned to gold has some real gold in it.
-                let m = if m == BRASS && (i * 7 + y) % 9 == 0 && self.p.owns(Relic::Midas) { ORE } else { m };
-                if c[3] == 0 { 0 } else { cell(m, (lum / 16) as u8) }
+                match c[3] {
+                    0 => 0,
+                    _ if m == BRASS && self.p.owns(Relic::Midas) => gilt(i, y, (lum / 16) as u8),
+                    _ => cell(m, (lum / 16) as u8),
+                }
             })
             .collect();
         let (x, y) = (a.mid().0, a.y + a.h as f32 - h as f32 / 2.0);
@@ -400,7 +402,7 @@ impl Run {
                         continue;
                     }
                     last = Some(s);
-                    if spare_thrown && w.bodies[s as usize].as_ref().is_none_or(|b| b.thrown > 0) {
+                    if spare_thrown && w.bodies[s as usize].as_ref().is_none_or(|b| b.thrown > 0 || b.limb.soft()) {
                         continue;
                     }
                     let (mut vx, mut vy) = w.velocity(s as usize);
@@ -427,7 +429,7 @@ impl Run {
         for i in 0..self.mobs.len() {
             let a = self.mobs[i].a;
             let away = self.mobs[i].ghost() && (self.mobs[i].kind != Foe::Worm || self.hunt.worm.covers(a.mid().1));
-            if self.mobs[i].crushed > 0 || away || !self.world.grid.holds(a.x as i32, a.y as i32, a.x as i32 + a.w, a.y as i32 + a.h, 4) {
+            if self.mobs[i].crushed > 0 || self.mobs[i].limp.lies() || away || !self.world.grid.holds(a.x as i32, a.y as i32, a.x as i32 + a.w, a.y as i32 + a.h, 4) {
                 continue;
             }
             // The warden shrugs off its own boulders.

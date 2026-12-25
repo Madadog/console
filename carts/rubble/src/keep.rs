@@ -9,6 +9,7 @@ use crate::cells::*;
 use crate::chains::End;
 use crate::gen::*;
 use crate::props::prop_cells;
+use crate::ragdoll::Limb;
 use crate::save::{In, Out};
 use crate::sim::*;
 use crate::world::*;
@@ -180,7 +181,8 @@ impl World {
     fn strays(&self) -> Vec<(Tract, Vec<u8>)> {
         let kept: BTreeSet<usize> = self.hung.iter().filter_map(|h| self.whole(h)).flatten().collect();
         let asleep = self.dormant.iter().map(|d| (d.origin, d.place, d.prop, d.plank, d.w, d.h, &d.cells));
-        let awake = self.bodies.iter().enumerate().filter(|(s, _)| !kept.contains(s));
+        // The fallen don't outlast a session: they only hang together as dolls.
+        let awake = self.bodies.iter().enumerate().filter(|(s, b)| !kept.contains(s) && b.as_ref().is_some_and(|b| b.limb == Limb::No));
         let awake = awake.filter_map(|(_, b)| b.as_ref()).map(|b| (b.origin, b.pose, b.prop, b.plank, b.w, b.h, &b.cells));
         let mut out = Vec::new();
         for (origin, p, prop, plank, w, h, cells) in asleep.chain(awake) {

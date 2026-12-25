@@ -449,7 +449,7 @@ impl Bot {
         for (k, b) in r.world.bodies.iter().enumerate() {
             let Some(b) = b else { continue };
             let (dx, dy) = (x - b.pose.x, y - b.pose.y);
-            if b.thrown > 0 || dx.hypot(dy) > 80.0 || r.world.mass(k) < 0.4 {
+            if b.thrown > 0 || b.limb.soft() || dx.hypot(dy) > 80.0 || r.world.mass(k) < 0.4 {
                 continue;
             }
             let (vx, vy) = r.world.velocity(k);

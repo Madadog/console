@@ -279,6 +279,15 @@ fn a_piston_comes_down_with_the_ceiling_that_held_it() {
 }
 
 #[test]
+fn a_piston_of_which_nothing_is_left_is_gone() {
+    let mut r = with(Gadget::Piston(60), 250, 200, 330.0);
+    idle(&mut r, 5);
+    fill(&mut r.world.grid, 230, 180, 40, 60, EMPTY);
+    idle(&mut r, 5);
+    assert!(r.machines.is_empty());
+}
+
+#[test]
 fn a_piston_goes_back_through_what_has_settled_on_it() {
     let mut r = with(Gadget::Piston(60), 250, 200, 330.0);
     until(&mut r, 400, |r| r.machines[0].beat == Beat::Hold).unwrap();

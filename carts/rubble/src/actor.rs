@@ -86,7 +86,7 @@ impl Actor {
         let m = (c >> 8) as Mat;
         match info(m).kind {
             Kind::Solid => !is_platform(m) && g.speck(x, y).is_none(),
-            Kind::Powder => true,
+            Kind::Powder => !g.strewn(x, y),
             Kind::Body => !g.lax[c as u8 as usize] && !self.inside.contains(&Some(c as u8)),
             _ => false,
         }
@@ -137,6 +137,7 @@ impl Actor {
                 let c = w.grid.raw(x, y);
                 let m = (c >> 8) as Mat;
                 match info(m).kind {
+                    Kind::Body if w.grid.limp[c as u8 as usize] => {}
                     Kind::Body => {
                         // Remember each body, and the highest it reaches.
                         for b in &mut bodies {

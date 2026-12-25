@@ -4,6 +4,7 @@
 use crate::art_buried::heap;
 use crate::cells::*;
 use crate::gen::*;
+use crate::ragdoll::Limb;
 use crate::sim::*;
 use crate::world::*;
 use rapier2d::prelude::Vector;
@@ -291,7 +292,7 @@ impl Run {
     /// A husk that was only cut down slumps into a heap, and gets up again
     /// once. Hands back whoever is dead for good: also a husk that was on fire,
     /// frozen through, in acid, or hit so hard that nothing is left of it.
-    pub(crate) fn slump(&mut self, m: Mob) -> Option<Mob> {
+    pub(crate) fn slump(&mut self, mut m: Mob) -> Option<Mob> {
         let spent = m.phase > 0 || m.status.burn > 0 || m.status.frozen > 0 || m.a.hot > 0 || m.a.sour > 0 || m.hp < -0.5 * m.max_hp;
         if m.kind != Foe::Husk || spent {
             return Some(m);
@@ -302,6 +303,7 @@ impl Run {
         if self.world.add_body(w, h, cells, Place::at(x, y), Vector::new(m.a.vx * 0.4, -30.0), 0.0, None).is_none() {
             return Some(m);
         }
+        self.clear_up(&mut m);
         self.world.spray(x, y - 4.0, SAND, 8, 70.0);
         self.fx.push(Fx::Crack(x, y, 12));
         self.hunt.heaps.push(Heap { x, y, t: LIES, need, tries: 0, mob: m });
@@ -324,7 +326,8 @@ impl Run {
         if h.t % 4 != 0 {
             return true;
         }
-        let near = |b: &Body| (b.pose.x - h.x).hypot(b.pose.y - h.y) < PIECES;
+        // Not the limbs of others who fell there.
+        let near = |b: &Body| b.limb == Limb::No && (b.pose.x - h.x).hypot(b.pose.y - h.y) < PIECES;
         let mut pieces = Vec::new();
         let (mut n, mut alight, mut sx, mut sy) = (0, false, 0.0, 0.0);
         for (s, b) in self.world.bodies.iter().enumerate() {
@@ -364,7 +367,7 @@ impl Run {
         let a = Actor::new(h.x, feet, m.a.w, m.a.h);
         let (x0, y0) = a.cell();
         let g = &self.world.grid;
-        let theirs = |x: i32, y: i32| g.body(x, y).is_some_and(|s| !pieces.contains(&(s as usize)));
+        let theirs = |x: i32, y: i32| g.body(x, y).is_some_and(|s| !g.limp[s as usize] && !pieces.contains(&(s as usize)));
         let under = |x: i32, y: i32| theirs(x, y) || g.kind(x, y) == Kind::Solid && !is_platform(g.mat(x, y));
         if (0..a.w * (a.h - 5)).any(|i| under(x0 + i % a.w, y0 + i / a.w)) {
             // Something lies on top of it: a push from below.

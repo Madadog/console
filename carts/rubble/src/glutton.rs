@@ -229,7 +229,7 @@ impl Run {
 
     /// How far the body in slot `s` is from its mouth, if it draws it in.
     fn sucks(&self, m: &Mob, x: f32, y: f32, s: usize) -> Option<f32> {
-        let b = self.world.bodies[s].as_ref().filter(|b| !b.tied && !b.far && b.w.max(b.h) <= THROAT)?;
+        let b = self.world.bodies[s].as_ref().filter(|b| !b.tied && !b.far && b.limb.free() && b.w.max(b.h) <= THROAT)?;
         let (dx, dy) = ((b.pose.x - x) * m.a.face, b.pose.y - y);
         let d = dx.hypot(dy);
         (dx > -10.0 && d < 125.0 && dy.abs() < 16.0 + 0.4 * d).then_some(d)

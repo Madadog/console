@@ -307,6 +307,8 @@ pub struct Grid {
     pub budget: u32,
     /// Slots of bodies that are walked on but not into: a bridge's planks.
     pub lax: [bool; 256],
+    /// Slots of the limbs of the fallen, whom people walk right through.
+    pub limp: [bool; 256],
     /// What lies on belts, for `run_belts`.
     rides: Vec<Ride>,
     seen: Box<[u16; AREA]>,
@@ -364,6 +366,7 @@ impl Grid {
             visited: 0,
             budget: 60_000,
             lax: [false; 256],
+            limp: [false; 256],
             rides: Vec::new(),
             seen: zeroed(),
             stamp: 0,
@@ -427,9 +430,15 @@ impl Grid {
         let c = self.raw(x, y);
         match (c >> 8) as Mat {
             BEAM | CHAIN | GRATE => true,
-            BODY => self.lax[c as u8 as usize],
+            BODY => self.lax[c as u8 as usize] && !self.limp[c as u8 as usize],
             _ => false,
         }
+    }
+
+    /// Whether a cell is loose stuff lying on somebody: it is no more in the
+    /// way than they are.
+    pub fn strewn(&self, x: i32, y: i32) -> bool {
+        FACTS[self.mat(x, y) as usize] & F_POWDER != 0 && (y + 1..y + 4).any(|y| self.body(x, y).is_some_and(|s| self.limp[s as usize]))
     }
 
     /// Whether a cell stops people whichever way they go.

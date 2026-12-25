@@ -8,6 +8,7 @@ use crate::sim::*;
 use crate::bosses::smelter_armour;
 use crate::engine::Plant;
 use crate::glutton::Belly;
+use crate::limp::Limp;
 use crate::worm::Worm;
 use crate::world::*;
 
@@ -209,6 +210,8 @@ pub struct Mob {
     pub thrall: bool,
     /// The loose stuff a dervish holds.
     pub load: Vec<u16>,
+    /// Whether it is on its feet: see `limp.rs`.
+    pub limp: Limp,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -400,6 +403,7 @@ fn blank() -> Mob {
         phase: 0,
         thrall: false,
         load: Vec::new(),
+        limp: Limp::default(),
     }
 }
 
@@ -420,7 +424,7 @@ impl Run {
             return;
         }
         for i in 0..self.mobs.len() {
-            if self.mobs[i].link() {
+            if self.mobs[i].link() || self.lies(i) {
                 continue;
             }
             let a = &self.mobs[i].a;
@@ -915,6 +919,7 @@ impl Run {
         if self.mobs[i].kind == Foe::Dervish {
             self.shed(i, dmg / scale, vx);
         }
+        self.knock(i, dmg, (vx, vy), how);
     }
 
     /// A shocked foe passes the blow on to those near it, and further through

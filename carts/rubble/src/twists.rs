@@ -84,7 +84,7 @@ impl Run {
             // Bits over everyone who is near, and more around the player.
             // Fewer where a lot has come down already.
             let gap = self.rng.range(30, 44) as f32;
-            let lying = self.world.bodies.iter().flatten().filter(|b| b.prop.is_none() && !b.tied && (b.pose.x - px).abs() < 150.0 && (b.pose.y - py).abs() < 100.0).count();
+            let lying = self.world.bodies.iter().flatten().filter(|b| b.prop.is_none() && !b.tied && !b.limb.soft() && (b.pose.x - px).abs() < 150.0 && (b.pose.y - py).abs() < 100.0).count();
             self.quake_roof((6 - lying as i32 / 5).clamp(1, 5), gap, 34);
             let near: Vec<(f32, f32)> = self.mobs.iter().map(|m| m.a.mid()).filter(|m| (m.0 - px).abs() < 200.0 && (m.1 - py).abs() < 90.0).take(4).collect();
             for (k, (x, y)) in near.into_iter().enumerate() {

@@ -343,8 +343,10 @@ impl Game {
     fn draw_end(&self, run: &Run) {
         let p = &run.p;
         let won = run.state == State::Won;
-        rectfill(0, 0, W, H, rgba(8, 4, 12, (self.over * 3).min(200) as u8));
-        if self.over <= 40 {
+        // The dead get a moment to come to rest first.
+        let over = self.over.saturating_sub(if won { 0 } else { 25 });
+        rectfill(0, 0, W, H, rgba(8, 4, 12, (over * 3).min(200) as u8));
+        if over <= 40 {
             return;
         }
         font(FONT_8X8, 2);
