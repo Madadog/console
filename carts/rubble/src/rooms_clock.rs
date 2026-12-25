@@ -23,6 +23,13 @@ impl Draft<'_> {
         self.rect(x, self.floor, w, 5, tread(way));
     }
 
+    /// The same with a lip at its far end: people step over it, and what the
+    /// belt brings stays there, clear of doors and shafts.
+    fn feed(&mut self, x: i32, w: i32, way: i32) {
+        self.belt_floor(x, w, way);
+        self.rect(if way > 0 { x + w } else { x - 4 }, self.floor - 3, 4, 3, BRASS);
+    }
+
     /// A press in the ceiling that comes down to a hand's breadth over the floor.
     fn press(&mut self, x: i32) {
         self.laden = true;
@@ -47,7 +54,7 @@ impl Draft<'_> {
 
     /// The way from this side of the room towards its middle, if it ends at a
     /// wall with nothing in the way at this height.
-    fn from_wall(&self, i: usize, h: Span) -> Option<(i32, i32)> {
+    fn by_wall(&self, i: usize, h: Span) -> Option<(i32, i32)> {
         let last = i == 2 * self.size.0 as usize - 1;
         let side = if i == 0 { LEFT } else if last { RIGHT } else { return None };
         let c = self.at(if i == 0 { 0 } else { self.size.0 - 1 }, self.size.1 - 1);
@@ -63,7 +70,7 @@ impl Draft<'_> {
                 // Belts up on brackets, loaded, behind boards. What comes down
                 // is carried back to the wall by the belt on the floor.
                 for (i, &h) in halves.iter().enumerate() {
-                    let Some((x, d)) = self.from_wall(i, h) else {
+                    let Some((x, d)) = self.by_wall(i, h) else {
                         self.short_line(h, tops[i], if i % 2 == 0 { 1 } else { -1 });
                         continue;
                     };
@@ -114,7 +121,7 @@ impl Draft<'_> {
             }
             (2, None) => {
                 for (i, &h) in halves.iter().enumerate() {
-                    let Some((x, d)) = self.from_wall(i, h) else {
+                    let Some((x, d)) = self.by_wall(i, h) else {
                         self.short_line(h, tops[i], if i % 2 == 0 { -1 } else { 1 });
                         continue;
                     };
@@ -131,10 +138,12 @@ impl Draft<'_> {
             (_, Some((a, b))) => {
                 // The press line: one long belt under a row of presses.
                 let way = if self.r.chance(50) { 1 } else { -1 };
-                self.belt_floor(a + 6, b - a - 12, way);
+                self.feed(a + 10, b - a - 20, way);
+                // One of them at the very end, where everything gets to.
                 let n = ((b - a) / 74).max(2);
+                let end = if way > 0 { b - 22 } else { a + 22 };
                 for i in 0..n {
-                    self.press(a + (b - a) * (2 * i + 1) / (2 * n));
+                    self.press(end - way * i * (b - a - 60) / (n - 1));
                 }
                 let start = if way > 0 { a + 22 } else { b - 22 };
                 for (i, p) in [Prop::Crate, Prop::Barrel, Prop::Crate].into_iter().enumerate() {
@@ -155,10 +164,13 @@ impl Draft<'_> {
         if w < 50 {
             return self.prop(Prop::Gear, (h.0 + h.1) / 2, self.floor);
         }
-        self.belt_floor(h.0 + 5, w - 10, way);
-        self.press((t.0 + t.1) / 2 + way * 6);
+        // It feeds the press.
+        let x = (t.0 + t.1) / 2 + way * 8;
+        let from = if way > 0 { h.0 + 5 } else { h.1 - 5 };
+        self.feed(from.min(x + way * 13), (x + way * 13 - from).abs(), way);
+        self.press(x);
         let p = if self.r.chance(50) { Prop::Crate } else { Prop::Gear };
-        self.prop(p, if way > 0 { h.0 + 16 } else { h.1 - 16 }, self.floor);
+        self.prop(p, from + way * 11, self.floor);
     }
 
     // --------------------------------------------------------------- boilers
@@ -309,12 +321,13 @@ impl Draft<'_> {
         if !own && self.r.chance(35) {
             self.prop(Prop::Gear, x, self.floor);
         }
-        if matches!(self.theme, Theme::Works | Theme::Hall | Theme::Barracks) && self.r.chance(if own { 45 } else { 30 }) {
+        let hill = self.theme == Theme::Works && self.style == 2 && self.wide().is_some();
+        if matches!(self.theme, Theme::Works | Theme::Hall | Theme::Barracks) && !hill && h.1 - h.0 > 60 && self.r.chance(if own { 45 } else { 30 }) {
             // By the shaft, against whoever comes in through the door.
             let i = i as i32;
             let (c, way) = (i / 2 * ROOM_W, if i % 2 == 0 { -1 } else { 1 });
             if self.at(i / 2, self.size.1 - 1).doors & DOWN != 0 || self.wide().is_none() {
-                self.dart_post(c + if way < 0 { 102 } else { 154 }, way);
+                return self.dart_post(c + if way < 0 { 96 } else { 160 }, way);
             }
         }
         if self.theme == Theme::Hall && !self.pits && self.r.chance(35) {

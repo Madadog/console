@@ -37,8 +37,8 @@ pub(crate) fn foe(f: Foe) -> Vec<Pic> {
     match f {
         // Bolted to a ceiling, and on the legs it has for the floor.
         Foe::Sentry => vec![
-            draw(&["HhhHHHHhhH", "H.4HhhH4.H", "...4HH4...", "..322223..", ".32111223.", ".21122222.", ".32222233.", "..433334..", "...4444..."]),
-            draw(&["...4444...", "..322223..", ".32111223.", ".21122222.", ".32222233.", ".H433334H.", "H.H4444H.H", "H..H..H..H", ".H......H."]),
+            draw(&["HhhhhhhhhH", "H.HHhhHH.H", "...HhhH...", "..122221..", ".21111222.", ".11112222.", ".21122223.", "..322233..", "...3333..."]),
+            draw(&["...3333...", "..122221..", ".21111222.", ".11112222.", ".21122223.", ".H322233H.", "H.h3333h.H", "H..H..H..H", ".H......H."]),
         ],
         // Its head low, a wheel in its flank: standing, stretched out, gathered.
         Foe::Hound => stand(
