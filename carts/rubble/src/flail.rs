@@ -114,7 +114,7 @@ fn mix((a, b): (f32, f32), k: f32) -> f32 {
 
 /// How hard a ball hits at a speed, in blows of the weapon.
 fn heft(speed: f32) -> f32 {
-    0.35 + 3.0 * (speed / SPEED.1).min(1.15).powi(3)
+    0.35 + 2.4 * (speed / SPEED.1).min(1.15).powi(3)
 }
 
 /// The cells of a disc.
@@ -719,7 +719,7 @@ impl Run {
                 let Some(i) = foe else { return self.send_home(b) };
                 let m = &mut self.mobs[i];
                 (b.x, b.y) = m.a.mid();
-                m.stun = m.stun.max(if light { 45 } else { 6 });
+                m.stun = m.stun.max(if light { 36 } else { 6 });
                 if light && taut {
                     (m.a.vx, m.a.vy, m.a.ground) = (c * 400.0, s * 400.0 - 15.0, false);
                 }
