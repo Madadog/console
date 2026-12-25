@@ -24,7 +24,7 @@ pub(crate) fn hut(yard: &mut Yard, r: &mut Rng, x: i32, y: i32) {
     // Moss has got at the thatch.
     yard.stain((x - 40, deck - 64, 80, 40), THATCH, MOSS, 34, 5);
     yard.fill(x + side * 33 - 5, y - 18, 10, 2, BEAM);
-    yard.prop(Prop::Brazier, x + side * 6, deck);
+    yard.backs.push(Back::Scene(Scene::Hearth, x + side * 6, deck));
     yard.backs.push(Back::Scene(Scene::Shelf, x - side * 6, deck));
     yard.put(Thing::Torch, x - side * 32, deck - 20);
     yard.treasure(r, x - side * 14, deck);
@@ -45,7 +45,7 @@ pub(crate) fn toadstools(yard: &mut Yard, r: &mut Rng, x: i32, y: i32) {
         cap(yard, x + side * off, tall, half);
     }
     yard.prop(Prop::Puffball, x + side * 20, y);
-    yard.treasure(r, x + side * 4, y - 74 - 13);
+    yard.put(Thing::Site(SiteKind::Cache), x + side * 4, y - 74 - 13);
 }
 
 /// A giant that fell long ago, and is hollow. One walks through it, or over.
@@ -123,8 +123,8 @@ pub(crate) fn mill(yard: &mut Yard, r: &mut Rng, x: i32, y: i32) {
     yard.gable(x, top, head + 5, 30, THATCH);
     yard.backs.push(Back::Scene(Scene::Sails, x, top + 4));
     let side = if r.chance(50) { -1 } else { 1 };
-    yard.prop(Prop::Crate, x + side * 10, y);
-    yard.prop(Prop::Barrel, x - side * 8, y - STOREY);
+    yard.prop(Prop::Crate, x + side * 9, y - STOREY);
+    yard.prop(Prop::Barrel, x - side * 11, y - STOREY);
     yard.heap(x + side * 8, y - 2 * STOREY, 7, 5, SPLINT);
     yard.put(Thing::Torch, x, y - 22);
     yard.treasure(r, x, y - storeys * STOREY);
@@ -140,7 +140,7 @@ pub(crate) fn farm(yard: &mut Yard, r: &mut Rng, x: i32, y: i32) {
     yard.heap(barn - side * 22, y - STOREY, 11, 7, THATCH);
     yard.heap(barn - side * 14, y, 11, 7, THATCH);
     yard.treasure(r, barn, y - STOREY);
-    yard.prop(Prop::Barrel, barn + side * 22, y);
+    yard.prop(Prop::Barrel, barn + side * 9, y);
     yard.prop(Prop::Cart, x - side * 6, y);
     // Furrows, with corn as high as one's chest.
     let (a, b) = ((x + side * 14).min(x + side * 88), (x + side * 14).max(x + side * 88));
@@ -148,15 +148,15 @@ pub(crate) fn farm(yard: &mut Yard, r: &mut Rng, x: i32, y: i32) {
     for at in (a..b).step_by(2) {
         yard.fill(at, y - r.range(10, 16), 1, 16, GRASS);
         if r.chance(60) {
-            yard.fill(at, y - 17, 1, 4, THATCH);
+            yard.fill(at, y - 17, 1, 4, STRAW);
         }
     }
     let crow = x + side * 50;
     yard.fill(crow, y - 30, 2, 30, BEAM);
     yard.fill(crow - 9, y - 23, 20, 2, BEAM);
-    yard.fill(crow - 5, y - 21, 12, 9, LINEN);
-    yard.op(Op::Ellipse(crow, y - 31, 4, 4, LINEN));
-    yard.fill(crow - 6, y - 36, 14, 2, THATCH);
+    yard.fill(crow - 5, y - 21, 12, 9, STRAW);
+    yard.op(Op::Ellipse(crow, y - 31, 4, 4, STRAW));
+    yard.fill(crow - 6, y - 36, 14, 2, STRAW);
     yard.fence(a, y, 18);
 }
 
@@ -194,7 +194,7 @@ pub(crate) fn wreck(yard: &mut Yard, r: &mut Rng, x: i32, y: i32) {
     yard.limb(at(-8, 8), at(6, -74), (2.0, 1.4), BEAM);
     yard.limb(at(-19, -59), at(25, -52), (1.0, 1.0), BEAM);
     for k in 0..12 {
-        yard.fill(at(-16 + k * 3, 0).0, y - 57 + k / 2, 3, r.range(9, 27), LINEN);
+        yard.fill(at(-16 + k * 3, 0).0, y - 57 + k / 2, 3, r.range(9, 16), LINEN);
     }
     yard.put(Thing::Torch, at(-56, 0).0, y - 33);
     yard.prop(Prop::Barrel, at(30, 0).0, y + 8);

@@ -15,6 +15,8 @@ use crate::sim::*;
 
 pub struct Bot {
     pub sharp: bool,
+    /// Where it was told to go, before anything else.
+    pub told: Option<(i32, i32)>,
     t: u32,
     search: Search,
     step: Option<Step>,
@@ -48,7 +50,7 @@ pub enum Choice {
 
 impl Bot {
     pub fn new(sharp: bool) -> Bot {
-        Bot { sharp, t: 0, search: Search::default(), step: None, mark: (0.0, 0.0), stuck: 0, shut: Vec::new(), done: Vec::new(), errand: None, bound: None, ahead: 0.0, place: None, aloft: 0, climb: 0, bout: (0.0, 0, 0) }
+        Bot { sharp, told: None, t: 0, search: Search::default(), step: None, mark: (0.0, 0.0), stuck: 0, shut: Vec::new(), done: Vec::new(), errand: None, bound: None, ahead: 0.0, place: None, aloft: 0, climb: 0, bout: (0.0, 0, 0) }
     }
 
     /// What it is up to, in words.
@@ -171,7 +173,7 @@ impl Bot {
         if self.errand.is_none() {
             self.errand = self.wish(r, here).map(|p| (p, self.t));
         }
-        let mut goal = self.errand.map(|e| e.0);
+        let mut goal = self.told.or(self.errand.map(|e| e.0));
         let down = here == f.exit && r.exit_open();
         if goal.is_none() && down && r.is_last() {
             goal = Some(f.exit_pos());

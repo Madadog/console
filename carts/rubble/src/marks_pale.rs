@@ -25,21 +25,20 @@ pub(crate) fn tarn(yard: &mut Yard, r: &mut Rng, x: i32, y: i32) {
     yard.prop(Prop::IceBlock, x + 58, y);
 }
 
-/// A hunter's camp: skins over poles, a fire, and what the snow has not covered.
+/// A hunter's camp: skins over poles, a light, and what the snow has not covered.
 pub(crate) fn camp(yard: &mut Yard, r: &mut Rng, x: i32, y: i32) {
     let side = if r.chance(50) { -1 } else { 1 };
     yard.floor(x - 34, y, 68, 3, DIRT);
     yard.awning(x - side * 14, y, 24, 44);
     yard.backs.push(Back::Scene(Scene::Bed, x - side * 20, y));
-    yard.prop(Prop::Brazier, x + side * 24, y);
-    yard.prop(Prop::Crate, x - side * 32, y);
+    yard.put(Thing::Torch, x + side * 6, y - 22);
     // Hides, hung up to dry.
     let rack = x + side * 42;
     yard.fill(rack - 9, y - 24, 2, 24, BEAM);
     yard.fill(rack + 8, y - 24, 2, 24, BEAM);
     yard.fill(rack - 11, y - 24, 23, 1, BEAM);
-    yard.fill(rack - 5, y - 23, 5, 11, LINEN);
-    yard.fill(rack + 2, y - 23, 4, 8, LINEN);
+    yard.fill(rack - 5, y - 23, 5, 11, RIB);
+    yard.fill(rack + 2, y - 23, 4, 8, RIB);
     yard.treasure(r, x - side * 6, y);
 }
 
@@ -201,6 +200,7 @@ pub(crate) fn graves(yard: &mut Yard, r: &mut Rng, x: i32, y: i32) {
     yard.prop(Prop::Coffin, open, y + 17);
     let tree = x - side * 44;
     bare(yard, r, tree, y, 66);
-    yard.limb((tree, y - 46), (tree + side * 26, y - 52), (2.6, 1.8), TRUNK);
-    yard.put(Thing::Chain(14, Load::Prop(Prop::Cage)), tree + side * 22, y - 40);
+    // High enough to walk under.
+    yard.limb((tree, y - 60), (tree + side * 26, y - 64), (2.6, 1.8), TRUNK);
+    yard.put(Thing::Chain(9, Load::Prop(Prop::Cage)), tree + side * 22, y - 52);
 }

@@ -2,12 +2,14 @@
 //! stands there is where it says, and that trees come down.
 
 use crate::atlas::*;
+use crate::bot::Bot;
 use crate::cells::*;
 use crate::gen::*;
 use crate::lands::*;
 use crate::ops::*;
 use crate::plants;
 use crate::sim::*;
+use crate::soils::SPAN;
 use crate::tests::*;
 use crate::tests_rooms::Reach;
 use crate::world::*;
@@ -169,6 +171,53 @@ fn every_land_can_be_crossed_and_nothing_in_it_is_a_trap() {
 fn many_lands_can_be_crossed() {
     let from: u32 = std::env::var("FROM").map_or(4, |v| v.parse().unwrap());
     all_over(from..from + 12, crossable);
+    walk_all(&(from..from + 12).collect::<Vec<u32>>());
+}
+
+/// Has a bot go to a column of the grass bit by bit, without breaking anything.
+/// Whether it gets there alive.
+fn walk(r: &mut Run, to: i32) -> bool {
+    let mut bot = Bot::new(false);
+    let from = r.p.a.mid().0 as i32;
+    r.p.hp = r.p.max_hp;
+    let bits = (to - from).abs() / 80 + 1;
+    for k in 1..=bits {
+        let next = from + (to - from) * k / bits;
+        bot.told = Some((next, Ground::of(&r.world.floor.lay).top(next)));
+        // It is not told where there are pools and shafts.
+        for _ in 0..900 {
+            if (r.p.a.mid().0 as i32 - next).abs() < 16 {
+                break;
+            }
+            let i = bot.think(r);
+            r.mobs.clear();
+            r.tick(&Input { attack: false, special: false, tool: false, enter: false, ..i });
+        }
+    }
+    (r.p.a.mid().0 as i32 - to).abs() < 16 && r.p.hp > 0.0
+}
+
+/// Every land from end to end and back, and a bit into the next.
+fn walk_all(seeds: &[u32]) {
+    std::thread::scope(|s| {
+        for part in 0..LANDS {
+            s.spawn(move || {
+                for &seed in seeds {
+                    let mut r = Run::start(World::open(seed, Tract { land: part, depth: 0 }), Class::Sword);
+                    let x0 = part * SPAN;
+                    let ends = (x0 + if part == 0 { 120 } else { -60 }, x0 + SPAN + if part == LANDS - 1 { -120 } else { 60 });
+                    for to in [ends.0, ends.1, ends.0] {
+                        assert!(walk(&mut r, to), "land {part} of {seed}: at {:?} with {} on the way to {to}", r.p.a.mid(), r.p.hp);
+                    }
+                }
+            });
+        }
+    });
+}
+
+#[test]
+fn one_can_walk_from_land_to_land_and_back() {
+    walk_all(&[2, 11]);
 }
 
 #[test]
@@ -352,7 +401,8 @@ fn lands_are_at_rest() {
                     let (wood, leaves) = (count(&w.grid, TRUNK), count(&w.grid, LEAF));
                     steps(&mut w, 240);
                     assert!(w.grid.visited < 6000, "{part}: {} cells still move at {x}", w.grid.visited);
-                    assert!(count(&w.grid, TRUNK) + 5 >= wood && count(&w.grid, LEAF) + 60 >= leaves, "{part}: something fell at {x}");
+                    assert!(count(&w.grid, TRUNK) + 5 >= wood && count(&w.grid, LEAF) + 60 >= leaves, "{part}: a tree fell at {x}");
+                    assert!(w.bodies.iter().flatten().all(|b| b.prop.is_some() || b.tied), "{part}: something came loose at {x}");
                 }
             });
         }

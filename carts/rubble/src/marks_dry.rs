@@ -67,14 +67,13 @@ pub(crate) fn ribs(yard: &mut Yard, r: &mut Rng, x: i32, y: i32) {
     for k in 0..6 {
         let (a, b) = (x + side * (k * 22 - 64), x + side * ((k + 1) * 22 - 64));
         if k < 5 {
-            yard.limb((a, spine(k)), (b, spine(k + 1)), (2.8, 2.8), BONE);
+            yard.limb((a, spine(k)), (b, spine(k + 1)), (2.8, 2.8), RIB);
         }
-        yard.op(Op::Ellipse(a, spine(k), 5, 5, BONE));
-        // Down to where anyone can still go under, and from there on so worn
-        // that nobody runs into them.
+        yard.op(Op::Ellipse(a, spine(k), 5, 5, RIB));
+        // Down into the sand, with a bend halfway.
         let elbow = (a - side * 9, (spine(k) + y - DOOR) / 2);
-        yard.limb((a, spine(k)), elbow, (2.0, 1.8), BONE);
-        yard.limb(elbow, (a - side * 6, y - DOOR - 2), (1.8, 1.5), BONE);
+        yard.limb((a, spine(k)), elbow, (2.0, 1.8), RIB);
+        yard.limb(elbow, (a - side * 6, y - DOOR - 2), (1.8, 1.5), RIB);
         yard.limb((a - side * 6, y - DOOR - 2), (a, y + 5), (1.6, 1.2), RIB);
     }
     // The skull, with a hollow for an eye, looks out of the sand.
@@ -90,14 +89,14 @@ pub(crate) fn ribs(yard: &mut Yard, r: &mut Rng, x: i32, y: i32) {
     yard.treasure(r, x, floor);
 }
 
-/// Traders, or what they left standing: awnings, a fire, and goods.
+/// Traders, or what they left standing: an awning, a light, and goods.
 pub(crate) fn caravan(yard: &mut Yard, r: &mut Rng, x: i32, y: i32) {
     let side = if r.chance(50) { -1 } else { 1 };
     yard.rect(x - 66, y, 132, 4, CLAY);
     yard.awning(x - side * 34, y, 27, 47);
     yard.backs.push(Back::Scene(Scene::Bed, x - side * 40, y));
     yard.put(Thing::Site(SiteKind::Shop), x + side * 40, y);
-    yard.prop(Prop::Brazier, x, y);
+    yard.put(Thing::Torch, x - side * 14, y - 24);
     yard.prop(Prop::Cart, x - side * 28, y);
     yard.prop(Prop::Crate, x - side * 52, y);
     yard.prop(Prop::Urn, x + side * 17, y);
@@ -175,17 +174,17 @@ pub(crate) fn mine(yard: &mut Yard, r: &mut Rng, x: i32, y: i32) {
 pub(crate) fn smithy(yard: &mut Yard, r: &mut Rng, x: i32, y: i32) {
     let side = if r.chance(50) { -1 } else { 1 };
     let eaves = yard.house(x, y, House { wall: BRICK, roof: BASALT, back: Wall::Bricks, wide: 80, storeys: 1, pitch: 30 });
-    // The forge: a basin of lava under a flue.
+    // The forge: lava behind bricks, under a flue.
     let forge = x - side * 24;
-    yard.rect(forge - 9, y - 8, 18, 12, BRICK);
-    yard.rect(forge - 6, y - 8, 12, 5, LAVA);
+    yard.rect(forge - 9, y - 10, 18, 14, BRICK);
+    yard.rect(forge - 6, y - 7, 12, 5, LAVA);
     yard.rect(forge - 5, eaves - 34, 10, 26, BRICK);
     yard.rect(forge - 2, eaves - 34, 4, 32, EMPTY);
     // The anvil.
     yard.fill(x + side * 2 - 3, y - 5, 6, 5, IRON);
     yard.fill(x + side * 2 - 7, y - 9, 14, 4, IRON);
     yard.put(Thing::Tool(any_tool(r)), x + side * 2, y - 12);
-    yard.prop(Prop::Gear, x + side * 24, y);
+    yard.backs.push(Back::Scene(Scene::Shelf, x + side * 27, y));
     yard.treasure(r, x, eaves);
     yard.put(Thing::Torch, x + side * 14, y - 22);
 }
