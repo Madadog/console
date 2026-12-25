@@ -528,7 +528,8 @@ fn nothing_piles_up_over_a_long_fight() {
                 (r.p.hp, r.p.safe) = (r.p.max_hp, 5);
                 let aim = Some(r.mobs[0].a.mid());
                 r.tick(&Input { attack: t % 60 < 50, special: t % 97 == 0, aim, walk: if t % 300 < 20 { 1 } else if t % 300 < 40 { -1 } else { 0 }, ..Default::default() });
-                most = most.max(r.world.stats().0);
+                // The dead have a limit of their own.
+                most = most.max(r.world.stats().0 - r.world.dolls().1);
             }
             assert!(most < 40, "{class:?}: {most} bodies");
             assert!(r.tricks.yard.flying.len() < 12 && r.kills > 3, "{class:?} {} kills", r.kills);

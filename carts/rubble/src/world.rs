@@ -11,6 +11,7 @@
 use crate::cells::*;
 use crate::chains::*;
 use crate::gen::{prop_cells, shaded, Floor, Prop, Thing};
+use crate::ragdoll::{Dolls, Limb};
 use rapier2d::prelude::*;
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -23,6 +24,8 @@ const CELL_MASS: f32 = 0.01;
 pub const MAX_BODIES: usize = 180;
 /// Pieces smaller than this crumble into loose cells.
 const MIN_PIECE: usize = 14;
+/// Of someone, smaller ones are still worth keeping.
+const MIN_LIMB: usize = 4;
 /// Solid pieces up to this many cells, and this wide, can come loose.
 pub(crate) const MAX_PIECE: usize = 2600;
 pub(crate) const MAX_SPAN: i32 = 120;
@@ -62,9 +65,9 @@ pub struct Body {
     /// Share of feelers that were in something, last time it was looked at.
     pub(crate) support: f32,
     density: f32,
-    embers: u32,
+    pub(crate) embers: u32,
     dirty: bool,
-    cool: u8,
+    pub(crate) cool: u8,
     pub(crate) before: Vector,
     /// Ticks for which it counts as thrown by the player.
     pub thrown: u16,
@@ -77,6 +80,8 @@ pub struct Body {
     /// Ticks it has lain in one place, roughly, and where: see `settle.rs`.
     pub(crate) lain: u16,
     pub(crate) bed: Place,
+    /// Part of someone who has gone limp: see `ragdoll.rs`.
+    pub(crate) limb: Limb,
 }
 
 /// A chunk's place, and its cells.
@@ -140,7 +145,7 @@ impl Body {
         }
     }
 
-    fn set(&mut self, i: usize, c: u16) {
+    pub(crate) fn set(&mut self, i: usize, c: u16) {
         self.cells[i] = c;
         self.px[i] = color((c >> 8) as Mat, c as u8);
     }
@@ -154,6 +159,11 @@ impl Body {
     pub(crate) fn lying(&self) -> Vec<(i32, i32, u16)> {
         let at = |&(x, y): &(i32, i32)| self.pixel_at(x, y).map(|i| (x, y, self.cells[i])).filter(|c| c.2 != 0);
         self.stamped.iter().filter_map(at).map(|(x, y, c)| (x, y, cell((c >> 8) as Mat, c as u8 & 15))).collect()
+    }
+
+    /// The same, with the colour of each.
+    pub(crate) fn lying_px(&self) -> Vec<(i32, i32, u16, u32)> {
+        self.stamped.iter().filter_map(|&(x, y)| self.pixel_at(x, y).map(|i| (x, y, self.cells[i], self.px[i]))).filter(|c| c.2 != 0).collect()
     }
 
     pub fn count(&self) -> usize {
@@ -269,6 +279,8 @@ pub struct World {
     pub(crate) peeked: RefCell<Vec<Peek>>,
     /// A cell of each piece of rubble that lies on sand alone.
     pub(crate) perches: Vec<(i32, i32)>,
+    /// The fallen.
+    pub(crate) dolls: Dolls,
     /// What the window was last asked to surround.
     eye: (f32, f32),
 }
@@ -312,6 +324,7 @@ impl World {
             peeked: RefCell::new(ready),
             eye: (0.0, 0.0),
             perches: Vec::new(),
+            dolls: Dolls::default(),
             floor,
         };
         w.grid.rng = w.floor.seed | 1;
@@ -342,6 +355,7 @@ impl World {
         }
         let inside = |x0: i32, y0: i32, x1: i32, y1: i32| x0 >= nx && y0 >= ny && x1 < nx + N && y1 < ny + N;
         // Bodies leave first, so their cells don't get saved with a chunk.
+        self.rest_dolls(nx, ny);
         for s in 0..self.bodies.len() {
             let Some(b) = self.bodies[s].as_ref().filter(|b| !b.tied) else { continue };
             let p = Place::of(&self.phys.bodies[b.rb]);
@@ -400,6 +414,7 @@ impl World {
         self.peeked.get_mut().retain(|p| near(p.0 .0, nx) && near(p.0 .1, ny));
         self.rouse_chains();
         self.pin_far();
+        self.rouse_dolls();
         let mut i = 0;
         while i < self.dormant.len() {
             let d = &self.dormant[i];
@@ -570,11 +585,12 @@ impl World {
             far: false,
             lain: 0,
             bed: place,
+            limb: Limb::No,
         };
         if drums {
             b.unload();
         }
-        self.grid.lax[slot] = false;
+        (self.grid.lax[slot], self.grid.limp[slot]) = (false, false);
         b.feelers = feelers(&b);
         self.bodies[slot] = Some(Box::new(b));
         self.stamp(slot);
@@ -907,6 +923,10 @@ impl World {
         let m = (c >> 8) as Mat;
         let broken = if m == BODY {
             let Some(b) = &mut self.bodies[c as u8 as usize] else { return false };
+            // Whoever lives is hurt by blows, not cut up; nor are they cut twice.
+            if matches!(b.limb, Limb::Live | Limb::Fresh(_)) {
+                return false;
+            }
             let Some(i) = b.pixel_at(x, y) else { return false };
             let was = (b.cells[i] >> 8) as Mat;
             if was == EMPTY || info(was).hard > power {
@@ -916,6 +936,9 @@ impl World {
             b.set(i, 0);
             b.dirty = true;
             b.cool = b.cool.min(1);
+            if b.limb != Limb::No {
+                self.nick(c as u8 as usize, x, y);
+            }
             (was, shade)
         } else {
             if info(m).kind != Kind::Solid || info(m).hard > power {
@@ -1004,6 +1027,7 @@ impl World {
             }
         });
         self.blast_chains(x, y, r);
+        self.blast_dolls(x, y, r);
         for s in 0..self.bodies.len() {
             let Some(b) = &self.bodies[s] else { continue };
             let p = Place::of(&self.phys.bodies[b.rb]);
@@ -1088,7 +1112,7 @@ impl World {
     }
 
     /// Scatters a picture's cells as loose debris.
-    fn crumble(&mut self, pic: &[u16], w: i32, p: &Place, cx: f32, cy: f32, v: Vector) {
+    pub(crate) fn crumble(&mut self, pic: &[u16], w: i32, p: &Place, cx: f32, cy: f32, v: Vector) {
         for (i, &c) in pic.iter().enumerate().filter(|(_, c)| **c != 0) {
             let (x, y) = p.out((i as i32 % w) as f32 + 0.5 - cx, (i as i32 / w) as f32 + 0.5 - cy);
             let m = (c >> 8) as Mat;
@@ -1172,28 +1196,39 @@ impl World {
             let at = Place { x: wx, y: wy, ..place };
             let v = velocity(wx, wy);
             went.push(None);
-            if n < MIN_PIECE || self.free_slot().is_none() {
+            if n < (if b.limb == Limb::No { MIN_PIECE } else { MIN_LIMB }) || self.free_slot().is_none() {
                 self.crumble(&pic, w, &at, cx, cy, v);
             } else if let Some(slot) = self.add_body(w, h, pic, at, v, old.angvel(), None) {
                 let piece = self.bodies[slot].as_mut().unwrap();
                 (piece.thrown, piece.plank) = (b.thrown, b.plank);
+                if b.limb != Limb::No {
+                    // Limbs keep the colours of whoever they were part of.
+                    let from = |i: usize| (y0 + i as i32 / w) * b.w + x0 + i as i32 % w;
+                    (0..piece.px.len()).filter(|&i| piece.cells[i] != 0).for_each(|i| piece.px[i] = b.px[from(i) as usize]);
+                }
                 self.grid.lax[slot] = b.plank;
                 *went.last_mut().unwrap() = Some((slot as u8, x0, y0));
             }
         }
+        // Which piece still has cells near a point, and where that is in it.
+        let find = |x: f32, y: f32| {
+            let (cx, cy) = (x.floor() as i32, y.floor() as i32);
+            let near = (0..49).map(|i| (i % 7 - 3, i / 7 - 3)).filter_map(|(dx, dy)| {
+                let (x, y) = (cx + dx, cy + dy);
+                let g = if x >= 0 && y >= 0 && x < b.w && y < b.h { group[(y * b.w + x) as usize] } else { 0 };
+                (g > 0).then_some((dx * dx + dy * dy, g))
+            });
+            let (_, g) = near.min()?;
+            let (slot, x0, y0) = went[g as usize - 1]?;
+            Some((slot, x - x0 as f32, y - y0 as f32))
+        };
         if b.tied {
             // A chain stays on the piece that still has cells at its hook.
-            self.retie(s as u8, |x, y| {
-                let (cx, cy) = (x.floor() as i32, y.floor() as i32);
-                let near = (0..49).map(|i| (i % 7 - 3, i / 7 - 3)).filter_map(|(dx, dy)| {
-                    let (x, y) = (cx + dx, cy + dy);
-                    let g = if x >= 0 && y >= 0 && x < b.w && y < b.h { group[(y * b.w + x) as usize] } else { 0 };
-                    (g > 0).then_some((dx * dx + dy * dy, g))
-                });
-                let (_, g) = near.min()?;
-                let (slot, x0, y0) = went[g as usize - 1]?;
-                Some((slot, x - x0 as f32, y - y0 as f32))
-            });
+            self.retie(s as u8, find);
+        }
+        if b.limb != Limb::No {
+            let pieces: Vec<u8> = went.iter().flatten().map(|p| p.0).collect();
+            self.regrow(b.rb, &pieces, find);
         }
     }
 
@@ -1207,6 +1242,13 @@ impl World {
                     let Some(b) = &mut self.bodies[s as usize] else { continue };
                     let Some(i) = b.pixel_at(x, y) else { continue };
                     let m = (b.cells[i] >> 8) as Mat;
+                    if b.limb == Limb::Live {
+                        continue;
+                    }
+                    if b.limb != Limb::No {
+                        self.sear(s as usize, i, x, y);
+                    }
+                    let Some(b) = &mut self.bodies[s as usize] else { continue };
                     if m == KEG {
                         b.dirty = true;
                     } else if m == ICE {
@@ -1311,6 +1353,7 @@ impl World {
                 w.loose.push_back((x, y));
             }
         });
+        self.frost_limbs(x, y, r);
         n
     }
 
@@ -1378,6 +1421,12 @@ impl World {
         }
     }
 
+    /// Whether something on its way out of a fallen body is still inside it.
+    fn leaves(&self, x: f32, y: f32, nx: f32, ny: f32) -> bool {
+        let limb = |x: f32, y: f32| self.grid.body(x.floor() as i32, y.floor() as i32).is_some_and(|s| self.grid.limp[s as usize]);
+        limb(nx, ny) && limb(x, y)
+    }
+
     fn fly(&mut self) {
         let mut i = 0;
         while i < self.parts.len() {
@@ -1389,7 +1438,7 @@ impl World {
             let mut done = p.life == 0;
             for _ in 0..steps as i32 {
                 let (nx, ny) = (p.x + dx / steps, p.y + dy / steps);
-                if !matches!(self.grid.kind(nx.floor() as i32, ny.floor() as i32), Kind::Empty | Kind::Gas) {
+                if !matches!(self.grid.kind(nx.floor() as i32, ny.floor() as i32), Kind::Empty | Kind::Gas) && !self.leaves(p.x, p.y, nx, ny) {
                     done = true;
                     break;
                 }
@@ -1419,6 +1468,7 @@ impl World {
         }
         self.phys.step();
         self.mind_chains();
+        self.mind_dolls();
         self.impacts();
         for s in 0..self.bodies.len() {
             let Some(b) = &self.bodies[s] else { continue };
@@ -1462,6 +1512,10 @@ impl World {
                 continue;
             }
             b.cool = 10;
+            if b.limb != Limb::No {
+                self.jolted(s, jolt);
+                continue;
+            }
             let speed = v0.length().max(1.0);
             let p = Place::of(rb);
             let (rx, ry) = b.reach(&p);

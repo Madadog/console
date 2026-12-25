@@ -38,7 +38,9 @@ pub(crate) const TERRAIN: Group = Group::GROUP_1;
 pub(crate) const BODIES: Group = Group::GROUP_2;
 const LINKS: Group = Group::GROUP_3;
 pub(crate) const PAWN: Group = Group::GROUP_4;
-const PLANKS: Group = Group::GROUP_5;
+pub(crate) const PLANKS: Group = Group::GROUP_5;
+/// The limbs of the fallen, which pass through each other.
+pub(crate) const LIMB: Group = Group::GROUP_6;
 
 pub(crate) fn groups(is: Group, meets: Group) -> InteractionGroups {
     InteractionGroups::new(is, meets, InteractionTestMode::And)
@@ -344,7 +346,7 @@ impl World {
         b.plank = true;
         self.grid.lax[s] = true;
         if let Some(c) = self.phys.colliders.get_mut(b.collider) {
-            c.set_collision_groups(groups(PLANKS, TERRAIN | BODIES));
+            c.set_collision_groups(groups(PLANKS, TERRAIN | BODIES | LIMB));
         }
         if let Some(rb) = self.phys.bodies.get_mut(b.rb) {
             rb.set_linear_damping(1.4);
@@ -970,7 +972,7 @@ impl World {
     }
 
     /// Whether the player's stand-in bumps into things.
-    fn pawn_solid(&mut self, on: bool) {
+    pub(crate) fn pawn_solid(&mut self, on: bool) {
         let c = self.phys.bodies[self.pawn].colliders()[0];
         self.phys.colliders[c].set_collision_groups(groups(PAWN, if on { BODIES } else { Group::NONE }));
     }

@@ -433,7 +433,7 @@ impl Run {
         let b = self.world.bodies[s].as_ref()?;
         let kept = matches!(b.prop, Some(Prop::Chest | Prop::Coffin | Prop::Sarcophagus | Prop::Brazier));
         let egg = self.hunt.eggs.iter().any(|e| e.0 as usize == s);
-        if b.w > LIFT || b.h > LIFT || b.count() < 20 || b.tied || b.plank || b.far || kept || egg {
+        if b.w > LIFT || b.h > LIFT || b.count() < 20 || b.tied || b.plank || b.far || kept || egg || !b.limb.free() {
             return None;
         }
         // One of the player's bombs goes off when it lands, fuse or no fuse.

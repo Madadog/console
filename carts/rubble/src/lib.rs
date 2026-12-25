@@ -10,6 +10,8 @@
 //! way, and `wits.rs` and `bosses.rs` say what they do. `clockwork.rs` and
 //! `buried.rs` have the foes of those biomes, `glutton.rs`, `worm.rs` and
 //! `engine.rs` a boss each, and `flail.rs` and `mason.rs` a class each.
+//! `ragdoll.rs` has bodies that go limp, `figures.rs` cuts sprites up for it,
+//! and `limp.rs` says who falls down and when.
 //! `relics.rs` bends the rules for those who win a `trial.rs`, and `save.rs`
 //! turns a run into bytes.
 //! None of them call the console, so they build natively and are tested.
@@ -29,6 +31,7 @@ pub mod cells;
 pub mod chains;
 mod clockwork;
 mod engine;
+mod figures;
 mod flail;
 pub mod foe_shots;
 pub mod foes;
@@ -36,6 +39,7 @@ pub mod gen;
 mod glutton;
 mod halls;
 pub mod hang;
+pub mod limp;
 pub mod nav;
 pub mod icons;
 pub mod machines;
@@ -45,6 +49,7 @@ mod ops;
 mod people;
 pub mod player;
 pub mod props;
+pub(crate) mod ragdoll;
 pub mod relics;
 mod rooms;
 mod rooms_buried;
@@ -106,6 +111,8 @@ mod tests_classes;
 mod tests_clock;
 #[cfg(test)]
 mod tests_foes;
+#[cfg(test)]
+mod tests_ragdoll;
 #[cfg(test)]
 mod tests_relics;
 #[cfg(test)]

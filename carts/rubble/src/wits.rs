@@ -108,14 +108,18 @@ impl Run {
     /// Throws a body so that it comes down (`dx`, `dy`) from where it is.
     pub(crate) fn hurl(&mut self, slot: usize, dx: f32, dy: f32) {
         let t = (dx.abs() / 240.0).clamp(0.3, 1.0);
+        self.cues.push(Cue::Shoot);
+        let (tx, ty) = (dx / t, dy / t - 0.5 * GRAVITY * self.world.floor.gravity() * t);
+        if self.world.hurl_doll(slot, Vector::new(tx, ty)) {
+            return;
+        }
         let k = self.world.mass(slot).max(1.0);
         let (vx, vy) = self.world.velocity(slot);
         let (x, y) = self.world.bodies[slot].as_ref().map_or((0.0, 0.0), |b| (b.pose.x, b.pose.y));
-        self.world.shove(slot, x, y, (dx / t - vx) * k, (dy / t - 0.5 * GRAVITY * self.world.floor.gravity() * t - vy) * k);
+        self.world.shove(slot, x, y, (tx - vx) * k, (ty - vy) * k);
         if let Some(b) = &mut self.world.bodies[slot] {
             b.thrown = 0;
         }
-        self.cues.push(Cue::Shoot);
     }
 
     // ------------------------------------------------------------- the old ones
@@ -280,7 +284,7 @@ impl Run {
     pub(crate) fn rubble_near(&self, x: f32, y: f32) -> Option<usize> {
         (0..self.world.bodies.len()).find(|&s| {
             let Some(b) = &self.world.bodies[s] else { return false };
-            (b.pose.x - x).abs() < 34.0 && (b.pose.y - y).abs() < 26.0 && b.w.max(b.h) < 30 && b.w * b.h > 40
+            (b.pose.x - x).abs() < 34.0 && (b.pose.y - y).abs() < 26.0 && b.w.max(b.h) < 30 && b.w * b.h > 40 && b.limb.free()
         })
     }
 
