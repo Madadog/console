@@ -27,6 +27,8 @@ const MIN_PIECE: usize = 14;
 pub(crate) const MAX_PIECE: usize = 2600;
 pub(crate) const MAX_SPAN: i32 = 120;
 const MAX_PARTS: usize = 500;
+/// A jolt that bursts the drums of a pillar: a fall from some four cells up.
+const BURST: f32 = 66.0;
 /// How deep loose stuff has to be to hold a body as well as it can, and how
 /// well that is.
 const DEEP: i32 = 8;
@@ -120,6 +122,18 @@ impl Body {
         let (lx, ly) = self.pose.local(x as f32 + 0.5, y as f32 + 0.5);
         let (px, py) = ((lx + self.cx).floor() as i32, (ly + self.cy).floor() as i32);
         (px >= 0 && py >= 0 && px < self.w && py < self.h).then(|| (py * self.w + px) as usize)
+    }
+
+    /// Parts its pillars from what lies on them: they only ever stood under it.
+    fn unload(&mut self) {
+        let mat = |b: &Body, i: usize| (b.cells[i] >> 8) as Mat;
+        for i in self.w as usize..self.cells.len() {
+            let over = i - self.w as usize;
+            if mat(self, i) == PILLAR && mat(self, over) != PILLAR && is_solid(self.cells[over]) {
+                self.set(i, 0);
+                self.dirty = true;
+            }
+        }
     }
 
     fn set(&mut self, i: usize, c: u16) {
@@ -519,6 +533,7 @@ impl World {
         );
         let px = cells.iter().map(|&c| color((c >> 8) as Mat, c as u8)).collect();
         let embers = cells.iter().filter(|&&c| (c >> 8) as Mat == EMBER).count() as u32;
+        let drums = cells.iter().any(|&c| (c >> 8) as Mat == PILLAR);
         let mut b = Body {
             w,
             h,
@@ -536,7 +551,8 @@ impl World {
             density: mass / n as f32,
             embers,
             dirty: false,
-            cool: 20,
+            // Pillars come apart at once, and burst again and again on their way down.
+            cool: if drums { 4 } else { 20 },
             before: vel,
             thrown: 0,
             plank: false,
@@ -545,6 +561,9 @@ impl World {
             lain: 0,
             bed: place,
         };
+        if drums {
+            b.unload();
+        }
         self.grid.lax[slot] = false;
         b.feelers = feelers(&b);
         self.bodies[slot] = Some(Box::new(b));
@@ -1398,7 +1417,8 @@ impl World {
             }
             let (v0, v1) = (b.before, rb.linvel());
             let jolt = (v1 - v0 - self.phys.gravity * DT).length();
-            if jolt < 110.0 {
+            let drums = jolt > BURST && b.cells.iter().any(|&c| (c >> 8) as Mat == PILLAR);
+            if jolt < 110.0 && !drums {
                 continue;
             }
             b.cool = 10;
@@ -1413,11 +1433,37 @@ impl World {
             if b.prop == Some(Prop::Keg) && jolt > 300.0 {
                 b.dirty = true;
                 b.cool = 0;
+            } else if drums {
+                b.cool = 1;
+                for (x, y) in self.stumps(s) {
+                    self.shatter(x, y - 7.0, 10.0, hard, 0.0, -20.0);
+                }
             } else if jolt > limit {
                 b.cool = 1;
                 self.shatter(hx, hy, (5.0 + (jolt - limit) * 0.05).min(16.0), hard, v1.x * 0.5, v1.y * 0.5);
             }
         }
+    }
+
+    /// Where the pillars in a body stand on something. Their drums lie loose on
+    /// each other, and burst there when weight comes down on them.
+    fn stumps(&self, slot: usize) -> Vec<(f32, f32)> {
+        let Some(b) = &self.bodies[slot] else { return Vec::new() };
+        // From, to and how far down.
+        let mut v: Vec<(i32, i32, i32)> = Vec::new();
+        for &(x, y) in &b.stamped {
+            let drum = b.pixel_at(x, y).is_some_and(|i| (b.cells[i] >> 8) as Mat == PILLAR);
+            let under = |d: i32| matches!(self.grid.kind(x, y + d), Kind::Solid | Kind::Powder | Kind::Body);
+            if !drum || self.grid.body(x, y + 1) == Some(slot as u8) || !(1..4).any(under) {
+                continue;
+            }
+            if let Some(f) = v.iter_mut().find(|f| x > f.1 - 12 && x < f.0 + 12) {
+                *f = (f.0.min(x), f.1.max(x), f.2.max(y));
+            } else if v.len() < 4 {
+                v.push((x, x, y));
+            }
+        }
+        v.iter().map(|f| ((f.0 + f.1) as f32 / 2.0, f.2 as f32)).collect()
     }
 
     pub fn stats(&self) -> (usize, usize) {

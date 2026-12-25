@@ -103,7 +103,7 @@ impl Run {
                 }
             }
             Act::Charge => {
-                if m.a.overlaps(&self.p.a, 1.0) && self.maul(m, 5.0, m.a.vx * 0.5, -60.0) || m.a.ground && m.t > 4 {
+                if m.a.overlaps(&self.p.a, 1.0) && self.maul(m, 4.0, m.a.vx * 0.5, -60.0) || m.a.ground && m.t > 4 {
                     m.wait = 80 + (m.pick % 50) as i32;
                     self.begin(m, Act::Back);
                 }

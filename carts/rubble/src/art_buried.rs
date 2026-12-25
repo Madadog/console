@@ -92,7 +92,7 @@ fn whirl(turn: usize, full: bool) -> Pic {
         }
         // Sand flies about it, the more the fuller it is.
         let out = dx.abs() / (4.5 + fy * 0.35);
-        (full && out < 1.5 && grain < 5 || !full && out < 1.2 && grain == 0).then_some(if grain % 2 == 0 { 0xEBCB82 } else { 0xB58A4A })
+        (full && out < 1.5 && grain < 5 || !full && out < 1.2 && grain == 0).then_some([0xEBCB82, 0xB58A4A][grain as usize % 2])
     })
 }
 

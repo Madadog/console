@@ -341,3 +341,94 @@ fn water_undoes_a_dervish() {
     r.wound(0, 5.0, 0.0, 0.0);
     assert!(hp - r.mobs[0].hp > 9.0, "open to blows");
 }
+
+// ----------------------------------------------------------------------- rooms
+
+/// The first room of a theme and layout, one cell wide, that turns up.
+fn room_of(theme: Theme, style: i32) -> (Run, usize) {
+    for seed in 0..300 {
+        let mut r = Run::new(seed, Class::Sword);
+        r.route = Route { biome: Biome::Buried, twist: Twist::Plain };
+        let floor = Floor::new(seed, 3, r.route);
+        let Some(i) = floor.rooms.iter().position(|r| r.theme == theme && r.style == style && r.open == 0) else { continue };
+        r.depth = 3;
+        r.world = World::new(floor);
+        r.arrive();
+        r.mobs.clear();
+        (r.p.hp, r.p.max_hp) = (1e6, 1e6);
+        return (r, i);
+    }
+    panic!("no {theme:?} {style} anywhere");
+}
+
+#[test]
+fn a_colonnade_comes_down_on_whoever_is_under_it() {
+    for style in 0..3 {
+        let (mut r, i) = room_of(Theme::Colonnade, style);
+        let (x0, y0) = (r.world.floor.rooms[i].x * ROOM_W, r.world.floor.rooms[i].y * ROOM_H);
+        // The player looks on from the middle, where the shafts are.
+        r.p.a = Actor::new((x0 + 128) as f32, (y0 + FLOOR) as f32, 8, 14);
+        r.world.focus((x0 + 128) as f32, (y0 + 96) as f32);
+        steps(&mut r.world, 30);
+        // How much there is up where the roof was, loose or not.
+        let high = |r: &Run| (18..ROOM_W - 18).filter(|&x| (54..88).any(|y| matches!(r.world.grid.mat(x0 + x, y0 + y), SANDSTONE | PILLAR | STONE | BODY))).count();
+        let sand = |r: &Run| (0..ROOM_W * (FLOOR - 110)).filter(|i| r.world.grid.mat(x0 + i % ROOM_W, y0 + 110 + i / ROOM_W) == SAND).count();
+        let (before, clean) = (high(&r), sand(&r));
+        assert!(before > 30, "{style}: {before} columns of cells up there");
+        let feet: Vec<i32> = (18..ROOM_W - 18).filter(|x| r.world.grid.mat(x0 + x, y0 + 130) == PILLAR).collect();
+        for &x in feet.iter().step_by(5) {
+            put(&mut r, Foe::Skeleton, (x0 + x) as f32, (y0 + FLOOR) as f32);
+        }
+        for m in &mut r.mobs {
+            (m.stun, m.hp, m.max_hp) = (9999, 1e4, 1e4);
+        }
+        let hp: f32 = r.mobs.iter().map(|m| m.hp).sum();
+        // One pillar after the other, each cut once.
+        for &x in feet.iter().step_by(8) {
+            r.world.shatter((x0 + x + 4) as f32, (y0 + 146) as f32, 11.0, 2, 60.0, -30.0);
+            until(&mut r, 30, |_| false);
+        }
+        until(&mut r, 120, |_| false);
+        let after = high(&r);
+        assert!(after * 3 < before, "{style}: {after} of {before} still up there");
+        assert!(r.mobs.iter().map(|m| m.hp).sum::<f32>() < hp - 20.0, "{style}: nobody was hurt");
+        assert!(sand(&r) > clean + 200, "{style}: {} grains of sand on the floor, {clean} before", sand(&r));
+    }
+}
+
+#[test]
+fn scarabs_come_by_the_handful_and_the_same_every_time() {
+    let route = Route { biome: Biome::Buried, twist: Twist::Plain };
+    let all = |seed| -> Vec<(i32, i32)> {
+        let f = Floor::new(seed, 3, route);
+        f.rooms.iter().flat_map(|r| &r.things).filter(|t| matches!(t.0, Thing::Foe(Foe::Scarab) | Thing::Elite(Foe::Scarab, _))).map(|t| (t.1, t.2)).collect()
+    };
+    let mut lonely = 0;
+    for seed in 0..40 {
+        let v = all(seed);
+        assert_eq!(v, all(seed));
+        lonely += v.iter().filter(|a| v.iter().filter(|b| (a.0 - b.0).abs() < 90 && (a.1 - b.1).abs() < 50).count() < 3).count();
+        assert!(v.len() < 60, "seed {seed}: {}", v.len());
+    }
+    assert_eq!(lonely, 0);
+}
+
+#[test]
+fn sand_never_fills_a_doorway() {
+    for theme in [Theme::Tomb, Theme::Sinkhole, Theme::Colonnade] {
+        for style in 0..3 {
+            let (mut r, i) = room_of(theme, style);
+            let (x0, y0, ways) = { let m = &r.world.floor.rooms[i]; (m.x * ROOM_W, m.y * ROOM_H, m.doors) };
+            r.p.a = Actor::new((x0 + 128) as f32, (y0 + 100) as f32, 8, 14);
+            r.world.focus((x0 + 128) as f32, (y0 + 96) as f32);
+            for _ in 0..3600 {
+                r.world.step();
+                r.run_machines();
+            }
+            for (side, x) in [(LEFT, 8), (RIGHT, ROOM_W - 9)] {
+                let gap = (DOOR_TOP..FLOOR).filter(|&y| matches!(r.world.grid.kind(x0 + x, y0 + y), Kind::Empty | Kind::Gas)).count();
+                assert!(ways & side == 0 || gap > 24, "{theme:?} {style}: {gap} left of the door");
+            }
+        }
+    }
+}
