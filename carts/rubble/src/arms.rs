@@ -179,27 +179,27 @@ impl Class {
             },
             Stats {
                 name: "FLAIL",
-                blurb: "AN IRON BALL ON A CHAIN. HOLD TO SPIN IT UP, LET GO TO LET IT FLY. IT GOES THROUGH WALLS.",
-                special: "HAUL: HOOK THE BALL TO WHAT IT HIT, AND YANK.",
-                hp: 72.0,
+                blurb: "HOLD TO SPIN THE BALL UP, LET GO TO LET IT FLY. AT FULL SPIN IT GOES THROUGH STONE.",
+                special: "HAUL: BITES AND YANKS. THE LIGHT COME TO YOU, YOU GO TO THE HEAVY.",
+                hp: 64.0,
                 speed: 92.0,
-                damage: 15.0,
-                reach: 34.0,
+                damage: 13.0,
+                reach: 60.0,
                 arc: 1.5,
                 windup: 10,
                 swing: 8,
                 recover: 12,
                 power: 3,
-                shove: 320.0,
+                shove: 270.0,
                 air_jumps: 0,
-                cooldown: 170,
+                cooldown: 200,
                 dose: 1.2,
             },
             Stats {
                 name: "MASON",
                 blurb: "TEARS BLOCKS OUT OF WALLS AND FLOORS, AND THROWS THEM. THE HARDER THE STONE, THE HARDER THE HIT.",
-                special: "WALL: RAISE ONE WHERE YOU AIM. IT STAYS.",
-                hp: 66.0,
+                special: "WALL: RISES WHERE YOU AIM, AND THROWS UP WHO STANDS THERE. TWO STAY.",
+                hp: 68.0,
                 speed: 94.0,
                 damage: 13.0,
                 reach: 40.0,
@@ -219,7 +219,7 @@ impl Class {
 
     /// Whether it shoots, and so aims all the time.
     pub fn shoots(self) -> bool {
-        matches!(self, Class::Bow | Class::Staff)
+        matches!(self, Class::Bow | Class::Staff | Class::Flail | Class::Mason)
     }
 }
 
@@ -760,10 +760,15 @@ impl Player {
         (self.class.stats().cooldown as f32 * 0.75f32.powi(self.has(Boon::Focus))) as i32
     }
 
+    /// How much faster than usual blows are.
+    pub(crate) fn haste(&self) -> f32 {
+        self.quick() * (1.0 + 0.14 * self.fit(Mod::Quick) as f32) / (1.0 + 0.09 * self.fit(Mod::Heavy) as f32)
+    }
+
     /// Windup, swing and recovery at the current speed.
     pub fn timing(&self) -> (i32, i32, i32) {
         let s = self.class.stats();
-        let k = self.quick() * (1.0 + 0.14 * self.fit(Mod::Quick) as f32) / (1.0 + 0.09 * self.fit(Mod::Heavy) as f32);
+        let k = self.haste();
         let q = |t: i32| ((t as f32 / k).round() as i32).max(1);
         (q(s.windup), q(s.swing), q(s.recover))
     }

@@ -21,6 +21,8 @@ pub enum ShotKind {
     Recall,
     Flask(Tool),
     Borer,
+    /// The ghost of a thrown ball, or of a block.
+    Shade,
     /// A foe's arrow, web, shard of ice, homing orb and spit.
     Dart,
     Web,

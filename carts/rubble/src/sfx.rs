@@ -83,6 +83,8 @@ pub const SPECIALS: [Patch; 9] = [
     Patch { filter: (snd::BANDPASS, 2200.0, 0.6), rank: 3, ..sweep(SAW, 620.0, 180.0, 14, 0.34) },
     Patch { filter: (snd::LOWPASS, 900.0, 0.4), rank: 3, ..sweep(NOISE, 300.0, 1400.0, 24, 0.5) },
 ];
+/// A flail's ball coming round: higher the faster it goes.
+pub const WHIRL: Patch = Patch { env: (0.02, 0.09, 0.0, 0.04), filter: (snd::BANDPASS, 1000.0, 0.5), ..sweep(NOISE, 900.0, 2400.0, 9, 0.2) };
 /// A bolt of each element leaving the staff.
 pub const CASTS: [Patch; 4] = [
     Patch { filter: (snd::LOWPASS, 2400.0, 0.3), ..sweep(NOISE, 1200.0, 4200.0, 9, 0.32) },

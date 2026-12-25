@@ -7,6 +7,7 @@
 //! and strikes whoever is open. A careless one walks up and swings.
 
 use crate::cells::*;
+use crate::flail::Way;
 use crate::gen::*;
 use crate::nav::{How, Route as Search, Step};
 use crate::sim::*;
@@ -293,7 +294,8 @@ impl Bot {
         let p = &r.p;
         let (x, y) = p.a.mid();
         let shoots = p.class.shoots();
-        let far = if shoots { 150.0 } else { 105.0 };
+        let (flail, mason) = (p.class == Class::Flail, p.class == Class::Mason);
+        let far = if flail { 120.0 } else if shoots { 150.0 } else { 105.0 };
         let gap = |m: &Mob| (m.a.mid().0 - x).hypot((m.a.mid().1 - y) * 1.4);
         let foe = r.mobs.iter().filter(|m| m.awake && m.act != Act::Hide && gap(m) < if m.kind.is_boss() { 400.0 } else { far });
         let foe = foe.filter(|m| gap(m) < 24.0 || r.clear_line(x, y, m.a.mid().0, m.a.mid().1)).min_by_key(|m| gap(m) as i32);
@@ -316,13 +318,13 @@ impl Bot {
         let (dx, dy) = (mx - x, my - y);
         let (d, side) = (dx.hypot(dy), if dx < 0.0 { -1 } else { 1 });
         let body = m.a.w.max(m.a.h) as f32 / 2.0;
-        let reach = if shoots { 130.0 } else { p.reach() + body - 4.0 };
+        let reach = if mason { 115.0 } else if shoots && !flail { 130.0 } else { p.reach() + body - 4.0 };
         i.aim = Some((mx, my));
-        i.attack = d < reach;
+        i.attack = if flail { self.whirls(r, d - body, reach) } else { d < reach };
         i.special = d < 70.0 && dy.abs() < 24.0 && self.t.is_multiple_of(4);
         // Up to them, or for those who shoot, not too close.
         let open = m.stun > 0 || matches!(m.act, Act::Stagger) || m.status.frozen > 0;
-        let keep = if shoots { 70.0 } else if self.sharp && m.kind.is_boss() && !open && m.act != Act::Strike { 62.0 } else { reach * 0.7 };
+        let keep = if flail { 44.0 } else if mason { 60.0 } else if shoots { 70.0 } else if self.sharp && m.kind.is_boss() && !open && m.act != Act::Strike { 62.0 } else { reach * 0.7 };
         let level = dy.abs() < 26.0;
         if d > keep + 8.0 {
             if level && r.hunt.nav.safe(&p.a, side as f32, 14.0, 40.0) {
@@ -351,6 +353,14 @@ impl Bot {
             self.throw(r, m, d, i);
         }
         true
+    }
+
+    /// Whether to go on whirling a flail: until it is fast and they are within
+    /// reach, or not at all with someone right here.
+    fn whirls(&self, r: &Run, d: f32, reach: f32) -> bool {
+        let b = &r.tricks.ball;
+        let enough = if d < 14.0 { 0.0 } else if d < 30.0 { 0.55 } else { 0.95 };
+        !(b.way == Way::Spin && d < reach * 0.9 && b.wind >= enough)
     }
 
     /// Tools: for a crowd, or for someone worth it.

@@ -166,6 +166,7 @@ impl Game {
                     self.flashes.push(Flash { what: *c, t: 0, life: 8 });
                 }
                 Cue::Cast(e) => self.sfx.play(0, sfx::CASTS[e as usize]),
+                Cue::Whirl(k) => self.sfx.play_bent(0, sfx::WHIRL, k * 12.0 - 4.0, 0.0),
                 Cue::Stick(x, _) => self.sfx.play_bent(1, sfx::STICK, 0.0, pan(x)),
                 Cue::Clink | Cue::Swap => self.sfx.play(0, sfx::CLINK),
                 Cue::Level => {

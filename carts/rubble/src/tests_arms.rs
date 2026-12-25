@@ -1,12 +1,13 @@
 //! Tests of what the player carries: classes, mods, boons, tools and sites.
 
 use crate::cells::*;
+use crate::flail::Way;
 use crate::gen::*;
 use crate::sim::*;
 use crate::tests::*;
 
 /// A run in an empty box with a flat floor at y = 300, the player in the middle.
-fn lab(class: Class) -> Run {
+pub(crate) fn lab(class: Class) -> Run {
     let mut r = Run::new(3, class);
     r.world = arena();
     r.mobs.clear();
@@ -20,14 +21,14 @@ fn lab(class: Class) -> Run {
     r
 }
 
-fn idle(r: &mut Run, n: i32) {
+pub(crate) fn idle(r: &mut Run, n: i32) {
     for _ in 0..n {
         r.tick(&Input::default());
     }
 }
 
 /// A foe that takes blows and does nothing, `dx` from the player.
-fn dummy(r: &mut Run, dx: f32, hp: f32) -> usize {
+pub(crate) fn dummy(r: &mut Run, dx: f32, hp: f32) -> usize {
     let mut m = Mob::new(Foe::Skeleton, None, 1, r.p.a.mid().0 + dx, 300.0);
     (m.hp, m.max_hp) = (hp, hp);
     r.mobs.push(m);
@@ -45,7 +46,7 @@ fn hold(r: &mut Run, at: &[f32]) {
 }
 
 /// Damage dealt to a dummy per second, over `secs` seconds of steady attack.
-fn dps(r: &mut Run, secs: i32) -> f32 {
+pub(crate) fn dps(r: &mut Run, secs: i32) -> f32 {
     r.mobs.clear();
     let (big, hp) = (1.0e6, r.p.hp);
     dummy(r, 16.0, big);
@@ -56,7 +57,10 @@ fn dps(r: &mut Run, secs: i32) -> f32 {
         hold(r, &at);
         (r.p.safe, r.p.hp, r.p.a.x) = (10, hp, 252.0);
         let aim = r.mobs[0].a.mid();
-        r.tick(&Input { attack: true, aim: Some(aim), special: t % 60 == 0, ..Default::default() });
+        // A flail is let go at full spin, and a wall would only get in the way.
+        let attack = r.tricks.ball.way != Way::Spin || r.tricks.ball.wind < 1.0;
+        let special = t % 60 == 0 && r.p.class != Class::Mason;
+        r.tick(&Input { attack, aim: Some(aim), special, ..Default::default() });
     }
     (big - r.mobs[0].hp) / secs as f32
 }
@@ -70,7 +74,7 @@ fn blow(r: &mut Run) {
     }
 }
 
-fn give_mod(class: Class, m: Mod, n: usize) -> Run {
+pub(crate) fn give_mod(class: Class, m: Mod, n: usize) -> Run {
     let mut r = lab(class);
     r.p.mods = vec![m; n];
     r
@@ -297,7 +301,7 @@ fn sparks_jump_and_further_through_the_wet() {
 }
 
 /// What a second of blows is worth with mods, as a multiple of without.
-fn gain(class: Class, mods: &[Mod], wounded: bool) -> f32 {
+pub(crate) fn gain(class: Class, mods: &[Mod], wounded: bool) -> f32 {
     let run = |mods: &[Mod]| {
         let mut r = lab(class);
         r.p.mods = mods.to_vec();
