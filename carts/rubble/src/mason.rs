@@ -471,12 +471,14 @@ impl Run {
         };
         self.attract(b.x + a.cos() * 16.0, b.y + a.sin() * 16.0);
         let k = b.weight();
-        // Chips off a forked one, each a small block.
+        // Chips off a forked one, each a small block beside it.
         for i in 0..self.p.fit(Mod::Forked) {
             let side = if i % 2 == 0 { 1.0 } else { -1.0 } * (1 + i / 2) as f32;
             let of = b.cells[b.cells.len() / 2];
             let of = if of == 0 { cell(ROCK, 7) } else { of };
-            let chip = Block { w: 5, h: 5, cells: (0..25).map(|n| of & !15 | (4 + n % 7)).collect(), prop: None, from: b.from, x: b.x, y: b.y, turn: 0.0, poor: true };
+            let off = side * (b.w.max(b.h) as f32 / 2.0 + 4.0);
+            let (x, y) = (b.x - a.sin() * off, b.y + a.cos() * off);
+            let chip = Block { w: 5, h: 5, cells: (0..25).map(|n| of & !15 | (4 + n % 7)).collect(), prop: None, from: b.from, x, y, turn: 0.0, poor: true };
             self.launch_block(chip, a + side * 0.14, v * 0.95, k * 0.4);
         }
         self.launch_block(b, a, v, k);

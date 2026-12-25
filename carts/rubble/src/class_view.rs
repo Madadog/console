@@ -159,7 +159,9 @@ impl Game {
             }
             (Some(s), None) => {
                 let k = ((s.t - p.timing().0) as f32 / 8.0).min(1.0);
-                (s.angle + (rest - s.angle) * k * k, 6.0 - 4.0 * k)
+                // Back to rest by the short way round.
+                let turn = (rest - s.angle + PI).rem_euclid(TAU) - PI;
+                (s.angle + turn * k * k, 6.0 - 4.0 * k)
             }
             _ => (rest, 2.0),
         };

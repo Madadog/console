@@ -582,8 +582,11 @@ fn mods_add_damage_to_both() {
         for m in [Mod::Flaming, Mod::Venom, Mod::Serrated, Mod::Blasting, Mod::Heavy, Mod::Quick, Mod::Echo, Mod::Caustic, Mod::Forked, Mod::Keen] {
             let (one, three) = (gain(class, &[m], false), gain(class, &[m; 3], false));
             println!("{class:?} {m:?}: {one:.2} {three:.2}");
+            // Bigger blasts throw them out of the way of the next blow.
+            let more = if m == Mod::Blasting { 0.98 } else { 1.02 };
+            assert!(one > 1.02 && three > one * more && three < 3.2, "{class:?} {m:?}: {one} {three}");
         }
-        println!("{class:?} Berserk {:.2}", gain(class, &[Mod::Berserk], true));
+        assert!(gain(class, &[Mod::Berserk], true) > 1.2);
     }
 }
 
@@ -598,5 +601,33 @@ fn both_get_on_with_water_and_jumps() {
             r.tick(&Input { attack: t % 70 < 55, special: t % 90 == 0, dodge: t % 130 == 40, jump: t % 50 == 0, jump_held: true, aim, ..Default::default() });
             assert!(r.p.a.x.is_finite() && r.tricks.ball.x.is_finite());
         }
+    }
+}
+
+#[test]
+fn both_fight_hanging_from_a_chain() {
+    for class in [Class::Flail, Class::Mason] {
+        let mut r = lab(class);
+        r.world.hang(256, 20, 250, Load::Bare);
+        r.tick(&Input { up: true, jump: true, jump_held: true, ..Default::default() });
+        for _ in 0..110 {
+            r.tick(&Input { up: true, jump_held: true, ..Default::default() });
+        }
+        assert!(r.p.hang.is_some() && r.p.a.y < 230.0);
+        dummy(&mut r, 30.0, 5000.0);
+        r.mobs[0].kind = Foe::Brute;
+        for t in 0..240 {
+            r.mobs[0].stun = 5;
+            let aim = Some(r.mobs[0].a.mid());
+            r.tick(&Input { attack: t % 75 < 52, aim, ..Default::default() });
+        }
+        assert!(r.p.hang.is_some(), "{class:?} lost hold");
+        assert!(r.mobs[0].hp < 5000.0 || class == Class::Flail);
+        // Straight up along the chain: it holds.
+        for t in 0..150 {
+            let aim = at(&r, 0.0, -80.0);
+            r.tick(&Input { attack: t % 75 < 52, aim, ..Default::default() });
+        }
+        assert!(r.p.hang.is_some(), "{class:?} cut their own chain");
     }
 }
