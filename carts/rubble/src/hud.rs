@@ -343,6 +343,7 @@ impl Game {
             (_, Some(SiteKind::Shrine)) => ("SHRINE", "IT GIVES, AND IT TAKES"),
             (_, Some(SiteKind::Shop)) => ("SHOP", "ALL SALES ARE FINAL"),
             (_, Some(SiteKind::Cache)) => ("CACHE", "TAKE ONE"),
+            (_, Some(SiteKind::Trial)) => ("RELICS", "TAKE ONE. IT CHANGES THE RULES"),
             _ => ("A BOON", "YOU HAVE GROWN STRONGER"),
         };
         font(FONT_8X8, 1);
@@ -487,6 +488,7 @@ impl Game {
                 SiteKind::Fountain if run.p.hp >= run.p.max_hp => ("", "YOU ARE NOT HURT"),
                 SiteKind::Fountain => (key, "DRINK"),
                 SiteKind::Cache => (key, "TAKE A TOOL"),
+                SiteKind::Trial => (key, "BEGIN THE TRIAL"),
             };
             say(s.x, s.y - 44, key, what);
         } else if run.at_exit() {
@@ -543,15 +545,17 @@ fn biome_color(b: Biome) -> u32 {
         Biome::Ossuary => 0xE0D8B8FF,
         Biome::Glacial => 0x9CE0FFFF,
         Biome::Fungal => 0xD080D8FF,
+        Biome::Clockworks => 0xE8C068FF,
+        Biome::Buried => 0xF0C890FF,
     }
 }
 
 /// How dangerous a way looks, out of 6.
 fn danger(r: &Route, depth: i32) -> i32 {
-    let place = matches!(r.biome, Biome::Foundry | Biome::Glacial | Biome::Ossuary) as i32;
+    let place = matches!(r.biome, Biome::Foundry | Biome::Glacial | Biome::Ossuary | Biome::Clockworks) as i32;
     let twist = match r.twist {
         Twist::Plain | Twist::Feather => 0,
-        Twist::Dark | Twist::Rich => 1,
+        Twist::Dark | Twist::Rich | Twist::Flood | Twist::Quake => 1,
         Twist::Swarm | Twist::Volatile | Twist::Proud => 2,
     };
     (depth / 3 + 1 + place + twist).min(6)

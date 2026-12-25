@@ -1,4 +1,5 @@
-//! The four that bar the way out. Each has a handful of attacks, wound up to
+//! Four of those that bar the way out; the rest are in `glutton.rs`, `worm.rs`
+//! and `engine.rs`. Each has a handful of attacks, wound up to
 //! in plain sight, and gets worse as it is worn down. `pick` is the attack.
 
 use crate::cells::*;
@@ -99,20 +100,20 @@ impl Run {
     }
 
     /// Winds up attack `n`.
-    fn plan(&mut self, m: &mut Mob, n: u32) {
+    pub(crate) fn plan(&mut self, m: &mut Mob, n: u32) {
         m.pick = n;
         self.begin(m, Act::Wind);
     }
 
     /// One of these, but not the one it did last.
-    fn one_of(&mut self, m: &Mob, picks: &[u32]) -> u32 {
+    pub(crate) fn one_of(&mut self, m: &Mob, picks: &[u32]) -> u32 {
         let i = (self.rng.next() >> 4) as usize % picks.len();
         if picks[i] == m.pick { picks[(i + 1) % picks.len()] } else { picks[i] }
     }
 
     /// Lets pieces of the ceiling fall around the player: `n` of them, `gap`
     /// apart, the first right over them.
-    fn quake_roof(&mut self, n: i32, gap: f32, after: i32) {
+    pub(crate) fn quake_roof(&mut self, n: i32, gap: f32, after: i32) {
         let (px, py) = self.p.a.mid();
         for i in 0..n {
             let x = px + ((i + 1) / 2) as f32 * gap * if i % 2 == 0 { 1.0 } else { -1.0 };

@@ -91,6 +91,20 @@ pub enum Theme {
     Bog,
     /// Bunks, tables, and whoever sleeps there.
     Barracks,
+    /// Belts, pistons and gears.
+    Works,
+    /// Boilers, and vents that blow steam.
+    Boiler,
+    /// Coils, and copper to carry what they give off.
+    Dynamo,
+    /// Sarcophagi, and sand pouring in.
+    Tomb,
+    /// Quicksand between islands.
+    Sinkhole,
+    /// Sandstone pillars that hold up more of it.
+    Colonnade,
+    /// Sealed until every wave is beaten: then one relic of three.
+    Trial,
     /// The rest of a boss's hall; its exit is in an `Exit`.
     Arena,
 }
@@ -115,6 +129,10 @@ pub enum Prop {
     Cart,
     /// A long board: a seesaw, or a bridge.
     Plank,
+    /// A brass wheel with teeth: rolls, and crushes.
+    Gear,
+    /// A coffin of sandstone, painted. Not always empty.
+    Sarcophagus,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -146,21 +164,40 @@ pub enum Foe {
     Frost,
     /// A walking mushroom that puffs spores.
     Sporeling,
-    // Bosses: floors 1, 3, 5 and 7.
+    /// A crossbow of brass on the ceiling: turns, takes aim, and shoots.
+    Sentry,
+    /// Clockwork: runs until its spring is down.
+    Hound,
+    /// Charges up, and lets go into whatever carries it.
+    Coil,
+    /// Comes in swarms, out of the sand.
+    Scarab,
+    /// Gets up again unless it is burned or ground up.
+    Husk,
+    /// Whirls loose stuff about, and flings it.
+    Dervish,
+    // Bosses: two each for floors 1, 3 and 5, and the King on the last.
     Warden,
     Queen,
     Smelter,
     King,
+    /// Swallows rubble, spits it out, and splits.
+    Glutton,
+    /// Eats its way through the walls.
+    Worm,
+    /// Fills its hall with belts, pistons and steam.
+    Engine,
 }
 
-pub const FOES: [Foe; 20] = [
+pub const FOES: [Foe; 29] = [
     Foe::Slime, Foe::Skeleton, Foe::Bat, Foe::Imp, Foe::Brute, Foe::Archer, Foe::Spider, Foe::Bomber, Foe::Wraith, Foe::Golem,
-    Foe::Burrower, Foe::Mimic, Foe::Guard, Foe::Shaman, Foe::Frost, Foe::Sporeling, Foe::Warden, Foe::Queen, Foe::Smelter, Foe::King,
+    Foe::Burrower, Foe::Mimic, Foe::Guard, Foe::Shaman, Foe::Frost, Foe::Sporeling, Foe::Sentry, Foe::Hound, Foe::Coil, Foe::Scarab, Foe::Husk,
+    Foe::Dervish, Foe::Warden, Foe::Queen, Foe::Smelter, Foe::King, Foe::Glutton, Foe::Worm, Foe::Engine,
 ];
 
 impl Foe {
     pub fn is_boss(self) -> bool {
-        matches!(self, Foe::Warden | Foe::Queen | Foe::Smelter | Foe::King)
+        matches!(self, Foe::Warden | Foe::Queen | Foe::Smelter | Foe::King | Foe::Glutton | Foe::Worm | Foe::Engine)
     }
 }
 
@@ -184,15 +221,21 @@ pub const ELITES: [Elite; 7] = [Elite::Swift, Elite::Armored, Elite::Molten, Eli
 
 pub const LAST_FLOOR: i32 = 7;
 
-/// Who bars the way out of a floor.
-pub fn boss_of(depth: i32) -> Option<Foe> {
+/// Who may bar the way out of a floor: one of two, but for the last.
+pub fn bosses_of(depth: i32) -> &'static [Foe] {
     match depth {
-        1 => Some(Foe::Warden),
-        3 => Some(Foe::Queen),
-        5 => Some(Foe::Smelter),
-        LAST_FLOOR => Some(Foe::King),
-        _ => None,
+        1 => &[Foe::Warden, Foe::Glutton],
+        3 => &[Foe::Queen, Foe::Worm],
+        5 => &[Foe::Smelter, Foe::Engine],
+        LAST_FLOOR => &[Foe::King],
+        _ => &[],
     }
+}
+
+/// Who bars the way out of a floor, in the run with this seed.
+pub fn boss_of(depth: i32, seed: u32) -> Option<Foe> {
+    let v = bosses_of(depth);
+    (!v.is_empty()).then(|| v[(hash(depth, 0, seed ^ 0xB055) >> 5) as usize % v.len()])
 }
 
 /// What a whole floor is made of. The first is always a `Keep`.
@@ -205,9 +248,13 @@ pub enum Biome {
     Ossuary,
     Glacial,
     Fungal,
+    Clockworks,
+    Buried,
 }
 
-pub const BIOMES: [Biome; 7] = [Biome::Keep, Biome::Caverns, Biome::Sunken, Biome::Foundry, Biome::Ossuary, Biome::Glacial, Biome::Fungal];
+pub const BIOMES: [Biome; 9] = [
+    Biome::Keep, Biome::Caverns, Biome::Sunken, Biome::Foundry, Biome::Ossuary, Biome::Glacial, Biome::Fungal, Biome::Clockworks, Biome::Buried,
+];
 
 /// A rule that holds for a whole floor: a danger, and something to make up for it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -225,9 +272,15 @@ pub enum Twist {
     Feather,
     /// Every foe is an elite; there is an extra armory.
     Proud,
+    /// Water rises from below, and falls again.
+    Flood,
+    /// The ground shakes, and brings bits of the ceiling down.
+    Quake,
 }
 
-pub const TWISTS: [Twist; 7] = [Twist::Plain, Twist::Dark, Twist::Rich, Twist::Swarm, Twist::Volatile, Twist::Feather, Twist::Proud];
+pub const TWISTS: [Twist; 9] = [
+    Twist::Plain, Twist::Dark, Twist::Rich, Twist::Swarm, Twist::Volatile, Twist::Feather, Twist::Proud, Twist::Flood, Twist::Quake,
+];
 
 impl Biome {
     /// Its name, and what it is like.
@@ -240,6 +293,8 @@ impl Biome {
             Biome::Ossuary => ("OSSUARY", "CRYPTS AND BONE WALLS.\nSOME WALK THROUGH THEM"),
             Biome::Glacial => ("GLACIAL HALLS", "ICE BREAKS, SNOW SLIDES.\nTHE COLD SLOWS YOU"),
             Biome::Fungal => ("FUNGAL DEEP", "SPORES POISON, GAS BURNS,\nVINES CAN BE CLIMBED"),
+            Biome::Clockworks => ("CLOCKWORKS", "BELTS, PISTONS AND STEAM.\nCOPPER CARRIES SHOCKS"),
+            Biome::Buried => ("BURIED CITY", "QUICKSAND AND OLD TOMBS.\nBURN WHAT GETS UP AGAIN"),
         }
     }
 }
@@ -255,6 +310,8 @@ impl Twist {
             Twist::Volatile => ("VOLATILE", "KEGS, POWDER AND GAS\nALL OVER THE PLACE"),
             Twist::Feather => ("FEATHER", "EVERYTHING FALLS SLOWLY,\nAND YOU JUMP HIGHER"),
             Twist::Proud => ("PROUD", "EVERY FOE IS AN ELITE.\nTHERE IS A SECOND ARMORY"),
+            Twist::Flood => ("FLOODED", "WATER COMES AND GOES.\nIT PUTS OUT WHAT BURNS"),
+            Twist::Quake => ("TREMORS", "THE ROOF COMES DOWN NOW\nAND THEN, ON EVERYONE"),
         }
     }
 
@@ -301,6 +358,21 @@ pub enum SiteKind {
     Fountain,
     /// One tool of three.
     Cache,
+    /// Waves of foes, and then one relic of three.
+    Trial,
+}
+
+/// A machine built into a room: see `machines.rs`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Gadget {
+    /// A block that slams down out of the ceiling by this much, and goes back.
+    Piston(i32),
+    /// Blows steam straight up, now and then.
+    Vent,
+    /// Shoots darts this way when someone passes in front of it.
+    Darts(i32),
+    /// Pours this out, a little at a time, while anyone is near.
+    Spout(Mat),
 }
 
 /// What hangs on a chain.
@@ -328,6 +400,7 @@ pub enum Thing {
     Chain(i32, Load),
     /// A bridge of planks on chains from here to this far right.
     Bridge(i32),
+    Gadget(Gadget),
 }
 
 #[derive(Clone, Debug)]
@@ -455,8 +528,8 @@ impl Plan {
         self.open[to] |= back(d);
     }
 
-    fn new(r: &mut Rng, depth: i32) -> Plan {
-        let boss = boss_of(depth);
+    fn new(r: &mut Rng, depth: i32, seed: u32) -> Plan {
+        let boss = boss_of(depth, seed);
         // Modest growth: 15 cells at first, 24 at the end.
         let (w, h) = (if boss.is_none() && depth < 3 { r.range(4, 5) + 1 } else { 5 + (depth > 5) as i32 }, 3 + (depth > 3) as i32);
         let n = (w * h) as usize;
@@ -618,7 +691,7 @@ impl Floor {
 
     pub fn begin(seed: u32, depth: i32, route: Route) -> Works {
         let mut r = Rng::new(seed ^ (depth as u32).wrapping_mul(0x1357_9BDF));
-        let mut p = (0..5).map(|_| Plan::new(&mut r, depth)).max_by_key(|p| p.score()).unwrap();
+        let mut p = (0..5).map(|_| Plan::new(&mut r, depth, seed)).max_by_key(|p| p.score()).unwrap();
         let (w, h) = (p.w, p.h);
         let n = (w * h) as usize;
         let Route { biome, twist } = route;
@@ -705,9 +778,9 @@ impl Floor {
 
         // What lies between rooms without a door: walls to break, high doors,
         // and hollow walls. These are settled first, as rooms make way for them.
-        let mut links = Links::plan(&mut r, &p, &mut rooms, depth);
+        let mut links = Links::plan(&mut r, &p, &mut rooms, depth, boss_of(depth, seed));
         for cells in &big {
-            Draft::new(&mut r, &mut rooms, cells, route, depth).furnish();
+            Draft::new(&mut r, &mut rooms, cells, route, depth, seed).furnish();
         }
         let mut f = Floor { route, depth, seed, w, h, rooms, start: p.start, exit: p.exit, exit_x: p.exit_x, well: None, cracks: Vec::new(), secrets: Vec::new(), ready: Vec::new() };
         links.dig(&mut r, &p, &mut f.rooms, biome);
@@ -718,6 +791,11 @@ impl Floor {
     pub fn room_at(&self, x: i32, y: i32) -> Option<usize> {
         let (rx, ry) = (x.div_euclid(ROOM_W), y.div_euclid(ROOM_H));
         (rx >= 0 && ry >= 0 && rx < self.w && ry < self.h).then(|| (ry * self.w + rx) as usize)
+    }
+
+    /// Who bars the way out, if anyone does.
+    pub fn boss(&self) -> Option<Foe> {
+        boss_of(self.depth, self.seed)
     }
 
     /// What things weigh on this floor, next to any other.
@@ -751,7 +829,7 @@ impl Floor {
     /// The boss's hall as a box in the world, if there is one: x, y, width,
     /// height.
     pub fn arena(&self) -> Option<(i32, i32, i32, i32)> {
-        boss_of(self.depth)?;
+        self.boss()?;
         let mut cells = self.rooms.iter().filter(|r| matches!(r.theme, Theme::Arena | Theme::Exit));
         let first = cells.next()?;
         let last = cells.next_back()?;
@@ -800,8 +878,9 @@ impl Floor {
     fn settle(&mut self, r: &mut Rng, i: usize, p: &Plan) {
         let mut s = Scout::new(self, i);
         s.tidy(&mut self.rooms[i]);
-        let before_boss = boss_of(self.depth).is_some() && p.path[i] && p.dist[i] + 1 == p.arena.iter().map(|&a| p.dist[a]).min().unwrap();
-        people(r, &mut self.rooms[i], &mut s, self.route, self.depth, before_boss);
+        let before_boss = self.boss().is_some() && p.path[i] && p.dist[i] + 1 == p.arena.iter().map(|&a| p.dist[a]).min().unwrap();
+        let boss = self.boss().is_some();
+        people(r, &mut self.rooms[i], &mut s, self.route, self.depth, boss, before_boss);
     }
 }
 
@@ -821,11 +900,11 @@ struct Links {
 
 /// Rooms that hold a place to use, and are left as they are.
 fn is_quiet(t: Theme) -> bool {
-    matches!(t, Theme::Start | Theme::Exit | Theme::Arena | Theme::Shop | Theme::Armory | Theme::Shrine)
+    matches!(t, Theme::Start | Theme::Exit | Theme::Arena | Theme::Shop | Theme::Armory | Theme::Shrine | Theme::Trial)
 }
 
 impl Links {
-    fn plan(r: &mut Rng, p: &Plan, rooms: &mut [Room], depth: i32) -> Links {
+    fn plan(r: &mut Rng, p: &Plan, rooms: &mut [Room], depth: i32, boss: Option<Foe>) -> Links {
         let mut l = Links::default();
         let mut busy = vec![0u8; rooms.len()];
         for i in 0..rooms.len() {
@@ -850,7 +929,7 @@ impl Links {
             }
         }
         // Closets: some, and at least one if the well needs it.
-        l.well = match boss_of(depth) {
+        l.well = match boss {
             None => true,
             Some(Foe::King) => false,
             Some(_) => depth > 1 && r.chance(35),
@@ -994,6 +1073,8 @@ fn soft(b: Biome) -> Mat {
         Biome::Ossuary => BONE,
         Biome::Glacial => ICE,
         Biome::Fungal => FUNGUS,
+        Biome::Clockworks => WOOD,
+        Biome::Buried => CLAY,
     }
 }
 
@@ -1057,6 +1138,18 @@ pub fn shade(m: Mat, x: i32, y: i32) -> u8 {
         IRON => {
             let (px, py) = (x.rem_euclid(18), y.rem_euclid(12));
             if px == 0 || py == 0 { 2 } else if (px == 3 || px == 15) && py == 3 { 14 } else { 6 + (py == 1) as i32 * 3 + speck / 2 }
+        }
+        BRASS | COPPER => {
+            // Plates, with a rivet in each corner.
+            let (px, py) = (x.rem_euclid(16), y.rem_euclid(10));
+            if px == 0 || py == 0 { 2 } else if (px == 2 || px == 14) && (py == 2 || py == 8) { 15 } else { 6 + (py == 1) as i32 * 4 + speck / 2 }
+        }
+        BELT_L | BELT_R => if x.rem_euclid(6) < 2 { 3 } else { 8 + speck },
+        SANDSTONE => {
+            // Big blocks in courses, weathered in bands.
+            let row = y.div_euclid(11);
+            let bx = x + row * 13;
+            if y.rem_euclid(11) == 0 || bx.rem_euclid(26) == 0 { 2 + speck / 2 } else { 7 + (hash(0, y.div_euclid(2), 16) % 4) as i32 + (hash(bx.div_euclid(26), row, 17) % 3) as i32 + speck / 2 }
         }
         OBSIDIAN => 1 + (hash((x + y).div_euclid(6), (x - y).div_euclid(9), 12) % 9) as i32 + speck,
         FUNGUS => 5 + (hash(x.div_euclid(3), y.div_euclid(4), 13) % 5) as i32 + speck - (hash(x.div_euclid(4), y.div_euclid(3), 14).is_multiple_of(9)) as i32 * 5,

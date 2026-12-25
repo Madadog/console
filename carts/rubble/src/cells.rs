@@ -112,6 +112,12 @@ mats! {
     NITRE:    Powder, 1.4,   0,  110,  0,  NITRE,  0x2A2A2E, 0x76767C;
     SPORE:    Gas,    0.0,   0,   0,   0,  EMPTY,  0x7A4A86, 0xC58AD0;
     METHANE:  Gas,    0.0,   0,  250,  0,  EMPTY,  0x4E6A3A, 0x86A85A;
+    BRASS:    Solid,  3.6,   4,   0,   0,  EMPTY,  0x4E3A1C, 0xD8B25C;
+    COPPER:   Solid,  3.4,   3,   0,   0,  EMPTY,  0x5E2C1C, 0xE8935E;
+    BELT_L:   Solid,  3.0,   4,   0,   0,  EMPTY,  0x26242C, 0x5C5A66;
+    BELT_R:   Solid,  3.0,   4,   0,   0,  EMPTY,  0x26242C, 0x5C5A66;
+    SANDSTONE: Solid, 2.0,   2,   0,   0,  SAND,   0x6E5232, 0xDCB880;
+    QUICKSAND: Liquid, 1.5,  0,   0,   0,  QUICKSAND, 0x8A6A3C, 0xC29A5E;
     BODY:     Body,   0.0,   9,   0,   0,  EMPTY,  0x000000, 0x000000;
 }
 

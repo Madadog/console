@@ -51,7 +51,7 @@ pub fn pic(rows: &[&str], cloth: (u32, u32)) -> Pic {
     Pic { w, h: rows.len() as i32, px }
 }
 
-const HEADS: [[&str; 5]; 7] = [
+const HEADS: [[&str; 5]; 9] = [
     ["....hhhh....", "...hhhhhhr..", "...hHHkkkr..", "...hhsssk...", "....hsss...."],
     ["....dddd....", "...dddddd...", "...ddksks...", "...ddssss...", "....dccc...."],
     ["..n.HHHH.n..", "..nHHHHHHn..", "...HHkskH...", "...oossoo...", "...oooooo..."],
@@ -60,6 +60,9 @@ const HEADS: [[&str; 5]; 7] = [
     [".rr.cccc....", "..rcccccc...", "...ccsksk...", "...ccssss...", "....cdss...."],
     ["......cc....", ".....ccc....", "....cyyc....", "..dddddddd..", "....sksk...."],
     ["....oooo.w..", "...oooooyyw.", "..ooooooo...", "...sskskS...", "....mmmm...."],
+    // An iron mask, and a flat cap over a scarf.
+    ["....HHHH....", "...HhhhhH...", "...HhkhkH...", "...HhhhhH...", "....HkHk...."],
+    ["............", "...cccccc...", "..ccccccccc.", "...sskskS...", "...ccccSs..."],
 ];
 
 const TORSO: [&str; 5] = ["...cccccc...", "..cccccccc..", "..sdccccds..", "..sdyyyyds..", "....dddd...."];
@@ -81,6 +84,8 @@ pub fn cloth(c: Class) -> (u32, u32) {
         Class::Bow => (0x7A8A3E, 0x4A5428),
         Class::Staff => (0x8A54D0, 0x4E2E84),
         Class::Pick => (0x3E8A9A, 0x24505E),
+        Class::Flail => (0x8A8F9C, 0x4A4E5A),
+        Class::Mason => (0xC8875A, 0x7A4A30),
     }
 }
 
@@ -117,6 +122,9 @@ pub fn weapon(c: Class) -> Pic {
             "...hhhhh...", ".hhhhhhhhh.", "hhHHyyyHHhh", "hH..ymy..Hh", "H....m....H", ".....m.....", ".....M.....", ".....m.....", ".....m.....", ".....M.....",
             ".....m.....", ".....m.....", ".....b.....",
         ],
+        // A handle; the chain and the ball are drawn apart. And a trowel.
+        Class::Flail => &[".h.", "hhh", ".m.", ".m.", ".M.", ".m.", ".m.", ".M.", ".m.", ".y."],
+        Class::Mason => &["...w...", "..whH..", "..whH..", ".wwhHH.", ".wwhHH.", "wwwhHHH", "wwwhHHH", ".hhhHH.", "...y...", "...h...", "...m...", "...m...", "...M...", "...m..."],
     };
     pic(rows, (0, 0))
 }
@@ -180,7 +188,10 @@ pub fn foe(f: Foe) -> Vec<Pic> {
 pub fn stuff(f: Foe) -> Mat {
     match f {
         Foe::Slime => SLIME,
-        Foe::Skeleton | Foe::Archer | Foe::Guard | Foe::King => BONE,
+        Foe::Glutton => SLIME,
+        Foe::Sentry | Foe::Hound | Foe::Coil | Foe::Engine => BRASS,
+        Foe::Dervish => SANDSTONE,
+        Foe::Skeleton | Foe::Archer | Foe::Guard | Foe::King | Foe::Husk => BONE,
         Foe::Golem => STONE,
         Foe::Smelter => IRON,
         Foe::Mimic => WOOD,

@@ -78,6 +78,9 @@ impl Game {
             }
             Foe::Sporeling => (step * walking as usize, 1.0 + breath, 1.0 - breath, 0.0),
             Foe::King => ((t / 16 % 2) as usize, 1.0, 1.0, m.a.vx * 0.001),
+            Foe::Sentry | Foe::Hound | Foe::Coil => self.clock_pose(m, n, t),
+            Foe::Scarab | Foe::Husk | Foe::Dervish => self.buried_pose(m, n, t),
+            Foe::Glutton | Foe::Worm | Foe::Engine => self.boss_pose(m, n, t),
             _ => (stride.min(n - 1), 1.0 - breath, 1.0 + breath, 0.0),
         }
     }
@@ -239,6 +242,9 @@ impl Game {
                     self.trail(24.0, 1.9, 0xB070E0C0, &s, (fx + f * 8.0, fy - 13.0), (m.t as f32 * 0.16 - 0.8).min(1.0));
                 }
             }
+            Foe::Sentry | Foe::Hound | Foe::Coil => self.clock_arms(m, fx, fy, t),
+            Foe::Scarab | Foe::Husk | Foe::Dervish => self.buried_arms(m, fx, fy, t),
+            Foe::Glutton | Foe::Worm | Foe::Engine => self.boss_arms(m, fx, fy, t),
             _ => {}
         }
     }
@@ -368,6 +374,9 @@ impl Game {
                         line(x - 18, y, x + 18, y, 0xFF5040C0);
                     }
                 }
+                Foe::Sentry | Foe::Hound | Foe::Coil => self.clock_portents(run, m, t),
+                Foe::Scarab | Foe::Husk | Foe::Dervish => self.buried_portents(run, m, t),
+                Foe::Glutton | Foe::Worm | Foe::Engine => self.boss_portents(run, m, t),
                 _ => {}
             }
         }

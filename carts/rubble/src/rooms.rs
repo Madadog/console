@@ -8,30 +8,36 @@ use Op::*;
 
 /// How likely each kind of room is in each biome, in the order of `BIOMES`,
 /// and whether it can fill two cells side by side.
-const COMMON: [(Theme, [u32; 7], bool); 18] = [
-    //                keep cave sunk fire bone ice fungal
-    (Theme::Hall,     [9, 0, 2, 3, 2, 3, 0], true),
-    (Theme::Cave,     [0, 7, 2, 0, 0, 3, 3], true),
-    (Theme::Dunes,    [3, 2, 0, 2, 2, 2, 0], false),
-    (Theme::Flooded,  [3, 1, 8, 0, 0, 0, 2], true),
-    (Theme::Forge,    [0, 0, 0, 9, 0, 0, 0], true),
-    (Theme::Crypt,    [3, 0, 2, 0, 9, 0, 0], true),
-    (Theme::Library,  [4, 0, 1, 0, 4, 0, 0], false),
-    (Theme::Gallows,  [5, 0, 3, 3, 3, 2, 0], false),
-    (Theme::Cistern,  [1, 0, 7, 1, 0, 1, 1], false),
-    (Theme::Magazine, [1, 1, 0, 6, 0, 0, 0], false),
-    (Theme::Fungus,   [0, 1, 0, 0, 0, 0, 9], true),
-    (Theme::Glacier,  [0, 0, 0, 0, 0, 10, 0], true),
-    (Theme::Mine,     [0, 6, 0, 2, 0, 1, 0], true),
-    (Theme::Nest,     [0, 4, 1, 0, 3, 0, 3], false),
-    (Theme::Quarry,   [1, 4, 0, 2, 2, 3, 0], false),
-    (Theme::Bog,      [0, 0, 1, 0, 0, 0, 6], false),
-    (Theme::Barracks, [5, 0, 1, 2, 2, 1, 0], false),
-    (Theme::Chasm,    [0, 0, 0, 0, 0, 0, 0], false),
+const COMMON: [(Theme, [u32; 9], bool); 24] = [
+    //                keep cave sunk fire bone ice fungal clock buried
+    (Theme::Hall,     [9, 0, 2, 3, 2, 3, 0, 4, 0], true),
+    (Theme::Cave,     [0, 7, 2, 0, 0, 3, 3, 0, 2], true),
+    (Theme::Dunes,    [3, 2, 0, 2, 2, 2, 0, 0, 6], false),
+    (Theme::Flooded,  [3, 1, 8, 0, 0, 0, 2, 0, 0], true),
+    (Theme::Forge,    [0, 0, 0, 9, 0, 0, 0, 1, 0], true),
+    (Theme::Crypt,    [3, 0, 2, 0, 9, 0, 0, 0, 4], true),
+    (Theme::Library,  [4, 0, 1, 0, 4, 0, 0, 1, 2], false),
+    (Theme::Gallows,  [5, 0, 3, 3, 3, 2, 0, 4, 0], false),
+    (Theme::Cistern,  [1, 0, 7, 1, 0, 1, 1, 1, 0], false),
+    (Theme::Magazine, [1, 1, 0, 6, 0, 0, 0, 1, 0], false),
+    (Theme::Fungus,   [0, 1, 0, 0, 0, 0, 9, 0, 0], true),
+    (Theme::Glacier,  [0, 0, 0, 0, 0, 10, 0, 0, 0], true),
+    (Theme::Mine,     [0, 6, 0, 2, 0, 1, 0, 0, 0], true),
+    (Theme::Nest,     [0, 4, 1, 0, 3, 0, 3, 0, 1], false),
+    (Theme::Quarry,   [1, 4, 0, 2, 2, 3, 0, 0, 2], false),
+    (Theme::Bog,      [0, 0, 1, 0, 0, 0, 6, 0, 0], false),
+    (Theme::Barracks, [5, 0, 1, 2, 2, 1, 0, 2, 1], false),
+    (Theme::Chasm,    [0, 0, 0, 0, 0, 0, 0, 0, 0], false),
+    (Theme::Works,    [0, 0, 0, 1, 0, 0, 0, 9, 0], true),
+    (Theme::Boiler,   [0, 0, 0, 1, 0, 0, 0, 7, 0], false),
+    (Theme::Dynamo,   [0, 0, 0, 0, 0, 0, 0, 6, 0], false),
+    (Theme::Tomb,     [0, 0, 0, 0, 1, 0, 0, 0, 8], true),
+    (Theme::Sinkhole, [0, 0, 0, 0, 0, 0, 0, 0, 7], true),
+    (Theme::Colonnade,[0, 0, 0, 0, 0, 0, 0, 0, 6], false),
 ];
 
 pub(crate) fn common(r: &mut Rng, b: Biome, depth: i32, wide: bool) -> Theme {
-    let weight = |t: &(Theme, [u32; 7], bool)| {
+    let weight = |t: &(Theme, [u32; 9], bool)| {
         // Powder waits a floor.
         if wide && !t.2 || t.0 == Theme::Magazine && depth < 2 { 0 } else { t.1[b as usize] }
     };
@@ -50,26 +56,26 @@ pub(crate) fn common(r: &mut Rng, b: Biome, depth: i32, wide: bool) -> Theme {
 pub fn styles(t: Theme) -> i32 {
     match t {
         Theme::Hall | Theme::Cave | Theme::Forge => 4,
-        Theme::Start => 1,
+        Theme::Start | Theme::Trial => 1,
         Theme::Shop | Theme::Armory | Theme::Shrine | Theme::Quarry | Theme::Bog | Theme::Barracks | Theme::Chasm | Theme::Library | Theme::Gallows => 2,
         _ => 3,
     }
 }
 
 /// What a biome builds with.
-struct Look {
+pub(crate) struct Look {
     /// Walls of built rooms, and what has got into them, in percent.
-    wall: Mat,
-    stain: (Mat, u8),
+    pub wall: Mat,
+    pub stain: (Mat, u8),
     /// What lies on the floor of caves.
-    skin: Mat,
+    pub skin: Mat,
     /// Pillars, slabs and basins.
-    slab: Mat,
+    pub slab: Mat,
     /// Loose stuff that piles up.
-    dust: Mat,
+    pub dust: Mat,
 }
 
-fn look(b: Biome) -> Look {
+pub(crate) fn look(b: Biome) -> Look {
     let (wall, stain, skin, slab, dust) = match b {
         Biome::Keep => (BRICK, (STONE, 14), MOSS, STONE, SAND),
         Biome::Caverns => (BRICK, (ROCK, 45), MOSS, STONE, SAND),
@@ -78,6 +84,8 @@ fn look(b: Biome) -> Look {
         Biome::Ossuary => (STONE, (BONE, 28), BONE, STONE, ASH),
         Biome::Glacial => (BRICK, (ICE, 48), ICE, STONE, SNOW),
         Biome::Fungal => (BRICK, (MOSS, 48), FUNGUS, STONE, SAND),
+        Biome::Clockworks => (BRICK, (BRASS, 22), IRON, BRASS, ASH),
+        Biome::Buried => (SANDSTONE, (CLAY, 16), SANDSTONE, SANDSTONE, SAND),
     };
     Look { wall, stain, skin, slab, dust }
 }
@@ -85,56 +93,57 @@ fn look(b: Biome) -> Look {
 /// A room being furnished: one cell of the floor, or several merged ones.
 /// Positions are from the top left corner of the first.
 pub(crate) struct Draft<'a> {
-    r: &'a mut Rng,
-    rooms: &'a mut [Room],
-    cells: &'a [usize],
-    ops: Vec<Op>,
-    things: Vec<(Thing, i32, i32)>,
-    theme: Theme,
-    style: i32,
-    route: Route,
-    depth: i32,
+    pub(crate) r: &'a mut Rng,
+    pub(crate) rooms: &'a mut [Room],
+    pub(crate) cells: &'a [usize],
+    pub(crate) ops: Vec<Op>,
+    pub(crate) things: Vec<(Thing, i32, i32)>,
+    pub(crate) theme: Theme,
+    pub(crate) style: i32,
+    pub(crate) route: Route,
+    pub(crate) depth: i32,
+    pub(crate) seed: u32,
     /// Cells across and down.
-    size: (i32, i32),
+    pub(crate) size: (i32, i32),
     /// The level of the lowest floor.
-    floor: i32,
-    pits: bool,
-    laden: bool,
+    pub(crate) floor: i32,
+    pub(crate) pits: bool,
+    pub(crate) laden: bool,
 }
 
-type Span = (i32, i32);
+pub(crate) type Span = (i32, i32);
 
 impl<'a> Draft<'a> {
-    pub(crate) fn new(r: &'a mut Rng, rooms: &'a mut [Room], cells: &'a [usize], route: Route, depth: i32) -> Draft<'a> {
+    pub(crate) fn new(r: &'a mut Rng, rooms: &'a mut [Room], cells: &'a [usize], route: Route, depth: i32, seed: u32) -> Draft<'a> {
         let (a, b) = (&rooms[cells[0]], &rooms[*cells.last().unwrap()]);
         let size = (b.x - a.x + 1, b.y - a.y + 1);
         let theme = a.theme;
         let style = r.range(0, styles(theme) - 1);
-        Draft { r, rooms, cells, ops: Vec::new(), things: Vec::new(), theme, style, route, depth, size, floor: (size.1 - 1) * ROOM_H + FLOOR, pits: false, laden: false }
+        Draft { r, rooms, cells, ops: Vec::new(), things: Vec::new(), theme, style, route, depth, seed, size, floor: (size.1 - 1) * ROOM_H + FLOOR, pits: false, laden: false }
     }
 
     // ------------------------------------------------------------- the shell
 
-    fn at(&self, cx: i32, cy: i32) -> &Room {
+    pub(crate) fn at(&self, cx: i32, cy: i32) -> &Room {
         &self.rooms[self.cells[(cy * self.size.0 + cx) as usize]]
     }
 
     /// Whether the outermost cell on this side has a door (or a thin wall).
-    fn way(&self, side: u8) -> bool {
+    pub(crate) fn way(&self, side: u8) -> bool {
         self.at(if side == LEFT { 0 } else { self.size.0 - 1 }, self.size.1 - 1).ways & side != 0
     }
 
-    fn biome(&self) -> Biome {
+    pub(crate) fn biome(&self) -> Biome {
         self.route.biome
     }
 
     /// Whether this room is dug out rather than built.
-    fn is_cave(&mut self) -> bool {
+    pub(crate) fn is_cave(&mut self) -> bool {
         match self.theme {
-            Theme::Cave | Theme::Mine | Theme::Nest | Theme::Fungus | Theme::Glacier | Theme::Quarry | Theme::Bog => true,
+            Theme::Cave | Theme::Mine | Theme::Nest | Theme::Fungus | Theme::Glacier | Theme::Quarry | Theme::Bog | Theme::Sinkhole => true,
             Theme::Dunes => self.biome() != Biome::Keep || self.r.chance(50),
             Theme::Flooded => self.biome() != Biome::Keep && self.r.chance(50),
-            Theme::Chasm => !matches!(self.biome(), Biome::Keep | Biome::Foundry),
+            Theme::Chasm => !matches!(self.biome(), Biome::Keep | Biome::Foundry | Biome::Clockworks),
             Theme::Arena | Theme::Exit | Theme::Start => false,
             _ => false,
         }
@@ -190,7 +199,7 @@ impl<'a> Draft<'a> {
 
     /// Clear stretches of the lowest floor: two to a cell, either side of
     /// the shaft.
-    fn halves(&self) -> Vec<Span> {
+    pub(crate) fn halves(&self) -> Vec<Span> {
         let mut v = Vec::new();
         for cx in 0..self.size.0 {
             let c = self.at(cx, self.size.1 - 1);
@@ -203,7 +212,7 @@ impl<'a> Draft<'a> {
     }
 
     /// The same, clear of doors up high: for things that hang.
-    fn tops(&self) -> Vec<Span> {
+    pub(crate) fn tops(&self) -> Vec<Span> {
         let mut v = self.halves();
         for (i, s) in v.iter_mut().enumerate() {
             let c = self.at(i as i32 / 2, self.size.1 - 1);
@@ -217,7 +226,7 @@ impl<'a> Draft<'a> {
     }
 
     /// One long stretch of floor with no shaft in it, if there is one.
-    fn wide(&self) -> Option<Span> {
+    pub(crate) fn wide(&self) -> Option<Span> {
         let halves = self.halves();
         let mut best = (0, 0);
         let mut from = halves[0].0;
@@ -240,44 +249,44 @@ impl<'a> Draft<'a> {
 
     // --------------------------------------------------------------- its parts
 
-    fn put(&mut self, t: Thing, x: i32, y: i32) {
+    pub(crate) fn put(&mut self, t: Thing, x: i32, y: i32) {
         self.things.push((t, x, y));
     }
 
-    fn prop(&mut self, p: Prop, x: i32, y: i32) {
+    pub(crate) fn prop(&mut self, p: Prop, x: i32, y: i32) {
         self.put(Thing::Prop(p), x, y);
     }
 
-    fn rect(&mut self, x: i32, y: i32, w: i32, h: i32, m: Mat) {
+    pub(crate) fn rect(&mut self, x: i32, y: i32, w: i32, h: i32, m: Mat) {
         self.ops.push(Rect(x, y, w, h, m));
     }
 
-    fn fill(&mut self, x: i32, y: i32, w: i32, h: i32, m: Mat) {
+    pub(crate) fn fill(&mut self, x: i32, y: i32, w: i32, h: i32, m: Mat) {
         self.ops.push(Fill(x, y, w, h, m));
     }
 
     /// Something on a chain from the ceiling. It is cut to fit later on.
-    fn hang(&mut self, x: i32, len: i32, load: Load) {
+    pub(crate) fn hang(&mut self, x: i32, len: i32, load: Load) {
         self.put(Thing::Chain(len, load), x, CEIL);
     }
 
-    fn weight(&mut self, x: i32) {
+    pub(crate) fn weight(&mut self, x: i32) {
         let len = self.r.range(20, 48);
         let m = if self.biome() == Biome::Glacial { ICE } else { STONE };
         self.hang(x, len, Load::Block(20, 14, m));
     }
 
-    fn lamp(&mut self, x: i32) {
+    pub(crate) fn lamp(&mut self, x: i32) {
         let len = self.r.range(26, 50);
         self.hang(x, len, Load::Prop(Prop::Brazier));
     }
 
-    fn rope(&mut self, x: i32) {
+    pub(crate) fn rope(&mut self, x: i32) {
         self.hang(x, 999, Load::Bare);
     }
 
     /// A wooden platform on posts.
-    fn gallery(&mut self, x: i32, w: i32, y: i32) {
+    pub(crate) fn gallery(&mut self, x: i32, w: i32, y: i32) {
         self.fill(x, y, w, 4, BEAM);
         let posts = if w > 80 { 4 } else { self.r.range(2, 3) };
         for i in 0..posts {
@@ -286,7 +295,7 @@ impl<'a> Draft<'a> {
     }
 
     /// A platform on rods from the ceiling.
-    fn slung(&mut self, x: i32, w: i32, y: i32, m: Mat) {
+    pub(crate) fn slung(&mut self, x: i32, w: i32, y: i32, m: Mat) {
         self.fill(x, y, w, 4, m);
         for x in [x + 3, x + w - 6] {
             self.fill(x, CEIL - 2, 3, y - CEIL + 2, BEAM);
@@ -294,19 +303,19 @@ impl<'a> Draft<'a> {
     }
 
     /// A shelf in the wall on one side of a cell, tapering to nothing.
-    fn shelf(&mut self, x: i32, w: i32, y: i32, m: Mat) {
+    pub(crate) fn shelf(&mut self, x: i32, w: i32, y: i32, m: Mat) {
         self.fill(x, y, w, 5, m);
         self.fill(x + 2, y + 5, w - 4, 2, m);
     }
 
     /// Whether a place is by an open side between two merged cells, with no
     /// wall to lean on.
-    fn inner(&self, x: i32) -> bool {
+    pub(crate) fn inner(&self, x: i32) -> bool {
         (1..self.size.0).any(|cx| (x - cx * ROOM_W).abs() < 40)
     }
 
     /// A shelf on a wall, or on rods where there is none.
-    fn ledge(&mut self, x: i32, w: i32, y: i32, m: Mat) {
+    pub(crate) fn ledge(&mut self, x: i32, w: i32, y: i32, m: Mat) {
         if self.inner(x) || self.inner(x + w) {
             self.slung(x, w, y, m);
         } else {
@@ -315,12 +324,12 @@ impl<'a> Draft<'a> {
     }
 
     /// Whether an open flame hangs or stands near `x`.
-    fn lit(&self, x: i32, far: i32) -> bool {
+    pub(crate) fn lit(&self, x: i32, far: i32) -> bool {
         self.things.iter().any(|t| matches!(t.0, Thing::Prop(Prop::Brazier) | Thing::Chain(_, Load::Prop(Prop::Brazier))) && (t.1 - x).abs() < far)
     }
 
     /// A bin on the ceiling, held shut by a board.
-    fn hopper(&mut self, x: i32, w: i32, h: i32, m: Mat, plug: Mat) {
+    pub(crate) fn hopper(&mut self, x: i32, w: i32, h: i32, m: Mat, plug: Mat) {
         self.laden = true;
         let wall = if m == LAVA { OBSIDIAN } else { look(self.biome()).slab };
         self.rect(x, 6, w, h, wall);
@@ -329,7 +338,7 @@ impl<'a> Draft<'a> {
     }
 
     /// A basin in the floor.
-    fn pool(&mut self, x: i32, w: i32, deep: i32, m: Mat) {
+    pub(crate) fn pool(&mut self, x: i32, w: i32, deep: i32, m: Mat) {
         if w < 20 {
             return;
         }
@@ -348,7 +357,7 @@ impl<'a> Draft<'a> {
     }
 
     /// What pools are full of here.
-    fn liquid(&self) -> Mat {
+    pub(crate) fn liquid(&self) -> Mat {
         match self.biome() {
             Biome::Foundry => OIL,
             _ => WATER,
@@ -356,7 +365,7 @@ impl<'a> Draft<'a> {
     }
 
     /// Kegs under a board floor.
-    fn mined(&mut self, x: i32, w: i32) {
+    pub(crate) fn mined(&mut self, x: i32, w: i32) {
         self.pits = true;
         let y = self.floor;
         self.rect(x, y, w, 18, EMPTY);
@@ -368,7 +377,7 @@ impl<'a> Draft<'a> {
     }
 
     /// A shelf of boulders with a gate. `x` is at the wall; `d` points away.
-    fn chute(&mut self, x: i32, d: i32, y: i32) {
+    pub(crate) fn chute(&mut self, x: i32, d: i32, y: i32) {
         let from = |a: i32, w: i32| if d > 0 { x + a } else { x - a - w };
         let l = look(self.biome());
         self.rect(from(-4, 56), y, 56, 6, l.slab);
@@ -380,7 +389,7 @@ impl<'a> Draft<'a> {
     }
 
     /// A raised tank against a wall, with a board for a gate.
-    fn tank(&mut self, x: i32, d: i32, w: i32, y: i32, m: Mat) {
+    pub(crate) fn tank(&mut self, x: i32, d: i32, w: i32, y: i32, m: Mat) {
         let from = |a: i32, w: i32| if d > 0 { x + a } else { x - a - w };
         let gate = if m == LAVA { CLAY } else { WOOD };
         let wall = if m == LAVA { OBSIDIAN } else { look(self.biome()).slab };
@@ -396,7 +405,7 @@ impl<'a> Draft<'a> {
     }
 
     /// A board across a stump, with a keg on the low end.
-    fn seesaw(&mut self, x: i32) {
+    pub(crate) fn seesaw(&mut self, x: i32) {
         let y = self.floor;
         self.ops.push(Spike(x, y, 7, -16, STONE));
         self.rect(x - 2, y - 13, 5, 13, STONE);
@@ -405,13 +414,13 @@ impl<'a> Draft<'a> {
     }
 
     /// A mushroom to stand on.
-    fn toadstool(&mut self, x: i32, tall: i32, hw: i32) {
+    pub(crate) fn toadstool(&mut self, x: i32, tall: i32, hw: i32) {
         let y = self.floor + 4;
         self.fill(x - 2, y - tall - 4, 4, tall + 4, BEAM);
         self.ops.push(Heap(x, y - tall, hw, 10, FUNGUS));
     }
 
-    fn vines(&mut self, (a, b): Span, n: i32) {
+    pub(crate) fn vines(&mut self, (a, b): Span, n: i32) {
         for _ in 0..n {
             let (x, len) = (self.r.range(a, b - 2), self.r.range(40, 100));
             if self.lit(x, 24) {
@@ -421,7 +430,7 @@ impl<'a> Draft<'a> {
         }
     }
 
-    fn heap(&mut self, x: i32, hw: i32, h: i32, m: Mat) {
+    pub(crate) fn heap(&mut self, x: i32, hw: i32, h: i32, m: Mat) {
         self.ops.push(Heap(x, self.floor, hw, h, m));
     }
 
@@ -463,6 +472,13 @@ impl<'a> Draft<'a> {
             Theme::Quarry => self.quarry(k, &halves, &tops),
             Theme::Bog => self.bog(k, &halves, &tops),
             Theme::Barracks => self.barracks(k, &halves, &tops),
+            Theme::Works => self.works(k, &halves, &tops),
+            Theme::Boiler => self.boiler(k, &halves, &tops),
+            Theme::Dynamo => self.dynamo(k, &halves, &tops),
+            Theme::Tomb => self.tomb(k, &halves, &tops),
+            Theme::Sinkhole => self.sinkhole(k, &halves, &tops),
+            Theme::Colonnade => self.colonnade(k, &halves, &tops),
+            Theme::Trial => self.trial(k, &halves),
         }
         self.dress(&halves, &tops);
         self.finish();
@@ -1145,6 +1161,8 @@ impl<'a> Draft<'a> {
             match self.biome() {
                 Biome::Keep | Biome::Sunken | Biome::Glacial => self.pool(h.0 + 12, h.1 - h.0 - 24, 22, WATER),
                 Biome::Foundry => self.pool(m - 22, 44, 20, LAVA),
+                Biome::Buried => self.pool(h.0 + 12, h.1 - h.0 - 24, 22, QUICKSAND),
+                Biome::Clockworks => self.prop(Prop::Gear, m, y0),
                 Biome::Caverns => {
                     for d in [-24, 0, 24] {
                         let len = self.r.range(12, 22);
@@ -1538,7 +1556,7 @@ impl<'a> Draft<'a> {
         let fx = |x: i32| if flip { width - x } else { x };
         let fw = |x: i32, w: i32| if flip { width - x - w } else { x };
         self.rect(fw(428, 48), y0, 48, 4, STONE);
-        let boss = boss_of(self.depth).unwrap();
+        let boss = boss_of(self.depth, self.seed).unwrap();
         self.put(Thing::Foe(boss), fx(330), y0);
         match boss {
             Foe::Warden => {
@@ -1596,6 +1614,9 @@ impl<'a> Draft<'a> {
                 self.prop(Prop::IceBlock, fx(60), y0);
                 self.prop(Prop::Barrel, fx(300), y0);
             }
+            Foe::Glutton => self.glutton_hall(&fx, &fw),
+            Foe::Worm => self.worm_hall(&fx, &fw),
+            Foe::Engine => self.engine_hall(&fx, &fw),
             _ => {
                 // The King's hall: two storeys of galleries under chandeliers.
                 let y = |up: i32| y0 - up;

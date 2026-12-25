@@ -36,7 +36,7 @@ fn hue(ch: u8) -> Option<u32> {
     })
 }
 
-fn draw(rows: &[&str], cloth: (u32, u32)) -> Pic {
+pub(crate) fn draw(rows: &[&str], cloth: (u32, u32)) -> Pic {
     let w = rows[0].len() as i32;
     let mut px = Vec::with_capacity(rows.len() * w as usize);
     for r in rows {
@@ -46,8 +46,13 @@ fn draw(rows: &[&str], cloth: (u32, u32)) -> Pic {
     Pic { w, h: rows.len() as i32, px }
 }
 
+/// A picture worked out pixel by pixel, 0xRRGGBB or nothing.
+pub(crate) fn paint(w: i32, h: i32, f: impl Fn(i32, i32) -> Option<u32>) -> Pic {
+    Pic { w, h, px: (0..w * h).map(|i| f(i % w, i / w).map_or(0, |c| (c << 8 | 255).swap_bytes())).collect() }
+}
+
 /// One top on several pairs of legs.
-fn stand(top: &[&str], legs: &[&[&str]], cloth: (u32, u32)) -> Vec<Pic> {
+pub(crate) fn stand(top: &[&str], legs: &[&[&str]], cloth: (u32, u32)) -> Vec<Pic> {
     legs.iter().map(|l| draw(&top.iter().chain(*l).copied().collect::<Vec<_>>(), cloth)).collect()
 }
 
@@ -285,6 +290,9 @@ pub fn foe(f: Foe) -> Vec<Pic> {
             ];
             stand(&top, &hem, none)
         }
+        Foe::Sentry | Foe::Hound | Foe::Coil => crate::art_clock::foe(f),
+        Foe::Scarab | Foe::Husk | Foe::Dervish => crate::art_buried::foe(f),
+        Foe::Glutton | Foe::Worm | Foe::Engine => crate::art_bosses::foe(f),
         _ => vec![draw(&["k"], none)],
     }
 }

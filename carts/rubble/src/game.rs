@@ -4,7 +4,7 @@ use crate::art::{self, Pic};
 use crate::bot::{Bot, Choice};
 use crate::cells::*;
 use crate::feel::Feel;
-use crate::gen::{Prop, Works, FOES, ROOM_H, ROOM_W};
+use crate::gen::{Floor, Prop, Route, Works, BIOMES, FOES, ROOM_H, ROOM_W, TWISTS};
 use crate::sfx::{self, Sfx};
 use crate::hud::*;
 use crate::room_art::RoomArt;
@@ -242,6 +242,10 @@ impl Game {
             if works.go_on() || works.go_on() {
                 let mut run = Run::on(self.works.take().unwrap().finish(), CLASSES[self.pick]);
                 run.patient = true;
+                if let Some(&kind) = trying().get(4).and_then(|&k| FOES.get(k as usize)) {
+                    let (x, y) = run.world.floor.start_pos();
+                    run.mobs.push(Mob::new(kind, None, run.depth, x as f32 + 90.0, y as f32));
+                }
                 let (x, y) = run.p.a.mid();
                 self.cam = frame_on(&run, x, y);
                 self.pops.clear();
@@ -276,7 +280,7 @@ impl Game {
                     self.own = self.pick;
                     self.sfx.play(2, sfx::PICK);
                     self.mouse = mouse_inside();
-                    self.works = Some(Run::first(random()));
+                    self.works = Some(first_floor());
                 }
             }
             // Any key ends a demo.
@@ -382,7 +386,7 @@ impl Game {
                             // On with the next class.
                             self.pick = (self.pick + 1) % CLASSES.len();
                             self.demo = Some(Bot::new(true));
-                            self.works = Some(Run::first(random()));
+                            self.works = Some(first_floor());
                         } else if self.over > 70 && (ok || click) {
                             next = Some(Screen::Title);
                         }
@@ -414,7 +418,7 @@ impl Game {
                             self.over += 1;
                             if self.over > 60 * 180 {
                                 self.demo = Some(Bot::new(true));
-                                self.works = Some(Run::first(random()));
+                                self.works = Some(first_floor());
                                 return;
                             }
                         }
@@ -536,7 +540,9 @@ impl Game {
             }
         }
         self.draw_sites(run);
+        self.draw_machines(run, &on_screen);
         self.draw_chains(run);
+        self.draw_boss_works(run);
         for m in &run.mobs {
             if on_screen(m.a.x, m.a.y, 50.0) {
                 self.draw_mob(m, t);
@@ -683,6 +689,21 @@ impl Game {
         }
         self.draw_tags(run, cx, cy);
         self.draw_prompt(run);
+    }
+}
+
+/// For trying things out: built with `RUBBLE_AT=seed:depth:biome:twist`, every
+/// run starts on that floor, and with one more number, next to that foe. The
+/// numbers are places in `BIOMES`, `TWISTS` and `FOES`.
+fn trying() -> Vec<u32> {
+    option_env!("RUBBLE_AT").map_or(Vec::new(), |s| s.split(':').filter_map(|n| n.parse().ok()).collect())
+}
+
+/// The first floor of a new run, to be made bit by bit.
+fn first_floor() -> Works {
+    match trying()[..] {
+        [seed, depth, biome, twist, ..] => Floor::begin(seed, depth as i32, Route { biome: BIOMES[biome as usize], twist: TWISTS[twist as usize] }),
+        _ => Run::first(random()),
     }
 }
 

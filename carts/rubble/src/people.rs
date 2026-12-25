@@ -237,30 +237,36 @@ pub struct Cast {
     pub foe: Foe,
     pub cost: i32,
     pub from: i32,
-    pub weight: [u32; 7],
+    pub weight: [u32; 9],
 }
 
-const fn cast(foe: Foe, cost: i32, from: i32, weight: [u32; 7]) -> Cast {
+const fn cast(foe: Foe, cost: i32, from: i32, weight: [u32; 9]) -> Cast {
     Cast { foe, cost, from, weight }
 }
 
-pub const CAST: [Cast; 15] = [
-    //                                keep cave sunk fire bone ice fungal
-    cast(Foe::Slime,     2, 1, [5, 3, 8, 1, 0, 3, 6]),
-    cast(Foe::Skeleton,  3, 1, [8, 2, 4, 4, 8, 4, 1]),
-    cast(Foe::Bat,       2, 1, [5, 8, 3, 3, 5, 4, 4]),
-    cast(Foe::Archer,    4, 1, [4, 1, 3, 3, 5, 4, 0]),
-    cast(Foe::Spider,    4, 1, [2, 8, 2, 0, 4, 1, 5]),
-    cast(Foe::Imp,       4, 2, [2, 1, 0, 8, 1, 0, 1]),
-    cast(Foe::Brute,     7, 2, [4, 3, 3, 4, 2, 4, 3]),
-    cast(Foe::Guard,     6, 2, [5, 1, 4, 3, 3, 3, 0]),
-    cast(Foe::Bomber,    5, 2, [2, 3, 0, 7, 0, 1, 2]),
-    cast(Foe::Sporeling, 3, 2, [0, 2, 2, 0, 0, 0, 10]),
-    cast(Foe::Frost,     5, 2, [0, 0, 2, 0, 0, 9, 0]),
-    cast(Foe::Burrower,  5, 3, [0, 7, 1, 1, 2, 3, 4]),
-    cast(Foe::Wraith,    6, 3, [2, 0, 3, 0, 9, 2, 1]),
-    cast(Foe::Shaman,    6, 3, [2, 2, 3, 2, 3, 2, 3]),
-    cast(Foe::Golem,     9, 4, [2, 4, 2, 5, 2, 4, 1]),
+pub const CAST: [Cast; 21] = [
+    //                                keep cave sunk fire bone ice fungal clock buried
+    cast(Foe::Slime,     2, 1, [5, 3, 8, 1, 0, 3, 6, 1, 0]),
+    cast(Foe::Skeleton,  3, 1, [8, 2, 4, 4, 8, 4, 1, 2, 4]),
+    cast(Foe::Bat,       2, 1, [5, 8, 3, 3, 5, 4, 4, 2, 3]),
+    cast(Foe::Archer,    4, 1, [4, 1, 3, 3, 5, 4, 0, 3, 3]),
+    cast(Foe::Spider,    4, 1, [2, 8, 2, 0, 4, 1, 5, 2, 3]),
+    cast(Foe::Imp,       4, 2, [2, 1, 0, 8, 1, 0, 1, 2, 0]),
+    cast(Foe::Brute,     7, 2, [4, 3, 3, 4, 2, 4, 3, 3, 2]),
+    cast(Foe::Guard,     6, 2, [5, 1, 4, 3, 3, 3, 0, 4, 3]),
+    cast(Foe::Bomber,    5, 2, [2, 3, 0, 7, 0, 1, 2, 4, 1]),
+    cast(Foe::Sporeling, 3, 2, [0, 2, 2, 0, 0, 0, 10, 0, 0]),
+    cast(Foe::Frost,     5, 2, [0, 0, 2, 0, 0, 9, 0, 0, 0]),
+    cast(Foe::Burrower,  5, 3, [0, 7, 1, 1, 2, 3, 4, 0, 3]),
+    cast(Foe::Wraith,    6, 3, [2, 0, 3, 0, 9, 2, 1, 0, 3]),
+    cast(Foe::Shaman,    6, 3, [2, 2, 3, 2, 3, 2, 3, 1, 3]),
+    cast(Foe::Golem,     9, 4, [2, 4, 2, 5, 2, 4, 1, 6, 3]),
+    cast(Foe::Sentry,    4, 1, [0, 0, 0, 2, 0, 0, 0, 8, 0]),
+    cast(Foe::Hound,     4, 1, [0, 0, 0, 1, 0, 0, 0, 8, 0]),
+    cast(Foe::Coil,      6, 2, [0, 0, 1, 0, 0, 0, 0, 7, 0]),
+    cast(Foe::Scarab,    2, 1, [0, 1, 0, 0, 1, 0, 0, 0, 9]),
+    cast(Foe::Husk,      4, 1, [0, 0, 0, 0, 2, 0, 0, 0, 8]),
+    cast(Foe::Dervish,   6, 2, [0, 0, 0, 0, 0, 0, 0, 0, 6]),
 ];
 
 /// Who is more at home in some rooms than in the rest of the floor.
@@ -279,6 +285,12 @@ fn at_home(t: Theme) -> Option<Foe> {
         Theme::Barracks => Foe::Archer,
         Theme::Library => Foe::Shaman,
         Theme::Flooded | Theme::Cistern => Foe::Slime,
+        Theme::Works => Foe::Hound,
+        Theme::Boiler => Foe::Sentry,
+        Theme::Dynamo => Foe::Coil,
+        Theme::Tomb => Foe::Husk,
+        Theme::Sinkhole => Foe::Scarab,
+        Theme::Colonnade => Foe::Dervish,
         _ => return None,
     })
 }
@@ -287,7 +299,7 @@ fn at_home(t: Theme) -> Option<Foe> {
 /// it is for.
 pub fn budget(room: &Room, route: Route, depth: i32) -> i32 {
     let share = match room.theme {
-        Theme::Start | Theme::Shop | Theme::Shrine | Theme::Arena => return 0,
+        Theme::Start | Theme::Shop | Theme::Shrine | Theme::Arena | Theme::Trial => return 0,
         Theme::Vault | Theme::Armory => 1.2,
         Theme::Barracks | Theme::Nest => 1.25,
         // The two halves of a big room are filled one by one.
@@ -309,7 +321,7 @@ pub fn elites(route: Route, depth: i32) -> u32 {
 }
 
 /// Moves in the foes, and leaves a few things lying about.
-pub(crate) fn people(r: &mut Rng, room: &mut Room, s: &mut Scout, route: Route, depth: i32, before_boss: bool) {
+pub(crate) fn people(r: &mut Rng, room: &mut Room, s: &mut Scout, route: Route, depth: i32, boss: bool, before_boss: bool) {
     let twist = route.twist;
     let any = |r: &mut Rng, v: &[Spot]| (!v.is_empty()).then(|| v[r.range(0, v.len() as i32 - 1) as usize]);
     if before_boss {
@@ -321,7 +333,7 @@ pub(crate) fn people(r: &mut Rng, room: &mut Room, s: &mut Scout, route: Route, 
             None => room.put(Thing::Potion, 128, FLOOR - 20),
         }
     }
-    if matches!(room.theme, Theme::Arena) || room.theme == Theme::Exit && boss_of(depth).is_some() {
+    if matches!(room.theme, Theme::Arena) || room.theme == Theme::Exit && boss {
         return;
     }
     // Nothing so high up that a chain is the only way to it.
@@ -346,7 +358,7 @@ pub(crate) fn people(r: &mut Rng, room: &mut Room, s: &mut Scout, route: Route, 
         return;
     }
     let elite = |r: &mut Rng, f: Foe| {
-        if r.chance(elites(route, depth)) { Thing::Elite(f, ELITES[r.range(0, 6) as usize]) } else { Thing::Foe(f) }
+        if r.chance(elites(route, depth)) { Thing::Elite(f, ELITES[r.range(0, ELITES.len() as i32 - 1) as usize]) } else { Thing::Foe(f) }
     };
     // Some chests have teeth.
     if depth > 1 {
@@ -406,7 +418,7 @@ pub(crate) fn people(r: &mut Rng, room: &mut Room, s: &mut Scout, route: Route, 
                 let p = Spot { x: r.range(40, 216), y: r.range(56, 100) };
                 (s.is_open(p.x, p.y) && s.clear(p.x - 8, p.y - 16, 16, 20) && far(&p)).then_some(p)
             }
-            Foe::Spider => pick(r, &roof).map(|p| Spot { x: p.x, y: p.y + k.h + 1 }),
+            Foe::Spider | Foe::Sentry => pick(r, &roof).map(|p| Spot { x: p.x, y: p.y + k.h + 1 }),
             Foe::Archer | Foe::Shaman => pick(r, &high).or_else(|| pick(r, &low)),
             Foe::Burrower => pick(r, &low),
             Foe::Guard => {

@@ -73,10 +73,10 @@ impl Status {
 /// Whether a foe shrugs an effect off.
 pub fn immune(f: Foe, e: Effect) -> bool {
     match e {
-        Effect::Burn => matches!(f, Foe::Imp | Foe::Warden | Foe::Smelter | Foe::Golem),
+        Effect::Burn => matches!(f, Foe::Imp | Foe::Warden | Foe::Smelter | Foe::Golem | Foe::Sentry | Foe::Hound | Foe::Coil | Foe::Engine),
         Effect::Chill => matches!(f, Foe::Frost),
-        Effect::Poison => matches!(f, Foe::Skeleton | Foe::Archer | Foe::Golem | Foe::Wraith | Foe::Sporeling | Foe::Guard | Foe::King),
-        Effect::Bleed => matches!(f, Foe::Skeleton | Foe::Archer | Foe::Golem | Foe::Wraith | Foe::Slime | Foe::Queen),
+        Effect::Poison => matches!(f, Foe::Skeleton | Foe::Archer | Foe::Golem | Foe::Wraith | Foe::Sporeling | Foe::Guard | Foe::King | Foe::Sentry | Foe::Hound | Foe::Coil | Foe::Husk | Foe::Dervish | Foe::Engine),
+        Effect::Bleed => matches!(f, Foe::Skeleton | Foe::Archer | Foe::Golem | Foe::Wraith | Foe::Slime | Foe::Queen | Foe::Sentry | Foe::Hound | Foe::Coil | Foe::Husk | Foe::Dervish | Foe::Glutton | Foe::Engine),
         Effect::Shock => false,
     }
 }
@@ -152,7 +152,7 @@ impl Run {
                 }
             }
             let m = &mut self.mobs[i];
-            if a.sour > 0 && !matches!(m.kind, Foe::Slime | Foe::Spider | Foe::Queen) {
+            if a.sour > 0 && !matches!(m.kind, Foe::Slime | Foe::Spider | Foe::Queen | Foe::Glutton) {
                 m.hp -= 6.0 * sour * scale * DT;
             }
         }

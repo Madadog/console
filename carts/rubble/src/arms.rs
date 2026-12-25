@@ -16,9 +16,12 @@ pub enum Class {
     Bow,
     Staff,
     Pick,
+    Flail,
+    Mason,
 }
 
-pub const CLASSES: [Class; 7] = [Class::Sword, Class::Dagger, Class::Hammer, Class::Spear, Class::Bow, Class::Staff, Class::Pick];
+pub const CLASSES: [Class; 9] =
+    [Class::Sword, Class::Dagger, Class::Hammer, Class::Spear, Class::Bow, Class::Staff, Class::Pick, Class::Flail, Class::Mason];
 
 pub struct Stats {
     pub name: &'static str,
@@ -46,7 +49,7 @@ pub struct Stats {
 
 impl Class {
     pub fn stats(self) -> &'static Stats {
-        const S: [Stats; 7] = [
+        const S: [Stats; 9] = [
             Stats {
                 name: "SWORD",
                 blurb: "SLICES CRATES, BEAMS AND CHAINS CLEAN THROUGH. A GOOD ALL-ROUNDER.",
@@ -172,6 +175,42 @@ impl Class {
                 air_jumps: 0,
                 cooldown: 130,
                 dose: 0.9,
+            },
+            Stats {
+                name: "FLAIL",
+                blurb: "AN IRON BALL ON A CHAIN. HOLD TO SPIN IT UP, LET GO TO LET IT FLY. IT GOES THROUGH WALLS.",
+                special: "HAUL: HOOK THE BALL TO WHAT IT HIT, AND YANK.",
+                hp: 72.0,
+                speed: 92.0,
+                damage: 15.0,
+                reach: 34.0,
+                arc: 1.5,
+                windup: 10,
+                swing: 8,
+                recover: 12,
+                power: 3,
+                shove: 320.0,
+                air_jumps: 0,
+                cooldown: 170,
+                dose: 1.2,
+            },
+            Stats {
+                name: "MASON",
+                blurb: "TEARS BLOCKS OUT OF WALLS AND FLOORS, AND THROWS THEM. THE HARDER THE STONE, THE HARDER THE HIT.",
+                special: "WALL: RAISE ONE WHERE YOU AIM. IT STAYS.",
+                hp: 66.0,
+                speed: 94.0,
+                damage: 13.0,
+                reach: 40.0,
+                arc: 0.6,
+                windup: 10,
+                swing: 3,
+                recover: 14,
+                power: 2,
+                shove: 220.0,
+                air_jumps: 0,
+                cooldown: 190,
+                dose: 1.1,
             },
         ];
         &S[self as usize]

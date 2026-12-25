@@ -121,7 +121,7 @@ fn sheet() {
 fn floors(n: u32) -> impl Iterator<Item = Floor> {
     (0..n).map(|i| {
         let depth = 1 + (i % LAST_FLOOR as u32) as i32;
-        let route = Route { biome: BIOMES[(i / 7 % 7) as usize], twist: TWISTS[((i + i / 7) % 7) as usize] };
+        let route = Route { biome: BIOMES[(i / 7) as usize % BIOMES.len()], twist: TWISTS[(i + i / 7) as usize % TWISTS.len()] };
         Floor::new(i.wrapping_mul(7919) ^ 0xA5, depth, if depth == 1 && i % 2 == 0 { FIRST } else { route })
     })
 }
@@ -165,8 +165,8 @@ fn every_floor_has_its_sites_and_its_boss() {
             Thing::Foe(k) | Thing::Elite(k, _) if k.is_boss() => Some(k),
             _ => None,
         }).collect();
-        assert_eq!(bosses, boss_of(f.depth).into_iter().collect::<Vec<_>>(), "{}", tag(&f));
-        if boss_of(f.depth).is_none() {
+        assert_eq!(bosses, f.boss().into_iter().collect::<Vec<_>>(), "{}", tag(&f));
+        if f.boss().is_none() {
             assert!(f.well.is_some(), "{}", tag(&f));
         }
         wells += f.well.is_some() as i32;
@@ -414,7 +414,7 @@ fn crowds() {
         let (mut pts, mut n, mut elites, mut rooms) = (0, 0, 0, 0);
         let mut kinds = std::collections::BTreeMap::new();
         for seed in 0..60 {
-            let f = Floor::new(seed, depth, Route { biome: if depth == 1 { Biome::Keep } else { BIOMES[seed as usize % 7] }, twist: Twist::Plain });
+            let f = Floor::new(seed, depth, Route { biome: if depth == 1 { Biome::Keep } else { BIOMES[seed as usize % BIOMES.len()] }, twist: Twist::Plain });
             rooms += f.rooms.len();
             for (t, ..) in f.rooms.iter().flat_map(|r| &r.things) {
                 let (k, e) = match t { Thing::Foe(k) => (*k, false), Thing::Elite(k, _) => (*k, true), _ => continue };
@@ -471,7 +471,7 @@ fn how_long() {
     for depth in [1, 4, 7] {
         let t = std::time::Instant::now();
         for seed in 0..50 {
-            std::hint::black_box(Floor::new(seed, depth, Route { biome: BIOMES[seed as usize % 7], twist: Twist::Plain }));
+            std::hint::black_box(Floor::new(seed, depth, Route { biome: BIOMES[seed as usize % BIOMES.len()], twist: Twist::Plain }));
         }
         println!("floor {depth}: {:.2} ms", t.elapsed().as_secs_f32() * 20.0);
     }

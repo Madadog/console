@@ -9,7 +9,7 @@ use core::f32::consts::{FRAC_PI_2, PI, TAU};
 use lumen_sdk::*;
 
 /// The colour of a class's trail, and of each element and kind of harm.
-const TRAILS: [u32; 7] = [0xA0C8FFD0, 0x90FFC0D0, 0xFFC890E0, 0xFFE8A0E0, 0xD8F0A0C0, 0xC8A0FFC0, 0x90E0F0D0];
+const TRAILS: [u32; 9] = [0xA0C8FFD0, 0x90FFC0D0, 0xFFC890E0, 0xFFE8A0E0, 0xD8F0A0C0, 0xC8A0FFC0, 0x90E0F0D0, 0xC8D0E0D0, 0xF0B890C0];
 pub fn element_color(e: Element) -> u32 {
     [0xFF9040FF, 0x8CDCFFFF, 0xB9F25AFF, 0xEBCB82FF][e as usize]
 }
@@ -124,6 +124,8 @@ impl Game {
                 };
                 self.draw_bow(w, hand(a, 5.0), a, pull, nocked);
             }
+            Class::Flail => self.draw_flail(run, hand(p.aim, 3.0)),
+            Class::Mason => self.draw_mason(run, hand(p.aim, 3.0)),
             Class::Staff => {
                 let raise = p.swing.map_or(0.0, |s| (s.t as f32 / p.timing().0 as f32).min(1.0));
                 let a = if p.pour > 0 || p.swing.is_some() { p.aim } else { turned(-1.2) };

@@ -256,6 +256,8 @@ impl Run {
                 p.safe = p.safe.max(26);
                 p.swing = None;
             }
+            Class::Flail => self.haul(),
+            Class::Mason => self.raise_wall(inp),
             Class::Hammer => {
                 p.quake = true;
                 p.swing = None;

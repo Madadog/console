@@ -61,7 +61,7 @@ const SAW: Src = Src::Wave(&waves::SAW);
 const SINE: Src = Src::Wave(&waves::SINE);
 const NOISE: Src = Src::Noise;
 
-pub const SWINGS: [Patch; 7] = [
+pub const SWINGS: [Patch; 9] = [
     Patch { filter: (snd::BANDPASS, 2600.0, 0.3), ..sweep(NOISE, 3000.0, 8000.0, 6, 0.26) },
     Patch { filter: (snd::BANDPASS, 4200.0, 0.3), ..sweep(NOISE, 6000.0, 11000.0, 4, 0.2) },
     Patch { filter: (snd::BANDPASS, 900.0, 0.4), ..sweep(NOISE, 1200.0, 3600.0, 10, 0.4) },
@@ -69,8 +69,10 @@ pub const SWINGS: [Patch; 7] = [
     Patch { env: (0.001, 0.09, 0.0, 0.04), ..sweep(TRI, 520.0, 170.0, 7, 0.34) },
     Patch { ..sweep(SINE, 420.0, 760.0, 7, 0.3) },
     Patch { filter: (snd::BANDPASS, 1800.0, 0.4), ..sweep(NOISE, 2400.0, 5200.0, 6, 0.28) },
+    Patch { filter: (snd::BANDPASS, 1200.0, 0.5), ..sweep(NOISE, 1500.0, 4200.0, 9, 0.36) },
+    Patch { filter: (snd::LOWPASS, 1500.0, 0.3), ..sweep(NOISE, 800.0, 2600.0, 8, 0.34) },
 ];
-pub const SPECIALS: [Patch; 7] = [
+pub const SPECIALS: [Patch; 9] = [
     Patch { filter: (snd::BANDPASS, 3200.0, 0.5), rank: 3, ..sweep(SAW, 1500.0, 500.0, 14, 0.34) },
     Patch { filter: (snd::BANDPASS, 2000.0, 0.5), rank: 3, ..sweep(NOISE, 1200.0, 9000.0, 10, 0.4) },
     Patch { rank: 3, ..sweep(SINE, 160.0, 420.0, 16, 0.5) },
@@ -78,6 +80,8 @@ pub const SPECIALS: [Patch; 7] = [
     Patch { rank: 3, ..arp(TRI, &[55, 60, 67, 62, 55], 2, 0.34) },
     Patch { filter: (snd::LOWPASS, 2600.0, 0.4), rank: 3, ..sweep(NOISE, 700.0, 3200.0, 34, 0.34) },
     Patch { filter: (snd::LOWPASS, 1500.0, 0.6), rank: 3, ..sweep(SAW, 90.0, 160.0, 22, 0.4) },
+    Patch { filter: (snd::BANDPASS, 2200.0, 0.6), rank: 3, ..sweep(SAW, 620.0, 180.0, 14, 0.34) },
+    Patch { filter: (snd::LOWPASS, 900.0, 0.4), rank: 3, ..sweep(NOISE, 300.0, 1400.0, 24, 0.5) },
 ];
 /// A bolt of each element leaving the staff.
 pub const CASTS: [Patch; 4] = [

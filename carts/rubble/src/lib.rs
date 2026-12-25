@@ -15,22 +15,35 @@ pub mod actor;
 pub mod arms;
 pub mod art;
 pub mod art_foes;
+mod art_bosses;
+mod art_buried;
+mod art_clock;
 pub mod bosses;
 pub mod bot;
+mod buried;
 pub mod cells;
 pub mod chains;
+mod clockwork;
+mod engine;
+mod flail;
 pub mod foe_shots;
 pub mod foes;
 pub mod gen;
+mod glutton;
+mod halls;
 pub mod hang;
 pub mod nav;
 pub mod icons;
+pub mod machines;
+mod mason;
 pub mod mods;
 mod ops;
 mod people;
 pub mod player;
 pub mod props;
 mod rooms;
+mod rooms_buried;
+mod rooms_clock;
 mod settle;
 pub mod shots;
 pub mod sim;
@@ -38,11 +51,21 @@ pub mod sites;
 pub mod status;
 pub mod wits;
 pub mod tools;
+mod trial;
 pub mod volley;
 pub mod world;
+mod worm;
 
 #[cfg(target_arch = "wasm32")]
+mod boss_view;
+#[cfg(target_arch = "wasm32")]
+mod buried_view;
+#[cfg(target_arch = "wasm32")]
 mod chain_view;
+#[cfg(target_arch = "wasm32")]
+mod class_view;
+#[cfg(target_arch = "wasm32")]
+mod clock_view;
 #[cfg(target_arch = "wasm32")]
 mod feel;
 #[cfg(target_arch = "wasm32")]
@@ -64,6 +87,14 @@ mod sfx;
 mod tests;
 #[cfg(test)]
 mod tests_arms;
+#[cfg(test)]
+mod tests_bosses;
+#[cfg(test)]
+mod tests_buried;
+#[cfg(test)]
+mod tests_classes;
+#[cfg(test)]
+mod tests_clock;
 #[cfg(test)]
 mod tests_foes;
 #[cfg(test)]

@@ -16,6 +16,8 @@ fn mood(b: Biome) -> (u32, [f32; 3]) {
         Biome::Ossuary => (0xF0E0FFFF, [0.24, 0.21, 0.29]),
         Biome::Glacial => (0xE0F4FFFF, [0.23, 0.29, 0.39]),
         Biome::Fungal => (0xE0F0D8FF, [0.22, 0.25, 0.28]),
+        Biome::Clockworks => (0xFFECD0FF, [0.29, 0.24, 0.23]),
+        Biome::Buried => (0xFFE8C4FF, [0.31, 0.26, 0.21]),
     }
 }
 
@@ -98,6 +100,7 @@ impl Game {
                     }
                 }
                 SiteKind::Cache => at(&self.rooms.cache, 0),
+                SiteKind::Trial => at(&self.rooms.plinth, 0),
             }
         }
         if let Some((x, y)) = run.world.floor.well.filter(|&(x, y)| seen(x, y)) {
@@ -152,6 +155,7 @@ impl Game {
                 SiteKind::Shop => halo(x, y - 24.0, 34.0, 0xFFB05030),
                 SiteKind::Fountain => halo(x, y - 10.0, 24.0 * k, 0x50A0FF48),
                 SiteKind::Cache => halo(x, y - 6.0, 16.0 * k, 0x80FFC038),
+                SiteKind::Trial => halo(x, y - 14.0, 28.0 * k, 0xC080FF50),
             }
         }
         if let Some((x, y)) = run.world.floor.well {
@@ -171,6 +175,7 @@ impl Game {
                 SiteKind::Shrine => [0.9, 0.25, 0.3],
                 SiteKind::Fountain => [0.4, 0.7, 1.0],
                 SiteKind::Cache => [0.4, 0.7, 0.55],
+                SiteKind::Trial => [0.7, 0.45, 1.0],
             };
             add(s.x as f32, s.y as f32 - 14.0, c);
         }

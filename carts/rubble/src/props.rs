@@ -21,6 +21,8 @@ pub fn prop_size(p: Prop) -> (i32, i32) {
         Prop::Puffball => (15, 13),
         Prop::Cart => (24, 15),
         Prop::Plank => (60, 4),
+        Prop::Gear => (19, 19),
+        Prop::Sarcophagus => (16, 32),
     }
 }
 
@@ -123,6 +125,24 @@ pub fn prop_cells(p: Prop, seed: u32) -> (i32, i32, Vec<u16>) {
                     else if x < y / 4 || x >= w - y / 4 { (EMPTY, 0) }
                     else if y < 9 && x > 3 && x < w - 4 && y > 1 { if y < 4 { (ORE, speck * 5) } else { (IRON, 5 + speck / 2 + (x % 7 == 0) as i32 * 5) } }
                     else { (IRON, if y == 2 || y == 11 { 12 } else { 8 }) }
+                }
+                Prop::Gear => {
+                    // A rim with eight teeth, four spokes and a hub.
+                    let (cx, cy) = (x as f32 - 9.0, y as f32 - 9.0);
+                    let (d, a) = (cx.hypot(cy), cy.atan2(cx));
+                    let tooth = (a * 8.0 + (seed & 3) as f32).cos() > 0.1;
+                    let spoke = cx.abs() < 1.6 || cy.abs() < 1.6;
+                    if d > 9.6 || d > 7.6 && !tooth || (3.4..5.2).contains(&d) && !spoke { (EMPTY, 0) }
+                    else { (BRASS, if d < 1.5 { 1 } else { 8 - (cx + cy) as i32 / 3 + speck }) }
+                }
+                Prop::Sarcophagus => {
+                    // A long lid with a painted face; whoever is in it is bone.
+                    let half = [4, 5, 6, 6, 6, 5, 6, 7, 8, 8][(y as usize).min(9)] - (y > 26) as i32;
+                    let d = if x < 8 { 8 - x } else { x - 7 };
+                    if d > half { (EMPTY, 0) }
+                    else if (2..6).contains(&y) && d < 4 { if y == 3 && (d == 2) { (CLAY, 0) } else { (CLAY, 13) } }
+                    else if y > 10 && d < half - 2 && y < h - 3 { if y % 5 == 0 { (BONE, 4) } else { (BONE, 9 + speck) } }
+                    else { (SANDSTONE, if y % 6 == 1 { 4 } else { 9 + speck - x / 6 }) }
                 }
                 Prop::Plank => (WOOD, if y == 0 { 12 } else { 5 + (hash(x / 11, y, seed) % 4) as i32 + speck / 2 }),
             };

@@ -127,6 +127,33 @@ fn wall(b: Biome) -> Pic {
                 let root = ((x * 3 + n(0, y / 9, 2, 14)) % 32 - 6).abs() < 2;
                 grey(if root { 58 + speck } else { 32 + speck + n(x / 6, y / 5, 5, 12) }, if root { 112 } else { 94 }, if root { 92 } else { 106 }, if root { 104 } else { 96 })
             }
+            Biome::Clockworks => {
+                // Plates of brass, and pipes across them.
+                let (px, py) = (x % 32, (y + x / 32 * 8) % 32);
+                let pipe = (y % 64 - 20).abs() < 4;
+                let seam = px == 0 || py == 0;
+                let rivet = (px == 3 || px == 28) && (py == 3 || py == 28);
+                let v = if pipe { 58 - (y % 64 - 20).abs() * 7 - (x % 24 == 0) as i32 * 16 } else if seam { 22 } else if rivet { 72 } else { 38 + speck / 2 + (py == 1) as i32 * 9 };
+                grey(v, if pipe { 128 } else { 116 }, if pipe { 88 } else { 98 }, if pipe { 74 } else { 78 })
+            }
+            Biome::Buried => {
+                // Courses of sandstone with a band of carvings.
+                let row = y % 64;
+                if (26..38).contains(&row) {
+                    let (gx, gy) = (x % 10, row - 27);
+                    let glyph = n(x / 10, y / 64, 4, 5);
+                    let cut = (1..8).contains(&gx) && (0..10).contains(&gy) && match glyph {
+                        0 => gx == 4 || gy == 2,
+                        1 => (gx - 4).pow(2) + (gy - 4).pow(2) < 14 && (gx - 4).pow(2) + (gy - 4).pow(2) > 4,
+                        2 => gx == gy || gx == 8 - gy,
+                        3 => gy % 3 == 1,
+                        _ => gx == 2 || gx == 6 || gy == 8,
+                    };
+                    return grey(if cut { 22 } else { 50 + speck / 2 }, 114, 98, 78);
+                }
+                let (joint, tone, _) = course(32, 13);
+                grey(if joint && row > 1 { 26 } else { 40 + speck + tone }, 114, 98, 80)
+            }
         }
     })
 }
@@ -214,6 +241,38 @@ fn decor() -> Vec<Pic> {
             let (dx, dy) = (x - cx, y - cy);
             if dy <= 1 && dx * dx + dy * dy * 3 < r * r { Some(shade(0x6E4A8C, 80 + (dy + r) * 5)) } else { (dy > 0 && dx.abs() < 2).then_some(0x5A4E50) }
         })),
+        // Clockworks: a great wheel, and dials.
+        paint(56, 56, |x, y| {
+            let (cx, cy) = (x as f32 - 27.5, y as f32 - 27.5);
+            let (d, a) = (cx.hypot(cy), cy.atan2(cx));
+            let tooth = (a * 14.0).cos() > 0.0;
+            let on = d < 5.0 && d > 2.0 || (17.0..24.0).contains(&d) || (24.0..27.5).contains(&d) && tooth || d < 18.0 && ((a * 3.0).sin().abs() < 0.16);
+            on.then(|| shade(0x6A5430, 72 + ((cx - cy) * 0.6) as i32 + n(x, y, 3, 8)))
+        }),
+        paint(40, 34, |x, y| (0..2).find_map(|k| {
+            let (cx, cy, r) = ([12, 29][k], [15, 20][k], [11, 8][k]);
+            let (dx, dy) = (x - cx, y - cy);
+            let d = dx * dx + dy * dy;
+            if d > r * r { return None; }
+            let hand = if k == 0 { dx == 0 && dy < 1 && dy > -9 || dy == dx / 2 && dx > 0 && dx < 6 } else { dx == -dy && dx < 5 && dx > -1 };
+            Some(if d > (r - 2) * (r - 2) { 0x6A5430 } else if hand { 0x1E1814 } else { shade(0x8C8468, 70 - d / 8) })
+        })),
+        // Buried: a painted slab, and an eye.
+        paint(34, 54, |x, y| {
+            if x < 2 || x > 31 || y < 2 || y > 51 { return Some(0x5A4630); }
+            let (cx, cy) = (x - 17, y - 14);
+            if cx * cx + cy * cy < 40 { return Some(if cy == 0 && cx.abs() == 2 { 0x1C1610 } else { 0x8A6A3A }); }
+            let robe = y > 20 && cx.abs() < 4 + (y - 20) / 4;
+            Some(if robe { if y % 6 < 2 { 0x35566A } else { 0x7A6038 } } else { shade(0x46382A, 90 + n(x / 2, y / 2, 3, 18)) })
+        }),
+        paint(48, 30, |x, y| {
+            let (cx, cy) = (x as f32 - 23.5, y as f32 - 13.0);
+            let lid = 12.0 - cx * cx / 48.0;
+            let d = cx.hypot(cy);
+            if cy.abs() < lid && cy.abs() > lid - 2.5 { return Some(0x8A6A3A); }
+            if cy.abs() < lid && d < 6.0 { return Some(if d < 2.5 { 0x14100C } else { 0x35566A }); }
+            (y > 24 && (x - 30).abs() < 2 || y > 20 && (x + y - 34).abs() < 2 && x < 14).then_some(0x8A6A3A)
+        }),
         // Certain rooms: books, arms, tools of the mine, and crates.
         paint(56, 44, |x, y| {
             let (row, at) = (y / 11, y % 11);
@@ -352,8 +411,8 @@ impl RoomArt {
         std::array::from_fn(|k| {
             let r = hash(at.0 * 5 + k as i32, at.1, 31);
             let own = match t {
-                Theme::Library => Some(14),
-                Theme::Armory | Theme::Barracks if k != 1 => Some(15),
+                Theme::Library => Some(BIOMES.len() * 2),
+                Theme::Armory | Theme::Barracks if k != 1 => Some(BIOMES.len() * 2 + 1),
                 Theme::Magazine | Theme::Forge => Some(6 + (r >> 9 & 1) as usize),
                 Theme::Crypt | Theme::Shrine if k == 1 => Some(8),
                 Theme::Mine => Some(2),

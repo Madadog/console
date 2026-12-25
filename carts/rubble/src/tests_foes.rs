@@ -241,7 +241,8 @@ fn every_foe_hurts_and_can_be_killed() {
             let Some(i) = r.mobs.iter().position(|m| m.kind == kind) else { continue };
             r.mobs[i].act = Act::Roam;
             r.wound_by(i, 1e9, 0.0, 0.0, Blow::Boom);
-            until(&mut r, 3, |_| false);
+            // The game may be holding still for a blow that just landed.
+            until(&mut r, 8, |_| false);
             assert!(!r.mobs.iter().any(|m| m.kind == kind && m.max_hp > 1000.0), "{kind:?} lives");
         }
     }

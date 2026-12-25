@@ -31,10 +31,19 @@ impl Run {
             Foe::Shaman => self.shaman(m, l),
             Foe::Frost => self.frost(m, l),
             Foe::Sporeling => self.sporeling(m, l),
+            Foe::Sentry => self.sentry(m, l),
+            Foe::Hound => self.hound(m, l),
+            Foe::Coil => self.coil(m, l),
+            Foe::Scarab => self.scarab(m, l),
+            Foe::Husk => self.husk(m, l),
+            Foe::Dervish => self.dervish(m, l),
             Foe::Warden => self.warden(m, l),
             Foe::Queen => self.queen(m, l),
             Foe::Smelter => self.smelter(m, l),
             Foe::King => self.king(m, l),
+            Foe::Glutton => self.glutton(m, l),
+            Foe::Worm => self.worm(m, l),
+            Foe::Engine => self.engine(m, l),
         }
     }
 
@@ -49,7 +58,7 @@ impl Run {
     }
 
     /// Keeps between `near` and `far` cells from the player, in sight.
-    fn keep_off(&mut self, m: &mut Mob, l: &Look, near: f32, far: f32, speed: f32) {
+    pub(crate) fn keep_off(&mut self, m: &mut Mob, l: &Look, near: f32, far: f32, speed: f32) {
         if !l.sees || l.d > far {
             return self.chase(m, l, speed);
         }
@@ -72,7 +81,7 @@ impl Run {
     }
 
     /// Where the player will be in `t` seconds, from here, as best one can tell.
-    fn lead(&self, l: &Look, t: f32) -> (f32, f32) {
+    pub(crate) fn lead(&self, l: &Look, t: f32) -> (f32, f32) {
         let a = &self.p.a;
         (l.dx + a.vx * t * 0.8, l.dy + if a.ground { 0.0 } else { (a.vy * t * 0.3).clamp(-20.0, 20.0) })
     }
@@ -97,7 +106,7 @@ impl Run {
     }
 
     /// Throws a body so that it comes down (`dx`, `dy`) from where it is.
-    fn hurl(&mut self, slot: usize, dx: f32, dy: f32) {
+    pub(crate) fn hurl(&mut self, slot: usize, dx: f32, dy: f32) {
         let t = (dx.abs() / 240.0).clamp(0.3, 1.0);
         let k = self.world.mass(slot).max(1.0);
         let (vx, vy) = self.world.velocity(slot);
@@ -111,7 +120,7 @@ impl Run {
 
     // ------------------------------------------------------------- the old ones
 
-    fn slime(&mut self, m: &mut Mob, l: &Look) {
+    pub(crate) fn slime(&mut self, m: &mut Mob, l: &Look) {
         if !m.a.ground {
             return;
         }
@@ -144,7 +153,7 @@ impl Run {
         m.a.ground = false;
     }
 
-    fn skeleton(&mut self, m: &mut Mob, l: &Look) {
+    pub(crate) fn skeleton(&mut self, m: &mut Mob, l: &Look) {
         let speed = kit(m.kind).speed;
         match m.act {
             Act::Roam => {
@@ -268,7 +277,7 @@ impl Run {
     }
 
     /// The nearest body within reach that a strong foe can pick up.
-    fn rubble_near(&self, x: f32, y: f32) -> Option<usize> {
+    pub(crate) fn rubble_near(&self, x: f32, y: f32) -> Option<usize> {
         (0..self.world.bodies.len()).find(|&s| {
             let Some(b) = &self.world.bodies[s] else { return false };
             (b.pose.x - x).abs() < 34.0 && (b.pose.y - y).abs() < 26.0 && b.w.max(b.h) < 30 && b.w * b.h > 40
@@ -312,7 +321,7 @@ impl Run {
 
     // ------------------------------------------------------------- the new ones
 
-    fn archer(&mut self, m: &mut Mob, l: &Look) {
+    pub(crate) fn archer(&mut self, m: &mut Mob, l: &Look) {
         match m.act {
             Act::Wind => {
                 m.a.vx *= 0.8;

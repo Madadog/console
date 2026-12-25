@@ -80,10 +80,19 @@ pub fn kit(f: Foe) -> Kit {
         Foe::Shaman => (8, 14, 28.0, 46.0, 0.0, 1.0),
         Foe::Frost => (8, 14, 30.0, 44.0, 0.0, 1.0),
         Foe::Sporeling => (10, 13, 32.0, 32.0, 0.0, 0.8),
+        Foe::Sentry => (10, 8, 24.0, 0.0, 0.0, 0.0),
+        Foe::Hound => (14, 9, 34.0, 96.0, 0.0, 0.8),
+        Foe::Coil => (10, 15, 44.0, 36.0, 0.0, 0.6),
+        Foe::Scarab => (8, 5, 9.0, 82.0, 5.0, 1.0),
+        Foe::Husk => (8, 14, 34.0, 32.0, 0.0, 0.9),
+        Foe::Dervish => (10, 16, 34.0, 62.0, 0.0, 0.5),
         Foe::Warden => (20, 29, 620.0, 40.0, 0.0, 0.05),
         Foe::Queen => (30, 18, 2300.0, 58.0, 0.0, 0.05),
         Foe::Smelter => (24, 34, 4200.0, 30.0, 0.0, 0.02),
         Foe::King => (14, 27, 15000.0, 52.0, 0.0, 0.05),
+        Foe::Glutton => (30, 22, 660.0, 46.0, 0.0, 0.05),
+        Foe::Worm => (18, 16, 2300.0, 90.0, 0.0, 0.03),
+        Foe::Engine => (34, 32, 4200.0, 0.0, 0.0, 0.0),
     };
     Kit { w, h, hp, speed, touch, sway }
 }
@@ -107,10 +116,19 @@ impl Foe {
             Foe::Shaman => "SHAMAN",
             Foe::Frost => "FROST WITCH",
             Foe::Sporeling => "SPORELING",
+            Foe::Sentry => "SENTRY",
+            Foe::Hound => "CLOCKWORK HOUND",
+            Foe::Coil => "WALKING COIL",
+            Foe::Scarab => "SCARAB",
+            Foe::Husk => "HUSK",
+            Foe::Dervish => "DERVISH",
             Foe::Warden => "THE WARDEN",
             Foe::Queen => "THE BROOD QUEEN",
             Foe::Smelter => "THE SMELTER",
             Foe::King => "THE HOLLOW KING",
+            Foe::Glutton => "THE GLUTTON",
+            Foe::Worm => "THE WORM",
+            Foe::Engine => "THE ENGINE",
         }
     }
 }
@@ -384,7 +402,7 @@ impl Run {
     }
 
     /// Whether a foe sees the player; it gives up some time after it last did.
-    fn notice(&mut self, i: usize, px: f32, py: f32) {
+    pub(crate) fn notice(&mut self, i: usize, px: f32, py: f32) {
         let m = &self.mobs[i];
         let (x, y) = m.a.mid();
         let far = if m.awake { 260.0 } else if self.route.twist == Twist::Dark { 90.0 } else { 185.0 };
@@ -693,7 +711,7 @@ impl Run {
 
     /// The last few steps to the player: not on top of each other, and the
     /// third in a row jumps over to the other side.
-    fn close_in(&mut self, m: &mut Mob, l: &Look, speed: f32) {
+    pub(crate) fn close_in(&mut self, m: &mut Mob, l: &Look, speed: f32) {
         let (x, y) = m.a.mid();
         let (px, _) = self.quarry();
         let (mut ahead, mut push) = (0, 0.0);
@@ -716,7 +734,7 @@ impl Run {
     }
 
     /// Strikes at what is in the way: crates, planks, and for the strong, walls.
-    fn bash(&mut self, m: &mut Mob) {
+    pub(crate) fn bash(&mut self, m: &mut Mob) {
         let (x, y) = m.a.mid();
         let strong = kit(m.kind).sway < 0.5;
         let (bx, r) = (x + m.a.face * (m.a.w as f32 / 2.0 + 5.0), if strong { 15.0 } else { 9.0 });
@@ -814,7 +832,7 @@ impl Run {
 
     /// A shocked foe passes the blow on to those near it, and further through
     /// water.
-    fn spark(&mut self, i: usize, dmg: f32, wet: bool) {
+    pub(crate) fn spark(&mut self, i: usize, dmg: f32, wet: bool) {
         let (x, y) = self.mobs[i].a.mid();
         let mut n = 0;
         // Through the pool it stands in, or else through the air.
@@ -964,7 +982,7 @@ impl Run {
     }
 
     /// Drops a lump of the ceiling.
-    fn cave_in(&mut self, x: f32, y: f32) {
+    pub(crate) fn cave_in(&mut self, x: f32, y: f32) {
         let (w, h) = (13 + (self.rng.next() >> 5) as i32 % 6, 11);
         let salt = self.rng.next();
         let round = |i: i32| {
@@ -997,9 +1015,10 @@ pub(crate) const EGG: (i32, i32) = (9, 11);
 /// What a foe bleeds.
 fn gore(f: Foe) -> Mat {
     match f {
-        Foe::Slime | Foe::Spider | Foe::Queen => ACID,
+        Foe::Slime | Foe::Spider | Foe::Queen | Foe::Glutton => ACID,
         Foe::Skeleton | Foe::Archer | Foe::Guard | Foe::Wraith | Foe::King => ASH,
-        Foe::Golem | Foe::Smelter => GRAVEL,
+        Foe::Golem | Foe::Smelter | Foe::Sentry | Foe::Hound | Foe::Coil | Foe::Engine => GRAVEL,
+        Foe::Husk | Foe::Dervish => SAND,
         Foe::Mimic => SPLINT,
         Foe::Frost => SNOW,
         Foe::Sporeling => SPORE,

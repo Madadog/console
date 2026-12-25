@@ -6,7 +6,7 @@ use crate::art;
 use crate::cells::*;
 use crate::gen::*;
 use crate::world::*;
-pub use crate::{actor::*, arms::*, foe_shots::*, foes::*, hang::*, mods::*, shots::*, sites::*, status::*};
+pub use crate::{actor::*, arms::*, foe_shots::*, foes::*, hang::*, machines::*, mods::*, shots::*, sites::*, status::*};
 use rapier2d::prelude::Vector;
 
 
@@ -99,6 +99,8 @@ pub struct Run {
     /// Things lying about to be picked up.
     pub loot: Vec<(Loot, Actor)>,
     pub sites: Vec<Site>,
+    /// Pistons, vents, dart traps and spouts.
+    pub machines: Vec<Machine>,
     pub route: Route,
     pub cues: Vec<Cue>,
     pub fx: Vec<Fx>,
@@ -133,7 +135,7 @@ impl Run {
 
     /// A run that starts on this floor.
     pub fn on(floor: Floor, class: Class) -> Run {
-        let seed = floor.seed;
+        let (seed, depth, route) = (floor.seed, floor.depth, floor.route);
         let mut run = Run {
             world: World::new(floor),
             patient: false,
@@ -145,11 +147,12 @@ impl Run {
             torches: Vec::new(),
             loot: Vec::new(),
             sites: Vec::new(),
-            route: FIRST,
+            machines: Vec::new(),
+            route,
             cues: Vec::new(),
             fx: Vec::new(),
             state: State::Play,
-            depth: 1,
+            depth,
             kills: 0,
             ticks: 0,
             seen: Vec::new(),
@@ -179,6 +182,7 @@ impl Run {
         self.torches.clear();
         self.loot.clear();
         self.sites.clear();
+        self.machines.clear();
         (self.tricks, self.lure) = (Tricks::default(), None);
         (self.p.echo, self.p.pour, self.p.winded) = (None, 0, false);
         for room in &self.world.floor.rooms {
@@ -190,6 +194,7 @@ impl Run {
                     Thing::Tool(t) => self.loot.push((Loot::Tool(t), Actor::new(x as f32, y as f32, 8, 8))),
                     Thing::Torch => self.torches.push((x, y)),
                     Thing::Potion => self.loot.push((Loot::Potion, Actor::new(x as f32, y as f32, 6, 8))),
+                    Thing::Gadget(what) => self.machines.push(Machine::new(what, x, y)),
                     // The world has these.
                     Thing::Prop(_) | Thing::Chain(..) | Thing::Bridge(_) => {}
                 }
@@ -272,6 +277,7 @@ impl Run {
         self.player(inp);
         self.foes();
         self.fly();
+        self.run_machines();
         self.tricks();
         let (px, py) = self.p.a.mid();
         let (vx, vy) = self.view.unwrap_or((px, py));

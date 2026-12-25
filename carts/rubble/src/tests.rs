@@ -418,7 +418,7 @@ pub(crate) fn play_as(sharp: bool, seed: u32, class: Class, floors: i32, immorta
 #[test]
 fn the_dungeon_can_be_played_through() {
     // Bots do get lost now and then, but no class should make a habit of it.
-    for class in CLASSES {
+    let through = |class: Class| {
         let mut lost = Vec::new();
         for seed in [0, 3, 5, 7] {
             let (r, t) = play(seed, class, 2, true);
@@ -430,7 +430,12 @@ fn the_dungeon_can_be_played_through() {
         }
         println!("{class:?} got lost on {lost:?}");
         assert!(lost.len() <= 1, "{class:?} got lost on {lost:?}");
-    }
+    };
+    std::thread::scope(|s| {
+        for class in CLASSES {
+            s.spawn(move || through(class));
+        }
+    });
 }
 
 /// How bots fare, for tuning: run with `--ignored --nocapture`. For each class,

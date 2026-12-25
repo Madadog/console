@@ -291,6 +291,10 @@ impl Run {
                 self.cues.push(Cue::Heal);
                 return true;
             }
+            SiteKind::Trial => {
+                self.close(s);
+                return true;
+            }
             SiteKind::Armory => {
                 let pool = self.mod_pool();
                 Pick::free(why, self.three(pool, Mod::rarity, Card::Mod))
