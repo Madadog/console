@@ -1557,7 +1557,7 @@ impl<'a> Draft<'a> {
         let fw = |x: i32, w: i32| if flip { width - x - w } else { x };
         self.rect(fw(428, 48), y0, 48, 4, STONE);
         let boss = boss_of(self.depth, self.seed).unwrap();
-        self.put(Thing::Foe(boss), fx(330), y0);
+        self.put(Thing::Foe(boss), fx(if boss == Foe::Engine { crate::halls::MIDST } else { 330 }), y0);
         match boss {
             Foe::Warden => {
                 // Ledges to get out of the way on, and weights he runs under.

@@ -2,6 +2,7 @@
 //! share a floor compare.
 
 use crate::cells::*;
+use crate::engine::*;
 use crate::gen::*;
 use crate::glutton::*;
 use crate::props::prop_cells;
@@ -266,6 +267,150 @@ fn a_stunned_worm_comes_out_and_lies_there() {
     until(&mut r, 100, |_| false);
     assert!(r.mobs[i].act == Act::Stagger && r.mobs[i].a.mid().1 < 262.0, "at {:?}", r.mobs[i].a.mid());
     assert!(until(&mut r, 200, |r| r.mobs[i].a.mid().1 > 264.0).is_some(), "and digs itself in again");
+}
+
+// ---------------------------------------------------------------------- engine
+
+/// An engine in its hall, wide awake, and the player close by.
+fn works() -> (Run, usize) {
+    let mut r = den(Foe::Engine, 0, Class::Sword);
+    (r.p.hp, r.p.max_hp) = (1e6, 1e6);
+    let i = whose(&r, Foe::Engine);
+    let (x, _) = r.mobs[i].a.mid();
+    r.p.a = Actor::new(x - 90.0, r.mobs[i].a.y + r.mobs[i].a.h as f32, 8, 14);
+    r.mobs[i].awake = true;
+    until(&mut r, 5, |_| false);
+    assert!(r.hunt.plant.arms.len() >= 7 && r.hunt.plant.jets.len() >= 7);
+    (r, i)
+}
+
+/// Has it start on a job.
+fn told(r: &mut Run, i: usize, job: u32) {
+    let m = &mut r.mobs[i];
+    (m.act, m.t, m.pick) = (Act::Wind, 0, job);
+}
+
+#[test]
+fn the_engine_stays_where_it_was_built() {
+    let (mut r, i) = works();
+    let spot = (r.mobs[i].a.x, r.mobs[i].a.y);
+    // Whatever is done to it, or to the ground that it stands on.
+    let feet = spot.1 + r.mobs[i].a.h as f32;
+    for t in 0..1200 {
+        if t % 100 == 50 {
+            r.world.carve(spot.0 + 20.0, feet + 6.0, 14.0, 9, 0.0, 0.0);
+            r.wound_by(i, 30.0, 400.0, -300.0, Blow::Boom);
+        }
+        let walk = if t / 130 % 2 == 0 { 1 } else { -1 };
+        r.tick(&Input { walk, ..Default::default() });
+        let a = &r.mobs[i].a;
+        assert!((a.x - spot.0).abs() < 1.0 && (a.y - spot.1).abs() < 1.0, "at {} {} after {t}", a.x, a.y);
+    }
+}
+
+#[test]
+fn the_engine_can_always_be_hurt_and_the_most_when_its_core_is_open() {
+    let (mut r, i) = works();
+    let mut cost = |act: Act, pick: u32| {
+        (r.mobs[i].act, r.mobs[i].pick) = (act, pick);
+        let hp = r.mobs[i].hp;
+        r.wound(i, 100.0, 0.0, 0.0);
+        hp - r.mobs[i].hp
+    };
+    for act in [Act::Roam, Act::Wind, Act::Charge, Act::Hurl, Act::Strike] {
+        assert!(cost(act, PRESS) > 40.0, "{act:?}");
+    }
+    assert!(cost(Act::Strike, VENT) > 2.5 * cost(Act::Strike, PRESS));
+    assert!(cost(Act::Stagger, 0) > 2.5 * cost(Act::Strike, PRESS));
+    // It has to let off steam after a few jobs, whatever happens.
+    for phase in 0..3 {
+        r.mobs[i].phase = phase;
+        r.mobs[i].hp = r.mobs[i].max_hp * [0.9, 0.4, 0.2][phase as usize];
+        (r.mobs[i].act, r.mobs[i].t, r.mobs[i].pick) = (Act::Roam, 0, PRESS);
+        assert!(until(&mut r, 1300, |r| r.mobs[i].pick == VENT && r.mobs[i].gapes()).is_some(), "in phase {phase}");
+        let open = (0..200).filter(|_| {
+            r.tick(&Input::default());
+            r.mobs[i].gapes()
+        });
+        assert!(open.count() > 100, "long enough to get there");
+    }
+}
+
+#[test]
+fn an_arm_of_the_engine_strikes_its_lane_and_jams_on_a_boulder() {
+    let (mut r, i) = works();
+    let lane = r.hunt.plant.arms.iter().map(|a| a.x).min_by_key(|x| (*x as f32 - r.p.a.mid().0).abs() as i32).unwrap();
+    let floor = r.hunt.plant.floor as f32;
+    // On the lane, and beside it.
+    for (off, hit) in [(0.0, true), (17.0, false)] {
+        (r.p.a, r.p.safe) = (Actor::new(lane as f32 + off, floor, 8, 14), 0);
+        let hp = r.p.hp;
+        told(&mut r, i, PRESS);
+        assert!(until(&mut r, 30, |r| r.p.hp < hp).is_none(), "it warns first");
+        assert_eq!(until(&mut r, 40, |r| r.p.hp < hp - 5.0).is_some(), hit, "{off} from the middle");
+        until(&mut r, 200, |r| r.hunt.plant.arms.iter().all(|a| a.act == Press::Idle && a.out == 0.0));
+    }
+    r.p.a = Actor::new(lane as f32 + 17.0, floor, 8, 14);
+    r.mobs[i].flinch = 0;
+    drop_prop(&mut r, Prop::Boulder, lane as f32, floor - 10.0);
+    until(&mut r, 30, |_| false);
+    told(&mut r, i, PRESS);
+    assert!(until(&mut r, 90, |r| r.mobs[i].act == Act::Stagger).is_some());
+    assert!(r.hunt.plant.arms.iter().any(|a| matches!(a.act, Press::Jam(_))) && r.mobs[i].gapes());
+}
+
+#[test]
+fn the_engine_lets_flames_up_and_shocks_a_wet_floor() {
+    let (mut r, i) = works();
+    let floor = r.hunt.plant.floor as f32;
+    let x = r.mobs[i].a.mid().0;
+    let jet = r.hunt.plant.jets.iter().map(|j| j.0 as f32).find(|j| *j < x).unwrap();
+    for (off, hit) in [(0.0, true), (17.0, false)] {
+        (r.p.a, r.p.safe) = (Actor::new(jet - off, floor, 8, 14), 0);
+        r.p.status = Status::default();
+        let hp = r.p.hp;
+        told(&mut r, i, JETS);
+        assert!(until(&mut r, 36, |r| r.p.hp < hp).is_none(), "it warns first");
+        assert_eq!(until(&mut r, 60, |r| r.p.hp < hp - 10.0).is_some(), hit, "{off} from the grate");
+        until(&mut r, 120, |r| r.hunt.plant.jets.iter().all(|j| j.1 == 0));
+    }
+    // The pipes wet the floor, but not what is under a ledge.
+    for (off, hit) in [(18.0, true), (54.0, false)] {
+        r.p.a = Actor::new(jet - off, floor, 8, 14);
+        r.p.status = Status::default();
+        until(&mut r, 60, |_| false);
+        told(&mut r, i, SPARK);
+        assert_eq!(until(&mut r, 125, |r| r.p.status.shock > 0).is_some(), hit, "a shock {off} from the grate");
+        until(&mut r, 300, |r| r.mobs[i].act == Act::Roam);
+    }
+}
+
+#[test]
+fn the_hall_of_the_engine_stops_when_it_dies() {
+    let (mut r, i) = works();
+    r.mobs[i].phase = 2;
+    r.mobs[i].hp = r.mobs[i].max_hp * 0.2;
+    told(&mut r, i, HOUNDS);
+    until(&mut r, 60, |_| false);
+    assert!(r.mobs.iter().any(|m| m.kind == Foe::Hound && m.thrall));
+    told(&mut r, i, JETS);
+    until(&mut r, 50, |_| false);
+    assert!(r.hunt.plant.jets.iter().any(|j| j.1 != 0));
+    r.wound_by(i, 1e9, 0.0, 0.0, Blow::Boom);
+    until(&mut r, 30, |_| false);
+    assert!(r.mobs.is_empty() && r.exit_open());
+    let out: Vec<_> = r.hunt.plant.arms.iter().map(|a| a.foot()).collect();
+    until(&mut r, 200, |_| false);
+    assert!(r.hunt.plant.jets.iter().all(|j| j.1 == 0) && r.hunt.plant.pour == 0);
+    assert_eq!(out, r.hunt.plant.arms.iter().map(|a| a.foot()).collect::<Vec<_>>());
+    // Nobody is hurt by what is left of it.
+    r.p.status = Status::default();
+    let hp = r.p.hp;
+    for x in r.hunt.plant.jets.iter().map(|j| j.0).collect::<Vec<_>>() {
+        r.p.a = Actor::new(x as f32, r.hunt.plant.floor as f32, 8, 14);
+        until(&mut r, 60, |_| false);
+    }
+    assert!(hp - r.p.hp < 5.0, "lost {}", hp - r.p.hp);
 }
 
 // ----------------------------------------------------------------- how they compare

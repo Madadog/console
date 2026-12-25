@@ -6,6 +6,7 @@ use crate::gen::*;
 use crate::nav::*;
 use crate::sim::*;
 use crate::bosses::smelter_armour;
+use crate::engine::Plant;
 use crate::glutton::Belly;
 use crate::worm::Worm;
 use crate::world::*;
@@ -94,7 +95,7 @@ pub fn kit(f: Foe) -> Kit {
         Foe::King => (14, 27, 15000.0, 52.0, 0.0, 0.05),
         Foe::Glutton => (30, 22, 660.0, 46.0, 0.0, 0.05),
         Foe::Worm => (18, 16, 2300.0, 90.0, 0.0, 0.03),
-        Foe::Engine => (34, 32, 4200.0, 0.0, 0.0, 0.0),
+        Foe::Engine => (46, 48, 4200.0, 0.0, 0.0, 0.0),
     };
     Kit { w, h, hp, speed, touch, sway }
 }
@@ -262,6 +263,7 @@ pub struct Hunt {
     /// What the glutton has swallowed.
     pub belly: Belly,
     pub worm: Worm,
+    pub plant: Plant,
 }
 
 /// How things stand between a foe and the player.
@@ -516,6 +518,7 @@ impl Run {
         match m.kind {
             Foe::Spider if m.act != Act::Hide => self.perch(m),
             Foe::Worm => self.worm_tick(m),
+            Foe::Engine => self.engine_tick(m),
             Foe::Spider => (m.a.vx, m.a.vy) = (0.0, 0.0),
             Foe::Mimic => {
                 m.a.vx *= 0.8;
@@ -798,6 +801,9 @@ impl Run {
         if m.kind == Foe::Worm {
             dmg *= m.worm_hide(self.hunt.worm.dir, vx, vy, blunt);
         }
+        if m.kind == Foe::Engine {
+            dmg *= m.plates(blunt);
+        }
         if m.elite == Some(Elite::Armored) && m.poise > 0.0 {
             m.poise -= if heavy { dmg * 2.0 } else { dmg };
             dmg *= 0.45;
@@ -916,6 +922,7 @@ impl Run {
             Foe::Mimic => self.world.spray(x, y, COIN, 26, 130.0),
             Foe::Bomber if m.act != Act::Charge => self.lit_keg(x, y - 4.0, 0.0, -90.0, 70),
             Foe::Glutton => self.burst_glutton(m),
+            Foe::Engine => self.burst_engine(m),
             _ => {}
         }
         if m.kind.is_boss() {

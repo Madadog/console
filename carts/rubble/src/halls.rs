@@ -3,9 +3,13 @@
 //! the left.
 
 use crate::cells::*;
+use crate::engine::{APART, NEXT};
 use crate::gen::*;
 use crate::ops::*;
 use crate::rooms::*;
+
+/// Where the engine stands: as near to the middle as a thing can be.
+pub(crate) const MIDST: i32 = 262;
 
 pub(crate) type Point<'a> = &'a dyn Fn(i32) -> i32;
 pub(crate) type Across<'a> = &'a dyn Fn(i32, i32) -> i32;
@@ -74,7 +78,45 @@ impl Draft<'_> {
         }
     }
 
+    /// Plates on the floor where its arms come down and grates where its
+    /// flames come up: see `Run::build`, which counts them off from where the
+    /// engine stands. Ledges to get away onto, and things to jam an arm with.
     pub(crate) fn engine_hall(&mut self, fx: Point, fw: Across) {
-        self.glutton_hall(fx, fw);
+        (self.pits, self.laden) = (true, true);
+        let y0 = self.floor;
+        self.rect(fw(WALL, 404), y0, 404, 3, IRON);
+        self.rect(fw(MIDST - 32, 64), y0, 64, 6, GRATE);
+        self.rect(fw(40, 372), CEIL - 2, 372, 4, COPPER);
+        // Ducts for the flames, which drain the floor as well.
+        for (x, w) in [(46, 150), (330, 76)] {
+            self.rect(fw(x, w), y0 + 12, w, 8, EMPTY);
+        }
+        for (k, side) in (0..5).flat_map(|k| [(k, -1), (k, 1)]) {
+            let (arm, jet) = (MIDST + side * (NEXT + APART * k), MIDST + side * (NEXT + APART / 2 + APART * k));
+            if arm < 420 {
+                self.rect(fw(arm - 8, 16), y0, 16, 3, BRASS);
+                self.rect(fw(arm - 10, 20), CEIL - 2, 20, 9, IRON);
+            }
+            if jet < 420 {
+                self.rect(fw(jet - 2, 4), y0 + 2, 4, 11, EMPTY);
+                self.rect(fw(jet - 2, 4), y0, 4, 2, GRATE);
+                self.rect(fw(jet - 3, 6), CEIL - 2, 6, 8, COPPER);
+            }
+        }
+        // Whatever rolls away is brought back to it, from both sides.
+        for (x, w) in [(124, 28), (196, 34), (294, 34), (372, 28)] {
+            let right = (x < MIDST) == (fx(0) == 0);
+            self.rect(fw(x, w), y0, w, 3, if right { BELT_R } else { BELT_L });
+        }
+        // An arm stops at a grate, so it is safe under these.
+        for x in [118, 366] {
+            self.slung(fw(x, 40), 40, 119, GRATE);
+        }
+        for x in [186, 338] {
+            self.rope(fx(x));
+        }
+        for (p, x, y) in [(Prop::Boulder, 128, 119), (Prop::Keg, 148, 119), (Prop::Keg, 376, 119), (Prop::Boulder, 396, 119), (Prop::Crate, 78, y0), (Prop::Barrel, 404, y0)] {
+            self.prop(p, fx(x), y);
+        }
     }
 }

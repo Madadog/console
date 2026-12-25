@@ -1,4 +1,4 @@
-//! Pictures of the glutton, the worm and the engine. They face right.
+//! Pictures of the glutton, the worm and the engine. The first two face right.
 
 use crate::art::Pic;
 use crate::art_foes::paint;
@@ -8,10 +8,7 @@ pub(crate) fn foe(f: Foe) -> Vec<Pic> {
     match f {
         Foe::Glutton => [Mouth::Shut, Mouth::Wide, Mouth::Full, Mouth::Flat].map(glutton).into(),
         Foe::Worm => vec![worm_head(false), worm_head(true), worm_link(0), worm_link(1), worm_tail()],
-        _ => vec![paint(22, 20, |x, y| {
-            let (dx, dy) = ((2 * x - 21) as f32 / 22.0, (2 * y - 19) as f32 / 20.0);
-            (dx * dx + dy * dy < 1.0).then_some(if dx + dy < 0.0 { 0xC06A5E } else { 0x5A1F2C })
-        })],
+        _ => vec![engine(Door::Shut), engine(Door::Open), engine(Door::Broken), engine_arm(), engine_wheel()],
     }
 }
 
@@ -208,5 +205,154 @@ fn worm_tail() -> Pic {
             d if d < 1.15 => 0xD86048,
             _ => FLESHY[shade(dy / half.max(1.0), 1.0 - dy.abs() / half.max(0.1))],
         })
+    })
+}
+
+// ------------------------------------------------------------------- engine
+
+/// Brass, iron and copper, from the dark of each to the light.
+const YELLOW: [u32; 4] = [0x3A2814, 0x7A5A2A, 0xB48A42, 0xF0D088];
+const GREY: [u32; 4] = [0x16181E, 0x343A46, 0x596472, 0x98A6B4];
+const RED: [u32; 4] = [0x3A1A12, 0x7C3C26, 0xC06A44, 0xF4AE84];
+
+/// The shutter over the engine's core.
+#[derive(Clone, Copy, PartialEq)]
+enum Door {
+    Shut,
+    Open,
+    /// Off its hinges, and the lamps are out.
+    Broken,
+}
+
+/// Light on an upright drum: `across` runs from -1 on the left to 1.
+fn drum(across: f32) -> usize {
+    if across.abs() > 0.93 { 0 } else if across < -0.72 { 1 } else if across < -0.3 { 3 } else if across < 0.45 { 2 } else { 1 }
+}
+
+/// A boiler as tall as a house: two lamps for eyes, a dial between them, and
+/// the core behind a round shutter where its mouth would be.
+fn engine(door: Door) -> Pic {
+    const W: i32 = 66;
+    const H: i32 = 64;
+    paint(W, H, |x, y| {
+        let dx = x as f32 + 0.5 - W as f32 / 2.0;
+        // The core and its shutter.
+        let (cy, r) = (39.0, 11.0);
+        let d = dx.hypot(y as f32 + 0.5 - cy);
+        if d < r + 3.0 {
+            let a = (y as f32 + 0.5 - cy).atan2(dx);
+            if d > r {
+                let bolt = ((a * 10.0 / std::f32::consts::TAU).rem_euclid(1.0) - 0.5).abs() < 0.14;
+                return Some(if bolt { YELLOW[3] } else if d > r + 2.2 { GREY[0] } else if a < -0.6 || a > 2.6 { GREY[3] } else { GREY[2] });
+            }
+            let leaf = ((a + d * 0.09) * 6.0 / std::f32::consts::TAU).rem_euclid(1.0);
+            let flap = door == Door::Broken && dx + (y as f32 - cy) * 0.5 > 5.0;
+            if door == Door::Shut || flap {
+                return Some(if d < 1.8 { 0xFF9040 } else if leaf < 0.1 { GREY[0] } else { GREY[if leaf < 0.45 { 2 } else { 1 }] });
+            }
+            if d > r - 2.2 {
+                // What is left of the leaves, drawn back.
+                return Some(if leaf < 0.5 { GREY[1] } else { GREY[0] });
+            }
+            let bar = (dx.abs() - 3.5).abs() < 0.8 || (y as f32 + 0.5 - cy).abs() < 0.8;
+            return Some(match d {
+                _ if bar && d > 3.0 => 0x8A2A14,
+                d if d < 3.2 => 0xFFFCE0,
+                d if d < 5.4 => 0xFFE070,
+                d if d < 7.4 => 0xFFA030,
+                _ => 0xE0501C,
+            });
+        }
+        // Its eyes.
+        for k in [-13.0, 13.0] {
+            let d = (dx - k).hypot(y as f32 + 0.5 - 21.0);
+            if d < 5.2 {
+                let dark = door == Door::Broken;
+                // Lids that slope towards the middle.
+                let lid = (y as f32 - 19.0) < (13.0 - dx.abs()) * 0.45;
+                return Some(match d {
+                    d if d > 4.0 => YELLOW[if y < 20 { 3 } else { 0 }],
+                    _ if lid => YELLOW[1],
+                    _ if dark => 0x2A1C18,
+                    d if d < 1.8 => 0xFFF4C0,
+                    _ => 0xFF9A30,
+                });
+            }
+        }
+        // The dial. Its needle is drawn where the steam stands.
+        let d = dx.hypot(y as f32 + 0.5 - 18.0);
+        if d < 5.0 {
+            return Some(if d > 3.9 { YELLOW[3] } else if dx > 1.4 && y < 18 { 0xD84030 } else { 0xE8E0C8 });
+        }
+        // Skids, and the grill of the fire box.
+        if y > 58 {
+            let foot = dx.abs() < 31.0;
+            return foot.then_some(GREY[if y == 59 { 3 } else if y == 63 || (x + 2) % 9 == 0 { 0 } else { 1 }]);
+        }
+        if y > 53 && dx.abs() < 14.0 {
+            return Some(if x % 4 < 2 { GREY[1] } else if door == Door::Broken { 0x2A1410 } else { [0xFFB040, 0xF07020, 0xC04818, 0x8A2A14, 0x501810][(y - 54) as usize] });
+        }
+        // The rams' sleeves.
+        if (47..59).contains(&y) && (22.0..31.0).contains(&dx.abs()) {
+            return Some(if y == 47 || y == 58 || dx.abs() > 30.0 { GREY[0] } else { RED[if y < 50 { 3 } else if y < 54 { 2 } else { 1 }] });
+        }
+        // Chimneys.
+        for k in [-17.0, 17.0] {
+            let half = if y < 3 { 5.0 } else { 3.6 };
+            if y < 14 && (dx - k).abs() < half {
+                return Some(if y == 3 { GREY[0] } else { GREY[drum((dx - k) / half)] });
+            }
+        }
+        // The coil on its head.
+        if y < 12 && dx.abs() < 2.0 + (y > 2) as i32 as f32 * 2.6 {
+            return Some(if y < 3 { 0xD8ECFF } else { RED[if y % 3 == 0 { 0 } else { drum(dx / 4.6) }] });
+        }
+        // The drum itself, with a domed top and iron hoops.
+        let half = if y < 24 { 26.0 * (1.0 - ((24 - y) as f32 / 15.0).powi(2)).max(0.0).sqrt() } else { 26.0 };
+        if dx.abs() >= half {
+            return None;
+        }
+        let k = drum(dx / half);
+        let hoop = matches!(y, 26..=28 | 50..=52);
+        Some(if hoop {
+            if x % 6 == 2 && y % 3 == 0 { GREY[3] } else { GREY[k.min(2)] }
+        } else if matches!(y, 29 | 53) || y == 49 {
+            YELLOW[0]
+        } else if (x == 14 || x == 51) && y > 29 && y % 5 == 0 {
+            YELLOW[3]
+        } else {
+            YELLOW[k]
+        })
+    })
+}
+
+/// The head of an arm: a block of iron with a striped collar.
+fn engine_arm() -> Pic {
+    paint(17, 14, |x, y| {
+        if y < 3 {
+            return (4..13).contains(&x).then_some(RED[drum((x as f32 - 8.0) / 4.6)]);
+        }
+        let k = (x == 0 || x == 16 || y == 13) as usize;
+        Some(if y < 8 {
+            if k == 1 { 0x1C1A16 } else if (x + y) % 6 < 3 { 0xE8B830 } else { 0x2A2620 }
+        } else if k == 1 {
+            GREY[0]
+        } else {
+            GREY[if y == 8 { 3 } else if x < 4 { 2 } else { 1 }]
+        })
+    })
+}
+
+/// A cog wheel, to turn on the wall behind it.
+fn engine_wheel() -> Pic {
+    paint(33, 33, |x, y| {
+        let (dx, dy) = (x as f32 - 16.0, y as f32 - 16.0);
+        let (d, a) = (dx.hypot(dy), dy.atan2(dx));
+        let tooth = (a * 12.0).cos() > 0.0;
+        let spoke = ((a * 5.0 / std::f32::consts::TAU).rem_euclid(1.0) - 0.5).abs() * d < 1.4;
+        if d > 16.4 || d > 13.4 && !tooth || (4.6..9.0).contains(&d) && !spoke {
+            return None;
+        }
+        Some(YELLOW[if d < 1.8 || d > 15.0 { 0 } else if dx + dy < -6.0 { 2 } else { 1 }])
     })
 }

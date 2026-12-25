@@ -96,6 +96,7 @@ impl Run {
                 }
             }
             Foe::Worm => self.worm_tick(m),
+            Foe::Engine => self.engine_tick(m),
             _ => {}
         }
     }

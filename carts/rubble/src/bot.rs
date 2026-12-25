@@ -357,7 +357,7 @@ impl Bot {
             let (mx, my) = m.a.mid();
             let (dx, dy) = ((mx - x).abs(), (my - y).abs());
             let big = m.kind.is_boss() || m.a.h > 16;
-            let near = if big { 58.0 } else { 34.0 };
+            let near = if m.kind == Foe::Engine { 80.0 } else if big { 58.0 } else { 34.0 };
             match m.act {
                 Act::Wind if dx < near && dy < 40.0 => flee(mx, m.t > if big { 24 } else { 14 }, i),
                 Act::Strike if dx < 26.0 && dy < 26.0 && m.t < 6 => flee(mx, true, i),
@@ -401,6 +401,12 @@ impl Bot {
             if ahead > 0.0 && ahead < v * 0.3 && off < 18.0 {
                 flee(b.pose.x, ahead < v * 0.16, i);
             }
+        }
+        if let Some((ox, t)) = r.hunt.plant.threat(x, y) {
+            flee(ox, t < 8, i);
+        }
+        if r.hunt.plant.burns(x + i.walk as f32 * 15.0, y) {
+            i.walk = 0;
         }
         for &(what, ox, oy, t) in &r.hunt.omens {
             if (oy - y).abs() < 60.0 || matches!(what, Omen::Fall) {

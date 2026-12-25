@@ -97,7 +97,7 @@ impl Game {
         let (frame, sx, sy, tilt) = self.pose(m, pics.len(), t);
         // Lean back to wind up, forward to strike.
         let lean = match m.act {
-            _ if matches!(m.kind, Foe::Spider | Foe::Queen | Foe::Sporeling | Foe::Shaman) => 0.0,
+            _ if matches!(m.kind, Foe::Spider | Foe::Queen | Foe::Sporeling | Foe::Shaman | Foe::Engine) => 0.0,
             Act::Wind => -0.22,
             Act::Strike if (0..14).contains(&m.t) => 0.35,
             Act::Charge if m.kind == Foe::Bomber || m.kind.is_boss() => 0.25,

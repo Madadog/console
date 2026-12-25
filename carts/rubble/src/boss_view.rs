@@ -1,6 +1,7 @@
 //! Drawing the glutton, the worm and the engine.
 
 use crate::art::Pic;
+use crate::engine::*;
 use crate::game::*;
 use crate::gen::*;
 use crate::glutton::*;
@@ -13,7 +14,12 @@ impl Game {
     pub(crate) fn boss_pose(&self, m: &Mob, _n: usize, t: u32) -> (usize, f32, f32, f32) {
         match m.kind {
             Foe::Glutton => self.glutton_pose(m, t),
-            _ => (0, 1.0, 1.0, 0.0),
+            _ => {
+                // It strains at its bolts.
+                let hard = m.act == Act::Stagger || m.act == Act::Wind && m.pick == VENT || m.act == Act::Hurl;
+                let s = math::sin(t as f32 * if hard { 1.1 } else { 0.2 }) * if hard { 0.02 } else { 0.008 };
+                (if m.act == Act::Stagger { 2 } else { m.gapes() as usize }, 1.0 - s, 1.0 + s, 0.0)
+            }
         }
     }
 
@@ -22,12 +28,27 @@ impl Game {
         if m.kind == Foe::Glutton && m.act == Act::Hurl && m.pick == GULP {
             self.suction(m, fx, fy, t);
         }
+        if m.kind == Foe::Engine && m.ram() > 0.0 {
+            // The rams at its feet.
+            let out = m.ram() as i32;
+            for side in [-1, 1] {
+                let from = fx as i32 + side * 28;
+                let left = from.min(from + side * out);
+                rectfill(left, fy as i32 - 13, out, 5, 0x98A6B4FF);
+                rectfill(left, fy as i32 - 10, out, 2, 0x343A46FF);
+                rectfill(from + side * out - 3, fy as i32 - 17, 6, 14, 0x596472FF);
+                rect(from + side * out - 3, fy as i32 - 17, 6, 14, 0x16181EFF);
+            }
+        }
     }
 
     /// What they give off: over the darkness, with blending set to `Alpha`.
     pub(crate) fn boss_portents(&self, run: &Run, m: &Mob, t: u32) {
         if m.kind == Foe::Worm && !m.link() {
             self.worm_signs(run, m, t);
+        }
+        if m.kind == Foe::Engine {
+            self.engine_signs(run, m, t);
         }
         if m.kind == Foe::Glutton {
             self.belly(run, m, t);
@@ -37,8 +58,10 @@ impl Game {
         }
     }
 
-    /// What is drawn before the foes: all of a worm, which turns every way.
+    /// What is drawn before the foes: what the engine has built, and all of a
+    /// worm, which turns every way.
     pub(crate) fn draw_boss_works(&self, run: &Run) {
+        self.draw_plant(run);
         let pics = &self.foes[Foe::Worm as usize];
         let most = run.mobs.iter().filter(|m| m.link()).map(|m| m.pick).max().unwrap_or(0);
         // From the end of it, so that each lies over the one behind.
@@ -101,6 +124,116 @@ impl Game {
         let y = run.hunt.nav.spot(x, m.a.y + m.a.h as f32 - 2.0).map_or(m.a.y as i32 + m.a.h, |s| s.y);
         if t / 3 % 2 == 0 {
             line(x as i32 - half, y, x as i32 + half, y, 0xFF5040C0);
+        }
+    }
+
+    // ---------------------------------------------------------------- engine
+
+    /// The works behind the engine, and its arms.
+    fn draw_plant(&self, run: &Run) {
+        let plant = &run.hunt.plant;
+        let Some((x, y)) = plant.middle() else { return };
+        let pics = &self.foes[Foe::Engine as usize];
+        let boss = run.mobs.iter().find(|m| m.kind == Foe::Engine);
+        // Everything stops with it, and in ice.
+        let on = boss.is_some_and(|m| m.awake && m.status.frozen == 0);
+        let t = if on { self.t as f32 * 0.03 } else { 0.0 };
+        let top = plant.arms.first().map_or(y - 80, |a| a.top) - 14;
+        for (dx, dy, k, turn) in [(-34.0, -62.0, 1.0, 1.0), (0.0, -86.0, 0.8, -1.25), (31.0, -66.0, 0.9, 1.1)] {
+            let at = Xform::translate(-16.5, -16.5).scale(k, k).rotate(t * turn).then_translate(x as f32 + dx, y as f32 + dy);
+            image(&pics[4]).draw_xf(&at, 0x9088A0FF, 0);
+        }
+        for (dx, w, dark, light) in [(-21, 8, 0x343A46FF, 0x596472FF), (13, 8, 0x343A46FF, 0x596472FF), (-3, 6, 0x7C3C26FF, 0xC06A44FF)] {
+            rectfill(x + dx, top, w, y - 50 - top, dark);
+            rectfill(x + dx + 2, top, 2, y - 50 - top, light);
+            for i in 0..4 {
+                rectfill(x + dx - 1, top + 6 + i * 22, w + 2, 3, light);
+            }
+        }
+        for a in &plant.arms {
+            let (foot, head) = (a.foot(), 14);
+            let shake = if matches!(a.act, Press::Warn(_) | Press::Jam(_)) { (self.t / 2 % 2) as i32 * 2 - 1 } else { 0 };
+            // Thinner towards the end, like a telescope.
+            for (w, from, c, light) in [(4, a.top - head, 0x596472FF, 0x98A6B4FF), (7, a.top - head, 0x343A46FF, 0x596472FF)] {
+                let end = if w == 4 { foot - head } else { (foot - head).min(a.top + (foot - a.top) / 2) };
+                rectfill(a.x - w / 2, from, w, end - from, c);
+                rectfill(a.x - w / 2 + 1, from, 1, end - from, light);
+            }
+            image(&pics[3]).draw(a.x - 8 + shake, foot - head, 0);
+        }
+    }
+
+    /// Lanes that are about to be struck, flames, the needle on its dial and
+    /// the light of its core.
+    fn engine_signs(&self, run: &Run, m: &Mob, t: u32) {
+        let (x, feet) = (m.a.mid().0, m.a.y + m.a.h as f32);
+        let plant = &run.hunt.plant;
+        for a in &plant.arms {
+            match a.act {
+                Press::Warn(left) => {
+                    // Its lane, down to where it will stop.
+                    let near = 1.0 - (left as f32 / 60.0).min(1.0);
+                    let c = with_alpha(0xFF5040FF, (20.0 + near * 60.0) as u8);
+                    rectfill(a.x - HEAD.0, a.foot(), 2 * HEAD.0, a.low - a.foot(), c);
+                    if t / if left < 16 { 2 } else { 5 } % 2 == 0 {
+                        line(a.x - HEAD.0, a.low - 1, a.x + HEAD.0 - 1, a.low - 1, 0xFF5040FF);
+                        line(a.x - HEAD.0, a.low, a.x + HEAD.0 - 1, a.low, 0xFF5040FF);
+                    }
+                }
+                Press::Jam(_) if t / 3 % 2 == 0 => rect(a.x - HEAD.0, a.foot() - 14, 17, 14, 0xFFE080FF),
+                _ => {}
+            }
+        }
+        blend(Blend::Add);
+        for &(jx, left) in &plant.jets {
+            let (jx, y) = (jx as f32, plant.floor as f32);
+            if left > 0 {
+                // It glows, and spits.
+                let k = 1.0 - (left as f32 / 50.0).min(1.0);
+                self.halo(jx, y, 5.0 + k * 9.0, with_alpha(0xFF8030FF, (90.0 + k * 130.0) as u8));
+                let r = hash(t as i32 / 2, jx as i32, 3);
+                pset(jx as i32 + (r % 5) as i32 - 2, (y - 1.0 - (r >> 5 & 7) as f32 * (0.4 + k)) as i32, 0xFFC060FF);
+            } else if left < 0 {
+                let tall = FLAME as f32 * (-left as f32 / 8.0).min(1.0);
+                self.halo(jx, y - 3.0, 14.0, 0xFF9030B0);
+                self.halo(jx, y - tall * 0.5, 15.0, 0xE0601870);
+                // Tongues that lick up, the middle ones the highest.
+                for dx in -5..=5i32 {
+                    let r = (hash(t as i32 / 2, dx, jx as u32) & 255) as f32 / 255.0;
+                    let up = tall * (1.0 - (dx * dx) as f32 / 34.0) * (0.55 + 0.5 * r);
+                    let px = jx as i32 + dx;
+                    line(px, y as i32 - 1, px, (y - up) as i32, 0xC0401860);
+                    if dx.abs() < 4 {
+                        line(px, y as i32 - 1, px, (y - up * 0.72) as i32, 0xE0902890);
+                    }
+                    if dx.abs() < 2 {
+                        line(px, y as i32 - 1, px, (y - up * 0.45) as i32, 0xFFE0A0C0);
+                    }
+                }
+            }
+        }
+        if m.gapes() {
+            let s = math::sin(t as f32 * 0.3) * 3.0;
+            self.halo(x, feet - 25.0, 24.0 + s, 0xFFB05090);
+            self.halo(x, feet - 25.0, 12.0 + s, 0xFFF0C0C0);
+        }
+        if m.pick == SPARK && matches!(m.act, Act::Wind | Act::Hurl) {
+            // Sparks round the coil on its head.
+            let y = feet - 60.0;
+            self.halo(x, y, 9.0 + (m.t as f32 * 0.12).min(10.0), 0x90C0FFA0);
+            for i in 0..4 {
+                let a = (hash(t as i32 / 2, i, 11) & 255) as f32 * 0.0246;
+                let (c, s) = (math::cos(a), math::sin(a));
+                line((x + c * 3.0) as i32, (y + s * 3.0) as i32, (x + c * 8.0 - s * 3.0) as i32, (y + s * 8.0 + c * 3.0) as i32, 0xC0E0FFFF);
+                line((x + c * 8.0 - s * 3.0) as i32, (y + s * 8.0 + c * 3.0) as i32, (x + c * 14.0) as i32, (y + s * 14.0) as i32, 0xC0E0FFFF);
+            }
+        }
+        blend(Blend::Alpha);
+        if m.act != Act::Stagger {
+            // The needle: in the red, it has to let off steam.
+            let full = if m.pick == VENT && m.act == Act::Wind { 1.15 } else if m.gapes() { 0.0 } else { plant.pressure() };
+            let a = -2.4 + full * 2.0 + math::sin(t as f32 * 0.9) * 0.05;
+            line(x as i32, feet as i32 - 46, (x + math::cos(a) * 3.6) as i32, (feet - 46.0 + math::sin(a) * 3.6) as i32, 0x20140CFF);
         }
     }
 

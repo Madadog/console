@@ -415,7 +415,7 @@ fn elites_do_as_their_names_say() {
 
 #[test]
 fn bosses_fight_for_a_minute_and_change() {
-    for kind in [Foe::Warden, Foe::Queen, Foe::Smelter, Foe::King, Foe::Glutton, Foe::Worm] {
+    for kind in [Foe::Warden, Foe::Queen, Foe::Smelter, Foe::King, Foe::Glutton, Foe::Worm, Foe::Engine] {
         for seed in 0..3 {
             let mut r = hall();
             r.rng = Rng::new(seed);
