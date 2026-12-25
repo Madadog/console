@@ -11,7 +11,7 @@ use crate::world::*;
 #[test]
 #[ignore]
 fn line_up() {
-    let (w, h) = (300usize, 260usize);
+    let (w, h) = (400usize, 480usize);
     let mut out = vec![[58u8, 52, 70]; w * h];
     let (mut x, mut y, mut tall) = (4, 4, 0);
     let pics = FOES.iter().flat_map(|&f| art::foe(f)).chain(crate::art_foes::gear());

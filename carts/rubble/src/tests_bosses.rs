@@ -190,15 +190,21 @@ fn the_worm_digs_but_spares_the_ways_in_and_out() {
         assert!(earth(&r) + 1500 < before, "it dug {} cells", before as i32 - earth(&r) as i32);
         // And one can still walk out.
         r.p.a = Actor::new((door + other * 26) as f32, y as f32, 8, 14);
-        r.view = None;
-        let mut bot = crate::bot::Bot::new(true);
-        let out = (0..60 * 60).any(|_| {
-            bot.play(&mut r);
-            r.p.hp = r.p.max_hp;
-            matches!(r.state, State::Choose(Pick { why: Why::Stairs, .. })) || r.depth > 3
-        });
-        assert!(out, "hall {nth}: stuck at {:?}, {}", r.p.a.mid(), bot.tell());
+        walks_out(r);
     }
+}
+
+/// The boss is dead: can one get from where the player stands to the stairs?
+fn walks_out(mut r: Run) {
+    r.view = None;
+    let depth = r.depth;
+    let mut bot = crate::bot::Bot::new(true);
+    let out = (0..60 * 60).any(|_| {
+        bot.play(&mut r);
+        r.p.hp = r.p.max_hp;
+        matches!(r.state, State::Choose(Pick { why: Why::Stairs, .. })) || r.depth > depth
+    });
+    assert!(out, "stuck at {:?}, {}", r.p.a.mid(), bot.tell());
 }
 
 /// A worm in a box with ground enough to dig in.
@@ -403,14 +409,21 @@ fn the_hall_of_the_engine_stops_when_it_dies() {
     until(&mut r, 200, |_| false);
     assert!(r.hunt.plant.jets.iter().all(|j| j.1 == 0) && r.hunt.plant.pour == 0);
     assert_eq!(out, r.hunt.plant.arms.iter().map(|a| a.foot()).collect::<Vec<_>>());
-    // Nobody is hurt by what is left of it.
+    // Nobody is hurt by what is left of it. Some of that lies about nearby.
     r.p.status = Status::default();
     let hp = r.p.hp;
-    for x in r.hunt.plant.jets.iter().map(|j| j.0).collect::<Vec<_>>() {
+    let x = r.hunt.plant.middle().unwrap().0;
+    for x in r.hunt.plant.jets.iter().map(|j| j.0).filter(|j| (j - x).abs() > 120).collect::<Vec<_>>() {
         r.p.a = Actor::new(x as f32, r.hunt.plant.floor as f32, 8, 14);
         until(&mut r, 60, |_| false);
     }
     assert!(hp - r.p.hp < 5.0, "lost {}", hp - r.p.hp);
+    // From the side it came in by, over what is left of it.
+    let (ax, _, aw, _) = r.world.floor.arena().unwrap();
+    let (x, y) = r.world.floor.exit_pos();
+    let door = if x > ax + aw / 2 { ax + 30 } else { ax + aw - 30 };
+    r.p.a = Actor::new(door as f32, y as f32, 8, 14);
+    walks_out(r);
 }
 
 // ----------------------------------------------------------------- how they compare

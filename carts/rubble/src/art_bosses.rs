@@ -243,7 +243,7 @@ fn engine(door: Door) -> Pic {
             let a = (y as f32 + 0.5 - cy).atan2(dx);
             if d > r {
                 let bolt = ((a * 10.0 / std::f32::consts::TAU).rem_euclid(1.0) - 0.5).abs() < 0.14;
-                return Some(if bolt { YELLOW[3] } else if d > r + 2.2 { GREY[0] } else if a < -0.6 || a > 2.6 { GREY[3] } else { GREY[2] });
+                return Some(if bolt { YELLOW[3] } else if d > r + 2.2 { GREY[0] } else if !(-0.6..=2.6).contains(&a) { GREY[3] } else { GREY[2] });
             }
             let leaf = ((a + d * 0.09) * 6.0 / std::f32::consts::TAU).rem_euclid(1.0);
             let flap = door == Door::Broken && dx + (y as f32 - cy) * 0.5 > 5.0;
@@ -353,6 +353,6 @@ fn engine_wheel() -> Pic {
         if d > 16.4 || d > 13.4 && !tooth || (4.6..9.0).contains(&d) && !spoke {
             return None;
         }
-        Some(YELLOW[if d < 1.8 || d > 15.0 { 0 } else if dx + dy < -6.0 { 2 } else { 1 }])
+        Some(YELLOW[if !(1.8..=15.0).contains(&d) { 0 } else if dx + dy < -6.0 { 2 } else { 1 }])
     })
 }

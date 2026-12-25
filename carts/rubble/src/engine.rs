@@ -590,7 +590,7 @@ impl Run {
         }
     }
 
-    /// It flies apart, and everything stops where it is.
+    /// It falls apart, and everything stops where it is.
     pub(crate) fn burst_engine(&mut self, m: &Mob) {
         let (x, y) = m.a.mid();
         let plant = &mut self.hunt.plant;
@@ -600,6 +600,10 @@ impl Run {
         }
         for arm in &mut plant.arms {
             arm.act = Press::Idle;
+        }
+        // What is left of it is too big to climb over in one piece.
+        for (dy, r) in [(-8.0, 30.0), (-20.0, 20.0), (2.0, 22.0)] {
+            self.world.shatter(x, y + dy, r, 4, 0.0, -110.0);
         }
         self.world.spray(x, y, STEAM, 60, 170.0);
         self.world.spray(x, y, FIRE, 30, 190.0);
