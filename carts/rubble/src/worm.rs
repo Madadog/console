@@ -181,9 +181,10 @@ impl Run {
                 self.swim(m, (self.within(x + l.dx + round.sin() * 60.0), home.roof + round.cos() * 5.0), 130.0, 0.16);
                 if m.t % 46 == 6 {
                     self.cues.push(Cue::Quake(x, y));
-                    self.quake_roof(if m.phase > 0 { 3 } else { 2 }, 44.0, 42);
+                    self.quake_roof(2, 44.0, 44);
                 }
-                if m.t > 74 {
+                // Once, and later on twice.
+                if m.t > if m.phase > 0 { 74 } else { 44 } {
                     self.begin(m, Act::Roam);
                 }
             }
@@ -510,7 +511,8 @@ impl Run {
             }
             None => ((x - 240.0, x + 240.0), (x - 240.0, x + 240.0)),
         };
-        let roof = self.ceiling(x, y - 20.0, 170).map_or(feet - 136.0, |r| r as f32 - 23.0);
+        // The highest that is seen from anywhere near: ledges hang below it.
+        let roof = (-4..=4).filter_map(|k| self.ceiling(x + k as f32 * 20.0, y - 20.0, 170)).min().map_or(feet - 136.0, |r| r as f32 - 23.0);
         let w = &mut self.hunt.worm;
         w.home = Home { dig, hall, floor: feet, roof };
         w.dir = -FRAC_PI_2;

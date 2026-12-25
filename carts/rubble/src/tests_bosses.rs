@@ -174,7 +174,14 @@ fn the_worm_digs_but_spares_the_ways_in_and_out() {
         };
         let (whole, before) = (spared(&r), earth(&r));
         assert_eq!(whole.0, 72, "ground at the doors");
+        let mut aloft = 0;
         worn_down(&mut r, Foe::Worm, 3000, |r, t| {
+            // On its rounds up there it is in the rock, not under it.
+            let m = &r.mobs[whose(r, Foe::Worm)];
+            if m.act == Act::Hurl {
+                aloft += 1;
+                assert!(m.a.mid().1 < (ay + 60) as f32, "circling at {} after {t}", m.a.mid().1 - ay as f32);
+            }
             for m in &r.mobs {
                 let (x, y) = m.a.mid();
                 assert!(x > (ax + 14) as f32 && x < (ax + aw - 14) as f32 && y > (ay + 6) as f32 && y < (ay + ah) as f32, "out of its hall at {x} {y} after {t}");
@@ -184,6 +191,7 @@ fn the_worm_digs_but_spares_the_ways_in_and_out() {
         r.wound_by(i, 1e9, 0.0, 0.0, Blow::Boom);
         until(&mut r, 60, |_| false);
         assert!(r.exit_open() && r.mobs.is_empty(), "{} left of it", r.mobs.len());
+        assert!(aloft > 40, "it goes up into the roof now and then");
         let now = spared(&r);
         // Rubble that falls that far may chip it.
         assert!(now.0 >= whole.0 && now.1 * 20 > whole.1 * 19, "{whole:?}, then {now:?}");
