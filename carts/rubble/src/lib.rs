@@ -39,6 +39,7 @@ mod halls;
 pub mod hang;
 pub mod nav;
 pub mod icons;
+mod keep;
 mod lands;
 pub mod machines;
 mod mason;
@@ -58,6 +59,7 @@ pub mod shots;
 pub mod sim;
 pub mod sites;
 pub mod status;
+mod squeeze;
 mod streams;
 pub mod wits;
 pub mod tools;
@@ -77,6 +79,8 @@ mod chain_view;
 mod class_view;
 #[cfg(target_arch = "wasm32")]
 mod clock_view;
+#[cfg(target_arch = "wasm32")]
+mod diary;
 #[cfg(target_arch = "wasm32")]
 mod feel;
 #[cfg(target_arch = "wasm32")]
@@ -110,6 +114,8 @@ mod tests_classes;
 mod tests_clock;
 #[cfg(test)]
 mod tests_foes;
+#[cfg(test)]
+mod tests_keep;
 #[cfg(test)]
 mod tests_realm;
 #[cfg(test)]

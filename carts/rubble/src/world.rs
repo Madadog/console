@@ -11,6 +11,7 @@
 use crate::atlas::Tract;
 use crate::cells::*;
 use crate::chains::*;
+use crate::keep::{Past, Scars};
 use crate::gen::{shaded, Floor, Prop, Thing, Works};
 use rapier2d::prelude::*;
 use std::cell::RefCell;
@@ -75,9 +76,28 @@ pub struct Body {
     pub tied: bool,
     /// Outside the window, and so held still.
     pub far: bool,
+    /// What it was put there as, for as long as it is whole.
+    pub(crate) origin: Option<Origin>,
     /// Ticks it has lain in one place, roughly, and where: see `settle.rs`.
     pub(crate) lain: u16,
     pub(crate) bed: Place,
+}
+
+/// Where a loose thing was put when its part of the world was made, and as which
+/// of the things there.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct Origin {
+    pub tract: Tract,
+    pub n: usize,
+    pub at: (f32, f32),
+}
+
+/// A chain or a bridge that was put up, and what it was then.
+pub(crate) struct Hung {
+    pub what: (Thing, i32, i32),
+    pub from: Origin,
+    pub id: u32,
+    pub links: usize,
 }
 
 /// A chunk's place, and its cells.
@@ -176,6 +196,7 @@ pub(crate) struct Dormant {
     /// Half its longest side, for deciding when it fits in the window.
     pub(crate) reach: i32,
     pub(crate) plank: bool,
+    pub(crate) origin: Option<Origin>,
 }
 
 /// A loose cell in flight.
@@ -239,8 +260,12 @@ pub struct World {
     pub(crate) opened: BTreeSet<Tract>,
     /// Which chunk each slot of the window holds.
     held: Vec<Option<(i32, i32)>>,
-    /// Chunks changed and then unloaded.
+    /// Chunks changed and then unloaded, and how chunks differ from the way they
+    /// were made: see `keep.rs`.
     pub(crate) saved: BTreeMap<(i32, i32), Vec<u8>>,
+    pub(crate) scars: Scars,
+    /// What is known from an earlier session of parts not been to in this one.
+    pub(crate) past: Past,
     pub phys: PhysicsWorld,
     tiles: Vec<TileState>,
     pub bodies: Vec<Option<Box<Body>>>,
@@ -273,7 +298,11 @@ pub struct World {
     pub live: Vec<(i32, i32, u8)>,
     pub loaded_chunks: u32,
     /// Chains and bridges still to be hung, when their place is loaded.
-    pub(crate) unhung: Vec<(Thing, i32, i32)>,
+    pub(crate) unhung: Vec<(Thing, i32, i32, Origin)>,
+    pub(crate) hung: Vec<Hung>,
+    /// Which loose things were still in their places in parts of the world that
+    /// are too far off to be ready.
+    pub(crate) left: BTreeMap<Tract, (Vec<bool>, Vec<bool>)>,
     /// Chunks outside the window that were looked at, or that are about to be
     /// needed: see `look` and `foresee`. Nothing changes them until they load.
     pub(crate) peeked: RefCell<Vec<Peek>>,
@@ -291,6 +320,13 @@ impl World {
 
     /// The world that a floor is part of, or a floor by itself.
     pub fn new(floor: Floor) -> World {
+        let mut w = World::bare(floor);
+        w.hand_out();
+        w
+    }
+
+    /// The same, before any loose things are in it.
+    pub(crate) fn bare(floor: Floor) -> World {
         let mut phys = PhysicsWorld::new();
         phys.gravity = Vector::new(0.0, GRAVITY * floor.gravity());
         phys.integration_parameters.length_unit = 14.0;
@@ -301,6 +337,8 @@ impl World {
             grid: Grid::new(),
             held: vec![None; (SLOTS * SLOTS) as usize],
             saved: BTreeMap::new(),
+            scars: Scars::default(),
+            past: Past::default(),
             around: Vec::new(),
             works: None,
             seed: floor.lay.world,
@@ -328,13 +366,14 @@ impl World {
             live: Vec::new(),
             loaded_chunks: 0,
             unhung: Vec::new(),
+            hung: Vec::new(),
+            left: BTreeMap::new(),
             peeked: RefCell::default(),
             eye: (0.0, 0.0),
             perches: Vec::new(),
             floor,
         };
         w.grid.rng = w.floor.seed | 1;
-        w.hand_out();
         w
     }
 
@@ -387,7 +426,7 @@ impl World {
         (self.grid.x0, self.grid.y0) = (nx, ny);
         self.loose.retain(|&(x, y)| inside(x, y, x, y));
         self.parts.retain(|p| inside(p.x as i32, p.y as i32, p.x as i32, p.y as i32));
-        for (t, x, y) in std::mem::take(&mut self.unhung) {
+        for (t, x, y, from) in std::mem::take(&mut self.unhung) {
             // They needn't fit: what sticks out of the window is held still.
             let (w, up, h, bodies) = match t {
                 Thing::Chain(len, _) => (0, 60, len + 40, 1),
@@ -396,12 +435,16 @@ impl World {
             };
             let apart = x + w + 20 < nx || x - 20 >= nx + N || y + h < ny || y - up >= ny + N;
             if apart || self.bodies.iter().filter(|b| b.is_none()).count() < bodies {
-                self.unhung.push((t, x, y));
+                self.unhung.push((t, x, y, from));
                 continue;
             }
+            let ids = self.chain_ids;
             match t {
                 Thing::Chain(len, load) => self.hang(x, y, len, load),
                 _ => self.bridge(x, y, x + w, y),
+            }
+            if let Some(c) = self.chains.last().filter(|_| self.chain_ids > ids) {
+                self.hung.push(Hung { what: (t, x, y), from, id: c.id, links: c.links.len() });
             }
         }
         // Those left far behind are of no more use.
@@ -458,19 +501,21 @@ impl World {
         let b = self.bodies[s].take()?;
         let old = self.phys.remove_body(b.rb)?;
         let place = Place::of(&old).or(b.pose);
-        Some(Dormant { place, reach: b.w.max(b.h), w: b.w, h: b.h, cells: b.cells, prop: b.prop, plank: b.plank })
+        Some(Dormant { place, reach: b.w.max(b.h), w: b.w, h: b.h, cells: b.cells, prop: b.prop, plank: b.plank, origin: b.origin })
     }
 
     pub(crate) fn bring_back(&mut self, d: Dormant) -> Option<usize> {
         let s = self.add_body(d.w, d.h, d.cells, d.place, Vector::ZERO, 0.0, d.prop)?;
         self.grid.lax[s] = d.plank;
-        self.bodies[s].as_mut().unwrap().plank = d.plank;
+        let b = self.bodies[s].as_mut().unwrap();
+        (b.plank, b.origin) = (d.plank, d.origin);
         Some(s)
     }
 
     fn unload(&mut self, (cx, cy): (i32, i32)) {
         if self.grid.is_touched(cx, cy) && self.floor_at(cx * CHUNK, cy * CHUNK).is_some() {
             self.saved.insert((cx, cy), self.grid.pack_chunk(cx, cy));
+            self.scars.stale.insert((cx, cy));
         }
         for ty in 0..CHUNK / TILE {
             for tx in 0..CHUNK / TILE {
@@ -495,7 +540,11 @@ impl World {
                 }
                 m
             }
-            None => self.floor_at(cx * CHUNK, cy * CHUNK).map_or([BEDROCK; (CHUNK * CHUNK) as usize], |f| f.paint(cx, cy)),
+            None => {
+                let mut m = self.floor_at(cx * CHUNK, cy * CHUNK).map_or([BEDROCK; (CHUNK * CHUNK) as usize], |f| f.paint(cx, cy));
+                self.scars.mark((cx, cy), &mut m);
+                m
+            }
         };
         shaded(&mats, cx, cy)
     }
@@ -574,6 +623,7 @@ impl World {
             plank: false,
             tied: false,
             far: false,
+            origin: None,
             lain: 0,
             bed: place,
         };

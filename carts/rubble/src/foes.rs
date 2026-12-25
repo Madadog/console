@@ -320,6 +320,16 @@ impl Mob {
         m
     }
 
+    /// One that was there before: how big it is, where its feet are, and what
+    /// is left of its health.
+    pub(crate) fn again(kind: Foe, elite: Option<Elite>, size: f32, (x, feet): (f32, f32), (hp, max_hp): (f32, f32)) -> Mob {
+        let k = kit(kind);
+        let mut m = Mob { kind, elite, hp, max_hp, size, ..blank() };
+        m.a = Actor::new(x, feet, (k.w as f32 * size) as i32, (k.h as f32 * size) as i32);
+        m.pick = hash(x as i32, feet as i32, 5) >> 4;
+        m
+    }
+
     /// Out of reach of blows.
     pub fn hidden(&self) -> bool {
         matches!(self.kind, Foe::Burrower | Foe::Scarab | Foe::Husk) && self.act == Act::Hide || self.kind == Foe::King && self.act == Act::Back

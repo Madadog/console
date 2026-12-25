@@ -4,6 +4,7 @@ use crate::art::{self, Pic};
 use crate::atlas::*;
 use crate::bot::{Bot, Choice};
 use crate::cells::*;
+use crate::diary::{store, Diary};
 use crate::feel::Feel;
 use crate::gen::{Floor, Prop, Route, SiteKind, Works, BIOMES, FOES, ROOM_H, ROOM_W, TWISTS};
 use crate::sfx::{self, Sfx};
@@ -95,6 +96,7 @@ pub struct Game {
     /// about to start.
     pub kept: Option<Kept>,
     pub going: Option<Kept>,
+    diary: Diary,
     /// Damage numbers in the air.
     pub pops: Vec<Pop>,
     /// Sparks and blasts still fading.
@@ -159,7 +161,7 @@ fn title_sand() -> Box<Grid> {
 
 impl Game {
     pub fn new() -> Game {
-        let mut file = [0u8; 4096];
+        let mut file = vec![0u8; save::ROOM];
         let n = load(&mut file).unwrap_or(0).min(file.len());
         let (best, kept) = save::unpack(&file[..n]);
         let streak = (0..64).map(|i| {
@@ -205,6 +207,7 @@ impl Game {
             best,
             kept,
             going: None,
+            diary: Diary::default(),
             pops: Vec::new(),
             flashes: Vec::new(),
             feel: Feel::default(),
@@ -239,7 +242,7 @@ impl Game {
             return;
         }
         if let Some(world) = &mut self.dawn {
-            let (x, y) = self.going.as_ref().map_or(world.floor.first_view(), |k| k.at());
+            let (x, y) = self.going.as_ref().map_or(world.floor.first_view(), |k| k.at);
             if (0..HASTE).any(|_| world.prepare(x, y)) {
                 let world = *self.dawn.take().unwrap();
                 let mut run = match self.going.take() {
@@ -265,6 +268,7 @@ impl Game {
                 self.feel = Feel::on(&run);
                 self.air = air(&run);
                 (self.over, self.paused, self.sure) = (0, false, false);
+                self.diary = Diary::new();
                 self.screen = Screen::Run(Box::new(run));
             }
             return;
@@ -410,7 +414,8 @@ impl Game {
                     }
                     State::Play if self.paused => {
                         let later = keyp(b'L' as u32) || (self.pad && btnp(BTN_Y));
-                        if later && !self.sure && same_run(&self.kept, run) && self.demo.is_none() {
+                        if later && !self.sure && waits(&self.kept, run) && self.demo.is_none() {
+                            self.diary.close(run, &self.best, &mut self.kept);
                             self.sfx.play(2, sfx::PICK);
                             self.screen = Screen::Title;
                             return;
@@ -454,6 +459,12 @@ impl Game {
                         run.tick(&inp);
                         if matches!(run.state, State::Choose(_) | State::Map) {
                             (self.over, self.choice) = (0, 0);
+                        }
+                        if self.demo.is_none() {
+                            if run.cues.iter().any(|c| matches!(c, Cue::Enter | Cue::Stone)) {
+                                self.diary.hurry();
+                            }
+                            self.diary.tick(run, &self.best, &mut self.kept);
                         }
                         let want = air(run);
                         for (a, b) in self.air.iter_mut().zip(want) {
@@ -506,7 +517,7 @@ impl Game {
 
     /// Whether this run can be left and gone on with later.
     pub(crate) fn can_wait(&self, run: &Run) -> bool {
-        self.demo.is_none() && same_run(&self.kept, run)
+        self.demo.is_none() && waits(&self.kept, run)
     }
 
     // ------------------------------------------------------------------ draw
@@ -741,9 +752,9 @@ fn same_run(kept: &Option<Kept>, run: &Run) -> bool {
     kept.as_ref().is_some_and(|k| (k.seed, k.class) == (run.seed, run.p.class))
 }
 
-/// Writes down everything there is to keep.
-fn store(best: &Best, kept: &Option<Kept>) {
-    save(&save::pack(best, kept.as_ref()));
+/// Whether there is something to go on from later.
+fn waits(kept: &Option<Kept>, run: &Run) -> bool {
+    run.at_peace() || same_run(kept, run)
 }
 
 /// A run is over: it counts, and can't be gone on with.

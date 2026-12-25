@@ -16,7 +16,7 @@ const CY: i32 = 52;
 /// The title's row of classes.
 const TILE: (i32, i32, i32) = (40, 44, 100);
 /// The title's offer to go on with a run: how high up, and half how wide.
-const AGAIN: (i32, i32) = (84, 92);
+const AGAIN: (i32, i32) = (84, 112);
 const INK: u32 = 0x140E1CFF;
 const SKY: u32 = 0x7AC8FFFF;
 /// Lesser text over the picture, where `DIM` would be lost.
@@ -69,7 +69,7 @@ impl Game {
             let on = on_again(mouse());
             rrectfill(W / 2 - AGAIN.1, AGAIN.0, AGAIN.1 * 2, 12, 3, if on { 0x3A2C4CFF } else { 0x211A2EFF });
             rrect(W / 2 - AGAIN.1, AGAIN.0, AGAIN.1 * 2, 12, 3, if on { GOLD } else { 0x6A5A80FF });
-            centered!(W / 2, AGAIN.0 + 4, if on { GOLD } else { SKY }, "{}: GO ON AS {}, LEVEL {}, FLOOR {}", if self.pad { "X" } else { "C" }, k.class.stats().name, k.level, k.depth);
+            centered!(W / 2, AGAIN.0 + 4, if on { GOLD } else { SKY }, "{}: GO ON AS {}, LEVEL {}, {}: {}", if self.pad { "X" } else { "C" }, k.class.stats().name, k.level, k.tract.place().name(), depth_name(k.tract.depth).as_str());
         } else {
             text_centered("A DUNGEON MADE OF SAND, WATER, FIRE AND THINGS THAT FALL", W / 2, 88, DIM);
         }
@@ -270,7 +270,7 @@ impl Game {
         if self.sure {
             centered!(W / 2, 204, BLOOD_RED, "{up} AGAIN: GIVE THIS RUN UP    {on}: GO ON");
         } else if self.can_wait(run) {
-            centered!(W / 2, 204, PAPER, "{on}: GO ON    {later}: LEAVE, AND START THIS FLOOR AGAIN LATER    {up}: GIVE UP");
+            centered!(W / 2, 204, PAPER, "{on}: GO ON    {later}: LEAVE, AND GO ON LATER    {up}: GIVE UP");
         } else {
             centered!(W / 2, 204, PAPER, "{on}: GO ON    {up}: GIVE UP");
         }

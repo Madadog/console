@@ -333,7 +333,7 @@ fn hack(class: Class) -> (usize, bool) {
     let mut r = start(class);
     let (w, h, cells) = prop_cells(Prop::Crate, 1);
     let place = Place::at(r.p.a.x + 26.0, r.p.a.y + 14.0 - h as f32 / 2.0);
-    let slot = r.world.bring_back(Dormant { place, w, h, cells, prop: Some(Prop::Crate), reach: w.max(h), plank: false }).unwrap();
+    let slot = r.world.bring_back(Dormant { place, w, h, cells, prop: Some(Prop::Crate), reach: w.max(h), plank: false, origin: None }).unwrap();
     let (x0, y0) = (r.p.a.x as i32 - 30, r.p.a.y as i32);
     let rock = |r: &Run| (0..100 * 40).filter(|i| matches!(r.world.grid.mat(x0 + i % 100, y0 + i / 100), ROCK | BRICK | STONE)).count();
     let n = rock(&r);

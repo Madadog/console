@@ -162,9 +162,16 @@ impl Run {
 
     /// A run that begins where one arrives in this part of the world.
     pub fn start(world: World, class: Class) -> Run {
+        let mut r = Run::bare(world, class);
+        r.arrive();
+        r
+    }
+
+    /// A run with nobody in the world yet.
+    pub(crate) fn bare(world: World, class: Class) -> Run {
         let f = &world.floor;
         let (seed, depth, route) = (world.seed, f.depth, f.route);
-        let mut run = Run {
+        Run {
             world,
             patient: false,
             bound: None,
@@ -196,16 +203,19 @@ impl Run {
             tricks: Tricks::default(),
             lure: None,
             trial: None,
-        };
-        run.arrive();
-        run
+        }
     }
 
     /// Puts the player where one arrives in the part of the world that is
     /// there, and everyone else where they belong.
     pub(crate) fn arrive(&mut self) {
         let (x, y) = self.world.floor.start_pos();
-        self.p.a = Actor::new(x as f32, y as f32, 8, 14);
+        self.arrive_at((x as f32, y as f32), self.world.floor.first_view());
+    }
+
+    /// The same, with these feet and the window round this place.
+    pub(crate) fn arrive_at(&mut self, (x, y): (f32, f32), view: (f32, f32)) {
+        self.p.a = Actor::new(x, y, 8, 14);
         self.p.safe = 60;
         self.mobs.clear();
         self.torches.clear();
@@ -216,9 +226,8 @@ impl Run {
         self.away.clear();
         self.hunt = Hunt::default();
         self.tricks = Tricks { ball: crate::flail::Ball::at(self.p.a.mid()), ..Tricks::default() };
-        let (vx, vy) = self.world.floor.first_view();
-        self.world.focus(vx, vy);
-        self.world.warp_pawn(x as f32, y as f32 - 8.0);
+        self.world.focus(view.0, view.1);
+        self.world.warp_pawn(x, y - 8.0);
         self.enter();
         self.rouse(self.tract());
         self.cues.clear();

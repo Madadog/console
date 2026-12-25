@@ -73,6 +73,16 @@ const JOLT: f32 = 9.0;
 pub const COIL: (i32, i32) = (12, 26);
 
 impl Machine {
+    /// What of it can't be told from where it is: whether it is there yet, and
+    /// how much is left in it.
+    pub(crate) fn wear(&self) -> (bool, i32) {
+        (self.built, self.out)
+    }
+
+    pub(crate) fn worn(&mut self, (built, out): (bool, i32)) {
+        (self.built, self.out) = (built, out);
+    }
+
     pub fn new(what: Gadget, x: i32, y: i32) -> Machine {
         // Not all in step: pistons go off one after the other along a row.
         let t = match what {

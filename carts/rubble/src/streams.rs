@@ -35,18 +35,32 @@ impl World {
     /// Puts the loose things of the part the player is in where they belong,
     /// the first time.
     pub(crate) fn hand_out(&mut self) {
-        if !self.known.insert(self.floor.lay.tract) {
+        let tract = self.floor.lay.tract;
+        if !self.known.insert(tract) {
             return;
         }
+        // Those that were there before may have been moved, or be no more.
+        let past = self.past.notes.get_mut(&tract).and_then(|n| n.things.take());
+        let (props, chains) = past.unwrap_or_default();
+        let gone = |there: &[bool], n: usize| there.get(n) == Some(&false);
+        let (mut np, mut nc) = (0, 0);
         for (i, room) in self.floor.rooms.iter().enumerate() {
             for (k, t) in room.things.iter().enumerate() {
+                let at = (t.1 as f32, t.2 as f32);
                 if matches!(t.0, Thing::Chain(..) | Thing::Bridge(_)) {
-                    self.unhung.push(*t);
+                    if !gone(&chains, nc) {
+                        self.unhung.push((t.0, t.1, t.2, Origin { tract, n: nc, at }));
+                    }
+                    nc += 1;
                 }
-                if let (Thing::Prop(p), x, y) = *t {
-                    let (pw, ph, cells) = prop_cells(p, (i * 31 + k) as u32);
-                    let place = Place::at(x as f32, y as f32 - ph as f32 / 2.0);
-                    self.dormant.push(Dormant { place, w: pw, h: ph, cells, prop: Some(p), reach: pw.max(ph), plank: false });
+                if let Thing::Prop(p) = t.0 {
+                    if !gone(&props, np) {
+                        let (pw, ph, cells) = prop_cells(p, (i * 31 + k) as u32);
+                        let place = Place::at(at.0, at.1 - ph as f32 / 2.0);
+                        let origin = Some(Origin { tract, n: np, at: (place.x, place.y) });
+                        self.dormant.push(Dormant { place, w: pw, h: ph, cells, prop: Some(p), reach: pw.max(ph), plank: false, origin });
+                    }
+                    np += 1;
                 }
             }
         }
@@ -135,11 +149,19 @@ impl World {
         if let Some(t) = near(x, y).filter(|t| !self.has(*t)).min_by_key(off) {
             self.further(t);
         }
+        self.jot_stale();
         let here = self.floor.lay.tract;
-        self.around.retain(|f| {
+        let far = |f: &Floor| {
             let t = f.lay.tract;
-            (t.land - here.land).abs() <= 1 && (t.depth - here.depth).abs() <= 1 || off(&t) <= 2 * MARGIN
-        });
+            (t.land - here.land).abs() > 1 || (t.depth - here.depth).abs() > 1
+        };
+        // Not before it is known what became of it.
+        let left = |w: &World, f: &Floor| far(f) && off(&f.lay.tract) > 2 * MARGIN && !w.scars.stale.iter().any(|c| f.holds(c.0 * CHUNK, c.1 * CHUNK));
+        if let Some(i) = self.around.iter().position(|f| left(self, f)) {
+            let things = self.things(&self.around[i]);
+            let f = self.around.swap_remove(i);
+            self.left.insert(f.lay.tract, things);
+        }
     }
 
     /// Makes the part that a place is in the current one. Returns whether it

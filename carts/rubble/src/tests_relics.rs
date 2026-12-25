@@ -3,7 +3,6 @@
 
 use crate::cells::*;
 use crate::gen::*;
-use crate::save::{pack, unpack, Best, Kept};
 use crate::sim::*;
 use crate::tests::{foe, start};
 
@@ -446,57 +445,6 @@ fn tremors_bring_the_roof_down() {
         assert!(!hurt || warned);
     }
     assert!(warned && most > bodies + 2, "{bodies} to {most}");
-}
-
-// -------------------------------------------------------------- what is kept
-
-#[test]
-fn a_run_is_kept_and_goes_on_the_same() {
-    let mut r = start(Class::Staff);
-    r.p.boons.extend([Boon::Edge, Boon::Edge, Boon::Riposte]);
-    r.p.mods.push(Mod::Gilded);
-    r.p.relics.extend([Relic::Horn, Relic::Midas]);
-    r.p.tools = vec![(Tool::Decoy, 2), (Tool::Grapple, 1)];
-    (r.p.gold, r.p.level, r.p.xp, r.p.hp, r.p.curses, r.p.element) = (321, 5, 17, 33.5, 2, Element::Acid);
-    let kept = Kept::of(&r);
-    let best = Best { depth: 6, gold: 900, wins: 2 };
-    let (b, k) = unpack(&pack(&best, Some(&kept)));
-    assert_eq!((b, k.as_ref()), (best, Some(&kept)));
-    let mut back = kept.resume(kept.world(kept.place().finish()));
-    assert_eq!(Kept::of(&back), kept);
-    assert_eq!((back.p.a.x, back.mobs.len(), back.p.max_hp), (r.p.a.x, r.mobs.len(), r.p.max_hp));
-    // The same dice from here on.
-    assert_eq!(back.rng.next(), r.rng.next());
-}
-
-#[test]
-fn old_and_broken_files_are_read_for_what_is_in_them() {
-    let mut old = b"RBL1".to_vec();
-    for v in [5u32, 700, 1] {
-        old.extend(v.to_le_bytes());
-    }
-    let best = Best { depth: 5, gold: 700, wins: 1 };
-    assert_eq!(unpack(&old), (best, None));
-    assert_eq!(unpack(&[]), (Best::default(), None));
-    assert_eq!(unpack(b"something else entirely, of some length"), (Best::default(), None));
-    let mut r = start(Class::Bow);
-    r.p.tools.push((Tool::Bomb, 3));
-    let whole = pack(&best, Some(&Kept::of(&r)));
-    for n in 16..whole.len() {
-        assert_eq!(unpack(&whole[..n]), (best, None), "cut at {n}");
-    }
-    for i in 16..whole.len() {
-        let mut bent = whole.clone();
-        bent[i] = 0xFF;
-        // Whatever is read can be played.
-        if let (_, Some(k)) = unpack(&bent) {
-            assert!(k.depth > 0 && k.level > 0);
-        }
-    }
-    // The longest run fits in what the game reads.
-    r.p.boons = vec![Boon::Edge; 255];
-    r.p.mods = vec![Mod::Keen; 60];
-    assert!(pack(&best, Some(&Kept::of(&r))).len() < 4096);
 }
 
 // ---------------------------------------------------------- past the last floor

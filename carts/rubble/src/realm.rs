@@ -2,6 +2,7 @@
 //! what each part keeps while nobody is there, the chart of what was seen, and
 //! the waystones.
 
+use std::collections::btree_map::Entry;
 use crate::atlas::*;
 use crate::engine::Plant;
 use crate::gen::*;
@@ -21,17 +22,49 @@ pub struct Nook {
     pub(crate) lair: Option<Box<(Belly, Worm, Plant)>>,
 }
 
-/// What a room looks like from afar.
-#[derive(Clone, Copy, PartialEq, Debug)]
+/// What a room is to someone who looks for the way.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub enum Spot {
+    #[default]
+    Plain,
+    Open,
+    Stone,
+    Gate,
+    Lair,
+    Vault,
+    Trial,
+}
+
+pub const SPOTS: [Spot; 7] = [Spot::Plain, Spot::Open, Spot::Stone, Spot::Gate, Spot::Lair, Spot::Vault, Spot::Trial];
+
+/// A room on the map.
+#[derive(Clone, Copy, PartialEq, Default, Debug)]
 pub struct Plot {
-    pub theme: Theme,
+    pub spot: Spot,
     pub doors: u8,
     pub open: u8,
     pub seen: bool,
+    /// Something to use there.
+    pub mark: Option<SiteKind>,
+}
+
+impl Plot {
+    fn of(r: &Room) -> Plot {
+        let spot = match r.theme {
+            Theme::Open => Spot::Open,
+            Theme::Start => Spot::Stone,
+            Theme::Exit => Spot::Gate,
+            Theme::Arena => Spot::Lair,
+            Theme::Vault => Spot::Vault,
+            Theme::Trial => Spot::Trial,
+            _ => Spot::Plain,
+        };
+        Plot { spot, doors: r.doors, open: r.open, seen: false, mark: None }
+    }
 }
 
 /// A part of the world that the player has been to, for the map.
-#[derive(Clone, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub struct Chart {
     pub route: Route,
     pub plots: Vec<Plot>,
@@ -44,7 +77,7 @@ pub struct Chart {
 
 impl Chart {
     pub fn of(f: &Floor) -> Chart {
-        let plots = f.rooms.iter().map(|r| Plot { theme: r.theme, doors: r.doors, open: r.open, seen: false }).collect();
+        let plots = f.rooms.iter().map(Plot::of).collect();
         Chart { route: f.route, plots, lit: false, stone: f.start_pos(), open: !f.sealed }
     }
 }
@@ -74,6 +107,8 @@ impl Run {
         for &(t, x, y) in things.clone() {
             let (fx, fy) = (x as f32, y as f32);
             match t {
+                // A keeper that was beaten stays so.
+                Thing::Foe(k) if Some(k) == f.boss() && self.world.opened.contains(&f.lay.tract) => {}
                 Thing::Foe(k) => n.mobs.push(Mob::new(k, None, depth, fx, fy)),
                 Thing::Elite(k, e) => n.mobs.push(Mob::new(k, Some(e), depth, fx, fy)),
                 Thing::Site(kind) => n.sites.push(Site { kind, x, y, used: false, offer: None }),
@@ -97,11 +132,15 @@ impl Run {
     /// Brings a part of the world to life: as it was left, or as it is made.
     pub(crate) fn rouse(&mut self, t: Tract) {
         let Some(f) = self.world.floors().find(|f| f.lay.tract == t) else { return };
+        let keeper = f.boss().is_some();
         let mut n = match self.away.remove(&t) {
             Some(n) => n,
-            None => self.stock(f),
+            None => {
+                let stock = self.stock(f);
+                self.remember(t, stock)
+            }
         };
-        if f.boss().is_some() {
+        if keeper {
             (self.hunt.belly, self.hunt.worm, self.hunt.plant) = n.lair.take().map_or_else(Default::default, |l| *l);
         }
         self.mobs.append(&mut n.mobs);
@@ -164,6 +203,7 @@ impl Run {
         }
         if self.ticks.is_multiple_of(15) {
             self.mind_gate();
+            self.mind_chart();
         }
         if let Some(i) = self.world.floor.room_at(x as i32, y as i32) {
             if let Some(c) = self.charts.get_mut(&self.world.floor.lay.tract) {
@@ -178,7 +218,16 @@ impl Run {
         let t = f.lay.tract;
         self.depth = if f.lay.lone { f.depth } else { strength(t) };
         self.route = f.route;
-        self.charts.entry(t).or_insert_with(|| Chart::of(f));
+        let new = Chart::of(f);
+        match self.charts.entry(t) {
+            Entry::Vacant(e) => drop(e.insert(new)),
+            // A file says nothing of rooms that nobody has seen.
+            Entry::Occupied(mut e) => {
+                for (old, new) in e.get_mut().plots.iter_mut().zip(new.plots).filter(|(old, _)| !old.seen) {
+                    *old = new;
+                }
+            }
+        }
         (self.tricks.clock, self.tricks.poured) = (0, 0);
         // Further down than ever: that is worth a boon.
         if t.depth > self.deepest {
@@ -186,6 +235,16 @@ impl Run {
             self.deepest = t.depth;
         }
         self.cues.push(Cue::Enter);
+    }
+
+    /// Notes on the map what there is to use in rooms that were seen.
+    fn mind_chart(&mut self) {
+        let f = &self.world.floor;
+        let Some(c) = self.charts.get_mut(&f.lay.tract) else { return };
+        for (i, p) in c.plots.iter_mut().enumerate().filter(|(_, p)| p.seen) {
+            let here = |s: &&Site| !s.used && s.kind != SiteKind::Waystone && f.room_at(s.x, s.y - 8) == Some(i);
+            p.mark = self.sites.iter().find(here).map(|s| s.kind);
+        }
     }
 
     /// Opens the way down once its keeper is no more.

@@ -138,6 +138,11 @@ pub enum Prop {
     Sarcophagus,
 }
 
+pub const PROPS: [Prop; 17] = [
+    Prop::Crate, Prop::Barrel, Prop::Keg, Prop::Boulder, Prop::Urn, Prop::Chest, Prop::Coffin, Prop::Brazier, Prop::Cage, Prop::Statue,
+    Prop::IceBlock, Prop::Shelf, Prop::Puffball, Prop::Cart, Prop::Plank, Prop::Gear, Prop::Sarcophagus,
+];
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Foe {
     Slime,
@@ -385,6 +390,8 @@ pub enum Gadget {
     /// A coil on the floor that lets shocks go into the metal under it.
     Dynamo,
 }
+
+pub const SITES: [SiteKind; 7] = [SiteKind::Armory, SiteKind::Shrine, SiteKind::Shop, SiteKind::Fountain, SiteKind::Cache, SiteKind::Trial, SiteKind::Waystone];
 
 /// What hangs on a chain.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
