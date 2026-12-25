@@ -1059,6 +1059,9 @@ impl World {
 
     /// Turns cells of the grid into a body.
     pub(crate) fn uproot(&mut self, cells: &[(i32, i32)]) {
+        if cells.is_empty() {
+            return;
+        }
         // Webs and lone vines just go.
         let soft = cells.iter().filter(|&&(x, y)| matches!(self.grid.mat(x, y), WEB | VINE)).count();
         if soft * 4 > cells.len() * 3 {
