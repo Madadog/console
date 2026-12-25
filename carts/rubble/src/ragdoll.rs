@@ -35,7 +35,7 @@ const HURLED: u8 = 80;
 /// Ticks from one look at where a doll lies to the next, and looks after which
 /// one that has hardly moved is put to sleep.
 const LOOK: u32 = 12;
-const LOOKS: u8 = 5;
+const LOOKS: u8 = 4;
 /// How far two limbs come apart before the hinge gives, in cells, and for how
 /// many ticks.
 const GAP: f32 = 3.5;
@@ -807,12 +807,12 @@ impl World {
     }
 }
 
-/// How slow a limb must be to fall asleep, and how it is slowed down. One that
-/// gets nowhere may tremble as much as it likes. It is the physics that puts it
-/// to sleep, along with all it touches.
+/// How slow a limb must be to fall asleep, and for how long, and what slows it
+/// down. One that gets nowhere may tremble as much as it likes. It is the
+/// physics that puts it to sleep, along with all it touches.
 fn drowse(rb: &mut RigidBody, soon: bool) {
     let a = rb.activation_mut();
-    (a.normalized_linear_threshold, a.angular_threshold) = if soon { (1.5, 9.0) } else { (0.25, 1.0) };
+    (a.normalized_linear_threshold, a.angular_threshold, a.time_until_sleep) = if soon { (1.5, 9.0, 0.3) } else { (0.25, 1.0, 1.0) };
     rb.set_angular_damping(if soon { 20.0 } else { 2.0 });
 }
 
