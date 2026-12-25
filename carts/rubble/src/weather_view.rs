@@ -243,7 +243,7 @@ impl Game {
             let solid = |y: &i32| !matches!(run.world.grid.kind(x + cx, *y), Kind::Empty | Kind::Gas);
             let Some(y) = (foot - 2 * BLOCK..foot + BLOCK).find(solid) else { continue };
             let y = y - 1 - cy;
-            for (dx, dy) in [(0, 0), if self.t % 3 == 0 { (1, -1) } else { (-1, -1) }] {
+            for (dx, dy) in [(0, 0), if self.t.is_multiple_of(3) { (1, -1) } else { (-1, -1) }] {
                 dots[n] = Point { x: x + dx, y: y + dy, c };
                 n += 1;
             }

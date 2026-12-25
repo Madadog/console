@@ -28,7 +28,7 @@ const PAST: i32 = 72;
 const LEVEL: i32 = 660;
 const FOOT: i32 = 124;
 /// Columns of far hills that are painted in a frame in which none are seen.
-const READY: usize = 12;
+pub(crate) const READY: usize = 24;
 /// What a block of open air under the ground leaves of the light from above.
 const DEEPER: f32 = 0.992;
 
@@ -73,16 +73,16 @@ const SKY: [(f32, [u32; 3]); 13] = [
 ];
 /// What far hills and clouds look like by the hour, next to noon.
 const HILLS: [(f32, Rgb); 10] = [
-    (0.0, [0.11, 0.15, 0.29]),
-    (4.6, [0.11, 0.15, 0.29]),
+    (0.0, [0.14, 0.19, 0.35]),
+    (4.6, [0.14, 0.19, 0.35]),
     (6.0, [0.56, 0.44, 0.52]),
     (7.6, [0.95, 0.84, 0.78]),
     (9.5, [1.0, 1.0, 1.0]),
     (16.0, [1.0, 1.0, 1.0]),
     (18.6, [1.0, 0.70, 0.54]),
     (19.9, [0.48, 0.32, 0.43]),
-    (21.4, [0.11, 0.15, 0.29]),
-    (24.0, [0.11, 0.15, 0.29]),
+    (21.4, [0.14, 0.19, 0.35]),
+    (24.0, [0.14, 0.19, 0.35]),
 ];
 
 /// The air of a land: what colour it gives the sky by day, and how much.
@@ -130,9 +130,10 @@ fn pall(w: &Weather) -> (u32, f32) {
 pub struct SkyView {
     rows: [Row; 3],
     /// The first row of ground of the columns from `known.0` to `known.1`,
-    /// each at its place modulo `EDGE`.
+    /// each at its place modulo `EDGE`, in the world with this seed.
     edges: Vec<i32>,
     known: (i32, i32),
+    seed: u32,
     /// Clouds, the pattern of a closed sky, and the wall behind the ground.
     clouds: Vec<Pic>,
     deck: Pic,
@@ -246,7 +247,7 @@ fn wall(rock: bool) -> Pic {
             let crack = ((big * 6.0).fract() < 0.10) as i32 as f32;
             84.0 + speck * 2.0 + (big * 6.0).floor() * 7.0 + seam * 14.0 - crack * 26.0
         } else {
-            let stone = hash(x / 5 + y / 4 * 7, y / 4, 31) % 13 == 0 && (x % 5 != 0) && (y % 4 != 0);
+            let stone = hash(x / 5 + y / 4 * 7, y / 4, 31).is_multiple_of(13) && (x % 5 != 0) && (y % 4 != 0);
             let root = (tiled(x, y, 64, 64, 16, 8) - 0.5).abs() < 0.018;
             88.0 + speck * 3.0 + tiled(x, y, 64, 64, 8, 9) * 22.0 + stone as i32 as f32 * 26.0 - root as i32 as f32 * 26.0
         };
@@ -265,6 +266,7 @@ impl SkyView {
             rows: std::array::from_fn(Row::new),
             edges: vec![LEVEL; EDGE as usize],
             known: (0, 0),
+            seed: 0,
             clouds: (0..6).map(cloud).collect(),
             deck: pic(256, 64, |x, y| {
                 let v = tiled(x, y * 2, 256, 128, 32, 1) * 0.6 + tiled(x, y * 2, 256, 128, 16, 2) * 0.3 + tiled(x, y, 256, 64, 8, 3) * 0.1;
@@ -289,6 +291,31 @@ impl SkyView {
         self.edges[x.rem_euclid(EDGE) as usize]
     }
 
+    /// Paints far hills, up to so many columns of each row. There is time for it
+    /// before a run starts, and on the way up a shaft.
+    pub(crate) fn paint_hills(&mut self, cx: i32, most: usize) {
+        for (row, (pace, _)) in self.rows.iter_mut().zip(ROWS) {
+            row.show((cx as f32 * pace).floor() as i32, most);
+        }
+    }
+
+    /// Looks up the ground's edge from `a` to `b`, where it isn't known yet.
+    fn survey(&mut self, run: &Run, a: i32, b: i32) {
+        if self.seed != run.seed || a > self.known.1 || b < self.known.0 {
+            (self.seed, self.known) = (run.seed, (a, a));
+        }
+        // A land that isn't ready yet is asked about again.
+        let mut look = |x: i32| {
+            let top = ground(&run.world, x).map(|g| g.top(x));
+            self.edges[x.rem_euclid(EDGE) as usize] = top.unwrap_or(LEVEL);
+            top.is_some()
+        };
+        let (from, to) = self.known;
+        let right = (to..b).filter(|&x| !look(x)).min().unwrap_or(b.max(to));
+        let left = (a..from).rev().filter(|&x| !look(x)).max().map_or(a.min(from), |x| x + 1);
+        self.known = (left.max(right - EDGE), right);
+    }
+
     /// Before a frame is drawn: finds out what the sky is like, and whether
     /// any of it can be seen.
     pub(crate) fn follow(&mut self, run: &Run, cx: i32, cy: i32) -> bool {
@@ -296,14 +323,7 @@ impl SkyView {
         if run.world.floor.lay.lone || cy >= SKY_FOOT {
             return false;
         }
-        let (a, b) = (cx - PAST, cx + W + PAST);
-        if a > self.known.1 || b < self.known.0 || a < self.known.0 - EDGE / 2 {
-            self.known = (a, a);
-        }
-        for x in (self.known.1..b).chain(a..self.known.0) {
-            self.edges[x.rem_euclid(EDGE) as usize] = ground(&run.world, x).map_or(LEVEL, |g| g.top(x));
-        }
-        self.known = (self.known.0.min(a).max(b - EDGE), self.known.1.max(b).min(a + EDGE));
+        self.survey(run, cx - PAST, cx + W + PAST);
 
         let mid = (cx + W / 2) as f32;
         let ((l, r, t), h) = (between(mid), hour(run.ticks));
@@ -328,10 +348,7 @@ impl SkyView {
             mix(mix(of(l, c), of(r, c), t), times(dim(gloom), [0.82, 0.94, 1.08][i]), thick)
         });
         let open = (cx..cx + W).step_by(4).any(|x| self.edge(x) > cy);
-        // On the way up a shaft there is time to get the hills ready.
-        for (row, (pace, _)) in self.rows.iter_mut().zip(ROWS) {
-            row.show((cx as f32 * pace).floor() as i32, if open { usize::MAX } else { READY });
-        }
+        self.paint_hills(cx, if open { usize::MAX } else { READY });
         self.now = Now {
             near: true,
             open,
@@ -339,7 +356,7 @@ impl SkyView {
             ticks: run.ticks,
             cam: (cx, cy),
             sky,
-            hills: mix(hills, times(hills, if w.kind == Spell::Storm { 0.55 } else { 0.8 }), w.cover()),
+            hills: mix(hills, times(hills, if w.kind == Spell::Storm { 0.55 + 0.35 * night } else { 0.8 + 0.2 * night }), w.cover()),
             light: daylight(run.ticks, &w),
             night,
         };
@@ -540,7 +557,7 @@ impl Game {
             let turn = (h * 9.0) as i32;
             let mut dots = [Point::default(); 120];
             for (i, (d, &(x, y, b))) in dots.iter_mut().zip(&s.stars).enumerate() {
-                let blink = if hash(i as i32, (self.t / 9) as i32, 5) % 23 == 0 { 0.45 } else { 1.0 };
+                let blink = if hash(i as i32, (self.t / 9) as i32, 5).is_multiple_of(23) { 0.45 } else { 1.0 };
                 let k = n.night * clear * blink * (1.0 - y as f32 / 150.0);
                 let c = [0xFFFFFF00, 0xCFE0FF00, 0xFFE8C800][i % 3];
                 *d = Point { x: (x - turn).rem_euclid(W + 40) - 20, y, c: c | (b as f32 * k) as u32 };

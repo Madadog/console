@@ -281,7 +281,7 @@ fn shape(l: Land, s: Shape, dx: i32, up: i32, tall: i32, r: u32) -> Option<Rgb> 
             let lean = y * ((r >> 2 & 3) as f32 - 1.5) * 0.12;
             let x = x - lean;
             let on = if cross { x.abs() < 0.9 || x.abs() < 2.6 && (y - t * 0.66).abs() < 0.8 } else { x.abs() < 2.4 && (y < t - 2.0 || x.abs() < 1.4) };
-            (on && y < t).then(|| mix(rgb(0x4A5054), rgb(0x9AA2A0), (0.5 - x * 0.15 + speck * 0.2).clamp(0.0, 1.0)))
+            (on && up < tall).then(|| mix(rgb(0x4A5054), rgb(0x9AA2A0), (0.5 - x * 0.15 + speck * 0.2).clamp(0.0, 1.0)))
         }
         Shape::Reeds => {
             let x = x - y * ((r & 7) as f32 - 3.5) * 0.05;
@@ -304,7 +304,7 @@ fn shape(l: Land, s: Shape, dx: i32, up: i32, tall: i32, r: u32) -> Option<Rgb> 
         }
         Shape::House => {
             let wall = dx.abs() <= 4 && up < 5;
-            let roof = up >= 5 && up < 10 && dx.abs() <= 10 - up;
+            let roof = (5..10).contains(&up) && dx.abs() <= 10 - up;
             let chimney = dx == 3 && (8..12).contains(&up);
             if roof {
                 return Some(mix(rgb(0x8A3A30), rgb(0xD06A48), (0.6 - x * 0.1).clamp(0.0, 1.0)));

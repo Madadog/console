@@ -13,7 +13,7 @@ use crate::room_view::{ambient, SOIL_LIGHT};
 use crate::save::{self, Best, Kept};
 use crate::sim::*;
 use crate::sky::*;
-use crate::sky_view::SkyView;
+use crate::sky_view::{SkyView, READY};
 use crate::world::World;
 use lumen_sdk::*;
 
@@ -246,6 +246,7 @@ impl Game {
         }
         if let Some(world) = &mut self.dawn {
             let (x, y) = self.going.as_ref().map_or(world.floor.first_view(), |k| k.at());
+            self.sky.paint_hills(x as i32 - W / 2, READY);
             if (0..HASTE).any(|_| world.prepare(x, y)) {
                 let world = *self.dawn.take().unwrap();
                 let mut run = match self.going.take() {
