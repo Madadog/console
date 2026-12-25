@@ -264,7 +264,7 @@ pub const CAST: [Cast; 21] = [
     cast(Foe::Sentry,    4, 1, [0, 0, 0, 2, 0, 0, 0, 8, 0]),
     cast(Foe::Hound,     4, 1, [0, 0, 0, 1, 0, 0, 0, 8, 0]),
     cast(Foe::Coil,      6, 2, [0, 0, 1, 0, 0, 0, 0, 7, 0]),
-    cast(Foe::Scarab,    2, 1, [0, 1, 0, 0, 1, 0, 0, 0, 9]),
+    cast(Foe::Scarab,    4, 1, [0, 1, 0, 0, 1, 0, 0, 0, 9]),
     cast(Foe::Husk,      4, 1, [0, 0, 0, 0, 2, 0, 0, 0, 8]),
     cast(Foe::Dervish,   6, 2, [0, 0, 0, 0, 0, 0, 0, 0, 6]),
 ];
@@ -370,6 +370,9 @@ pub(crate) fn people(r: &mut Rng, room: &mut Room, s: &mut Scout, route: Route, 
             }
         }
     }
+    // Nobody waits in a coffin right by the start.
+    let (x0, y0) = (s.x + sx, s.y + sy);
+    room.things.retain(|t| !matches!(t.0, Thing::Foe(Foe::Husk)) || (t.1 - x0).abs() > 130 || (t.2 - y0).abs() > 90);
     if room.theme == Theme::Exit {
         // Someone minds the stairs.
         let f = if depth < 3 { Foe::Brute } else { Foe::Guard };
@@ -433,9 +436,17 @@ pub(crate) fn people(r: &mut Rng, room: &mut Room, s: &mut Scout, route: Route, 
             // No place for one of these; try someone else.
             continue;
         };
+        // Scarabs come by the handful: where the rest of them could go.
+        let near: Vec<Spot> = small.iter().copied().filter(|q| c.foe == Foe::Scarab && q.x != p.x && (q.x - p.x).abs() < 44 && (q.y - p.y).abs() < 24 && far(q)).collect();
         taken.push(p);
         let t = elite(r, c.foe);
         left -= if matches!(t, Thing::Elite(..)) && twist != Twist::Proud { c.cost * 2 } else { c.cost };
         room.put(t, p.x, p.y);
+        if c.foe == Foe::Scarab {
+            for i in 0..r.range(2, 4) {
+                let q = any(r, &near).unwrap_or(Spot { x: p.x + i * 4 - 4, y: p.y });
+                room.put(Thing::Foe(c.foe), q.x, q.y);
+            }
+        }
     }
 }

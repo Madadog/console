@@ -518,6 +518,7 @@ impl<'a> Draft<'a> {
                 let x = self.r.range(s.0 + 14, s.1 - 14);
                 self.heap(x, 13, 6, BONE);
             }
+            Biome::Buried if !calm => self.sand_in(halves, tops),
             Biome::Caverns if !calm && self.r.chance(30) => {
                 let s = side(self, tops);
                 self.ops.push(Web(s.0 + 4, CEIL + 6, 24));

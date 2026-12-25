@@ -380,6 +380,7 @@ impl Game {
                 _ => {}
             }
         }
+        self.heaps(run, t);
         for &(s, _) in &run.hunt.fuses {
             if let Some(b) = &run.world.bodies[s as usize] {
                 self.fuse(b.pose.x, b.pose.y - 7.0, t);

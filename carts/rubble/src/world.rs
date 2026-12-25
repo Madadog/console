@@ -880,6 +880,8 @@ impl World {
         self.grid.set(x, y, 0);
         let debris = info(broken.0).debris;
         let r = self.grid.rand();
+        // Sandstone is sand through and through.
+        let r = if matches!(broken.0, SANDSTONE | PILLAR) { r & !1 } else { r };
         if broken.0 == FUNGUS && r & 6 == 0 {
             self.spray(x as f32, y as f32, SPORE, 3, 30.0);
         }
@@ -1042,7 +1044,7 @@ impl World {
             let m = (c >> 8) as Mat;
             let to = if info(m).kind == Kind::Solid { info(m).debris } else { m };
             let r = self.grid.rand();
-            if to != EMPTY && (to == m || r & 1 == 0) {
+            if to != EMPTY && (to == m || r & 1 == 0 || matches!(m, SANDSTONE | PILLAR)) {
                 self.throw(x as i32, y as i32, cell(to, c as u8 & 15), v.x + (r >> 3 & 63) as f32 - 32.0, v.y - (r >> 9 & 63) as f32);
             }
         }

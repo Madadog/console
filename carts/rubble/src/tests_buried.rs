@@ -142,3 +142,202 @@ fn sandstone_comes_down_as_sand() {
     let sand = count(&w.grid, SAND) as u32;
     assert!(sand * 3 > n, "{sand} of {n}");
 }
+
+// ----------------------------------------------------------------------- husks
+
+fn put(r: &mut Run, kind: Foe, x: f32, y: f32) -> usize {
+    let mut m = Mob::new(kind, None, r.depth, x, y);
+    m.awake = true;
+    r.mobs.push(m);
+    r.mobs.len() - 1
+}
+
+/// Ticks until `done`, at most `n`.
+fn until(r: &mut Run, n: u32, mut done: impl FnMut(&Run) -> bool) -> Option<u32> {
+    (0..n).find(|_| {
+        r.tick(&Input::default());
+        r.p.hp = 1e6;
+        done(r)
+    })
+}
+
+/// A husk that has just been cut down, well away from the player.
+fn felled() -> Run {
+    let mut r = hall();
+    r.p.a = Actor::new(460.0, 300.0, 8, 14);
+    let i = put(&mut r, Foe::Husk, 200.0, 300.0);
+    let hp = r.mobs[i].hp;
+    r.wound(i, hp + 1.0, 30.0, 0.0);
+    until(&mut r, 10, |_| false);
+    r
+}
+
+/// Coins on the floor and in the air.
+fn coins(r: &Run) -> usize {
+    count(&r.world.grid, COIN) + r.world.parts.iter().filter(|p| (p.c >> 8) as Mat == COIN).count() + r.p.gold as usize
+}
+
+#[test]
+fn a_husk_gets_up_again_and_counts_once() {
+    let mut r = felled();
+    assert!(r.mobs.is_empty() && r.hunt.heaps.len() == 1);
+    assert_eq!((r.kills, r.p.xp, coins(&r)), (0, 0, 0), "nothing for it yet");
+    let up = until(&mut r, 600, |r| !r.mobs.is_empty()).expect("it stays down");
+    assert!(up > 200, "after a while: {up}");
+    assert!(r.mobs[0].hp < r.mobs[0].max_hp * 0.7 && r.hunt.heaps.is_empty());
+    assert_eq!(count(&r.world.grid, BODY), 0, "the heap is what stood up");
+    r.wound(0, 1e3, 0.0, 0.0);
+    until(&mut r, 60, |_| false);
+    assert!(r.mobs.is_empty() && r.hunt.heaps.is_empty(), "for good this time");
+    assert_eq!(r.kills, 1);
+    assert!(r.p.xp > 0 && coins(&r) > 0);
+}
+
+#[test]
+fn a_heap_broken_up_or_burned_stays_down() {
+    let mut r = felled();
+    let (x, y) = (r.hunt.heaps[0].x, r.hunt.heaps[0].y);
+    for _ in 0..4 {
+        r.world.shatter(x, y, 12.0, 2, 0.0, -60.0);
+        until(&mut r, 4, |_| false);
+    }
+    until(&mut r, 20, |_| false);
+    assert!(r.hunt.heaps.is_empty() && r.mobs.is_empty(), "ground to bits");
+    assert_eq!(r.kills, 1);
+    let mut r = felled();
+    let (x, y) = (r.hunt.heaps[0].x as i32, r.hunt.heaps[0].y as i32);
+    for _ in 0..60 {
+        for side in [x - 13, x + 10] {
+            fill(&mut r.world, side, y - 2, 3, 4, FIRE);
+        }
+        r.tick(&Input::default());
+    }
+    assert!(until(&mut r, 1500, |r| r.hunt.heaps.is_empty()).is_some(), "it burns");
+    assert!(r.mobs.is_empty(), "to nothing");
+    assert_eq!(r.kills, 1);
+}
+
+#[test]
+fn a_husk_on_fire_dies_for_good() {
+    let mut r = hall();
+    r.p.a = Actor::new(460.0, 300.0, 8, 14);
+    let i = put(&mut r, Foe::Husk, 60.0, 300.0);
+    r.afflict(i, Effect::Burn, 60);
+    let t = until(&mut r, 1200, |r| r.mobs.is_empty()).expect("it burns to the end");
+    assert!(t > 60, "not at once: {t}");
+    assert!(r.hunt.heaps.is_empty());
+    assert_eq!(r.kills, 1);
+}
+
+#[test]
+fn a_husk_holds_on_until_dodged() {
+    let mut r = hall();
+    put(&mut r, Foe::Husk, 300.0, 300.0);
+    let held = |r: &Run| r.mobs[0].act == Act::Hurl;
+    until(&mut r, 400, held).expect("it never caught them");
+    let x = r.p.a.x;
+    let away = Input { walk: -1, ..Default::default() };
+    (0..15).for_each(|_| r.tick(&away));
+    assert!(held(&r) && (r.p.a.x - x).abs() < 8.0, "held: {} from {x}", r.p.a.x);
+    r.tick(&Input { dodge: true, ..away });
+    (0..12).for_each(|_| r.tick(&away));
+    assert!(!held(&r) && x - r.p.a.x > 15.0, "loose: {} from {x}", r.p.a.x);
+}
+
+#[test]
+fn a_coffin_rattles_and_lets_a_husk_out() {
+    let mut r = hall();
+    let (w, h, cells) = prop_cells(Prop::Sarcophagus, 3);
+    let s = r.world.add_body(w, h, cells, Place::at(150.0, 284.0), rapier2d::prelude::Vector::ZERO, 0.0, Some(Prop::Sarcophagus)).unwrap();
+    let i = put(&mut r, Foe::Husk, 150.0, 292.0);
+    (r.mobs[i].awake, r.mobs[i].act) = (false, Act::Hide);
+    until(&mut r, 300, |_| false);
+    assert!(r.mobs[0].act == Act::Hide && r.world.bodies[s].is_some(), "nobody is near");
+    r.p.a = Actor::new(190.0, 300.0, 8, 14);
+    let mut warned = None;
+    let out = until(&mut r, 200, |r| {
+        let ticks = r.ticks;
+        warned = warned.or(r.cues.iter().any(|c| matches!(c, Cue::Warn(..))).then_some(ticks));
+        r.mobs[0].act != Act::Hide
+    });
+    assert!(out.is_some(), "it never came out");
+    assert!(r.ticks - warned.expect("no warning") > 40);
+    assert!(r.world.bodies[s].as_ref().is_none_or(|b| b.prop.is_none()), "the lid is broken");
+}
+
+// --------------------------------------------------------------------- scarabs
+
+#[test]
+fn scarabs_hide_in_sand_until_someone_is_near() {
+    let mut r = hall();
+    r.p.a = Actor::new(440.0, 300.0, 8, 14);
+    fill(&mut r.world, 20, 284, 200, 16, SAND);
+    let i = put(&mut r, Foe::Scarab, 120.0, 284.0);
+    r.mobs[i].awake = false;
+    until(&mut r, 200, |_| false);
+    let m = &r.mobs[0];
+    assert!(m.hidden() && loose_at(&r, m.a.mid()), "it dug in: {:?} {:?}", m.act, m.a.mid());
+    let hp = m.hp;
+    r.wound(0, 5.0, 0.0, 0.0);
+    assert_eq!(r.mobs[0].hp, hp, "no blade gets at it there");
+    r.p.a = Actor::new(150.0, 283.0, 8, 14);
+    let out = until(&mut r, 200, |r| !r.mobs[0].hidden());
+    assert!(out.is_some());
+    let bitten = until(&mut r, 400, |r| r.cues.contains(&Cue::Hurt));
+    assert!(bitten.is_some(), "at {:?}", r.mobs[0].a.mid());
+}
+
+fn loose_at(r: &Run, (x, y): (f32, f32)) -> bool {
+    r.world.grid.kind(x as i32, y as i32) == Kind::Powder
+}
+
+#[test]
+fn falling_sand_kills_a_scarab() {
+    let mut r = hall();
+    r.p.a = Actor::new(440.0, 300.0, 8, 14);
+    let i = put(&mut r, Foe::Scarab, 120.0, 300.0);
+    r.mobs[i].stun = 400;
+    fill(&mut r.world, 100, 180, 40, 40, SAND);
+    assert!(until(&mut r, 200, |r| r.mobs.is_empty()).is_some(), "{} left", r.mobs[0].hp);
+}
+
+// ----------------------------------------------------------------- the dervish
+
+#[test]
+fn a_dervish_takes_up_real_sand_and_throws_it() {
+    let mut r = hall();
+    r.p.a = Actor::new(440.0, 300.0, 8, 14);
+    fill(&mut r.world, 80, 292, 60, 8, SAND);
+    let all = |r: &Run| {
+        let flying = r.world.parts.iter().filter(|p| (p.c >> 8) as Mat == SAND).count();
+        count(&r.world.grid, SAND) + flying + r.mobs[0].load.len()
+    };
+    let i = put(&mut r, Foe::Dervish, 110.0, 292.0);
+    let before = all(&r);
+    until(&mut r, 400, |r| r.mobs[0].load.len() > 60).expect("it takes sand up");
+    assert_eq!(all(&r), before, "every grain is somewhere");
+    assert!(count(&r.world.grid, SAND) < before - 50, "out of the heap");
+    // It is worth something as armour, and is knocked out by blows.
+    let (hp, held) = (r.mobs[i].hp, r.mobs[i].load.len());
+    r.wound(i, 10.0, 0.0, 0.0);
+    assert!(hp - r.mobs[i].hp < 7.0 && r.mobs[i].load.len() < held);
+    r.p.a = Actor::new(220.0, 300.0, 8, 14);
+    assert!(until(&mut r, 900, |r| r.cues.contains(&Cue::Hurt)).is_some(), "it throws it");
+}
+
+#[test]
+fn water_undoes_a_dervish() {
+    let mut r = hall();
+    r.p.a = Actor::new(440.0, 300.0, 8, 14);
+    let i = put(&mut r, Foe::Dervish, 110.0, 300.0);
+    r.mobs[i].load = vec![cell(SAND, 7); 90];
+    fill(&mut r.world, 100, 270, 20, 12, WATER);
+    assert!(until(&mut r, 60, |r| r.mobs[0].act == Act::Stagger).is_some());
+    assert!(r.mobs[0].load.is_empty());
+    until(&mut r, 30, |_| false);
+    let (sand, mud) = (count(&r.world.grid, SAND), count(&r.world.grid, QUICKSAND));
+    assert!(sand + mud > 70, "it came down: {sand} and {mud}");
+    let hp = r.mobs[0].hp;
+    r.wound(0, 5.0, 0.0, 0.0);
+    assert!(hp - r.mobs[0].hp > 9.0, "open to blows");
+}

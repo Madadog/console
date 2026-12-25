@@ -119,6 +119,7 @@ mats! {
     SANDSTONE: Solid, 2.0,   2,   0,   0,  SAND,   0x6E5232, 0xDCB880;
     QUICKSAND: Liquid, 1.5,  0,   0,   0,  QUICKSAND, 0x8A6A3C, 0xC29A5E;
     LINEN:    Solid,  0.5,   1,   90,  0,  ASH,    0x8A7E62, 0xDED0AA;
+    PILLAR:   Solid,  2.0,   2,   0,   0,  SAND,   0x543C22, 0xC49A60;
     BODY:     Body,   0.0,   9,   0,   0,  EMPTY,  0x000000, 0x000000;
 }
 
@@ -129,7 +130,7 @@ pub fn info(m: Mat) -> &'static Info {
 /// Solids an actor walks through and up into. Most can be stood on, but see
 /// `Grid::carries`.
 pub const fn is_platform(m: Mat) -> bool {
-    matches!(m, BEAM | CHAIN | GRATE | WEB | VINE)
+    matches!(m, BEAM | CHAIN | GRATE | WEB | VINE | PILLAR)
 }
 
 /// Whether a shock runs through it.
