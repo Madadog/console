@@ -358,7 +358,6 @@ fn harder_stuff_hits_harder() {
         sum / 4.0
     };
     let (iron, stone, wood, clay) = (hit(IRON), hit(STONE), hit(WOOD), hit(CLAY));
-    println!("iron {iron}, stone {stone}, wood {wood}, clay {clay}");
     assert!(iron > stone && stone > wood * 1.15 && wood > clay && clay > 5.0, "iron {iron}, stone {stone}, wood {wood}, clay {clay}");
 }
 
@@ -581,7 +580,6 @@ fn mods_add_damage_to_both() {
     for class in [Class::Flail, Class::Mason] {
         for m in [Mod::Flaming, Mod::Venom, Mod::Serrated, Mod::Blasting, Mod::Heavy, Mod::Quick, Mod::Echo, Mod::Caustic, Mod::Forked, Mod::Keen] {
             let (one, three) = (gain(class, &[m], false), gain(class, &[m; 3], false));
-            println!("{class:?} {m:?}: {one:.2} {three:.2}");
             // Bigger blasts throw them out of the way of the next blow.
             let more = if m == Mod::Blasting { 0.98 } else { 1.02 };
             assert!(one > 1.02 && three > one * more && three < 3.2, "{class:?} {m:?}: {one} {three}");
