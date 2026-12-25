@@ -516,9 +516,12 @@ impl Run {
                 let (c, si) = (a.cos(), a.sin());
                 let far = reach + 3.0;
                 let mut r = 4.0;
-                while r < far {
+                // A blade sticks in a living tree: it takes a few blows.
+                let mut wood = 0;
+                while r < far && wood < 12 {
                     let (bx, by) = (x + c * r, y + si * r);
                     for w in [-0.5, 0.5] {
+                        wood += (self.world.grid.mat((bx - si * w).floor() as i32, (by + c * w).floor() as i32) == TRUNK) as i32;
                         broken += self.world.break_at((bx - si * w).floor() as i32, (by + c * w).floor() as i32, power, c * 40.0, si * 40.0 - 30.0) as u32;
                     }
                     r += 0.7;

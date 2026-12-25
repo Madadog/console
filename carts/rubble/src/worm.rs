@@ -507,7 +507,8 @@ impl Run {
             Some((ax, _, aw, _)) => {
                 let (a, b) = (ax as f32 + 30.0, (ax + aw) as f32 - 30.0);
                 let way_out = self.world.floor.exit_pos().0 as f32;
-                ((a, b), if way_out > x { (a + 6.0, way_out - 42.0) } else { (way_out + 42.0, b - 6.0) })
+                // On the side of the way out that has room for it, wherever it woke up.
+                ((a, b), if way_out - a > b - way_out { (a + 6.0, way_out - 42.0) } else { (way_out + 42.0, b - 6.0) })
             }
             None => ((x - 240.0, x + 240.0), (x - 240.0, x + 240.0)),
         };

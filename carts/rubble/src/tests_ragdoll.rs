@@ -307,7 +307,7 @@ fn a_corpse_outlives_a_walk_out_of_sight() {
     let (x, y) = r.p.a.mid();
     slain(&mut r, Foe::Imp, x, None);
     let n = r.mobs.len() - 1;
-    r.mobs[n].a = Actor::new(x + 6.0, y + 7.0, 8, 13);
+    r.mobs[n].a = Actor::new(x + 26.0, y + 7.0, 8, 13);
     for _ in 0..100 {
         r.tick(&Input::default());
     }

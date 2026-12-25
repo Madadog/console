@@ -190,7 +190,7 @@ fn every_floor_has_its_sites_and_its_boss() {
 
 /// Where a hammer bearer can get to without breaking anything: a box of 8 by
 /// 14, on a grid of 2 cells, jumping 44 high and 58 far.
-struct Reach {
+pub(crate) struct Reach {
     w: i32,
     h: i32,
     seen: Vec<bool>,
@@ -200,13 +200,14 @@ const RISE: usize = 22;
 const PHASES: usize = RISE + 4;
 
 impl Reach {
-    fn from(f: &Floor, x: i32, y: i32) -> Reach {
-        let (pw, ph) = (f.w * ROOM_W, f.h * ROOM_H);
+    /// From a place on a floor, as counted from the floor's corner.
+    pub(crate) fn from(f: &Floor, x: i32, y: i32) -> Reach {
+        let (px0, py0, pw, ph) = f.bounds();
         let (cw, _) = f.chunks();
         let mut px = vec![ROCK; (pw * ph) as usize];
         for c in 0..f.chunks().0 * f.chunks().1 {
             let (cx, cy) = (c % cw, c / cw);
-            for (i, m) in f.paint(cx, cy).into_iter().enumerate() {
+            for (i, m) in f.paint(cx + px0 / CHUNK, cy + py0 / CHUNK).into_iter().enumerate() {
                 px[((cy * CHUNK + i as i32 / CHUNK) * pw + cx * CHUNK + i as i32 % CHUNK) as usize] = m;
             }
         }
@@ -229,7 +230,7 @@ impl Reach {
         };
         let (w, h) = (pw / 2, ph / 2);
         let clear = |x: i32, y: i32| x > 3 && y > 3 && x < w - 7 && y < h - 10 && boxed(x * 2, y * 2, 8, 14, 0) == 0;
-        let foot = |x: i32, y: i32| boxed(x * 2, y * 2 + 14, 8, 2, 0) > 0 || (x * 2..x * 2 + 8).any(|x| (14..16).any(|d| is_platform(at(x, y * 2 + d)) && !is_platform(at(x, y * 2 + d - 1))));
+        let foot = |x: i32, y: i32| boxed(x * 2, y * 2 + 14, 8, 2, 0) > 0 || (x * 2..x * 2 + 8).any(|x| (14..16).any(|d| is_platform(at(x, y * 2 + d)) && !is_plant(at(x, y * 2 + d)) && !is_platform(at(x, y * 2 + d - 1))));
         let mut seen = vec![false; (w * h) as usize];
         let mut states = vec![0u32; (w * h) as usize];
         let mut stack = vec![(x / 2 - 2, (y - 14) / 2, 0usize)];
@@ -272,7 +273,7 @@ impl Reach {
     }
 
     /// Whether it gets to within a few cells of standing at a place.
-    fn stands(&self, x: i32, y: i32) -> bool {
+    pub(crate) fn stands(&self, x: i32, y: i32) -> bool {
         let (x, y) = (x / 2 - 2, y / 2 - 7);
         (y - 12..=y + 4).any(|y| (x - 7..=x + 7).any(|x| x >= 0 && y >= 0 && x < self.w && y < self.h && self.seen[(y * self.w + x) as usize]))
     }

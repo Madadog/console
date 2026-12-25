@@ -169,13 +169,18 @@ fn what_the_weather_left_is_gone_when_nobody_looks() {
 /// after a while.
 fn bonfire(kind: Spell) -> usize {
     let mut r = out_in(4, Land::Vale, kind);
+    // Under the open sky.
     let x = r.p.a.x as i32 + 60;
+    for (x, up) in (0..50 * 90).map(|i| (x - 10 + i % 50, i / 50)) {
+        let y = foot(&r, x) - 1 - up;
+        r.world.grid.set_mat(x, y, EMPTY);
+    }
     for (x, up) in (0..240).map(|i| (x + i % 30, i / 30)) {
         let y = foot(&r, x) - 1 - up;
         r.world.grid.set_mat(x, y, if up == 7 { EMBER } else { WOOD });
     }
     wait(&mut r, 500);
-    count(&r, of(WOOD))
+    (0..240).filter(|i| r.world.grid.mat(x + i % 30, foot(&r, x + i % 30) - 1 - i / 30) == WOOD).count()
 }
 
 #[test]

@@ -55,6 +55,24 @@ fn either_boss_of_a_floor_turns_up_about_half_the_time() {
     }
 }
 
+/// It has room to move wherever in its hall it wakes up.
+#[test]
+fn a_worm_wakes_up_anywhere_in_its_hall() {
+    for nth in 0..4 {
+        for part in 0..12 {
+            let mut r = den(Foe::Worm, nth, Class::Sword);
+            let (x, _, w, _) = r.world.floor.arena().unwrap();
+            let i = whose(&r, Foe::Worm);
+            r.mobs[i].a.x = (x + 34 + part * (w - 80) / 11) as f32;
+            r.mobs[i].awake = true;
+            for _ in 0..900 {
+                (r.p.hp, r.freeze) = (r.p.max_hp, 0);
+                r.tick(&Input::default());
+            }
+        }
+    }
+}
+
 #[test]
 fn a_boss_that_strays_goes_back_to_its_hall() {
     for kind in [Foe::Warden, Foe::Queen, Foe::Smelter, Foe::King, Foe::Glutton] {

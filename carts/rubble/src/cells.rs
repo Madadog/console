@@ -121,6 +121,19 @@ mats! {
     LINEN:    Solid,  0.5,   1,   90,  0,  ASH,    0x8A7E62, 0xDED0AA;
     PILLAR:   Solid,  2.0,   2,   0,   0,  SAND,   0x543C22, 0xC49A60;
     BODY:     Body,   0.0,   9,   0,   0,  EMPTY,  0x000000, 0x000000;
+    // The open country. What is shown as debris of leaves and grass only flies.
+    TURF:     Solid,  1.6,   1,   1,   0,  LOAM,   0x3E3F28, 0x86C24C;
+    DIRT:     Solid,  1.7,   1,   0,   0,  LOAM,   0x33241C, 0x8E6844;
+    LOAM:     Powder, 1.4,   0,   0,   0,  LOAM,   0x3E2C20, 0x7C5A3C;
+    GRASS:    Solid,  0.2,   0,   90,  0,  GRASS,  0x3C4A2A, 0xB4D85A;
+    PETAL:    Solid,  0.1,   0,   90,  0,  PETAL,  0xD8486A, 0xFFE88A;
+    LEAF:     Solid,  0.15,  0,   34,  0,  LEAF,   0x15301F, 0x8CC64A;
+    TRUNK:    Solid,  0.7,   2,   14,  0,  SPLINT, 0x2A1D18, 0x8A6444;
+    FIRN:     Solid,  0.6,   1,   0,   0,  SNOW,   0x93B2D0, 0xF2FAFF;
+    BASALT:   Solid,  2.8,   3,   0,   0,  GRAVEL, 0x1C1A22, 0x625C6C;
+    THATCH:   Solid,  0.3,   1,   70,  0,  SPLINT, 0x6A4E24, 0xDCBA64;
+    DAUB:     Solid,  1.6,   2,   0,   0,  SAND,   0x8E7F64, 0xE6DABA;
+    RIB:      Solid,  1.0,   1,   0,   0,  ASH,    0x8C8571, 0xDCD4BC;
 }
 
 pub fn info(m: Mat) -> &'static Info {
@@ -130,7 +143,23 @@ pub fn info(m: Mat) -> &'static Info {
 /// Solids an actor walks through and up into. Most can be stood on, but see
 /// `Grid::carries`.
 pub const fn is_platform(m: Mat) -> bool {
-    matches!(m, BEAM | CHAIN | GRATE | WEB | VINE | PILLAR)
+    matches!(m, BEAM | CHAIN | GRATE | WEB | VINE | PILLAR) || is_plant(m)
+}
+
+/// What stands about under the sky in nobody's way: one walks past a tree, or
+/// the ribs of something huge, not into them. Nobody stands on them either.
+pub const fn is_plant(m: Mat) -> bool {
+    matches!(m, TRUNK | RIB) || is_flimsy(m)
+}
+
+/// Leaves and blades of grass: they tear, and go up in one flame.
+pub const fn is_flimsy(m: Mat) -> bool {
+    matches!(m, LEAF | GRASS | PETAL)
+}
+
+/// Ice and packed snow, which flames turn to water.
+const fn is_frozen(m: Mat) -> bool {
+    matches!(m, ICE | FIRN)
 }
 
 /// Whether a shock runs through it.
@@ -170,8 +199,8 @@ const FACTS: [u8; 256] = {
     while i < INFO.len() {
         t[i] = match INFO[i].kind {
             Kind::Empty => F_OPEN,
-            // Webs and vines give way to whatever falls on them.
-            Kind::Solid if matches!(i as Mat, WEB | VINE) => F_SOLID,
+            // Webs, vines and leaves give way to whatever falls on them.
+            Kind::Solid if matches!(i as Mat, WEB | VINE) || is_flimsy(i as Mat) => F_SOLID,
             Kind::Solid => F_SOLID | F_FIRM,
             Kind::Powder => F_POWDER | F_ACTIVE,
             Kind::Liquid => F_LIQUID | F_ACTIVE,
@@ -960,7 +989,7 @@ impl Grid {
                         self.events.push(Event::Heat(n as u8, nx, ny));
                     }
                 }
-                ICE | SNOW => self.melt(nx, ny),
+                ICE | SNOW | FIRN => self.melt(nx, ny),
                 // It bakes to glass.
                 QUICKSAND if self.chance(8) => self.set_mat(nx, ny, GLASS),
                 m if info(m).burn > 0 => {
@@ -1003,7 +1032,7 @@ impl Grid {
 
     /// Sets fire to a cell of material `m`.
     fn ignite(&mut self, x: i32, y: i32, m: Mat) {
-        let to = if info(m).kind == Kind::Solid && m != WEB { EMBER } else { FIRE };
+        let to = if info(m).kind == Kind::Solid && m != WEB && !is_flimsy(m) { EMBER } else { FIRE };
         self.set_mat(x, y, to);
         // A grain of nitre flares up; now and then a heap of it goes off.
         if m == NITRE && self.chance(24) {
@@ -1012,14 +1041,15 @@ impl Grid {
                 self.events.push(Event::Blast(x, y));
             }
         }
-        if m == VINE {
+        // A few of a burning crown's leaves will do, to notice what is left of it.
+        if m == VINE || m == LEAF && self.chance(16) {
             self.events.push(Event::Lost(x, y));
         }
     }
 
     /// Turns ice or snow to water.
     fn melt(&mut self, x: i32, y: i32) {
-        let ice = self.mat(x, y) == ICE;
+        let ice = is_frozen(self.mat(x, y));
         self.set_mat(x, y, WATER);
         if ice {
             self.events.push(Event::Lost(x, y));
@@ -1068,7 +1098,7 @@ impl Grid {
                 if nm == WATER || nm == BLOOD {
                     return self.set_mat(x, y, STEAM);
                 }
-                if (nm == ICE && roll < 26) || (nm == SNOW && roll < 90) {
+                if (is_frozen(nm) && roll < 26) || (nm == SNOW && roll < 90) {
                     self.melt(nx, ny);
                     return self.set_mat(x, y, STEAM);
                 }
@@ -1125,7 +1155,7 @@ impl Grid {
             if (r >> 4) & 7 == 0 {
                 self.set_mat(nx, ny, FIRE);
             }
-        } else if matches!(n, ICE | SNOW) {
+        } else if matches!(n, ICE | SNOW | FIRN) {
             self.melt(nx, ny);
         } else if info(n).burn as u32 > (r >> 4) & 255 {
             self.ignite(nx, ny, n);
@@ -1181,13 +1211,54 @@ impl Grid {
 
     // ---------------------------------------------------------- connectivity
 
-    /// Starts a group of `island` searches that share what they learn.
+    /// Starts a group of `island` and `patch` searches that share what they
+    /// learn.
     pub fn begin_search(&mut self) {
-        if self.stamp > u16::MAX - 4 {
+        if self.stamp > u16::MAX - 8 {
             self.seen.fill(0);
             self.stamp = 0;
         }
-        self.stamp += 2;
+        self.stamp += 4;
+    }
+
+    /// The cells joined to (`x`, `y`) that are of a kind, if none of them is
+    /// next to one that holds them. `None` as well if there are more than `max`,
+    /// or if they have been looked at.
+    pub(crate) fn patch(&mut self, x: i32, y: i32, max: usize, of: impl Fn(Mat) -> bool, holds: impl Fn(Mat) -> bool) -> Option<Vec<(i32, i32)>> {
+        let held = self.stamp + 3;
+        if self.seen[index(x, y)] == held || !self.claim(x, y) {
+            return None;
+        }
+        let mut cells = vec![(x, y)];
+        let mut i = 0;
+        while i < cells.len() && cells.len() <= max {
+            let (cx, cy) = cells[i];
+            i += 1;
+            for (nx, ny) in [(cx, cy + 1), (cx + 1, cy), (cx - 1, cy), (cx, cy - 1)] {
+                let m = self.mat(nx, ny);
+                if of(m) && self.seen[index(nx, ny)] != held {
+                    if self.claim(nx, ny) {
+                        cells.push((nx, ny));
+                    }
+                } else if of(m) || holds(m) {
+                    i = usize::MAX;
+                }
+            }
+        }
+        if i < usize::MAX && cells.len() <= max {
+            return Some(cells);
+        }
+        cells.iter().for_each(|&(x, y)| self.seen[index(x, y)] = held);
+        None
+    }
+
+    /// Notes that a cell belongs to what is being gathered. `false` if it did
+    /// already.
+    pub(crate) fn claim(&mut self, x: i32, y: i32) -> bool {
+        let i = index(x, y);
+        let new = self.seen[i] != self.stamp + 2;
+        self.seen[i] = self.stamp + 2;
+        new
     }
 
     /// The solid cells joined to (`x`, `y`), if there are at most `max` of

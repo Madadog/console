@@ -37,8 +37,10 @@ mod beasts;
 pub mod cells;
 pub mod chains;
 mod clockwork;
+mod delves;
 mod engine;
 mod figures;
+mod felling;
 mod flail;
 mod folk;
 pub mod foe_shots;
@@ -54,10 +56,17 @@ pub mod icons;
 mod keep;
 mod lands;
 pub mod machines;
+mod marks;
+mod marks_dry;
+mod marks_green;
+mod marks_pale;
 mod mason;
 pub mod mods;
+mod mouths;
 mod ops;
+mod parts;
 mod people;
+mod plants;
 pub mod player;
 pub mod props;
 pub(crate) mod ragdoll;
@@ -73,6 +82,7 @@ mod showers;
 pub mod sim;
 pub mod sites;
 pub mod sky;
+mod soils;
 pub mod status;
 mod squeeze;
 mod streams;
@@ -82,9 +92,11 @@ pub mod wits;
 pub mod tools;
 pub mod trial;
 mod twists;
+mod village;
 pub mod volley;
 pub mod world;
 mod worm;
+mod yard;
 
 #[cfg(target_arch = "wasm32")]
 mod ambience;
@@ -119,6 +131,10 @@ mod player_view;
 #[cfg(target_arch = "wasm32")]
 mod relic_view;
 #[cfg(target_arch = "wasm32")]
+mod land_art;
+#[cfg(target_arch = "wasm32")]
+mod land_view;
+#[cfg(target_arch = "wasm32")]
 mod room_art;
 #[cfg(target_arch = "wasm32")]
 mod room_view;
@@ -151,6 +167,8 @@ mod tests_foes;
 mod tests_folk;
 #[cfg(test)]
 mod tests_keep;
+#[cfg(test)]
+mod tests_lands;
 #[cfg(test)]
 mod tests_ragdoll;
 #[cfg(test)]

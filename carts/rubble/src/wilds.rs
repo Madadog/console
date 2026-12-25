@@ -62,10 +62,11 @@ fn strays(land: Land) -> Foe {
     }
 }
 
-/// How far they keep from the places people go to.
+/// How far they keep from the places people go to, and from a way down.
 const CLEAR: i32 = 205;
+const DOOR: i32 = 120;
 /// How far apart one lot is from the next, and how far from a land's edges.
-const APART: i32 = 125;
+const APART: i32 = 105;
 const EDGE: i32 = 50;
 /// Out of a hundred lots, how many hunt, at home and for each step in strength.
 const HUNT: (usize, usize) = (55, 12);
@@ -78,10 +79,15 @@ const OFFSTAGE: (i32, i32) = (218, 238);
 const HEAD: i32 = 15;
 
 /// Whether a place in a land is wild, and not next to somewhere people go.
+/// What people left long ago is wild again.
 pub(crate) fn is_wild(lots: &[Lot], x: i32) -> bool {
     lots.iter().all(|l| {
         let off = (l.x - x).abs();
-        if matches!(l.what, Mark::Mouth | Mark::Stone | Mark::Village) { off > CLEAR.max(l.half + 60) } else { off > l.half + 16 }
+        match l.what {
+            Mark::Stone | Mark::Village => off > CLEAR.max(l.half + 60),
+            Mark::Mouth => off > DOOR,
+            _ => l.what.dry() || off > l.half + 16,
+        }
     })
 }
 
@@ -117,7 +123,9 @@ pub(crate) fn dwellers(lay: &Lay) -> Vec<Dweller> {
             let x = (x + (i + 1) / 2 * if i % 2 == 0 { 17 } else { -17 }).clamp(x0 + 20, x0 + w - 20);
             let grand = i == 0 && strong > 1 && matches!(b.who, Foe::Wolf | Foe::Boar | Foe::Troll) && r.chance(16);
             let elite = grand.then(|| [Elite::Swift, Elite::Armored, Elite::Vampiric][r.range(0, 2) as usize]);
-            all.push(Dweller { who: b.who, elite, x });
+            if i == 0 || lots.iter().all(|l| l.what.dry() || (l.x - x).abs() > l.half + 8) {
+                all.push(Dweller { who: b.who, elite, x });
+            }
         }
     };
     // The places there are.
@@ -133,21 +141,33 @@ pub(crate) fn dwellers(lay: &Lay) -> Vec<Dweller> {
     for i in (1..places.len()).rev() {
         places.swap(i, r.range(0, i as i32) as usize);
     }
+    // A mound needs a place of its own.
+    let bare = |x: i32| lots.iter().all(|l| (l.x - x).abs() > l.half + 2 * MOUND.0);
+    if let Some(i) = places.iter().position(|&x| bare(x)) {
+        places.swap(0, i);
+    }
     let (hunters, herds) = (hunters(t.place()), herds(t.place()));
     let hunt = (places.len() * (HUNT.0 + HUNT.1 * (strong as usize - 1))).div_ceil(100);
     for (i, &x) in places.iter().enumerate() {
         let from = if i == 0 { &hunters[..1] } else if i < hunt { hunters } else { herds };
-        if let Some(b) = draw(from, &mut r, |_| true) {
+        if let Some(b) = draw(from, &mut r, |f| f != Foe::Wight || bare(x)) {
             settle(b, x, &mut r);
         }
     }
     // On the far side of the way down from the waystone, some that came up it.
     if let Some(m) = lots.iter().find(|l| l.what == Mark::Mouth) {
         let side = lots.iter().find(|l| matches!(l.what, Mark::Stone | Mark::Village)).map_or(1, |s| (m.x - s.x).signum());
-        let x = m.x + side * (CLEAR + r.range(8, 40));
+        let x = m.x + side * (DOOR + r.range(8, 40));
         let n = r.range(0, 1 + (strong > 1) as i32);
         if is_wild(&lots, x) && x > x0 + 20 && x < x0 + w - 20 && n > 0 {
             settle(&band(strays(t.place()), n, n, 1), x, &mut r);
+        }
+    }
+    // The mire's pools are where its own would lie in wait first of all.
+    let calm = |x: i32| lots.iter().all(|l| !matches!(l.what, Mark::Stone | Mark::Village) || (l.x - x).abs() > CLEAR);
+    for l in lots.iter().filter(|l| t.place() == Land::Mire && matches!(l.what, Mark::Pool | Mark::Boards)) {
+        if calm(l.x) && (l.what == Mark::Boards || r.chance(45)) {
+            all.push(Dweller { who: Foe::Lurker, elite: None, x: l.x + r.range(-l.half / 3, l.half / 3) });
         }
     }
     all

@@ -145,7 +145,7 @@ impl World {
             return None;
         }
         // Nobody drops or climbs through it, and there is room above.
-        let near = (x0 - 2..=x1 + 2).any(|x| (y0 - 3..=y1 + 3).any(|y| is_platform(g.mat(x, y))));
+        let near = (x0 - 2..=x1 + 2).any(|x| (y0 - 3..=y1 + 3).any(|y| is_platform(g.mat(x, y)) && !is_plant(g.mat(x, y))));
         let low = (x0..=x1).any(|x| (y0 - ROOM..y0).any(|y| g.kind(x, y) == Kind::Solid));
         if near || low {
             return None;

@@ -468,7 +468,7 @@ fn astray() {
 /// How bots fare, for tuning: run with `--ignored --nocapture`. For each class,
 /// how each careless and each sharp run ended: the floor it died on, with `b`
 /// for a boss and `t` for a trial, `L` and the floor for getting lost there, `W`
-/// for a win. Unkillable runs then show where bots lose their way, and how
+/// for a win, `+` for one that went on past the end. Unkillable runs then show where bots lose their way, and how
 /// strong players get.
 #[test]
 #[ignore]
@@ -491,10 +491,11 @@ fn survey() {
                         (time, depth, relics) = (time + t / 60, depth + r.depth, relics + r.p.relics.len());
                         out += &match r.state {
                             State::Won => " W".to_string(),
+                            _ if r.depth > LAST_FLOOR + 1 => " +".to_string(),
                             State::Dead => format!(" {}", if r.boss().is_some_and(|m| m.awake) { format!("{}b", r.depth) } else if r.trial.is_some() { format!("{}t", r.depth) } else { r.depth.to_string() }),
                             _ => format!(" L{}", r.depth),
                         };
-                        if !matches!(r.state, State::Won | State::Dead) {
+                        if !matches!(r.state, State::Won | State::Dead) && r.depth <= LAST_FLOOR + 1 {
                             where_ += &format!("\n    {}: floor {} {:?} at {:?}, {:?}", seed * 2 + 1, r.depth, r.room().map(|r| (r.theme, r.style)), r.p.a.cell(), r.boss().map(|m| (m.a.cell(), m.act)));
                         }
                         if immortal {

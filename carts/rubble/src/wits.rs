@@ -628,7 +628,7 @@ impl Run {
     /// Whether a burrower can dig at a point: solid, and nothing it breaks
     /// its teeth on. Bedrock it only passes through.
     pub(crate) fn earthy(&self, x: f32, y: f32) -> bool {
-        matches!(self.world.grid.mat(x as i32, y as i32), ROCK | BRICK | STONE | MOSS | BEDROCK | ICE | OBSIDIAN | ORE | SAND | GRAVEL | SNOW)
+        matches!(self.world.grid.mat(x as i32, y as i32), ROCK | BRICK | STONE | MOSS | BEDROCK | ICE | OBSIDIAN | ORE | SAND | GRAVEL | SNOW | TURF | DIRT | LOAM | CLAY | FIRN | BASALT)
     }
 
     fn burrower(&mut self, m: &mut Mob, l: &Look) {

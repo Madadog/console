@@ -11,6 +11,7 @@ use crate::gen::{Floor, Prop, Route, SiteKind, Theme, Works, BIOMES, FOES, ROOM_
 use crate::sfx::{self, Sfx};
 use crate::hud::*;
 use crate::map_view::Sheet;
+use crate::land_art::LandArt;
 use crate::room_art::RoomArt;
 use crate::room_view::{ambient, SOIL_LIGHT};
 use crate::save::{self, Best, Kept};
@@ -81,6 +82,7 @@ pub struct Game {
     pub torch: Pic,
     /// Back walls, sites and tools.
     pub rooms: RoomArt,
+    pub land: LandArt,
     /// The white streak behind a blade, and a soft round glow.
     pub streak: Pic,
     pub glow: Pic,
@@ -206,6 +208,7 @@ impl Game {
             homely: crate::folk_view::Homely::new(),
             torch: art::pic(&art::TORCH, (0, 0)),
             rooms: RoomArt::new(),
+            land: LandArt::new(),
             streak: Pic { w: 16, h: 4, px: streak.collect() },
             glow: Pic { w: 32, h: 32, px: glow.collect() },
             light: vec![[0.0; 3]; LW * LH],
@@ -614,6 +617,7 @@ impl Game {
         let open = self.sky.follow(run, cx, cy);
         cls(if open { self.sky.blank() } else { 0x0A0810FF });
         self.draw_walls(run, cx, cy);
+        self.draw_backs(run, cx, cy);
         camera(cx, cy);
         let on_screen = |x: f32, y: f32, m: f32| x > cx as f32 - m && x < (cx + W) as f32 + m && y > cy as f32 - m && y < (cy + H) as f32 + m;
 

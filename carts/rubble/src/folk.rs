@@ -3,7 +3,7 @@
 
 use crate::atlas::*;
 use crate::beasts::Cry;
-use crate::lands::{lots, Mark};
+use crate::lands::doorsteps;
 use crate::sim::*;
 use crate::town::*;
 use crate::sky::is_night;
@@ -75,13 +75,6 @@ impl Said {
     pub fn long(&self) -> i32 {
         150 + self.text.len() as i32 * 4 + if self.deal.is_some() { 240 } else { 0 }
     }
-}
-
-/// Places in the village to stand, one for each of them. Stands in for
-/// `lands::doorsteps` until there are doors.
-fn doorsteps(lay: &Lay) -> Vec<(i32, i32)> {
-    let Some(l) = lots(lay).into_iter().find(|l| l.what == Mark::Village) else { return Vec::new() };
-    [-62, 74, -112, 122, -150].map(|d| (l.x + d, l.y)).to_vec()
 }
 
 impl Run {

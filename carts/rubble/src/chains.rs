@@ -1016,5 +1016,5 @@ fn touches(lo: (f32, f32), hi: (f32, f32), nx: i32, ny: i32) -> bool {
 
 /// Whether a material can carry a chain.
 fn is_firm(m: Mat) -> bool {
-    info(m).kind == Kind::Solid && !matches!(m, WEB | VINE)
+    info(m).kind == Kind::Solid && !matches!(m, WEB | VINE) && !is_flimsy(m)
 }
