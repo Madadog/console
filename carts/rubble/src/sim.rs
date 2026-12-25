@@ -337,6 +337,10 @@ impl Run {
                 continue;
             }
             let m = self.mobs.swap_remove(i);
+            if m.link() {
+                self.burst_link(&m);
+                continue;
+            }
             let (x, y) = m.a.mid();
             self.kills += 1;
             self.cues.push(Cue::Kill(x, y));
@@ -440,7 +444,8 @@ impl Run {
         };
         for i in 0..self.mobs.len() {
             let a = self.mobs[i].a;
-            if self.mobs[i].crushed > 0 || self.mobs[i].ghost() || !self.world.grid.holds(a.x as i32, a.y as i32, a.x as i32 + a.w, a.y as i32 + a.h, 4) {
+            let away = self.mobs[i].ghost() && (self.mobs[i].kind != Foe::Worm || self.hunt.worm.covers(a.mid().1));
+            if self.mobs[i].crushed > 0 || away || !self.world.grid.holds(a.x as i32, a.y as i32, a.x as i32 + a.w, a.y as i32 + a.h, 4) {
                 continue;
             }
             // The warden shrugs off its own boulders.

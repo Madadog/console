@@ -1,9 +1,11 @@
 //! Drawing the glutton, the worm and the engine.
 
+use crate::art::Pic;
 use crate::game::*;
 use crate::gen::*;
 use crate::glutton::*;
 use crate::sim::*;
+use crate::worm::{DIVE, LEAP, QUAKE};
 use lumen_sdk::*;
 
 impl Game {
@@ -24,6 +26,9 @@ impl Game {
 
     /// What they give off: over the darkness, with blending set to `Alpha`.
     pub(crate) fn boss_portents(&self, run: &Run, m: &Mob, t: u32) {
+        if m.kind == Foe::Worm && !m.link() {
+            self.worm_signs(run, m, t);
+        }
         if m.kind == Foe::Glutton {
             self.belly(run, m, t);
             if matches!(m.act, Act::Wind | Act::Charge) && m.pick == FLOP {
@@ -32,8 +37,64 @@ impl Game {
         }
     }
 
-    /// What they have set about the room, behind the foes: a worm's tail.
-    pub(crate) fn draw_boss_works(&self, _run: &Run) {}
+    /// What is drawn before the foes: all of a worm, which turns every way.
+    pub(crate) fn draw_boss_works(&self, run: &Run) {
+        let pics = &self.foes[Foe::Worm as usize];
+        let most = run.mobs.iter().filter(|m| m.link()).map(|m| m.pick).max().unwrap_or(0);
+        // From the end of it, so that each lies over the one behind.
+        for k in (0..=most).rev() {
+            let Some(m) = run.mobs.iter().find(|m| m.link() && m.pick == k) else { continue };
+            let p = &pics[if m.leap.is_some() { 4 } else { 2 + (k % 2) as usize }];
+            let tint = if m.status.frozen > 0 { 0x90D0FFFF } else { WHITE_TINT };
+            self.turned(p, m, m.aim.1.atan2(m.aim.0), tint);
+        }
+        if let Some(m) = run.mobs.iter().find(|m| m.kind == Foe::Worm && !m.link()) {
+            let tint = if m.status.frozen > 0 { 0x90D0FFFF } else { WHITE_TINT };
+            self.turned(&pics[m.agape() as usize], m, run.hunt.worm.dir, tint);
+        }
+    }
+
+    /// Draws a picture that faces right turned to face `dir`, belly down.
+    fn turned(&self, p: &Pic, m: &Mob, dir: f32, tint: u32) {
+        let (x, y) = m.a.mid();
+        let flip = if math::cos(dir) < 0.0 { -1.0 } else { 1.0 };
+        let at = Xform::translate(-p.w as f32 / 2.0, -p.h as f32 / 2.0).scale(m.size, m.size * flip).rotate(dir).then_translate(x, y);
+        image(p).draw_xf(&at, tint, 0);
+        if m.flash > 0 || m.act == Act::Wind && self.t / 4 % 2 == 0 {
+            blend(Blend::Add);
+            image(p).draw_xf(&at, if m.flash > 0 { WHITE_TINT } else { 0xFF805060 }, 0);
+            blend(Blend::Alpha);
+        }
+    }
+
+    // ------------------------------------------------------------------ worm
+
+    /// Where it will come out, and where it will come down.
+    fn worm_signs(&self, run: &Run, m: &Mob, t: u32) {
+        let (x, y) = (m.aim.0, m.aim.1);
+        if m.act == Act::Wind && m.pick != QUAKE {
+            for i in 0..12 {
+                let r = hash(t as i32 / 3, i, 9);
+                let up = (r >> 8 & 7) as f32 * (0.4 + m.t as f32 * 0.02);
+                pset(x as i32 + (r % 27) as i32 - 13, (y + if run.hunt.worm.up { up } else { -up }) as i32, 0xB0A890FF);
+            }
+            if t / 3 % 2 == 0 {
+                line(x as i32 - 12, y as i32, x as i32 + 12, y as i32, 0xFF5040C0);
+            }
+        }
+        let falling = m.act == Act::Charge && m.pick == LEAP || matches!(m.act, Act::Wind | Act::Charge) && m.pick == DIVE;
+        if falling {
+            self.mark(run, x, m, 14, t);
+        }
+        if m.agape() {
+            // Something glows down there.
+            let (hx, hy) = m.a.mid();
+            let (c, s) = (math::cos(run.hunt.worm.dir), math::sin(run.hunt.worm.dir));
+            blend(Blend::Add);
+            self.halo(hx + c * 8.0, hy + s * 8.0, 13.0 + math::sin(t as f32 * 0.3) * 2.0, 0xFF504050);
+            blend(Blend::Alpha);
+        }
+    }
 
     /// Where someone means to come down.
     fn mark(&self, run: &Run, x: f32, m: &Mob, half: i32, t: u32) {

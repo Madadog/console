@@ -7,6 +7,7 @@ use crate::gen::Foe;
 pub(crate) fn foe(f: Foe) -> Vec<Pic> {
     match f {
         Foe::Glutton => [Mouth::Shut, Mouth::Wide, Mouth::Full, Mouth::Flat].map(glutton).into(),
+        Foe::Worm => vec![worm_head(false), worm_head(true), worm_link(0), worm_link(1), worm_tail()],
         _ => vec![paint(22, 20, |x, y| {
             let (dx, dy) = ((2 * x - 21) as f32 / 22.0, (2 * y - 19) as f32 / 20.0);
             (dx * dx + dy * dy < 1.0).then_some(if dx + dy < 0.0 { 0xC06A5E } else { 0x5A1F2C })
@@ -109,6 +110,103 @@ fn glutton(mouth: Mouth) -> Pic {
             0x62C452
         } else {
             0x43A048
+        })
+    })
+}
+
+// --------------------------------------------------------------------- worm
+
+/// Its flesh and its plates, from the dark of each to the light.
+const FLESHY: [u32; 4] = [0x4A1626, 0x84304A, 0xB4546A, 0xE09A94];
+const PLATE: [u32; 4] = [0x2A2434, 0x54486A, 0x84769C, 0xC4BAD0];
+
+/// Light from above: which shade a place on something round has. `up` runs
+/// from -1 at the top to 1 at the bottom, `edge` is 0 at the rim.
+fn shade(up: f32, edge: f32) -> usize {
+    if edge < 0.12 { 0 } else if up < -0.35 { 3 } else if up < 0.25 { 2 } else { 1 }
+}
+
+/// The head, as wide as a barrel. Its middle is what it turns about.
+fn worm_head(open: bool) -> Pic {
+    const W: i32 = 30;
+    const H: i32 = 24;
+    paint(W, H, |x, y| {
+        let (dx, dy) = (x as f32 + 0.5 - 15.0, y as f32 + 0.5 - 12.0);
+        if open {
+            // Four jaws spread round a throat full of teeth.
+            let d = oval(x, y, 23.0, 12.0, 5.6, 9.6);
+            if d < 1.0 {
+                let a = (dy / 9.6).atan2((x as f32 + 0.5 - 23.0) / 5.6);
+                let tooth = ((a * 14.0 / std::f32::consts::TAU).rem_euclid(1.0) - 0.5).abs() < 0.3;
+                return Some(match d {
+                    d if d > 0.74 => FLESHY[3],
+                    d if d > 0.4 && tooth => 0xF4ECD0,
+                    d if d > 0.4 => FLESHY[0],
+                    d if d > 0.2 && !tooth => 0xC8B890,
+                    _ => 0x16060C,
+                });
+            }
+            for side in [-1.0, 1.0] {
+                // A jaw, thrown wide.
+                let (jx, jy) = (dx - 1.0, dy * side - 7.0 - dx * 0.34);
+                if (0.0..12.0).contains(&jx) && jy.abs() < 3.4 - (jx - 6.0).abs() * 0.3 {
+                    return Some(PLATE[if jy * side < -1.0 { 3 } else if jy * side < 1.2 { 2 } else { 1 }]);
+                }
+            }
+        }
+        let long = if open { 9.0 } else { 14.6 };
+        let half = if dx < 0.0 { 9.4 } else { 10.6 * (1.0 - (dx / long).powi(2)).max(0.0).powf(0.62) };
+        let edge = (half - dy.abs()) / 10.0;
+        if edge <= 0.0 || dx < -14.0 {
+            return None;
+        }
+        let up = dy / half.max(1.0);
+        if dx > -4.0 {
+            // Plates, that meet in a point.
+            let seam = dx > 3.0 && dy.abs() < 0.9 || (dy.abs() - (dx + 3.0) * 0.42).abs() < 0.6 || dx < -2.8;
+            let eye = !open && oval(x, y, 15.5, 6.6, 1.8, 1.3) < 1.0;
+            return Some(if eye { 0xFFC040 } else if seam { PLATE[0] } else { PLATE[shade(up, edge)] });
+        }
+        Some(FLESHY[if (x + 1) % 5 == 0 { 0 } else { shade(up, edge) }])
+    })
+}
+
+/// One link of its tail, with a plate on its back.
+fn worm_link(n: i32) -> Pic {
+    paint(17, 19, |x, y| {
+        let (dx, dy) = (x as f32 + 0.5 - 8.5, y as f32 + 0.5 - 10.5);
+        // A spine, leaning back.
+        if dy < -6.0 && (dx + 1.0 + (dy + 6.0) * -0.5).abs() < (dy + 11.0) * 0.45 {
+            return Some(PLATE[if n == 0 { 3 } else { 2 }]);
+        }
+        let d = (dx * dx + dy * dy).sqrt();
+        if d > 8.2 {
+            return None;
+        }
+        let edge = 1.0 - d / 8.4;
+        if dy < -1.0 - dx * dx * 0.05 {
+            let seam = dy > -2.4 - dx * dx * 0.05;
+            return Some(PLATE[if seam { 0 } else { shade(dy / 8.0, edge) }]);
+        }
+        let fold = dx.abs() > 4.6 && dx.abs() < 5.8;
+        Some(FLESHY[if fold { 0 } else if n == 1 && dy > 4.0 && dx.abs() < 3.0 { 3 } else { shade(dy / 9.0 - 0.2, edge) }])
+    })
+}
+
+/// The end of it: no plate, and something soft that glows.
+fn worm_tail() -> Pic {
+    paint(22, 17, |x, y| {
+        let (dx, dy) = (x as f32 + 0.5 - 13.0, y as f32 + 0.5 - 8.5);
+        let half = if dx > 0.0 { (1.0 - (dx / 8.0).powi(2)).max(0.0).sqrt() * 7.6 } else { 7.6 * (1.0 + dx / 13.0).max(0.0).powf(1.3) };
+        if dy.abs() > half {
+            return None;
+        }
+        let d = oval(x, y, 13.0, 9.0, 5.0, 4.4);
+        Some(match d {
+            d if d < 0.3 => 0xFFF0B0,
+            d if d < 0.75 => 0xFFB060,
+            d if d < 1.15 => 0xD86048,
+            _ => FLESHY[shade(dy / half.max(1.0), 1.0 - dy.abs() / half.max(0.1))],
         })
     })
 }

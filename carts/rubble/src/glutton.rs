@@ -135,7 +135,7 @@ impl Run {
             Act::Hurl => {
                 m.a.vx *= 0.8;
                 m.a.face = l.toward;
-                if m.t % 24 == 4 && !self.spit(m, l) {
+                if m.t % 24 == 4 && (m.t / 24 > 1 + m.phase as i32 || !self.spit(m, l)) {
                     self.begin(m, Act::Strike);
                 }
             }
@@ -146,7 +146,7 @@ impl Run {
                 }
                 self.rest(m, 95);
             }
-            _ => self.rest(m, if late { 34 } else { 44 }),
+            _ => self.rest(m, if late { 44 } else { 54 }),
         }
     }
 
@@ -154,7 +154,7 @@ impl Run {
     fn waddle(&mut self, m: &mut Mob, l: &Look, haste: f32) {
         if !m.a.ground {
             if m.a.vy > 60.0 && m.a.overlaps(&self.p.a, -2.0) {
-                self.maul(m, 6.0, l.toward * 130.0, -90.0);
+                self.maul(m, 4.0, l.toward * 130.0, -90.0);
             }
             return;
         }
@@ -168,7 +168,7 @@ impl Run {
         }
         // `poise` counts the hops since it last did anything else.
         let near = l.dx.abs() < 150.0 && l.dy.abs() < 90.0;
-        if near && m.poise >= 1.0 || m.poise >= 4.0 {
+        if near && m.poise >= if m.phase > 0 { 1.0 } else { 2.0 } || m.poise >= 4.0 {
             m.poise = 0.0;
             let belly = &self.hunt.belly;
             let laden = belly.lumps.len() + belly.grit.len() / 50;
@@ -251,7 +251,7 @@ impl Run {
             // Off the ground a little, and no faster than it can take them.
             let (vx, vy) = self.world.velocity(s);
             let k = self.world.mass(s).max(1.0);
-            let (to, up) = ((x - p.x) / d.max(1.0) * 88.0, (y - p.y) / d.max(1.0) * 88.0);
+            let (to, up) = ((x - p.x) / d.max(1.0) * 76.0, (y - p.y) / d.max(1.0) * 76.0);
             self.world.shove(s, p.x, p.y, ((to - vx) * k).clamp(-40.0 * k, 40.0 * k), ((up - vy).clamp(-26.0, 0.0) - 6.0) * k);
         }
         // Loose cells, off the top of whatever lies there.
@@ -295,7 +295,7 @@ impl Run {
         if d > -8.0 && d < 115.0 && (py - y).abs() < 14.0 + 0.3 * d && !self.tricks.fooled && self.clear_line(x, y, px, py) {
             self.p.a.vx -= f * (13.0 - d * 0.06);
             if d < 9.0 && (py - y).abs() < 15.0 {
-                self.maul(m, 10.0, f * 230.0, -170.0);
+                self.maul(m, 8.0, f * 230.0, -170.0);
                 return self.begin(m, Act::Strike);
             }
         }
@@ -415,7 +415,7 @@ impl Run {
             self.world.throw(x as i32, y as i32, c, a.cos() * v, a.sin() * v - 30.0);
         }
         if tx * m.a.face < 74.0 && ty.abs() < 10.0 + 0.35 * tx.abs() {
-            self.maul(m, 6.0, m.a.face * 170.0, -90.0);
+            self.maul(m, 4.0, m.a.face * 170.0, -90.0);
         }
         true
     }
@@ -438,7 +438,7 @@ impl Run {
         self.reshape(m);
         let (x, y) = m.a.mid();
         self.world.spray(x, y, ACID, 14, 150.0);
-        for k in 0..1 + m.phase as i32 {
+        for k in 0..m.phase as i32 {
             let side = if k % 2 == 0 { 1.0 } else { -1.0 };
             let mut o = Mob::new(Foe::Slime, None, self.depth, x + side * 6.0, m.a.y + m.a.h as f32 - 2.0);
             (o.size, o.a.w, o.a.h) = (1.0, kit(Foe::Slime).w, kit(Foe::Slime).h);

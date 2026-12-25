@@ -7,6 +7,7 @@ use crate::nav::*;
 use crate::sim::*;
 use crate::bosses::smelter_armour;
 use crate::glutton::Belly;
+use crate::worm::Worm;
 use crate::world::*;
 
 // ---------------------------------------------------------------- the numbers
@@ -260,6 +261,7 @@ pub struct Hunt {
     winding: i32,
     /// What the glutton has swallowed.
     pub belly: Belly,
+    pub worm: Worm,
 }
 
 /// How things stand between a foe and the player.
@@ -308,7 +310,7 @@ impl Mob {
 
     /// Goes through walls.
     pub fn ghost(&self) -> bool {
-        self.kind == Foe::Wraith || self.hidden() || (self.kind == Foe::Burrower && (self.act == Act::Wind && self.pick == 9 || self.act == Act::Back))
+        matches!(self.kind, Foe::Wraith | Foe::Worm) || self.hidden() || (self.kind == Foe::Burrower && (self.act == Act::Wind && self.pick == 9 || self.act == Act::Back))
     }
 
     /// Less than half there: a wraith that isn't striking.
@@ -382,6 +384,9 @@ impl Run {
         self.hunt.winding = self.mobs.iter().filter(|m| m.act == Act::Wind).count() as i32;
         self.portents();
         for i in 0..self.mobs.len() {
+            if self.mobs[i].link() {
+                continue;
+            }
             let a = &self.mobs[i].a;
             // Only foes in loaded chunks are up and about.
             if !self.world.grid.holds(a.x as i32, a.y as i32, a.x as i32 + a.w, a.y as i32 + a.h, 14) {
@@ -510,6 +515,7 @@ impl Run {
     fn doze(&mut self, m: &mut Mob, l: &Look) {
         match m.kind {
             Foe::Spider if m.act != Act::Hide => self.perch(m),
+            Foe::Worm => self.worm_tick(m),
             Foe::Spider => (m.a.vx, m.a.vy) = (0.0, 0.0),
             Foe::Mimic => {
                 m.a.vx *= 0.8;
@@ -789,6 +795,9 @@ impl Run {
         if m.kind == Foe::Glutton {
             dmg *= self.hunt.belly.hide();
         }
+        if m.kind == Foe::Worm {
+            dmg *= m.worm_hide(self.hunt.worm.dir, vx, vy, blunt);
+        }
         if m.elite == Some(Elite::Armored) && m.poise > 0.0 {
             m.poise -= if heavy { dmg * 2.0 } else { dmg };
             dmg *= 0.45;
@@ -822,7 +831,7 @@ impl Run {
         if m.kind == Foe::Mimic && m.act == Act::Hide {
             (m.act, m.t) = (Act::Roam, 0);
         }
-        if m.kind.is_boss() && blunt && dmg > m.max_hp * 0.04 && m.act != Act::Stagger && m.flinch == 0 && m.a.ground {
+        if m.kind.is_boss() && blunt && dmg > m.max_hp * if m.agape() { 0.01 } else { 0.04 } && m.act != Act::Stagger && m.flinch == 0 && m.a.ground {
             // Rubble on the head: a moment's opening.
             (m.act, m.t, m.pick, m.flinch) = (Act::Stagger, 0, 0, 400);
         }
@@ -1012,7 +1021,7 @@ impl Run {
     /// The boss, once it has seen the player, while it is around.
     pub fn boss(&self) -> Option<&Mob> {
         let (x, y) = self.p.a.mid();
-        self.mobs.iter().find(|m| m.kind.is_boss() && m.awake && (m.a.x - x).abs() < 480.0 && (m.a.y - y).abs() < 180.0)
+        self.mobs.iter().find(|m| m.kind.is_boss() && !m.thrall && m.awake && (m.a.x - x).abs() < 480.0 && (m.a.y - y).abs() < 180.0)
     }
 }
 

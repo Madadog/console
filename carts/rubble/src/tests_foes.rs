@@ -221,7 +221,7 @@ fn every_foe_hurts_and_can_be_killed() {
         for depth in [1, 5] {
             let mut r = hall();
             r.depth = depth;
-            if kind == Foe::Burrower {
+            if matches!(kind, Foe::Burrower | Foe::Worm) {
                 fill(&mut r, 20, 280, 472, 20, ROCK);
                 r.p.a = Actor::new(256.0, 280.0, 8, 14);
             }
@@ -415,14 +415,18 @@ fn elites_do_as_their_names_say() {
 
 #[test]
 fn bosses_fight_for_a_minute_and_change() {
-    for kind in [Foe::Warden, Foe::Queen, Foe::Smelter, Foe::King, Foe::Glutton] {
+    for kind in [Foe::Warden, Foe::Queen, Foe::Smelter, Foe::King, Foe::Glutton, Foe::Worm] {
         for seed in 0..3 {
             let mut r = hall();
             r.rng = Rng::new(seed);
             r.depth = (1..=LAST_FLOOR).find(|&d| bosses_of(d).contains(&kind)).unwrap();
             // An arena's height.
             fill(&mut r, 20, 20, 472, 140, ROCK);
-            put(&mut r, kind, None, 380.0, 300.0);
+            // One of them needs ground to dig in.
+            let floor = if kind == Foe::Worm { 262 } else { 300 };
+            fill(&mut r, 20, floor, 472, 300 - floor, ROCK);
+            r.p.a = Actor::new(256.0, floor as f32, 8, 14);
+            put(&mut r, kind, None, 380.0, floor as f32);
             r.mobs[0].max_hp *= 20.0;
             let mut acts = std::collections::HashSet::new();
             let (mut hits, mut last) = (0, r.p.hp);

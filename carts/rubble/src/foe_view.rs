@@ -86,8 +86,12 @@ impl Game {
     }
 
     pub(crate) fn draw_mob(&self, m: &Mob, t: u32) {
-        if m.hidden() {
+        if m.hidden() || m.link() {
             return;
+        }
+        if m.kind == Foe::Worm {
+            // `draw_boss_works` has drawn it.
+            return self.marks(m, t);
         }
         let pics = &self.foes[m.kind as usize];
         let (frame, sx, sy, tilt) = self.pose(m, pics.len(), t);
