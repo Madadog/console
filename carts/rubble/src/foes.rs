@@ -6,6 +6,9 @@ use crate::gen::*;
 use crate::nav::*;
 use crate::sim::*;
 use crate::bosses::smelter_armour;
+use crate::engine::Plant;
+use crate::glutton::Belly;
+use crate::worm::Worm;
 use crate::world::*;
 
 // ---------------------------------------------------------------- the numbers
@@ -103,7 +106,7 @@ pub fn kit(f: Foe) -> Kit {
         Foe::King => (14, 27, 15000.0, 52.0, 0.0, 0.05),
         Foe::Glutton => (30, 22, 660.0, 46.0, 0.0, 0.05),
         Foe::Worm => (18, 16, 2300.0, 90.0, 0.0, 0.03),
-        Foe::Engine => (34, 32, 4200.0, 0.0, 0.0, 0.0),
+        Foe::Engine => (46, 48, 4200.0, 0.0, 0.0, 0.0),
     };
     Kit { w, h, hp, speed, touch, sway }
 }
@@ -272,6 +275,10 @@ pub struct Hunt {
     winding: i32,
     /// Husks that will get up again.
     pub heaps: Vec<crate::buried::Heap>,
+    /// What the glutton has swallowed.
+    pub belly: Belly,
+    pub worm: Worm,
+    pub plant: Plant,
 }
 
 /// How things stand between a foe and the player.
@@ -320,7 +327,7 @@ impl Mob {
 
     /// Goes through walls.
     pub fn ghost(&self) -> bool {
-        self.kind == Foe::Wraith || self.hidden() || (self.kind == Foe::Burrower && (self.act == Act::Wind && self.pick == 9 || self.act == Act::Back))
+        matches!(self.kind, Foe::Wraith | Foe::Worm) || self.hidden() || (self.kind == Foe::Burrower && (self.act == Act::Wind && self.pick == 9 || self.act == Act::Back))
     }
 
     /// Less than half there: a wraith that isn't striking.
@@ -395,11 +402,17 @@ impl Run {
         self.hunt.nav.tick(&self.world.grid, px, py + 7.0, big);
         self.hunt.winding = self.mobs.iter().filter(|m| m.act == Act::Wind).count() as i32;
         self.portents();
+        if self.ticks.is_multiple_of(60) {
+            self.call_back(px, py);
+        }
         // Time runs slower for them.
         if self.lags() {
             return;
         }
         for i in 0..self.mobs.len() {
+            if self.mobs[i].link() {
+                continue;
+            }
             let a = &self.mobs[i].a;
             // Only foes in loaded chunks are up and about.
             if !self.world.grid.holds(a.x as i32, a.y as i32, a.x as i32 + a.w, a.y as i32 + a.h, 14) {
@@ -415,6 +428,23 @@ impl Run {
             self.tricks.fooled = false;
             self.mobs[i] = m;
         }
+    }
+
+    /// A boss that was left behind outside its hall goes back there: lost
+    /// somewhere on the floor, it would keep the way out shut.
+    fn call_back(&mut self, px: f32, py: f32) {
+        let far = |m: &Mob| !self.world.grid.holds(m.a.x as i32, m.a.y as i32, m.a.x as i32 + m.a.w, m.a.y as i32 + m.a.h, 14);
+        // The worm and the engine never leave.
+        let Some(i) = self.mobs.iter().position(|m| m.kind.is_boss() && m.awake && !m.thrall && !matches!(m.kind, Foe::Worm | Foe::Engine) && far(m)) else { return };
+        let what = self.mobs[i].kind;
+        let mut things = self.world.floor.rooms.iter().flat_map(|r| &r.things);
+        let Some(&(_, x, y)) = things.find(|t| matches!(t.0, Thing::Foe(f) if f == what)) else { return };
+        if (px - x as f32).abs() < 150.0 && (py - y as f32).abs() < 100.0 {
+            return;
+        }
+        let m = &mut self.mobs[i];
+        m.a = Actor { face: m.a.face, ..Actor::new(x as f32, y as f32, m.a.w, m.a.h) };
+        (m.awake, m.act, m.leap, m.stun, m.lost, m.pick) = (false, Act::Roam, None, 0, 0, 0);
     }
 
     /// What foes are after: the player, or a lure.
@@ -531,6 +561,8 @@ impl Run {
     fn doze(&mut self, m: &mut Mob, l: &Look) {
         match m.kind {
             Foe::Spider if m.act != Act::Hide => self.perch(m),
+            Foe::Worm => self.worm_tick(m),
+            Foe::Engine => self.engine_tick(m),
             Foe::Spider => (m.a.vx, m.a.vy) = (0.0, 0.0),
             Foe::Sentry => {
                 self.mount(m);
@@ -819,6 +851,15 @@ impl Run {
         if m.kind == Foe::Smelter {
             dmg *= smelter_armour(m, blunt);
         }
+        if m.kind == Foe::Glutton {
+            dmg *= self.hunt.belly.hide();
+        }
+        if m.kind == Foe::Worm {
+            dmg *= m.worm_hide(self.hunt.worm.dir, vx, vy, blunt);
+        }
+        if m.kind == Foe::Engine {
+            dmg *= m.plates(blunt);
+        }
         if m.elite == Some(Elite::Armored) && m.poise > 0.0 {
             m.poise -= if heavy { dmg * 2.0 } else { dmg };
             dmg *= 0.45;
@@ -852,7 +893,7 @@ impl Run {
         if m.kind == Foe::Mimic && m.act == Act::Hide {
             (m.act, m.t) = (Act::Roam, 0);
         }
-        if m.kind.is_boss() && blunt && dmg > m.max_hp * 0.04 && m.act != Act::Stagger && m.flinch == 0 && m.a.ground {
+        if m.kind.is_boss() && blunt && dmg > m.max_hp * if m.agape() { 0.01 } else { 0.04 } && m.act != Act::Stagger && m.flinch == 0 && m.a.ground {
             // Rubble on the head: a moment's opening.
             (m.act, m.t, m.pick, m.flinch) = (Act::Stagger, 0, 0, 400);
         }
@@ -943,6 +984,8 @@ impl Run {
             Foe::Mimic => self.world.spray(x, y, COIN, 26, 130.0),
             Foe::Dervish => self.spill(m),
             Foe::Bomber if m.act != Act::Charge => self.lit_keg(x, y - 4.0, 0.0, -90.0, 70),
+            Foe::Glutton => self.burst_glutton(m),
+            Foe::Engine => self.burst_engine(m),
             _ => {}
         }
         if m.kind.is_boss() {
@@ -1048,7 +1091,7 @@ impl Run {
     /// The boss, once it has seen the player, while it is around.
     pub fn boss(&self) -> Option<&Mob> {
         let (x, y) = self.p.a.mid();
-        self.mobs.iter().find(|m| m.kind.is_boss() && m.awake && (m.a.x - x).abs() < 480.0 && (m.a.y - y).abs() < 180.0)
+        self.mobs.iter().find(|m| m.kind.is_boss() && !m.thrall && m.awake && (m.a.x - x).abs() < 480.0 && (m.a.y - y).abs() < 180.0)
     }
 }
 

@@ -11,7 +11,7 @@ use crate::world::*;
 #[test]
 #[ignore]
 fn line_up() {
-    let (w, h) = (300usize, 260usize);
+    let (w, h) = (400usize, 480usize);
     let mut out = vec![[58u8, 52, 70]; w * h];
     let (mut x, mut y, mut tall) = (4, 4, 0);
     let pics = FOES.iter().flat_map(|&f| art::foe(f)).chain(crate::art_foes::gear());
@@ -36,7 +36,7 @@ fn line_up() {
 
 /// An empty hall with a floor at y = 300 from x = 20 to 492, the player in
 /// the middle with a lot of health, and nobody else.
-fn hall() -> Run {
+pub(crate) fn hall() -> Run {
     let mut r = Run::new(3, Class::Sword);
     r.world = arena();
     r.mobs.clear();
@@ -50,13 +50,13 @@ fn hall() -> Run {
     r
 }
 
-fn fill(r: &mut Run, x: i32, y: i32, w: i32, h: i32, m: Mat) {
+pub(crate) fn fill(r: &mut Run, x: i32, y: i32, w: i32, h: i32, m: Mat) {
     for i in 0..w * h {
         r.world.grid.set(x + i % w, y + i / w, cell(m, 7));
     }
 }
 
-fn put(r: &mut Run, kind: Foe, elite: Option<Elite>, x: f32, y: f32) -> usize {
+pub(crate) fn put(r: &mut Run, kind: Foe, elite: Option<Elite>, x: f32, y: f32) -> usize {
     let mut m = Mob::new(kind, elite, r.depth, x, y);
     if m.size > 1.0 {
         m.size = 1.0;
@@ -68,7 +68,7 @@ fn put(r: &mut Run, kind: Foe, elite: Option<Elite>, x: f32, y: f32) -> usize {
 }
 
 /// Runs until `done`, at most `n` ticks. Returns how long it took.
-fn until(r: &mut Run, n: u32, mut done: impl FnMut(&Run) -> bool) -> Option<u32> {
+pub(crate) fn until(r: &mut Run, n: u32, mut done: impl FnMut(&Run) -> bool) -> Option<u32> {
     (0..n).find(|_| {
         r.tick(&Input::default());
         done(r)
@@ -221,7 +221,7 @@ fn every_foe_hurts_and_can_be_killed() {
         for depth in [1, 5] {
             let mut r = hall();
             r.depth = depth;
-            if kind == Foe::Burrower {
+            if matches!(kind, Foe::Burrower | Foe::Worm) {
                 fill(&mut r, 20, 280, 472, 20, ROCK);
                 r.p.a = Actor::new(256.0, 280.0, 8, 14);
             }
@@ -415,14 +415,18 @@ fn elites_do_as_their_names_say() {
 
 #[test]
 fn bosses_fight_for_a_minute_and_change() {
-    for kind in [Foe::Warden, Foe::Queen, Foe::Smelter, Foe::King] {
+    for kind in [Foe::Warden, Foe::Queen, Foe::Smelter, Foe::King, Foe::Glutton, Foe::Worm, Foe::Engine] {
         for seed in 0..3 {
             let mut r = hall();
             r.rng = Rng::new(seed);
-            r.depth = [1, 3, 5, 7][kind as usize - Foe::Warden as usize];
+            r.depth = (1..=LAST_FLOOR).find(|&d| bosses_of(d).contains(&kind)).unwrap();
             // An arena's height.
             fill(&mut r, 20, 20, 472, 140, ROCK);
-            put(&mut r, kind, None, 380.0, 300.0);
+            // One of them needs ground to dig in.
+            let floor = if kind == Foe::Worm { 262 } else { 300 };
+            fill(&mut r, 20, floor, 472, 300 - floor, ROCK);
+            r.p.a = Actor::new(256.0, floor as f32, 8, 14);
+            put(&mut r, kind, None, 380.0, floor as f32);
             r.mobs[0].max_hp *= 20.0;
             let mut acts = std::collections::HashSet::new();
             let (mut hits, mut last) = (0, r.p.hp);

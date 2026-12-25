@@ -86,14 +86,18 @@ impl Game {
     }
 
     pub(crate) fn draw_mob(&self, m: &Mob, t: u32) {
-        if m.hidden() {
+        if m.hidden() || m.link() {
             return;
+        }
+        if m.kind == Foe::Worm {
+            // `draw_boss_works` has drawn it.
+            return self.marks(m, t);
         }
         let pics = &self.foes[m.kind as usize];
         let (frame, sx, sy, tilt) = self.pose(m, pics.len(), t);
         // Lean back to wind up, forward to strike.
         let lean = match m.act {
-            _ if matches!(m.kind, Foe::Spider | Foe::Queen | Foe::Sporeling | Foe::Shaman) => 0.0,
+            _ if matches!(m.kind, Foe::Spider | Foe::Queen | Foe::Sporeling | Foe::Shaman | Foe::Engine) => 0.0,
             Act::Wind => -0.22,
             Act::Strike if (0..14).contains(&m.t) => 0.35,
             Act::Charge if m.kind == Foe::Bomber || m.kind.is_boss() => 0.25,
@@ -321,7 +325,7 @@ impl Game {
         }
     }
 
-    fn fuse(&self, x: f32, y: f32, t: u32) {
+    pub(crate) fn fuse(&self, x: f32, y: f32, t: u32) {
         let r = hash(t as i32 / 2, 0, 5);
         for i in 0..3 {
             pset(x as i32 + (r >> (i * 4) & 3) as i32 - 1, y as i32 - (r >> (i * 4 + 2) & 3) as i32, [0xFFF0A0FF, 0xFFA030FF, 0xFF5020FF][i as usize]);

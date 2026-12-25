@@ -95,6 +95,8 @@ impl Run {
                     m.poise = 420.0;
                 }
             }
+            Foe::Worm => self.worm_tick(m),
+            Foe::Engine => self.engine_tick(m),
             _ => {}
         }
     }

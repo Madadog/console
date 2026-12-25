@@ -105,6 +105,7 @@ pub const LEVEL: Patch = Patch { rank: 5, ..arp(TRI, &[60, 67, 72, 76, 84], 4, 0
 pub const FOUND: Patch = Patch { rank: 4, ..arp(P25, &[67, 74, 79], 3, 0.28) };
 pub const TOSS: Patch = Patch { filter: (snd::BANDPASS, 1600.0, 0.2), rank: 2, ..sweep(NOISE, 1200.0, 3000.0, 7, 0.28) };
 pub const WARP: Patch = Patch { rank: 3, ..sweep(SINE, 300.0, 1500.0, 12, 0.36) };
+pub const GULP: Patch = Patch { env: (0.001, 0.14, 0.0, 0.05), filter: (snd::LOWPASS, 900.0, 0.6), rank: 2, ..sweep(SAW, 260.0, 70.0, 11, 0.42) };
 pub const JUMP: Patch = sweep(TRI, 260.0, 440.0, 6, 0.24);
 pub const LAND: Patch = Patch { env: (0.001, 0.05, 0.0, 0.03), filter: (snd::LOWPASS, 700.0, 0.2), ..sweep(NOISE, 900.0, 300.0, 4, 0.3) };
 pub const DODGE: Patch = Patch { filter: (snd::BANDPASS, 2400.0, 0.2), rank: 2, ..sweep(NOISE, 1200.0, 5000.0, 7, 0.22) };
