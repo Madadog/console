@@ -82,14 +82,19 @@ impl Run {
                 self.cues.push(Cue::Say("THE GROUND SHAKES. MIND THE ROOF"));
             }
             // Bits over everyone who is near, and more around the player.
+            // Fewer where a lot has come down already.
             let gap = self.rng.range(30, 44) as f32;
-            self.quake_roof(5, gap, 34);
+            let lying = self.world.bodies.iter().flatten().filter(|b| b.prop.is_none() && !b.tied && (b.pose.x - px).abs() < 150.0 && (b.pose.y - py).abs() < 100.0).count();
+            self.quake_roof((6 - lying as i32 / 5).clamp(1, 5), gap, 34);
             let near: Vec<(f32, f32)> = self.mobs.iter().map(|m| m.a.mid()).filter(|m| (m.0 - px).abs() < 200.0 && (m.1 - py).abs() < 90.0).take(4).collect();
             for (k, (x, y)) in near.into_iter().enumerate() {
                 if let Some(c) = self.ceiling(x, y - 8.0, 190) {
                     self.hunt.omens.push((Omen::Fall, x, c as f32 + 1.0, 40 + k as i32 * 9));
                 }
             }
+            // Never into a shaft: what plugs one is in everybody's way.
+            let shaft = |x: f32| (SHAFT.0 - 12..SHAFT.1 + 12).contains(&(x as i32).rem_euclid(ROOM_W));
+            self.hunt.omens.retain(|o| o.0 != Omen::Fall || !shaft(o.1));
         }
         if t >= at && t % 9 == 0 {
             let x = px + (self.rng.range(-150, 150)) as f32;

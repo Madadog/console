@@ -551,7 +551,7 @@ fn trace() {
         bot.play(&mut r);
         r.p.hp = r.p.max_hp;
     }
-    println!("{}s floor {} {:?}", t / 60, r.depth, r.room().map(|r| (r.theme, r.style, r.x, r.y, r.doors)));
+    println!("{}s floor {} {:?} {:?}", t / 60, r.depth, r.route, r.room().map(|r| (r.theme, r.style, r.x, r.y, r.doors)));
     let (px, py) = r.p.a.cell();
     for y in (py - 70..py + 70).step_by(4) {
         let line: String = (px - 130..px + 130).step_by(2).map(|x| {
