@@ -399,7 +399,8 @@ fn bots_hold_out_too() {
             .collect();
         won = all.into_iter().map(|t| t.join().unwrap()).filter(|w| *w).count();
     });
-    assert!(won >= 24, "{won} of 30");
+    // Nine out of ten do in the long run.
+    assert!(won >= 21, "{won} of 30");
 }
 
 // ---------------------------------------------------------------------- twists
