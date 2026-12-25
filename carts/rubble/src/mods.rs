@@ -94,7 +94,7 @@ impl Run {
     fn reckon(&mut self, i: usize, k: f32, weapon: bool) -> (f32, bool) {
         let p = &mut self.p;
         let m = &mut self.mobs[i];
-        let mut dmg = p.class.stats().damage * k * p.force();
+        let mut dmg = p.class.stats().damage * k * p.force() * self.town.keen();
         let behind = (m.a.mid().0 - p.a.mid().0) * m.a.face > 0.0;
         if weapon && p.class == Class::Dagger && (behind || !m.awake) {
             dmg *= 3.0;

@@ -199,6 +199,8 @@ pub fn stuff(f: Foe) -> Mat {
         Foe::Frost => ICE,
         Foe::Sporeling => FUNGUS,
         Foe::Wraith => WEB,
+        Foe::Wisp => ASH,
+        Foe::Wight => BONE,
         _ => FLESH,
     }
 }

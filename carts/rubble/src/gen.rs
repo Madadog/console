@@ -190,12 +190,34 @@ pub enum Foe {
     Worm,
     /// Fills its hall with belts, pistons and steam.
     Engine,
+    // Those of the open country.
+    /// Hunts in packs, from both sides. Shies from fire.
+    Wolf,
+    /// Charges, ploughs up the ground, and stuns itself on whatever is hard.
+    Boar,
+    /// Takes coins, and drops them again when it is shot down.
+    Crow,
+    /// Lies in a pool of mud of its own making and drags others in.
+    Lurker,
+    /// Swims through loose ground, and is stranded on anything harder.
+    Skate,
+    /// A flame that wanders. Sets the grass alight, and water puts it out.
+    Wisp,
+    /// Throws whatever it digs up. It heals, unless it burns.
+    Troll,
+    /// Sleeps in its mound by day, and gets up again while that stands.
+    Wight,
+    // Those who harm nobody.
+    Deer,
+    Hare,
+    Bird,
 }
 
-pub const FOES: [Foe; 29] = [
+pub const FOES: [Foe; 40] = [
     Foe::Slime, Foe::Skeleton, Foe::Bat, Foe::Imp, Foe::Brute, Foe::Archer, Foe::Spider, Foe::Bomber, Foe::Wraith, Foe::Golem,
     Foe::Burrower, Foe::Mimic, Foe::Guard, Foe::Shaman, Foe::Frost, Foe::Sporeling, Foe::Sentry, Foe::Hound, Foe::Coil, Foe::Scarab, Foe::Husk,
     Foe::Dervish, Foe::Warden, Foe::Queen, Foe::Smelter, Foe::King, Foe::Glutton, Foe::Worm, Foe::Engine,
+    Foe::Wolf, Foe::Boar, Foe::Crow, Foe::Lurker, Foe::Skate, Foe::Wisp, Foe::Troll, Foe::Wight, Foe::Deer, Foe::Hare, Foe::Bird,
 ];
 
 impl Foe {

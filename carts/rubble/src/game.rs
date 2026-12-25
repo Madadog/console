@@ -71,6 +71,7 @@ pub struct Game {
     pub gear: [Pic; crate::art_foes::GEAR],
     pub keg: Pic,
     pub potion: Pic,
+    pub(crate) homely: crate::folk_view::Homely,
     pub torch: Pic,
     /// Back walls, sites and tools.
     pub rooms: RoomArt,
@@ -190,6 +191,7 @@ impl Game {
             gear: crate::art_foes::gear(),
             keg: crate::art_foes::prop(Prop::Keg),
             potion: art::pic(&art::POTION, (0, 0)),
+            homely: crate::folk_view::Homely::new(),
             torch: art::pic(&art::TORCH, (0, 0)),
             rooms: RoomArt::new(),
             streak: Pic { w: 16, h: 4, px: streak.collect() },
@@ -575,6 +577,7 @@ impl Game {
             }
         }
         self.draw_sites(run);
+        self.draw_folk(run);
         self.draw_machines(run, &on_screen);
         self.draw_chains(run);
         self.draw_boss_works(run);
@@ -668,6 +671,7 @@ impl Game {
         }
         Self::lit_sites(run, &mut add);
         Self::lit_trial(run, &mut add);
+        crate::folk_view::lit_country(run, &mut add);
         let [r, g, b] = self.air.map(|v| (v * 255.0) as u32);
         lightmap(light, &fade, &mut self.light_px, LW, r << 16 | g << 8 | b);
     }
@@ -728,6 +732,7 @@ impl Game {
         }
         self.draw_tags(run, cx, cy);
         self.draw_prompt(run);
+        self.draw_speech(run);
     }
 }
 

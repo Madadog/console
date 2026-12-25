@@ -86,6 +86,8 @@ pub enum Cue {
     Hum(f32, f32),
     /// Something was swallowed whole.
     Gulp(f32, f32),
+    /// A beast's call, or a villager's voice, and where along the world.
+    Cry(crate::beasts::Cry, f32),
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -146,6 +148,9 @@ pub struct Run {
     /// Where foes think the player is, while a decoy stands.
     pub lure: Option<(f32, f32)>,
     pub trial: Option<Trial>,
+    /// Those of the village, and what is kept of their business.
+    pub folk: crate::folk::Folk,
+    pub town: crate::town::Town,
 }
 
 
@@ -196,6 +201,8 @@ impl Run {
             tricks: Tricks::default(),
             lure: None,
             trial: None,
+            folk: Default::default(),
+            town: Default::default(),
         };
         run.arrive();
         run
@@ -268,6 +275,9 @@ impl Run {
             }
         }
         self.roam();
+        self.wander();
+        self.mind_folk();
+        self.mind_jobs();
         self.collect();
         self.bury();
         self.settle();
@@ -280,7 +290,7 @@ impl Run {
             let (vx, vy) = (self.p.a.vx, self.p.a.vy);
             let pic = art::player(self.p.class).swap_remove(0);
             self.remains(&pic, FLESH, self.p.a, self.p.a.face, 1.0, vx, vy);
-        } else if inp.enter && self.use_site() {
+        } else if inp.enter && (self.use_site() || self.talk()) {
         } else if inp.enter && self.at_exit() && self.exit_open() && self.is_last() {
             self.threshold();
         }
@@ -301,9 +311,13 @@ impl Run {
                 continue;
             }
             let m = self.mobs.swap_remove(i);
-            let Some(m) = self.slump(m) else { continue };
+            let Some(m) = self.slump(m).and_then(|m| self.regrave(m)) else { continue };
             if m.link() {
                 self.burst_link(&m);
+                continue;
+            }
+            if m.kind.tame() {
+                self.game(&m);
                 continue;
             }
             let (x, y) = m.a.mid();
@@ -315,6 +329,7 @@ impl Run {
                 self.remains(&pic, stuff, m.a, m.a.face, m.size, m.a.vx, m.a.vy);
             }
             self.fell(&m);
+            self.tally(&m);
             self.passing(&m);
             // Of those that come by the handful, one has little on it.
             let tiny = m.kind == Foe::Scarab;

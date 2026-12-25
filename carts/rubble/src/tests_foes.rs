@@ -175,7 +175,7 @@ fn foes_leap_gaps_and_cross_planks() {
 fn awake_foes_stay_out_of_lava() {
     for kind in FOES {
         // Those who fly, dig or fight in arenas of their own don't walk.
-        if matches!(kind, Foe::Bat | Foe::Wraith | Foe::Burrower | Foe::Spider) || kind.is_boss() {
+        if matches!(kind, Foe::Bat | Foe::Wraith | Foe::Burrower | Foe::Spider | Foe::Crow | Foe::Skate | Foe::Wisp) || kind.is_boss() {
             continue;
         }
         let mut r = hall();
@@ -218,12 +218,16 @@ fn foes_lose_track_in_the_end() {
 
 #[test]
 fn every_foe_hurts_and_can_be_killed() {
-    for kind in FOES {
+    for kind in FOES.into_iter().filter(|k| !k.tame()) {
         for depth in [1, 5] {
             let mut r = hall();
             r.depth = depth;
             if matches!(kind, Foe::Burrower | Foe::Worm) {
                 fill(&mut r, 20, 280, 472, 20, ROCK);
+                r.p.a = Actor::new(256.0, 280.0, 8, 14);
+            }
+            if kind == Foe::Skate {
+                fill(&mut r, 20, 280, 472, 20, SAND);
                 r.p.a = Actor::new(256.0, 280.0, 8, 14);
             }
             let feet = r.p.a.y + 14.0;
