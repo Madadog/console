@@ -211,13 +211,14 @@ cargo test -p relay --target x86_64-unknown-linux-gnu
 
 ## GLEAN: the example roguelike
 
-`glean/` is an action roguelike about piling up power. Fight down
-through nine floors in three acts. Each floor is a handful of rooms joined
-by doors: fights, hordes, hunts, a shop, sometimes a spring or a vault, and
-one room that holds the stairs. A guardian waits on the second floor of an
-act and a boss on the third. Caches give a new skill, a rune to bolt onto
-one you have, or a rank; every level is a boon. Runes stack without limit,
-and elites drop shards that add one more at random, so a run is the build
+`glean/` is an action roguelike about piling up power. Fight down through nine
+floors in three acts, and three more under them if you dare. Each floor is a
+handful of rooms joined by doors: fights, hordes, hunts, a shop, sometimes a
+spring, a forge or a stranger, and one room that holds the stairs. A guardian
+waits on the second floor of an act and a boss on the third. Caches give a new
+skill, a rune to bolt onto one you have, or a rank; every level is a boon.
+Runes stack without limit, some pairs of them spell a word that does something
+new, and elites drop shards that add one more at random, so a run is the build
 you end up with. Bosses guard relics that bend the whole build. On the main
 menu you choose who goes down, the skill they start with, what the dodge key
 does, and how hard it is, down to the knob.
@@ -227,7 +228,10 @@ does, and how hard it is, down to the knob.
 | ![](../docs/glean.png) | ![](../docs/glean-cache.png) |
 | ![](../docs/glean-boss.png) | ![](../docs/glean-build.png) |
 | ![](../docs/glean-shop.png) | ![](../docs/glean-relic.png) |
-| ![](../docs/glean-map.png) | |
+| ![](../docs/glean-map.png) | ![](../docs/glean-forge.png) |
+| ![](../docs/glean-oath.png) | ![](../docs/glean-trial.png) |
+| ![](../docs/glean-silt.png) | ![](../docs/glean-gleaner.png) |
+| ![](../docs/glean-codex.png) | |
 
 | Keys | |
 |---|---|
@@ -238,10 +242,12 @@ does, and how hard it is, down to the knob.
 | F | Auto-cast everything |
 | Tab | The build sheet (pauses) |
 | M | The floor's map (pauses); from it, step straight to a shop or stairs you have found |
+| R, over a choice of cards | Pay to be dealt others |
+| N | Music on or off |
 | Up / down, left / right on the main menu | Pick a row, change it: class, weapon, ability, tier, tuning |
 | B, on the main menu | Watch a bot play a run as it is set up |
 
-You hold up to four of the twelve skills:
+You hold up to four of the fourteen skills:
 
 | Skill | |
 |---|---|
@@ -257,6 +263,8 @@ You hold up to four of the twelve skills:
 | **TOTEM** | A post that shoots on its own for a while |
 | **VORTEX** | A pool that drags foes in and grinds them |
 | **SCATTER** | A cone of pellets, best up close |
+| **SPIRE** | Spikes that break the floor in a line |
+| **HOUND** | A spirit that hunts on its own for a while |
 
 A rune belongs to one skill, and each of the eighteen means something on
 every skill it fits:
@@ -279,11 +287,34 @@ rings where its bolts land, and what the rings kill goes off too. Links
 go two deep and each has a short cooldown, so a ring of skills that all link
 to each other stops.
 
-Each boss gives up one of ten relics, which are one of a kind and change the
+Twelve pairs of runes spell a word when both are on one skill, and the word
+does something neither rune does alone. A card that would finish one says so,
+and the more of both you have, the stronger it gets:
+
+| Word | Runes | |
+|---|---|---|
+| **PYRE** | EMBER + BURST | Foes it bursts leave the floor on fire |
+| **BRITTLE** | FROST + SHARP | Crits on chilled foes freeze them solid |
+| **STORM** | VOLT + SURGE | Every fourth cast calls lightning on foes |
+| **HARVEST** | REAP + LEECH | Its kills raise your greatest health, by up to 50 |
+| **FLURRY** | HASTE + FORK | A cast may leave the skill ready at once |
+| **QUAKE** | BRUTAL + SWELL | Its hits shake the foes standing near |
+| **REFRAIN** | ECHO + SURGE | Its echoes hit harder |
+| **SWARM** | SEEK + SPLIT | Its shards hunt for foes |
+| **SKEWER** | PIERCE + SHARP | It hits harder for each foe it passes |
+| **GILDED** | HOARD + BRUTAL | The coins you carry add to its damage |
+| **STEAM** | EMBER + FROST | Fire on frost bursts in a cloud of steam |
+| **CHAINED** | LINK + HOARD | Casts it links to hit harder |
+
+Each boss gives up one of sixteen relics, which are one of a kind and change the
 rules rather than the numbers: CHORUS repeats a cast in five for free,
 KINDLING has burning foes pass the fire on as they die, CONDUIT arcs hits
 on shocked foes to another, GLASS trades half your health for half again the
-damage, PRISM puts a free Fork on every skill, and so on.
+damage, PRISM puts a free Fork on every skill, LEXICON counts every word once
+more, HOURGLASS stops the room when you are hurt, and so on.
+
+Don't like the cards? R deals others for coins, dearer each time on a floor
+and three times as dear for relics.
 
 A floor's doors shut while there is a fight in the room and open when it
 is won; each open door says what is behind it, and the map in the corner
@@ -300,25 +331,60 @@ stairs, the map (M) will set you down in them from anywhere.
 | **VAULT** | No fight: a cache |
 | **SHOP** | One on every floor: a draught of health, runes, ranks, skills, a boon, and now and then a relic, for coins. Stand on a ware to buy it |
 | **ALTAR** | Now and then, past the first floor: two cards and a relic, paid for out of your greatest health, for good. It leaves you at least 40 |
+| **FORGE** | Now and then, past the first floor. It works on what you already have: beats a skill into another with its runes still on it, doubles the runes of one kind, or adds the rune that finishes a word |
+| **STRANGER** | The same. Swear one of two oaths for the rest of the run, or walk on with 10 coins |
+| **TRIAL** | The same. A fight under a vow: take no hit, win before the time is up, or do not use your ability. Kept, it pays a cache with two picks and coins; broken, it is only a fight |
 | **GUARDIAN** | The second floor of each act: a lesser boss, a shard, and a cache with two picks |
 | **BOSS** | The third: a relic, then a cache |
 
 The room with the stairs is always guarded, and gives a cache before the
 stairs open. Coins come from cleared rooms, elites, guardians and bosses.
 
+An oath gives with one hand and takes with the other:
+
+| Oath | |
+|---|---|
+| **HUNGER** | +35% damage, but foes leave no healing |
+| **QUARRY** | Elites drop far more shards, and there are twice as many |
+| **STONE** | +80 health, but you walk 15% slower |
+| **FEVER** | Skills ready 25% faster, but you take 25% more damage |
+| **AVARICE** | Coins pay double, but each blow you take spills 4 |
+| **DROVE** | Motes are worth half as much again, but fights bring one more wave |
+
+Past the first floor every elite carries a mark, written over its head:
+SWIFT moves and strikes faster, SHELLED has a shell that takes the first blows
+and grows back thinner each time, VOLATILE goes off after it dies, MENDING
+heals the common foes around it, TEEMING calls a brood when it is half dead,
+STORMING sheds shots, NUMBING slows you when you are near, and UNDYING gets up
+again, once.
+
+Half of the rooms with a fight in them have something on the floor. In the
+Fallows brambles slow whoever walks through them, in the Kiln vents blow fire
+after a warning, in the Hollow a pair of rifts lead to each other, and in
+the Silt currents push everything along. The rifts carry only you; the rest
+does to foes what it does to you.
+
 Each act has its own foes. The Fallows: grubs, darts, spitters, splitters,
 hoppers and hives. The Kiln: cinders that leave fire where they die,
 bombers, brutes, mortars that shell the spot you stand on, and lancers.
 The Hollow: weaving wisps, wraiths, weavers, blinkers that step to your
-side and strike, and husks that shed rings of shots.
+side and strike, and husks that shed rings of shots. The Silt: polyps in
+shoals, crabs that keep their shell to you, anglers that bite from under the
+floor, urchins that shed their spines when hit, and sirens that draw you in.
 
-Two bosses can hold the end of each act, and a run meets one of them:
+Two bosses can hold the end of each of the first three acts, and a run meets
+one of them. The Silt has only one:
 
 | | Guardian | Bosses |
 |---|---|---|
 | **The Fallows** | THE MATRON breeds mites | THE BROOD charges and summons; THE BOUNDER leaps on you and lands in a ring of shots |
 | **The Kiln** | THE BELLOWS charges, leaving fire | THE LENS lines up turning rays; THE FURNACE rains fire and blazes a trail |
 | **The Hollow** | THE VEIL blinks and fires rays | THE MAW does a bit of everything; THE TWINS come as a pair, and the one left alone is enraged |
+| **The Silt** | THE LAMPLIGHTER dives, grasps at the spot you stand on, and turns the tide | THE GLEANER has an answer to every skill you carry. It falls by thirds, and at each it sends up foes it gathered from the acts above |
+
+The way out is on the ninth floor. You can leave it at that, or keep the build
+and go on down into the Silt, where the twelfth floor is a second ending with
+a record of its own. Under that there is no end, every act's foes mixed.
 
 Before a run you choose who goes down:
 
@@ -328,8 +394,10 @@ Before a run you choose who goes down:
 | **OX** | 150 health and thorns, but 10% slower |
 | **FLINT** | 12% quicker on foot and on cooldowns, with 70 health |
 | **PACKRAT** | Starts with two skills; caches hold two cards, not three |
+| **SCRIBE** | Starts with a word on the first skill, but has 80 health and learns 20% less from motes |
+| **PLEDGED** | Starts sworn to two of the stranger's oaths, for better and worse |
 
-You also choose the skill you start with, any of the twelve. A packrat
+You also choose the skill you start with, any of the fourteen. A packrat
 then picks its second from two of the other starters (BOLT, LANCE, CHAIN,
 MINE) at random. And you choose what the dodge key does:
 
@@ -352,14 +420,23 @@ how fast their shots fly, how often they are elites, and your own health.
 A run tuned easier than the game as made, on any knob, sets no records and
 opens no tiers.
 
+THE CODEX, on the main menu, keeps what your runs have shown you: every
+skill, rune, word, relic, foe, boss, mark and oath, 108 in all, with what each
+does. It fills in as you meet them, and a bot's runs don't count.
+
+The music is played live on the four channels the effects leave free
+(`music.rs`, from the notes in `score.rs`). Each act has its own theme in
+layers that share one clock: an open room gets an arpeggio over long bass
+notes, a fight brings in the drums and moves the bass, and a boss puts the
+tune on top. It changes over on the beat, so it never stops and starts.
+
 The rooms are generated: a walled box with mirrored clumps of pillars, the
 middle, the stairs and the way in from each of the four doors kept clear,
 and every gap at least two tiles wide. A floor is a path of rooms from the
 start to the stairs with dead ends hung off it. Enemies find you around
 the pillars down a flow field, and everything dangerous shows on the floor
 before it lands: a dart's lunge, a lancer's line, a mortar's shell, the
-spot a blinker or a leaping boss will come down on. After the third boss
-you can keep the build and go on down with no end, every act's foes mixed.
+spot a blinker or a leaping boss will come down on.
 
 The rules (`sim.rs`) make no console calls, so they build natively and are
 tested:
@@ -393,6 +470,12 @@ The tests:
   foe, a shove throws the near foe and not the far one, a sprint covers 1.6
   times the ground, and while the room is still nothing in it moves or
   counts down); and that each knob turns what it names by what it says;
+* check that each word, mark and oath does what it says, and so do the forge,
+  the vows and the four kinds of floor; that rooms with something on the floor
+  keep their ways in clear; that other cards cost what they should; and that
+  the Gleaner answers what you carry and falls by thirds;
+* check that the codex keeps what a run showed it, and that the score's bars
+  are whole and every note can be played;
 * play forty whole runs with a bot (`bot.rs`: hold every button, pick
   cards at random, and in a fight weigh sixteen ways to walk, and its
   ability, over the next 0.6 seconds against every shot, marked blast,

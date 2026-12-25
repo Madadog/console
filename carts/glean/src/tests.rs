@@ -253,14 +253,21 @@ fn echo_casts_again_and_link_casts_the_next_skill() {
 
 #[test]
 fn status_runes_mark_the_foe() {
+    // Not fire and frost on one skill: that is steam, and puts both out.
+    for (runes, cold) in [([Rune::Frost, Rune::Volt], true), ([Rune::Ember, Rune::Volt], false)] {
+        let mut s = with(&[Skill::Bolt]);
+        add_rune(&mut s, 0, runes[0], 1);
+        add_rune(&mut s, 0, runes[1], 2);
+        let id = dummy(&mut s, 0.0, -30.0);
+        hold(&mut s, 0, 30);
+        let e = foe(&s, id);
+        assert_eq!((e.burn > 0.0 && e.burn_t > 0.0, e.chill_t > 0.0), (!cold, cold));
+        assert!((e.shock - 0.4).abs() < 1e-5);
+    }
     let mut s = with(&[Skill::Bolt]);
     add_rune(&mut s, 0, Rune::Ember, 1);
-    add_rune(&mut s, 0, Rune::Frost, 1);
-    add_rune(&mut s, 0, Rune::Volt, 2);
     let id = dummy(&mut s, 0.0, -30.0);
     hold(&mut s, 0, 30);
-    let e = s.enemies.iter().find(|e| e.id == id).unwrap();
-    assert!(e.burn > 0.0 && e.burn_t > 0.0 && e.chill_t > 0.0 && (e.shock - 0.4).abs() < 1e-5);
     // Burning keeps hurting after the bolts stop.
     let before = hp_lost(&s, id);
     for _ in 0..60 {
@@ -815,7 +822,7 @@ fn through(s: &mut Sim, d: usize) {
 
 #[test]
 fn floors_join_up_and_always_hold_a_shop() {
-    let mut seen = [0u32; 10];
+    let mut seen = [0u32; NROOMS];
     for seed in 1..=300 {
         for depth in 1..=12 {
             let rooms = gen_floor(&mut Rng::new(seed), depth);
@@ -863,7 +870,8 @@ fn floors_join_up_and_always_hold_a_shop() {
     }
     assert!(seen.iter().all(|&n| n > 0), "every kind of room turns up: {seen:?}");
     assert_eq!((exit_kind(1), exit_kind(2), exit_kind(3), exit_kind(8), exit_kind(9)), (RoomKind::Fight, RoomKind::Mini, RoomKind::Boss, RoomKind::Mini, RoomKind::Boss));
-    assert_eq!([act_of(1), act_of(3), act_of(4), act_of(6), act_of(7), act_of(9), act_of(10)], [0, 0, 1, 1, 2, 2, 0]);
+    assert_eq!([1, 3, 4, 6, 7, 9, 10, 12, 13, 16].map(act_of), [0, 0, 1, 1, 2, 2, 3, 3, 0, 1]);
+    assert_eq!([1, 9, 12, 13, 40].map(place_name), ["THE FALLOWS", "THE HOLLOW", "THE SILT", "THE DEEP", "THE DEEP"]);
 }
 
 #[test]
@@ -1423,6 +1431,7 @@ fn facing(variant: u8) -> Sim {
         0 | 1 => 3,
         2 | 3 => 6,
         4 | 5 => 9,
+        GLEANER => BOTTOM,
         _ => (variant as u32 - FIRST_MINI as u32) * 3 + 2,
     };
     s.begin_floor();
@@ -1435,11 +1444,11 @@ fn facing(variant: u8) -> Sim {
 #[test]
 fn every_boss_fights_its_own_way_and_stays_in_the_room() {
     let mut names = Vec::new();
-    for variant in [0, 1, 2, 3, 4, 5, 7, 8, 9] {
+    for variant in [0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11] {
         let mut s = facing(variant);
         assert!(s.enemies.iter().all(|e| e.kind == Kind::Boss), "boss {variant}");
         assert_eq!(s.enemies.len(), if variant == 5 { 2 } else { 1 }, "boss {variant}");
-        assert_eq!(s.enemies[0].mini(), variant >= FIRST_MINI);
+        assert_eq!(s.enemies[0].mini(), (7..=10).contains(&variant));
         names.push(s.enemies[0].boss_name());
         let mut harm = 0;
         for f in 0..60 * 45 {
@@ -1460,7 +1469,7 @@ fn every_boss_fights_its_own_way_and_stays_in_the_room() {
     }
     names.sort();
     names.dedup();
-    assert_eq!(names.len(), 9, "every boss has its own name");
+    assert_eq!(names.len(), 11, "every boss has its own name");
 }
 
 #[test]
@@ -1480,12 +1489,13 @@ fn the_twins_fall_only_together() {
 #[test]
 fn each_act_has_its_own_foes() {
     use Kind::*;
-    let themes: [&[Kind]; 3] = [
+    let themes: [&[Kind]; NACTS] = [
         &[Grub, Dart, Spitter, Splitter, Hopper, Hive, Mite],
         &[Cinder, Bomber, Brute, Mortar, Lancer, Mite],
         &[Wisp, Wraith, Weaver, Blinker, Husk, Mite],
+        &[Polyp, Crab, Angler, Urchin, Siren, Mite],
     ];
-    for depth in 1..=LAST_FLOOR {
+    for depth in 1..=BOTTOM {
         let mut seen = Vec::new();
         for seed in 0..6 {
             let mut s = started(seed);
@@ -1579,3 +1589,6 @@ fn an_altar_takes_health_for_its_wares() {
     }
     assert!(any);
 }
+
+mod deeper;
+mod shelf;

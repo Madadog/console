@@ -6,14 +6,28 @@
 use core::f32::consts::{PI, TAU};
 use core::ops::{Add, AddAssign, Mul, Sub};
 
+mod ground;
+mod marks;
+mod silt;
+mod sites;
+mod words;
+pub use ground::*;
+pub use marks::*;
+pub use silt::*;
+pub use sites::*;
+pub use words::*;
+
 pub const DT: f32 = 1.0 / 60.0;
 pub const TILE: f32 = 16.0;
 pub const RW: usize = 32;
 pub const RH: usize = 20;
 pub const MAX_SLOTS: usize = 4;
 pub const MAX_RANK: u8 = 5;
-/// The run is won on the stairs of this floor; past it the descent is endless.
+/// The run is won on the stairs of this floor.
 pub const LAST_FLOOR: u32 = 9;
+/// Whoever goes on finds a fourth act, and its last floor is the bottom.
+/// Past it the descent is endless.
+pub const BOTTOM: u32 = 12;
 /// Floors in an act. The second ends in a guardian, the third in a boss.
 pub const FLOORS_PER_ACT: u32 = 3;
 pub const PLAYER_R: f32 = 5.0;
@@ -30,6 +44,10 @@ const MAX_MOTES: usize = 200;
 const MAX_GLAIVES: usize = 24;
 const MAX_TOTEMS: usize = 6;
 const MAX_POOLS: usize = 10;
+const MAX_HOUNDS: usize = 8;
+const MAX_FIRES: usize = 16;
+/// What steam does is this deep: too deep to light or chill anything again.
+const STEAM_DEPTH: u8 = 10;
 
 // ------------------------------------------------------------------- vectors
 
@@ -165,9 +183,11 @@ pub enum Skill {
     Totem,
     Vortex,
     Scatter,
+    Spire,
+    Hound,
 }
 
-pub const NSKILLS: usize = 12;
+pub const NSKILLS: usize = 14;
 pub const SKILLS: [Skill; NSKILLS] = [
     Skill::Bolt,
     Skill::Lance,
@@ -181,13 +201,18 @@ pub const SKILLS: [Skill; NSKILLS] = [
     Skill::Totem,
     Skill::Vortex,
     Skill::Scatter,
+    Skill::Spire,
+    Skill::Hound,
 ];
 /// The skills that carry a run alone best; a packrat's second comes from these.
 pub const STARTERS: [Skill; 4] = [Skill::Bolt, Skill::Lance, Skill::Chain, Skill::Mine];
 
 impl Skill {
     pub fn name(self) -> &'static str {
-        ["BOLT", "LANCE", "CHAIN", "MINE", "NOVA", "ORBIT", "METEOR", "RUSH", "GLAIVE", "TOTEM", "VORTEX", "SCATTER"][self as usize]
+        [
+            "BOLT", "LANCE", "CHAIN", "MINE", "NOVA", "ORBIT", "METEOR", "RUSH", "GLAIVE", "TOTEM", "VORTEX", "SCATTER", "SPIRE",
+            "HOUND",
+        ][self as usize]
     }
     pub fn desc(self) -> &'static str {
         [
@@ -203,14 +228,16 @@ impl Skill {
             "A ward that shoots for you.",
             "A pool that drags foes in and grinds.",
             "A burst of pellets, close up.",
+            "Spikes break the floor in a line.",
+            "A spirit that hunts on its own.",
         ][self as usize]
     }
     /// Seconds between casts.
     pub fn cooldown(self) -> f32 {
-        [0.32, 1.0, 0.85, 1.5, 2.2, 6.0, 3.0, 2.0, 1.4, 5.0, 4.0, 0.8][self as usize]
+        [0.32, 1.0, 0.85, 1.5, 2.2, 6.0, 3.0, 2.0, 1.4, 5.0, 4.0, 0.8, 1.7, 6.0][self as usize]
     }
     pub fn damage(self) -> f32 {
-        [9.0, 20.0, 11.0, 26.0, 17.0, 7.0, 42.0, 16.0, 15.0, 6.0, 5.0, 6.0][self as usize]
+        [9.0, 20.0, 11.0, 26.0, 17.0, 7.0, 42.0, 16.0, 15.0, 6.0, 5.0, 6.0, 15.0, 9.0][self as usize]
     }
 }
 
@@ -303,6 +330,9 @@ impl Rune {
             (Rune::Fork, Skill::Totem) => "+2 shots each volley.",
             (Rune::Fork, Skill::Vortex) => "+1 pool nearby.",
             (Rune::Fork, Skill::Scatter) => "+3 pellets.",
+            (Rune::Fork, Skill::Spire) => "+2 rows of spikes in a fan.",
+            (Rune::Fork, Skill::Hound) => "+1 hound.",
+            (Rune::Split, Skill::Spire) => "The last spike throws 6 shards.",
             (Rune::Split, Skill::Totem | Skill::Scatter) => "Its shots end in 3 shards.",
             (Rune::Pierce, Skill::Chain) => "+2 hops.",
             (Rune::Seek, Skill::Mine) => "Mines creep toward foes.",
@@ -318,7 +348,7 @@ impl Rune {
         match self {
             Rune::Pierce => matches!(s, Skill::Bolt | Skill::Chain | Skill::Totem | Skill::Scatter),
             Rune::Seek => matches!(s, Skill::Bolt | Skill::Mine | Skill::Totem | Skill::Scatter),
-            Rune::Split => matches!(s, Skill::Bolt | Skill::Mine | Skill::Meteor | Skill::Totem | Skill::Scatter),
+            Rune::Split => matches!(s, Skill::Bolt | Skill::Mine | Skill::Meteor | Skill::Totem | Skill::Scatter | Skill::Spire),
             _ => true,
         }
     }
@@ -397,9 +427,15 @@ pub enum Relic {
     Momentum,
     LastStand,
     Prism,
+    Lexicon,
+    Hourglass,
+    Whetstone,
+    Ledger,
+    Reflex,
+    Oracle,
 }
 
-pub const NRELICS: usize = 10;
+pub const NRELICS: usize = 16;
 pub const RELICS: [Relic; NRELICS] = [
     Relic::Chorus,
     Relic::Kindling,
@@ -411,12 +447,20 @@ pub const RELICS: [Relic; NRELICS] = [
     Relic::Momentum,
     Relic::LastStand,
     Relic::Prism,
+    Relic::Lexicon,
+    Relic::Hourglass,
+    Relic::Whetstone,
+    Relic::Ledger,
+    Relic::Reflex,
+    Relic::Oracle,
 ];
 
 impl Relic {
     pub fn name(self) -> &'static str {
-        ["CHORUS", "KINDLING", "SHATTER", "CONDUIT", "GLASS", "AEGIS", "MAGPIE", "MOMENTUM", "LAST STAND", "PRISM"]
-            [self as usize]
+        [
+            "CHORUS", "KINDLING", "SHATTER", "CONDUIT", "GLASS", "AEGIS", "MAGPIE", "MOMENTUM", "LAST STAND", "PRISM", "LEXICON",
+            "HOURGLASS", "WHETSTONE", "LEDGER", "REFLEX", "ORACLE",
+        ][self as usize]
     }
     pub fn desc(self) -> &'static str {
         [
@@ -430,6 +474,12 @@ impl Relic {
             "+15% speed, +25% damage on the move.",
             "+60% damage under 40% health.",
             "Every skill gains a Fork, at no cost.",
+            "Every word counts once more.",
+            "When you are hurt, the room holds still.",
+            "+2% damage for every fight you win from now on.",
+            "Each new floor pays a quarter of your coins again.",
+            "Your ability casts your first skill too.",
+            "Caches hold one more card.",
         ][self as usize]
     }
 }
@@ -442,13 +492,17 @@ pub enum Class {
     Ox,
     Flint,
     Packrat,
+    Scribe,
+    Pledged,
 }
 
-pub const CLASSES: [Class; 4] = [Class::Wanderer, Class::Ox, Class::Flint, Class::Packrat];
+pub const NCLASSES: usize = 6;
+pub const CLASSES: [Class; NCLASSES] =
+    [Class::Wanderer, Class::Ox, Class::Flint, Class::Packrat, Class::Scribe, Class::Pledged];
 
 impl Class {
     pub fn name(self) -> &'static str {
-        ["WANDERER", "OX", "FLINT", "PACKRAT"][self as usize]
+        ["WANDERER", "OX", "FLINT", "PACKRAT", "SCRIBE", "PLEDGED"][self as usize]
     }
     pub fn desc(self) -> &'static str {
         [
@@ -456,6 +510,8 @@ impl Class {
             "150 health and thorns, but 10% slower.",
             "12% quicker on foot and on cooldowns. 70 health.",
             "Starts with two skills. Caches hold two cards, not three.",
+            "Starts with a word on the first skill. 80 health, and motes teach 20% less.",
+            "Starts sworn to two of the stranger's oaths, for better and worse.",
         ][self as usize]
     }
 }
@@ -624,19 +680,30 @@ pub enum RoomKind {
     Boss,
     /// No fight: wares paid for out of your greatest health.
     Altar,
+    /// No fight: work on the skills and runes you have, for coins.
+    Forge,
+    /// No fight: someone to swear an oath to.
+    Stranger,
+    /// A fight under a vow, that pays if it is kept.
+    Trial,
 }
+
+pub const NROOMS: usize = 13;
 
 impl RoomKind {
     pub fn name(self) -> &'static str {
-        ["START", "FIGHT", "HORDE", "HUNT", "SPRING", "SHOP", "VAULT", "GUARDIAN", "BOSS", "ALTAR"][self as usize]
+        ["START", "FIGHT", "HORDE", "HUNT", "SPRING", "SHOP", "VAULT", "GUARDIAN", "BOSS", "ALTAR", "FORGE", "STRANGER", "TRIAL"]
+            [self as usize]
     }
     pub fn desc(self) -> &'static str {
-        ["", "COINS", "MORE COINS", "RUNE SHARDS", "HEAL, A BOON", "SPEND COINS", "A CACHE", "TWO PICKS", "A RELIC", "PAY IN HEALTH"]
-            [self as usize]
+        [
+            "", "COINS", "MORE COINS", "RUNE SHARDS", "HEAL, A BOON", "SPEND COINS", "A CACHE", "TWO PICKS", "A RELIC", "PAY IN HEALTH",
+            "REWORK A SKILL", "AN OATH", "TWO PICKS, UNDER A VOW",
+        ][self as usize]
     }
     /// Whether its doors shut behind you until everything in it is dead.
     pub fn fight(self) -> bool {
-        matches!(self, RoomKind::Fight | RoomKind::Horde | RoomKind::Hunt | RoomKind::Mini | RoomKind::Boss)
+        matches!(self, RoomKind::Fight | RoomKind::Horde | RoomKind::Hunt | RoomKind::Mini | RoomKind::Boss | RoomKind::Trial)
     }
 }
 
@@ -680,6 +747,10 @@ pub struct Room {
 impl Room {
     fn new(kind: RoomKind, at: (i8, i8), seed: u32) -> Room {
         Room { kind, at, doors: [None; 4], seen: false, cleared: false, looted: false, exit: false, wares: Vec::new(), seed }
+    }
+    /// What a trial asks, known at its door.
+    pub fn vow(&self) -> Option<Vow> {
+        (self.kind == RoomKind::Trial).then(|| VOWS[(self.seed >> 8) as usize % VOWS.len()])
     }
 }
 
@@ -727,6 +798,8 @@ pub struct Spec {
     pub reap: u32,
     pub sharp: u32,
     pub surge: u32,
+    /// How many times over each word is on it.
+    pub words: [u8; NWORDS],
 }
 
 pub fn spec(slot: &Slot, boons: &[u8; NBOONS], relics: &[bool; NRELICS], class: Class) -> Spec {
@@ -762,6 +835,10 @@ pub fn spec(slot: &Slot, boons: &[u8; NBOONS], relics: &[bool; NRELICS], class: 
         reap: n(Rune::Reap),
         sharp: n(Rune::Sharp),
         surge: n(Rune::Surge),
+        words: WORDS.map(|w| match w.count(slot) {
+            0 => 0,
+            k => (k + relics[Relic::Lexicon as usize] as u32).min(99) as u8,
+        }),
     }
 }
 
@@ -776,6 +853,13 @@ pub enum Opt {
     Rank(usize),
     Boon(Boon),
     Relic(Relic),
+    /// The skill in this slot becomes another, runes, rank and all.
+    Reforge(usize, Skill),
+    /// As many again of this rune on the skill in this slot.
+    Twin(usize, Rune),
+    Oath(Oath),
+    /// Swear nothing.
+    Refuse,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -787,6 +871,8 @@ pub enum ChoiceKind {
     Relic,
     /// The boon of a spring room.
     Spring,
+    /// Oaths to swear, or not.
+    Stranger,
 }
 
 #[derive(Clone, Debug)]
@@ -827,8 +913,45 @@ pub enum Kind {
     Blinker,
     /// Slow and thick, and sheds rings of shots.
     Husk,
+    /// Small, soft and many; swims in beats.
+    Polyp,
+    /// Keeps its shell to you, and is slow to turn it.
+    Crab,
+    /// Hunts under the floor, where nothing can touch it.
+    Angler,
+    /// Sheds spines when it is hit.
+    Urchin,
+    /// Sings, and you are drawn to her.
+    Siren,
     Boss,
 }
+
+pub const NKINDS: usize = 22;
+/// Every kind of foe but the bosses, in the order you might meet them.
+pub const KINDS: [Kind; NKINDS] = [
+    Kind::Grub,
+    Kind::Dart,
+    Kind::Spitter,
+    Kind::Splitter,
+    Kind::Mite,
+    Kind::Hopper,
+    Kind::Hive,
+    Kind::Cinder,
+    Kind::Bomber,
+    Kind::Brute,
+    Kind::Mortar,
+    Kind::Lancer,
+    Kind::Wisp,
+    Kind::Wraith,
+    Kind::Weaver,
+    Kind::Blinker,
+    Kind::Husk,
+    Kind::Polyp,
+    Kind::Crab,
+    Kind::Angler,
+    Kind::Urchin,
+    Kind::Siren,
+];
 
 struct KindDef {
     hp: f32,
@@ -840,6 +963,60 @@ struct KindDef {
 }
 
 impl Kind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::Grub => "GRUB",
+            Kind::Dart => "DART",
+            Kind::Spitter => "SPITTER",
+            Kind::Splitter => "SPLITTER",
+            Kind::Mite => "MITE",
+            Kind::Brute => "BRUTE",
+            Kind::Bomber => "BOMBER",
+            Kind::Weaver => "WEAVER",
+            Kind::Hopper => "HOPPER",
+            Kind::Hive => "HIVE",
+            Kind::Lancer => "LANCER",
+            Kind::Wraith => "WRAITH",
+            Kind::Cinder => "CINDER",
+            Kind::Mortar => "MORTAR",
+            Kind::Wisp => "WISP",
+            Kind::Blinker => "BLINKER",
+            Kind::Husk => "HUSK",
+            Kind::Polyp => "POLYP",
+            Kind::Crab => "CRAB",
+            Kind::Angler => "ANGLER",
+            Kind::Urchin => "URCHIN",
+            Kind::Siren => "SIREN",
+            Kind::Boss => "BOSS",
+        }
+    }
+    pub fn desc(self) -> &'static str {
+        match self {
+            Kind::Grub => "Walks at you. There are always more.",
+            Kind::Dart => "Stops, takes aim, and lunges down the line it shows.",
+            Kind::Spitter => "Keeps its distance and spits.",
+            Kind::Splitter => "Killed, it is two mites.",
+            Kind::Mite => "Small and quick.",
+            Kind::Brute => "Thick, and slams the floor when you are close.",
+            Kind::Bomber => "Runs up to you and goes off.",
+            Kind::Weaver => "Keeps its distance and throws five shots at once.",
+            Kind::Hopper => "Leaps at the spot you stand on.",
+            Kind::Hive => "Sits and breeds mites, until it is broken or empty.",
+            Kind::Lancer => "Lines up a beam, holds it still, and fires.",
+            Kind::Wraith => "Comes straight at you, through the pillars.",
+            Kind::Cinder => "Quick and frail. The floor burns where it dies.",
+            Kind::Mortar => "Shells the spot you stand on, from anywhere.",
+            Kind::Wisp => "Never comes in a straight line.",
+            Kind::Blinker => "Marks a spot beside you, and is there.",
+            Kind::Husk => "Slow, and sheds rings of shots.",
+            Kind::Polyp => "Swims in beats, and never alone.",
+            Kind::Crab => "Keeps its shell to you and turns slowly. Open after it snaps.",
+            Kind::Angler => "Under the floor nothing can hurt it. It has to come up to bite.",
+            Kind::Urchin => "Every blow it takes can shed its spines.",
+            Kind::Siren => "When she sings you are drawn to her.",
+            Kind::Boss => "",
+        }
+    }
     /// What touching one costs, before depth, tier and elite scaling.
     pub fn touch(self) -> f32 {
         self.def().touch
@@ -864,6 +1041,11 @@ impl Kind {
             Kind::Wisp => d(8.0, 82.0, 3.5, 6.0, 0.5, 0.75),
             Kind::Blinker => d(20.0, 40.0, 6.0, 10.0, 3.0, 3.0),
             Kind::Husk => d(70.0, 24.0, 8.0, 12.0, 4.0, 4.0),
+            Kind::Polyp => d(10.0, 60.0, 4.5, 6.0, 0.5, 0.75),
+            Kind::Crab => d(48.0, 38.0, 8.0, 12.0, 4.0, 3.5),
+            Kind::Angler => d(34.0, 54.0, 7.0, 12.0, 3.0, 3.0),
+            Kind::Urchin => d(46.0, 18.0, 7.0, 12.0, 3.0, 3.0),
+            Kind::Siren => d(28.0, 32.0, 6.0, 6.0, 4.0, 3.5),
             Kind::Boss => d(300.0, 30.0, 15.0, 14.0, 30.0, 99.0),
         }
     }
@@ -890,6 +1072,12 @@ pub enum Pattern {
     Curtain,
     /// A charge that leaves fire behind it.
     Blaze,
+    /// Goes under the floor, comes after you, and breaks out in a ring of shots.
+    Dive,
+    /// Rows of shots off the walls, each with one way through.
+    Tide,
+    /// Lines of marked floor that reach for you.
+    Grasp,
 }
 
 /// One boss or guardian: its name, body and the moves it cycles through.
@@ -901,9 +1089,9 @@ pub struct BossDef {
     moves: &'static [Pattern],
 }
 
-pub const NBOSSES: usize = 10;
-/// Two bosses for each act (the last of the third is a pair), then one
-/// guardian for each act.
+pub const NBOSSES: usize = 12;
+/// Two bosses for each of three acts (the last of the third is a pair), a
+/// guardian for each of four, and the one at the bottom.
 pub const BOSSES: [BossDef; NBOSSES] = [
     BossDef { name: "THE BROOD", hp: 330.0, r: 15.0, speed: 30.0, moves: &[Pattern::Charge, Pattern::Summon, Pattern::Ring] },
     BossDef { name: "THE BOUNDER", hp: 300.0, r: 14.0, speed: 26.0, moves: &[Pattern::Leap, Pattern::Fan, Pattern::Leap, Pattern::Summon] },
@@ -921,10 +1109,24 @@ pub const BOSSES: [BossDef; NBOSSES] = [
     BossDef { name: "THE MATRON", hp: 150.0, r: 12.0, speed: 22.0, moves: &[Pattern::Summon, Pattern::Fan, Pattern::Charge] },
     BossDef { name: "THE BELLOWS", hp: 240.0, r: 12.0, speed: 30.0, moves: &[Pattern::Blaze, Pattern::Rain] },
     BossDef { name: "THE VEIL", hp: 320.0, r: 11.0, speed: 30.0, moves: &[Pattern::Blink, Pattern::Beams] },
+    BossDef { name: "THE LAMPLIGHTER", hp: 420.0, r: 13.0, speed: 28.0, moves: &[Pattern::Dive, Pattern::Grasp, Pattern::Tide] },
+    // Its moves are the player's own: see `Sim::gleaner_moves`.
+    BossDef { name: "THE GLEANER", hp: 1050.0, r: 14.0, speed: 38.0, moves: &[] },
 ];
 /// The first guardian in `BOSSES`; everything before it is a boss.
 pub const FIRST_MINI: u8 = 7;
-pub const ACT_NAMES: [&str; 3] = ["THE FALLOWS", "THE KILN", "THE HOLLOW"];
+/// The one at the bottom.
+pub const GLEANER: u8 = 11;
+pub const NACTS: usize = 4;
+pub const ACT_NAMES: [&str; NACTS] = ["THE FALLOWS", "THE KILN", "THE HOLLOW", "THE SILT"];
+/// What a floor's act is called, past the bottom too.
+pub fn place_name(depth: u32) -> &'static str {
+    if depth > BOTTOM {
+        "THE DEEP"
+    } else {
+        ACT_NAMES[act_of(depth)]
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct Enemy {
@@ -971,12 +1173,32 @@ pub struct Enemy {
     pub rays: u8,
     /// How high off the floor a leaping boss is, 0..1. Nothing touches it.
     pub lift: f32,
+    /// Under the floor: it hurts nothing and nothing hurts it.
+    pub under: bool,
+    /// What an elite has over the others.
+    pub mark: Option<Mark>,
+    mark_t: f32,
+    /// What is left of a shelled elite's shell.
+    pub shell: f32,
+    /// How many times it has grown back.
+    pub shells: u8,
+    /// An elite's mark has done the one thing it does once.
+    pub spent: bool,
+    /// Seconds frozen solid, and until it can be frozen again.
+    pub frozen: f32,
+    thaw: f32,
+    /// How many times the last boss has turned on you.
+    pub turned: u8,
 }
 
 impl Enemy {
     /// A guardian, not an act's boss.
     pub fn mini(&self) -> bool {
-        self.kind == Kind::Boss && self.variant >= FIRST_MINI
+        self.kind == Kind::Boss && (FIRST_MINI..GLEANER).contains(&self.variant)
+    }
+    /// Whether it is there to be hit: risen, alive and not under the floor.
+    pub fn up(&self) -> bool {
+        self.hp > 0.0 && self.spawn <= 0.0 && !self.under
     }
     pub fn boss_name(&self) -> &'static str {
         BOSSES[self.variant as usize].name
@@ -1030,6 +1252,8 @@ pub struct Blast {
     split: u32,
     /// The enemy winding it up; killing them calls it off.
     owner: u32,
+    /// A vent's: it burns foes as well.
+    pub scald: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1079,6 +1303,31 @@ pub struct Totem {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Pool {
+    pub pos: V2,
+    pub r: f32,
+    pub life: f32,
+    pub dmg: f32,
+    pub src: Src,
+    tick: f32,
+}
+
+/// A spirit that runs foes down.
+#[derive(Clone, Copy, Debug)]
+pub struct Hound {
+    pub pos: V2,
+    pub vel: V2,
+    /// Which way it looks.
+    pub face: V2,
+    pub r: f32,
+    pub life: f32,
+    pub dmg: f32,
+    pub src: Src,
+    bite: f32,
+}
+
+/// Burning floor, left by PYRE.
+#[derive(Clone, Copy, Debug)]
+pub struct Fire {
     pub pos: V2,
     pub r: f32,
     pub life: f32,
@@ -1154,7 +1403,7 @@ pub enum Phase {
     Won,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Ev {
     Cast(Skill, V2),
     Hit { pos: V2, dmg: f32, crit: bool },
@@ -1190,6 +1439,27 @@ pub enum Ev {
     Buy(V2),
     /// The player stepped across the floor to a room they had found.
     Warp,
+    /// A rune spelled a word on this slot.
+    Word(usize, Word),
+    /// Lightning came down on a foe, here.
+    Strike(V2),
+    Freeze(V2),
+    /// The floor shook, this far round.
+    Quake(V2, f32),
+    /// A blow glanced off a shell.
+    Guard(V2),
+    ShellBreak(V2),
+    /// An elite got up again.
+    Rise(V2),
+    Rift { from: V2, to: V2 },
+    /// A trial's vow was broken, or kept to the end.
+    Vow(bool),
+    Oath(Oath),
+    Reroll,
+    /// The last boss has lost a third of itself, and turns on you.
+    Turn(V2),
+    /// A skill became another.
+    Reforge(usize, Skill),
     Boss,
     Revive,
     Dead,
@@ -1239,6 +1509,11 @@ pub struct Sim {
     pub rng: Rng,
     pub tiles: [u8; RW * RH],
     flow: [u16; RW * RH],
+    /// What the floor does to whoever stands on it: see `gen_ground`.
+    pub ground: [u8; RW * RH],
+    /// The room's vents, and how long until each blows.
+    pub vents: Vec<(V2, f32)>,
+    rift_cd: f32,
     /// Changes whenever the room does.
     pub room_serial: u32,
     /// Changes whenever the walls do: a new room, or its doors moving.
@@ -1286,7 +1561,29 @@ pub struct Sim {
     pub stats: Stats,
     /// Whether the last floor's stairs have been taken.
     pub won: bool,
+    /// And whether the one at the bottom has fallen.
+    pub bottomed: bool,
     pub phoenix_used: u32,
+    /// Sworn to the stranger.
+    pub oaths: [bool; NOATHS],
+    /// The trial being fought.
+    pub trial: Option<Trial>,
+    /// Hands turned down on this floor.
+    pub rerolls: u32,
+    pub hounds: Vec<Hound>,
+    pub fires: Vec<Fire>,
+    /// Greatest health gained from HARVEST.
+    pub harvested: f32,
+    /// Fights won since the Whetstone was found.
+    pub honed: u32,
+    /// Beside a numbing elite.
+    pub numb: bool,
+    /// Where sirens draw the player, in pixels a second.
+    pub pull: V2,
+    /// Where the player's skills would land now.
+    target: V2,
+    glass_cd: f32,
+    quakes: u32,
     waves_left: u32,
     wave_t: f32,
     levels_owed: u32,
@@ -1340,9 +1637,9 @@ pub fn door_inside(d: usize) -> V2 {
     v2(p.x - dx as f32 * 2.0 * TILE, p.y - dy as f32 * 2.0 * TILE)
 }
 
-/// 0 is the first act; the three cycle in the endless descent.
+/// 0 is the first act; the four cycle in the endless descent.
 pub fn act_of(depth: u32) -> usize {
-    (((depth.max(1) - 1) / FLOORS_PER_ACT) % 3) as usize
+    ((depth.max(1) - 1) / FLOORS_PER_ACT) as usize % NACTS
 }
 /// What guards the stairs of a floor.
 pub fn exit_kind(depth: u32) -> RoomKind {
@@ -1381,10 +1678,10 @@ fn chill(e: &Enemy) -> f32 {
 }
 fn hp_scale(depth: u32) -> f32 {
     let d = level(depth) - 1.0;
-    1.0 + 0.2 * d + 0.04 * d * d + 0.005 * d * d * d
+    1.0 + 0.2 * d + 0.04 * d * d + 0.0095 * d * d * d
 }
 fn dmg_scale(depth: u32) -> f32 {
-    1.0 + 0.11 * (level(depth) - 1.0)
+    1.0 + 0.13 * (level(depth) - 1.0)
 }
 
 /// Add a room of `kind` through a free door of `parent`.
@@ -1430,17 +1727,22 @@ pub fn gen_floor(rng: &mut Rng, depth: u32) -> Vec<Room> {
         let exit = cur;
         rooms[exit].exit = true;
         let mut sides = vec![RoomKind::Shop];
-        if rng.chance(0.55) {
+        if rng.chance(0.5) {
             sides.push(RoomKind::Rest);
         }
-        if rng.chance(0.4) {
+        if rng.chance(0.3) {
             sides.push(RoomKind::Vault);
         }
-        if rng.chance(0.5) {
+        if rng.chance(0.35) {
             sides.push([RoomKind::Fight, RoomKind::Horde, RoomKind::Hunt][rng.range(0, 3) as usize]);
         }
-        if depth > 1 && rng.chance(0.3) {
-            sides.push(RoomKind::Altar);
+        if depth > 1 {
+            // Rooms that want something of you.
+            for (kind, p) in [(RoomKind::Altar, 0.25), (RoomKind::Forge, 0.35), (RoomKind::Stranger, 0.28), (RoomKind::Trial, 0.35)] {
+                if rng.chance(p) {
+                    sides.push(kind);
+                }
+            }
         }
         for kind in sides {
             let mut placed = false;
@@ -1492,7 +1794,7 @@ pub fn gen_room(rng: &mut Rng, kind: RoomKind) -> [u8; RW * RH] {
         mid || lane || side
     };
     let want = match kind {
-        RoomKind::Start | RoomKind::Shop | RoomKind::Altar => 0,
+        RoomKind::Start | RoomKind::Shop | RoomKind::Altar | RoomKind::Forge | RoomKind::Stranger => 0,
         RoomKind::Boss | RoomKind::Mini => 3,
         _ => rng.range(4, 9),
     };
@@ -1553,6 +1855,9 @@ impl Sim {
             rng: Rng::new(seed),
             tiles: [0; RW * RH],
             flow: [u16::MAX; RW * RH],
+            ground: [0; RW * RH],
+            vents: Vec::new(),
+            rift_cd: 0.0,
             room_serial: 0,
             layout_serial: 0,
             depth: 1,
@@ -1607,7 +1912,20 @@ impl Sim {
             choice: None,
             stats: Stats::default(),
             won: false,
+            bottomed: false,
             phoenix_used: 0,
+            oaths: [false; NOATHS],
+            trial: None,
+            rerolls: 0,
+            hounds: Vec::new(),
+            fires: Vec::new(),
+            harvested: 0.0,
+            honed: 0,
+            numb: false,
+            pull: V2::ZERO,
+            target: centre(),
+            glass_cd: 0.0,
+            quakes: 0,
             waves_left: 0,
             wave_t: 0.0,
             levels_owed: 0,
@@ -1633,8 +1951,24 @@ impl Sim {
                 s.boons[Boon::Thorns as usize] = 1;
             }
             Class::Flint => s.player.max_hp = 70.0,
+            Class::Scribe => {
+                s.player.max_hp = 80.0;
+                // Any word the skill can carry, but not one that needs another skill.
+                let fit: Vec<Word> = WORDS.iter().copied().filter(|w| w.fits(weapon) && w.other(Rune::Link).is_none()).collect();
+                let (a, b) = fit[s.rng.range(0, fit.len() as i32) as usize].runes();
+                s.set_rune(0, a, 1);
+                s.set_rune(0, b, 1);
+            }
+            Class::Pledged => {
+                for _ in 0..2 {
+                    if let Some(&Opt::Oath(o)) = s.roll_oaths().first() {
+                        s.swear(o);
+                    }
+                }
+            }
             _ => {}
         }
+        s.respec();
         s.player.max_hp *= tune.get(Knob::Health);
         s.player.hp = s.player.max_hp;
         s.begin_floor();
@@ -1789,7 +2123,8 @@ impl Sim {
         } else {
             1.0
         };
-        self.base_walk() * now
+        let numb = if self.numb { NUMB_SLOW } else { 1.0 };
+        self.base_walk() * now * numb * self.footing(p.pos)
     }
 
     /// How fast the player walks with no ward up and no sprint on.
@@ -1800,6 +2135,7 @@ impl Sim {
             _ => 1.0,
         };
         let momentum = if self.has_relic(Relic::Momentum) { 1.15 } else { 1.0 };
+        let momentum = momentum * if self.sworn(Oath::Stone) { 0.85 } else { 1.0 };
         // With nothing to fight you stride out.
         let stride = if self.phase == Phase::Fight { 1.0 } else { 1.3 };
         92.0 * (1.0 + 0.08 * self.boons[Boon::Fleet as usize] as f32) * class * momentum * stride
@@ -1809,7 +2145,8 @@ impl Sim {
     /// for an elite and deeper down.
     pub fn foe_speed(&self, e: &Enemy) -> f32 {
         let pace = if e.kind == Kind::Boss { BOSSES[e.variant as usize].speed } else { e.kind.def().speed };
-        pace * chill(e) * if e.elite { 1.1 } else { 1.0 } * (1.0 + 0.015 * level(self.depth).min(20.0)) * self.pace()
+        let swift = if e.mark == Some(Mark::Swift) { 1.33 } else { 1.0 };
+        pace * chill(e) * swift * if e.elite { 1.1 } else { 1.0 } * (1.0 + 0.015 * level(self.depth).min(20.0)) * self.pace()
     }
 
     /// What the foes' walks, lunges and charges are multiplied by: the
@@ -1841,7 +2178,12 @@ impl Sim {
     pub(crate) fn begin_floor(&mut self) {
         self.rooms = gen_floor(&mut self.rng, self.depth);
         let act = act_of(self.depth) as u8;
+        self.rerolls = 0;
+        if self.depth > 1 && self.has_relic(Relic::Ledger) {
+            self.coins += (self.coins / 4).min(40);
+        }
         self.boss = match exit_kind(self.depth) {
+            RoomKind::Boss if act == 3 => GLEANER,
             RoomKind::Boss => act * 2 + self.rng.range(0, 2) as u8,
             RoomKind::Mini => FIRST_MINI + act,
             _ => 0,
@@ -1858,7 +2200,11 @@ impl Sim {
         self.glaives.clear();
         self.totems.clear();
         self.pools.clear();
+        self.hounds.clear();
+        self.fires.clear();
+        (self.numb, self.pull, self.trial) = (false, V2::ZERO, None);
         self.tiles = gen_room(&mut Rng::new(self.rooms[i].seed), kind);
+        self.lay_ground(self.rooms[i].seed, kind);
         self.room_serial += 1;
         self.player.pos = via.map_or(centre(), |d| door_inside((d + 2) % 4));
         self.player.rush = None;
@@ -1900,8 +2246,17 @@ impl Sim {
                 }
                 RoomKind::Hunt => self.waves_left = 1,
                 _ if self.depth == 1 && self.stats.rooms == 0 => self.waves_left = 1,
-                // The way down is held harder, and the last act harder still.
-                _ => self.waves_left = 2 + self.rooms[i].exit as u32 + (self.depth > 2 * FLOORS_PER_ACT) as u32,
+                RoomKind::Trial => {
+                    self.waves_left = 2;
+                    self.rooms[i].vow().into_iter().for_each(|v| self.take_vow(v));
+                }
+                // The way down is held harder, and the last acts harder still.
+                _ => {
+                    self.waves_left = 2
+                        + self.rooms[i].exit as u32
+                        + (self.depth > 2 * FLOORS_PER_ACT) as u32
+                        + self.sworn(Oath::Drove) as u32
+                }
             }
         } else {
             self.rooms[i].cleared = true;
@@ -1909,6 +2264,8 @@ impl Sim {
                 self.stock(i);
             } else if first && kind == RoomKind::Altar {
                 self.stock_altar(i);
+            } else if first && kind == RoomKind::Forge {
+                self.stock_forge(i);
             }
             self.phase = if self.reward_waiting() { Phase::Cleared } else { Phase::Open };
         }
@@ -1916,7 +2273,7 @@ impl Sim {
         self.update_flow();
     }
 
-    fn spawn_boss(&mut self, variant: u8, pos: V2, wait: f32) {
+    pub(crate) fn make_boss(&mut self, variant: u8, pos: V2) -> Enemy {
         let def = &BOSSES[variant as usize];
         let hp = def.hp * self.hp_mult();
         let mut b = self.make_enemy(Kind::Boss, pos, false);
@@ -1924,6 +2281,11 @@ impl Sim {
         b.r = def.r;
         b.hp = hp;
         b.max_hp = hp;
+        b
+    }
+
+    fn spawn_boss(&mut self, variant: u8, pos: V2, wait: f32) {
+        let mut b = self.make_boss(variant, pos);
         b.spawn = 1.6;
         b.t = wait;
         self.enemies.push(b);
@@ -1945,7 +2307,7 @@ impl Sim {
     /// Whether this room still has a cache or spring to take.
     fn reward_waiting(&self) -> bool {
         let r = &self.rooms[self.room];
-        r.cleared && !r.looted && (r.exit || matches!(r.kind, RoomKind::Rest | RoomKind::Vault))
+        r.cleared && !r.looted && (r.exit || matches!(r.kind, RoomKind::Rest | RoomKind::Vault | RoomKind::Stranger | RoomKind::Trial))
     }
 
     /// The stairs down, once the floor's last room is beaten and emptied.
@@ -2049,6 +2411,10 @@ impl Sim {
                 Item::Opt(Opt::Skill(k)) => self.slots.len() < MAX_SLOTS && !self.has_skill(k),
                 Item::Opt(Opt::Rank(i)) => self.slots.get(i).is_some_and(|x| x.rank < MAX_RANK),
                 Item::Opt(Opt::Relic(r)) => !self.relics[r as usize],
+                // The forge may have changed the skill a rune was meant for.
+                Item::Opt(Opt::Rune(i, r)) => self.slots.get(i).is_some_and(|x| r.fits(x.skill)),
+                Item::Opt(Opt::Twin(i, r)) => self.slots.get(i).is_some_and(|x| x.rune(r) > 0),
+                Item::Opt(Opt::Reforge(i, k)) => i < self.slots.len() && !self.has_skill(k),
                 Item::Opt(_) => true,
             }
     }
@@ -2090,7 +2456,7 @@ impl Sim {
         let boost = if elite { 3.2 } else { 1.0 };
         let hp = d.hp * self.hp_mult() * boost;
         self.next_id += 1;
-        Enemy {
+        let mut e = Enemy {
             id: self.next_id,
             kind,
             pos,
@@ -2123,7 +2489,20 @@ impl Sim {
             variant: 0,
             rays: 0,
             lift: 0.0,
+            under: false,
+            mark: None,
+            mark_t: 0.0,
+            shell: 0.0,
+            spent: false,
+            frozen: 0.0,
+            thaw: 0.0,
+            turned: 0,
+            shells: 0,
+        };
+        if elite && self.depth > 1 {
+            self.mark(&mut e);
         }
+        e
     }
 
     /// A free spot at least `min` from the player.
@@ -2141,17 +2520,19 @@ impl Sim {
     fn spawn_wave(&mut self) {
         let act = act_of(self.depth);
         // Each act has its own; past the last floor they all turn up.
-        const POOLS: [&[Kind]; 3] = [
+        const POOLS: [&[Kind]; NACTS] = [
             &[Kind::Grub, Kind::Grub, Kind::Dart, Kind::Spitter, Kind::Splitter, Kind::Hopper, Kind::Hive],
             &[Kind::Cinder, Kind::Cinder, Kind::Bomber, Kind::Brute, Kind::Mortar, Kind::Lancer],
             &[Kind::Wisp, Kind::Wisp, Kind::Wraith, Kind::Weaver, Kind::Blinker, Kind::Husk],
+            &[Kind::Polyp, Kind::Polyp, Kind::Crab, Kind::Angler, Kind::Urchin, Kind::Siren],
         ];
-        const SWARMS: [&[Kind]; 3] = [
+        const SWARMS: [&[Kind]; NACTS] = [
             &[Kind::Grub, Kind::Mite, Kind::Mite, Kind::Dart],
             &[Kind::Cinder, Kind::Cinder, Kind::Bomber],
             &[Kind::Wisp, Kind::Wisp, Kind::Wraith],
+            &[Kind::Polyp, Kind::Polyp, Kind::Polyp, Kind::Angler],
         ];
-        let deep = self.depth > LAST_FLOOR;
+        let deep = self.depth > BOTTOM;
         let all: Vec<Kind> = POOLS.iter().flat_map(|p| p.iter().copied()).collect();
         let pool: &[Kind] = if deep { &all } else { POOLS[act] };
         // A hive never comes to you, and a lone first skill may be one that
@@ -2183,6 +2564,7 @@ impl Sim {
         let mut guard = self.rooms[self.room].exit && self.waves_left == 0;
         let tier = self.tier as f32;
         let elite_p = if horde { 0.0 } else { (0.02 * (level(self.depth) - 1.0) + 0.03 * tier).clamp(0.0, 0.10 + 0.03 * tier) };
+        let elite_p = if self.sworn(Oath::Quarry) && !horde { elite_p * 2.0 + 0.03 } else { elite_p };
         let elite_p = (elite_p * self.tune.get(Knob::Elites)).min(1.0);
         let mut tries = 0;
         while budget >= 1.0 && self.enemies.len() < MAX_ENEMIES - 4 && tries < 60 {
@@ -2258,6 +2640,15 @@ impl Sim {
 
     fn respec(&mut self) {
         self.specs = self.slots.iter().map(|s| spec(s, &self.boons, &self.relics, self.class)).collect();
+        let (hunger, fever) = (self.sworn(Oath::Hunger), self.sworn(Oath::Fever));
+        for sp in self.specs.iter_mut() {
+            if hunger {
+                sp.dmg *= 1.35;
+            }
+            if fever {
+                sp.cd = (sp.cd * 0.75).max(0.1);
+            }
+        }
     }
     pub fn boon(&self, b: Boon) -> u32 {
         self.boons[b as usize] as u32
@@ -2290,7 +2681,8 @@ impl Sim {
         for (i, slot) in self.slots.iter().enumerate() {
             for r in RUNES {
                 if r.fits(slot.skill) && (r != Rune::Link || self.slots.len() > 1) && slot.runes[r as usize] < 99 {
-                    pool.push((Opt::Rune(i, r), 1.0));
+                    // One that would spell a word comes up more often.
+                    pool.push((Opt::Rune(i, r), if finishes(slot, r).is_empty() { 1.0 } else { 1.8 }));
                 }
             }
             if slot.rank < MAX_RANK {
@@ -2300,7 +2692,7 @@ impl Sim {
         let mut out = Vec::new();
         // The first cache always offers a second skill.
         let mut need_skill = self.slots.len() == 1;
-        let cards = if self.class == Class::Packrat { 2 } else { 3 };
+        let cards = if self.class == Class::Packrat { 2 } else { 3 } + self.has_relic(Relic::Oracle) as usize;
         while out.len() < cards && !pool.is_empty() {
             let total: f32 = pool.iter().filter(|c| !need_skill || matches!(c.0, Opt::Skill(_))).map(|c| c.1).sum();
             let mut roll = self.rng.f() * total;
@@ -2350,11 +2742,22 @@ impl Sim {
                     self.slots.push(Slot::new(s));
                 }
             }
-            Opt::Rune(slot, r) => {
-                if let Some(s) = self.slots.get_mut(slot) {
-                    s.runes[r as usize] = s.runes[r as usize].saturating_add(1);
+            Opt::Rune(slot, r) => self.set_rune(slot, r, 1),
+            Opt::Twin(slot, r) => {
+                let n = self.slots.get(slot).map_or(0, |s| s.runes[r as usize]);
+                self.set_rune(slot, r, n);
+            }
+            Opt::Reforge(slot, k) => {
+                if !self.has_skill(k) {
+                    if let Some(s) = self.slots.get_mut(slot) {
+                        s.skill = k;
+                        s.cd = 0.0;
+                        self.events.push(Ev::Reforge(slot, k));
+                    }
                 }
             }
+            Opt::Oath(o) => self.swear(o),
+            Opt::Refuse => self.coins += WALK_ON_COINS,
             Opt::Rank(slot) => {
                 if let Some(s) = self.slots.get_mut(slot) {
                     s.rank = (s.rank + 1).min(MAX_RANK);
@@ -2400,7 +2803,7 @@ impl Sim {
         }
     }
 
-    /// After the win, keep going down.
+    /// After a win, keep going down.
     pub fn descend(&mut self) {
         if self.phase == Phase::Won {
             self.depth += 1;
@@ -2420,9 +2823,14 @@ impl Sim {
         self.tick += 1;
         self.stats.time += DT;
         self.lull += DT;
+        self.quakes = 0;
+        self.glass_cd = (self.glass_cd - DT).max(0.0);
         let still = self.still_t > 0.0;
         self.still_t = (self.still_t - DT).max(0.0);
         self.update_player(inp);
+        self.update_ground(still);
+        self.update_trial();
+        (self.numb, self.pull) = (false, V2::ZERO);
         self.update_pending();
         self.update_shots();
         self.update_orbs();
@@ -2430,6 +2838,8 @@ impl Sim {
         self.update_glaives();
         self.update_totems();
         self.update_pools();
+        self.update_hounds();
+        self.update_fires();
         self.update_blasts(still);
         if !still {
             self.update_enemies();
@@ -2461,7 +2871,10 @@ impl Sim {
                     self.stats.rooms += 1;
                     self.eshots.clear();
                     self.blasts.retain(|b| !b.hostile);
+                    self.honed += self.has_relic(Relic::Whetstone) as u32;
+                    self.fires.clear();
                     let (heal, coins) = match self.room_kind {
+                        RoomKind::Trial => (0.04, self.end_trial()),
                         RoomKind::Boss => (0.35, 0),
                         RoomKind::Mini => (0.15, 0),
                         RoomKind::Horde => (0.04, 10),
@@ -2490,13 +2903,19 @@ impl Sim {
                         self.choice = Some(Choice { kind: ChoiceKind::Spring, opts, more: 0 });
                         return;
                     }
+                    if self.room_kind == RoomKind::Stranger {
+                        let opts = self.roll_oaths();
+                        self.finish_reward();
+                        self.choice = Some(Choice { kind: ChoiceKind::Stranger, opts, more: 0 });
+                        return;
+                    }
                     // A boss gives up a relic, then a cache like any other.
                     let relics = if self.room_kind == RoomKind::Boss { self.roll_relics() } else { Vec::new() };
                     if !relics.is_empty() {
                         self.choice = Some(Choice { kind: ChoiceKind::Relic, opts: relics, more: 1 });
                         return;
                     }
-                    let picks = if self.room_kind == RoomKind::Mini { 2 } else { 1 };
+                    let picks = if matches!(self.room_kind, RoomKind::Mini | RoomKind::Trial) { 2 } else { 1 };
                     let opts = self.roll_cache();
                     if opts.is_empty() {
                         self.finish_reward();
@@ -2510,8 +2929,9 @@ impl Sim {
             Phase::Open => {
                 let pp = self.player.pos;
                 if self.stairs().is_some_and(|st| st.dist(pp) < 10.0) {
-                    if self.depth == LAST_FLOOR && !self.won {
+                    if (self.depth == LAST_FLOOR && !self.won) || (self.depth == BOTTOM && !self.bottomed) {
                         self.won = true;
+                        self.bottomed = self.depth == BOTTOM;
                         self.phase = Phase::Won;
                         self.events.push(Ev::Won);
                     } else {
@@ -2563,7 +2983,7 @@ impl Sim {
     fn nearest_enemy(&self, p: V2, max: f32, skip: &[u32]) -> Option<usize> {
         let mut best = (max, None);
         for (i, e) in self.enemies.iter().enumerate() {
-            if e.hp > 0.0 && e.spawn <= 0.0 && !skip.contains(&e.id) {
+            if e.up() && !skip.contains(&e.id) {
                 let d = e.pos.dist(p) - e.r;
                 if d < best.0 {
                     best = (d, Some(i));
@@ -2601,7 +3021,7 @@ impl Sim {
             _ => {
                 let mut best: (f32, Option<V2>) = (f32::MAX, None);
                 for e in &self.enemies {
-                    if e.hp > 0.0 && e.spawn <= 0.0 {
+                    if e.up() {
                         let mut d = e.pos.dist(pos);
                         if d > 230.0 || !self.sees(pos, e.pos) {
                             d += 1000.0;
@@ -2619,6 +3039,9 @@ impl Sim {
         };
         let aim = if aim == V2::ZERO { face } else { aim };
         self.player.aim = aim;
+        self.target = target;
+        // What the floor does, and the sirens.
+        let carried = self.pull + self.drift(pos);
 
         // Movement: a rush or a roll overrides walking.
         let speed = self.walk_speed();
@@ -2648,7 +3071,7 @@ impl Sim {
             self.player.pos = self.slide(pos, d * (300.0 * DT), PLAYER_R);
             self.player.inv = self.player.inv.max(0.08);
         } else {
-            self.player.pos = self.slide(pos, mv * (speed * DT), PLAYER_R);
+            self.player.pos = self.slide(pos, (mv * speed + carried) * DT, PLAYER_R);
             if inp.ability && self.player.ability_cd <= 0.0 {
                 let dir = if self.player.moving { face } else { aim };
                 self.use_ability(dir);
@@ -2664,8 +3087,16 @@ impl Sim {
                 s.cd = self.specs[i].cd;
                 s.casts += 1;
                 let surge = self.specs[i].surge;
-                let mult = if surge > 0 && s.casts.is_multiple_of(4) { 1.0 + surge as f32 } else { 1.0 };
+                let fourth = s.casts.is_multiple_of(4);
+                let mult = if surge > 0 && fourth { 1.0 + surge as f32 } else { 1.0 };
                 let origin = self.player.pos;
+                if fourth && self.word(i as u8, Word::Storm) > 0 {
+                    self.call_storm(i as u8);
+                }
+                let flurry = self.word(i as u8, Word::Flurry);
+                if flurry > 0 && self.rng.chance((0.2 * flurry as f32).min(0.6)) {
+                    self.slots[i].cd = 0.1;
+                }
                 let c = Cast { slot: i as u8, origin, aim, target, mult, depth: 0, delay: 0.0, echo: false, follow: true };
                 self.cast(c);
                 if self.has_relic(Relic::Chorus) && self.rng.chance(0.2) && self.pending.len() < MAX_PENDING {
@@ -2695,7 +3126,7 @@ impl Sim {
             }
             Ability::Shove => {
                 for e in self.enemies.iter_mut() {
-                    if e.hp > 0.0 && e.spawn <= 0.0 && e.pos.dist(from) < SHOVE_R + e.r {
+                    if e.up() && e.pos.dist(from) < SHOVE_R + e.r {
                         let away = if e.pos.dist(from) > 0.5 { (e.pos - from).norm() } else { dir };
                         e.vel += away * (SHOVE_KNOCK * heft(e));
                     }
@@ -2708,6 +3139,12 @@ impl Sim {
         }
         self.player.ability_cd = self.ability_cooldown();
         self.events.push(Ev::Ability(self.ability, from));
+        self.break_vow(Vow::Grounded);
+        if self.has_relic(Relic::Reflex) && !self.slots.is_empty() {
+            // As a repeat, so that a rush doesn't take the ability's place.
+            let (origin, aim, target) = (self.player.pos, self.player.aim, self.target);
+            self.cast(Cast { slot: 0, origin, aim, target, mult: 1.0, depth: 1, delay: 0.0, echo: false, follow: false });
+        }
     }
 
     fn update_pending(&mut self) {
@@ -2730,13 +3167,13 @@ impl Sim {
     #[allow(clippy::too_many_arguments)]
     fn add_blast(&mut self, pos: V2, r: f32, dmg: f32, delay: f32, skill: Option<Skill>, src: Src, split: u32) {
         if self.blasts.len() < MAX_BLASTS {
-            self.blasts.push(Blast { pos, r, dmg, delay, wait: delay, hostile: false, skill, src, split, owner: 0 });
+            self.blasts.push(Blast { pos, r, dmg, delay, wait: delay, hostile: false, skill, src, split, owner: 0, scald: false });
         }
     }
     fn add_threat(&mut self, pos: V2, r: f32, dmg: f32, delay: f32, owner: u32) {
         if self.blasts.len() < MAX_BLASTS {
             let src = Src { slot: NO_SLOT, depth: 9 };
-            self.blasts.push(Blast { pos, r, dmg, delay, wait: delay, hostile: true, skill: None, src, split: 0, owner });
+            self.blasts.push(Blast { pos, r, dmg, delay, wait: delay, hostile: true, skill: None, src, split: 0, owner, scald: false });
         }
     }
 
@@ -2766,10 +3203,17 @@ impl Sim {
         for k in 0..n {
             let a = a0 + TAU * k as f32 / n as f32;
             self.add_shot(pos, V2::from_angle(a) * 210.0, 2.0, dmg, 0.32, src, &sp, true);
-            // Not into the foe the parent just hit.
-            if let Some(s) = self.shots.last_mut().filter(|s| s.shard && s.hits == 0 && skip != 0) {
-                s.hit[0] = skip;
-                s.hits = 1;
+            let swarm = sp.words[Word::Swarm as usize] as u32;
+            if let Some(s) = self.shots.last_mut().filter(|s| s.shard && s.hits == 0) {
+                // Not into the foe the parent just hit.
+                if skip != 0 {
+                    s.hit[0] = skip;
+                    s.hits = 1;
+                }
+                if swarm > 0 {
+                    s.seek = 1 + swarm;
+                    s.life = 0.6;
+                }
             }
         }
         self.events.push(Ev::Shards(pos));
@@ -2781,9 +3225,10 @@ impl Sim {
         let src = Src { slot: c.slot, depth: c.depth };
         let dmg = sp.dmg * c.mult;
         if !c.echo {
+            let canon = (0.5 + 0.25 * sp.words[Word::Canon as usize] as f32).min(1.0);
             for k in 1..=sp.echo {
                 if self.pending.len() < MAX_PENDING {
-                    self.pending.push(Cast { delay: 0.26 * k as f32, mult: c.mult * 0.5, echo: true, ..c });
+                    self.pending.push(Cast { delay: 0.26 * k as f32, mult: c.mult * canon, echo: true, ..c });
                 }
             }
         }
@@ -2840,7 +3285,10 @@ impl Sim {
                         self.hurt_enemy(i, d, src, V2::ZERO);
                         from = e.pos;
                         look = (e.pos, 78.0 * sp.area);
-                        d *= 0.85;
+                        d *= match sp.words[Word::Skewer as usize] {
+                            0 => 0.85,
+                            k => 1.0 + 0.12 * k as f32,
+                        };
                     }
                 }
             }
@@ -2954,6 +3402,30 @@ impl Sim {
                     self.add_shot(c.origin + aim * 5.0, v, 2.0 * sp.area, dmg, 0.3, src, &sp, false);
                 }
             }
+            Skill::Spire => {
+                let n = 1 + 2 * sp.fork;
+                let gap = (0.42f32).min(TAU / n as f32);
+                for k in 0..n {
+                    let dir = aim.rot((k as f32 - (n - 1) as f32 / 2.0) * gap);
+                    let far = self.ray(c.origin, dir, 150.0);
+                    let spikes = ((far - 14.0) / 22.0).max(0.0) as i32 + 1;
+                    for j in 0..spikes {
+                        let split = if sp.split > 0 && j == spikes - 1 { 4 + 2 * sp.split } else { 0 };
+                        let at = c.origin + dir * (18.0 + 22.0 * j as f32).min(far.max(8.0));
+                        self.add_blast(at, 13.0 * sp.area, dmg, 0.05 + 0.045 * j as f32, Some(Skill::Spire), src, split);
+                    }
+                }
+            }
+            Skill::Hound => {
+                for k in 0..=sp.fork {
+                    if self.hounds.len() >= MAX_HOUNDS {
+                        self.hounds.remove(0);
+                    }
+                    let vel = aim.rot(k as f32 * 2.4) * 120.0;
+                    let life = if c.depth == 0 && !c.echo { 7.0 } else { 3.0 };
+                    self.hounds.push(Hound { pos: c.origin, vel, face: vel.norm(), r: 4.0 * sp.area, life, dmg, src, bite: 0.1 });
+                }
+            }
         }
     }
 
@@ -2985,7 +3457,7 @@ impl Sim {
             for j in 0..self.enemies.len() {
                 let e = &self.enemies[j];
                 let seen = &g.hit[..g.hits as usize];
-                if e.hp > 0.0 && e.spawn <= 0.0 && g.hits < 12 && e.pos.dist(g.pos) < e.r + g.r && !seen.contains(&e.id) {
+                if e.up() && g.hits < 12 && e.pos.dist(g.pos) < e.r + g.r && !seen.contains(&e.id) {
                     g.hit[g.hits as usize] = e.id;
                     g.hits += 1;
                     self.hurt_enemy(j, g.dmg, g.src, g.vel.norm() * 20.0);
@@ -3011,7 +3483,7 @@ impl Sim {
                 let mut best: (f32, Option<V2>) = (150.0, None);
                 for e in &self.enemies {
                     let d = e.pos.dist(t.pos);
-                    if e.hp > 0.0 && e.spawn <= 0.0 && d < best.0 && self.sees(t.pos, e.pos) {
+                    if e.up() && d < best.0 && self.sees(t.pos, e.pos) {
                         best = (d, Some(e.pos));
                     }
                 }
@@ -3047,7 +3519,7 @@ impl Sim {
             }
             for j in 0..self.enemies.len() {
                 let e = &mut self.enemies[j];
-                if e.hp <= 0.0 || e.spawn > 0.0 {
+                if !e.up() {
                     continue;
                 }
                 let d = p.pos - e.pos;
@@ -3072,8 +3544,15 @@ impl Sim {
     /// Damage enemy `i` from a skill, with crits, the slot's status runes,
     /// links, and everything a kill sets off.
     fn hurt_enemy(&mut self, i: usize, dmg: f32, src: Src, knock: V2) {
+        if !self.enemies[i].up() {
+            return;
+        }
         self.lull = 0.0;
         let sp = self.specs.get(src.slot as usize).copied();
+        let word = |w: Word| sp.map_or(0, |s| s.words[w as usize] as u32);
+        // Where the blow came from, by which way it knocks; one that comes
+        // from nowhere in particular gets past any guard.
+        let guarded = knock.len() > 0.5 && self.enemies[i].guards(knock * -1.0);
         let mut crit_p = 0.05 + 0.08 * self.boons[Boon::Keen as usize] as f32;
         let mut bonus = 1.0;
         let shocked;
@@ -3096,21 +3575,38 @@ impl Sim {
             }
             shocked = e.shock > 0.0 && src.depth < 8 && self.has_relic(Relic::Conduit);
         }
-        let crit_x = 2.0 + 0.4 * self.boons[Boon::Savage as usize] as f32;
-        {
-            let e = &self.enemies[i];
-            if e.hp <= 0.0 || e.spawn > 0.0 {
-                return;
-            }
+        if word(Word::Miser) > 0 {
+            bonus *= 1.0 + (self.coins as f32 / 300.0).min(0.2 + 0.2 * word(Word::Miser) as f32);
         }
+        bonus *= 1.0 + 0.02 * self.honed as f32;
+        if guarded {
+            bonus *= GUARD;
+        }
+        let crit_x = 2.0 + 0.4 * self.boons[Boon::Savage as usize] as f32;
         let crit = self.rng.chance(crit_p);
+        if self.enemies[i].shell > 0.0 {
+            let e = &self.enemies[i];
+            let took = dmg * bonus * (1.0 + e.shock) * if crit { crit_x } else { 1.0 };
+            self.hit_shell(i, took);
+            return;
+        }
+        if guarded {
+            self.events.push(Ev::Guard(self.enemies[i].pos));
+        }
         let e = &mut self.enemies[i];
         let mut dmg = dmg * bonus * (1.0 + e.shock);
         if crit {
             dmg *= crit_x;
         }
-        if let Some(sp) = sp {
+        // Fire on frost: both go out at once.
+        let steam = word(Word::Steam) > 0 && src.depth < 9 && e.burn_t > 0.0 && e.chill_t > 0.0;
+        let brittle = crit && word(Word::Brittle) > 0 && e.chill_t > 0.0;
+        if sp.is_some() {
             e.last_slot = src.slot;
+        }
+        if steam {
+            (e.burn_t, e.chill_t) = (0.0, 0.0);
+        } else if let Some(sp) = sp.filter(|_| src.depth < STEAM_DEPTH) {
             if sp.burn > 0 {
                 // Half the hit again over two seconds, per rune.
                 e.burn = e.burn.max(dmg * 0.25 * sp.burn as f32);
@@ -3127,9 +3623,25 @@ impl Sim {
         e.hp -= dmg;
         e.flash = 0.12;
         e.vel += knock * heft(e);
-        let (pos, dead, id) = (e.pos, e.hp <= 0.0, e.id);
+        let (pos, id) = (e.pos, e.id);
+        let dead = !self.turn(i) && self.enemies[i].hp <= 0.0;
         self.stats.damage += dmg;
         self.events.push(Ev::Hit { pos, dmg, crit });
+        if let Some(sp) = sp {
+            if steam {
+                let hot = dmg * 0.7 * word(Word::Steam) as f32;
+                self.add_blast(pos, 27.0 * sp.area, hot, 0.0, None, Src { slot: src.slot, depth: STEAM_DEPTH }, 0);
+            }
+            if brittle {
+                self.freeze(i, 0.6 + 0.2 * word(Word::Brittle) as f32);
+            }
+            if word(Word::Quake) > 0 && src.depth < 8 {
+                self.quake(pos, id, dmg * 0.3 * word(Word::Quake) as f32, src, sp.area);
+            }
+        }
+        if !dead {
+            self.spines(i);
+        }
         if shocked {
             if let Some(j) = self.nearest_enemy(pos, 80.0, &[id]) {
                 self.events.push(Ev::Arc { a: pos, b: self.enemies[j].pos });
@@ -3147,7 +3659,7 @@ impl Sim {
                         origin: pos,
                         aim,
                         target: pos,
-                        mult: 0.5,
+                        mult: (0.5 + 0.25 * word(Word::Accord) as f32).min(1.0),
                         depth: src.depth + 1,
                         delay: 0.06,
                         echo: false,
@@ -3156,7 +3668,7 @@ impl Sim {
                 }
             }
         }
-        if dead {
+        if dead && !self.rises(i) {
             self.on_kill(i);
         }
     }
@@ -3169,7 +3681,7 @@ impl Sim {
         let n = if e.kind == Kind::Boss { 12 } else if e.elite { 3 } else { 1 };
         let coins = match e.kind {
             Kind::Boss if e.mini() => 20,
-            Kind::Boss if e.variant >= 5 => 15,
+            Kind::Boss if matches!(e.variant, 5 | 6) => 15,
             Kind::Boss => 30,
             _ if e.elite => 3,
             _ => self.rng.chance(0.06) as u32,
@@ -3179,18 +3691,17 @@ impl Sim {
             let dmg = 9.0 * self.dmg_mult();
             self.add_threat(e.pos, 17.0, dmg, 0.6, 0);
         }
+        if e.mark == Some(Mark::Volatile) {
+            self.add_threat(e.pos, 38.0, 15.0 * self.dmg_mult(), 0.8, 0);
+        }
         for _ in 0..n {
             self.drop_mote(e.pos, MoteKind::Xp(xp / n as f32));
         }
         let heal_p = if e.kind == Kind::Boss { 1.0 } else if e.elite { 0.3 } else { 0.035 };
-        if self.rng.chance(heal_p) {
+        if self.rng.chance(heal_p) && !self.sworn(Oath::Hunger) {
             self.drop_mote(e.pos, MoteKind::Heal);
         }
-        let shard_p = if self.has_relic(Relic::Magpie) {
-            0.3
-        } else {
-            0.12
-        };
+        let shard_p = 0.12 + if self.has_relic(Relic::Magpie) { 0.18 } else { 0.0 } + if self.sworn(Oath::Quarry) { 0.25 } else { 0.0 };
         if e.elite && self.rng.chance(shard_p) {
             self.drop_mote(e.pos, MoteKind::Rune);
         }
@@ -3232,6 +3743,18 @@ impl Sim {
                 let src = Src { slot: e.last_slot, depth: 9 };
                 self.add_blast(e.pos, 26.0 * sp.area, sp.dmg * 0.5 * sp.burst as f32, 0.1, None, src, 0);
             }
+            let pyre = sp.words[Word::Pyre as usize] as f32;
+            if pyre > 0.0 && self.fires.len() < MAX_FIRES {
+                let src = Src { slot: e.last_slot, depth: 9 };
+                self.fires.push(Fire { pos: e.pos, r: 20.0 * sp.area, life: 2.6, dmg: sp.dmg * 0.25 * pyre, src, tick: 0.2 });
+            }
+            let harvest = sp.words[Word::Harvest as usize] as f32;
+            let more = (0.2 * harvest).min(HARVEST_MAX - self.harvested);
+            if more > 0.0 {
+                self.harvested += more;
+                self.player.max_hp += more;
+                self.player.hp += more;
+            }
         }
     }
 
@@ -3255,7 +3778,7 @@ impl Sim {
                 self.events.push(Ev::Heal);
             }
             MoteKind::Coin(v) => {
-                self.coins += v;
+                self.coins += v * if self.sworn(Oath::Avarice) { 2 } else { 1 };
                 self.events.push(Ev::Coin);
             }
             MoteKind::Rune => {
@@ -3268,8 +3791,7 @@ impl Sim {
                     let fits: Vec<Rune> =
                         RUNES.iter().copied().filter(|r| r.fits(skill) && (*r != Rune::Link || self.slots.len() > 1)).collect();
                     let r = fits[self.rng.range(0, fits.len() as i32) as usize];
-                    let n = &mut self.slots[slot].runes[r as usize];
-                    *n = n.saturating_add(1);
+                    self.set_rune(slot, r, 1);
                     self.events.push(Ev::Rune(slot, r));
                 }
                 self.respec();
@@ -3278,8 +3800,10 @@ impl Sim {
     }
 
     fn gain_xp(&mut self, v: f32) {
+        let drove = if self.sworn(Oath::Drove) { 1.5 } else { 1.0 };
+        let slow = if self.class == Class::Scribe { 0.8 } else { 1.0 };
         let p = &mut self.player;
-        p.xp += v * (1.0 + 0.15 * self.boons[Boon::Scholar as usize] as f32);
+        p.xp += v * (1.0 + 0.15 * self.boons[Boon::Scholar as usize] as f32) * drove * slow;
         while p.xp >= p.xp_need {
             p.xp -= p.xp_need;
             p.level += 1;
@@ -3319,11 +3843,12 @@ impl Sim {
             if !done {
                 for j in 0..self.enemies.len() {
                     let e = &self.enemies[j];
-                    if e.hp > 0.0 && e.spawn <= 0.0 && e.pos.dist(s.pos) < e.r + s.r && !s.hit[..s.hits.min(6) as usize].contains(&e.id)
+                    if e.up() && e.pos.dist(s.pos) < e.r + s.r && !s.hit[..s.hits.min(6) as usize].contains(&e.id)
                     {
                         s.hit[s.hits as usize % 6] = e.id;
                         s.hits = (s.hits + 1).min(6);
                         self.hurt_enemy(j, s.dmg, s.src, s.vel.norm() * 30.0);
+                        s.dmg *= 1.0 + 0.3 * self.word(s.src.slot, Word::Skewer) as f32;
                         s.pierce -= 1;
                         if s.pierce < 0 {
                             done = true;
@@ -3359,7 +3884,7 @@ impl Sim {
             if o.rest <= 0.0 {
                 for j in 0..self.enemies.len() {
                     let e = &self.enemies[j];
-                    if e.hp > 0.0 && e.spawn <= 0.0 && e.pos.dist(o.pos) < e.r + 5.0 {
+                    if e.up() && e.pos.dist(o.pos) < e.r + 5.0 {
                         o.rest = 0.25;
                         self.hurt_enemy(j, o.dmg, o.src, (e.pos - c).norm() * 25.0);
                         break;
@@ -3430,6 +3955,14 @@ impl Sim {
                 if self.player.pos.dist(b.pos) < b.r + PLAYER_R - 2.0 {
                     self.hurt_player(b.dmg);
                 }
+                if b.scald {
+                    let dmg = 14.0 * self.hp_mult();
+                    for j in 0..self.enemies.len() {
+                        if self.enemies[j].pos.dist(b.pos) < self.enemies[j].r + b.r {
+                            self.hurt_enemy(j, dmg, b.src, V2::ZERO);
+                        }
+                    }
+                }
             } else {
                 for j in 0..self.enemies.len() {
                     let e = &self.enemies[j];
@@ -3455,11 +3988,18 @@ impl Sim {
             self.events.push(Ev::Block);
             return;
         }
-        let dmg = dmg * 0.9f32.powi(self.boons[Boon::Plate as usize] as i32) * self.tune.get(Knob::FoeDamage);
+        let fever = if self.sworn(Oath::Fever) { 1.25 } else { 1.0 };
+        let dmg = dmg * fever * 0.9f32.powi(self.boons[Boon::Plate as usize] as i32) * self.tune.get(Knob::FoeDamage);
         self.player.hp -= dmg;
         self.player.inv = 0.6;
         self.stats.hurt += dmg;
         self.events.push(Ev::Hurt(dmg));
+        self.break_vow(Vow::Untouched);
+        self.spill();
+        if self.has_relic(Relic::Hourglass) && self.glass_cd <= 0.0 {
+            self.still_t = self.still_t.max(1.0);
+            self.glass_cd = 5.0;
+        }
         let thorns = self.boons[Boon::Thorns as usize];
         let src = Src { slot: NO_SLOT, depth: 9 };
         if thorns > 0 {
@@ -3514,15 +4054,31 @@ impl Sim {
                     e.burn_tick = 0.0;
                     let d = e.burn * 0.25;
                     e.hp -= d;
+                    self.enemies[i] = e;
+                    if self.turn(i) {
+                        continue;
+                    }
                     self.stats.damage += d;
                     self.events.push(Ev::Hit { pos: e.pos, dmg: d, crit: false });
                     if e.hp <= 0.0 {
                         self.enemies[i] = e;
-                        self.on_kill(i);
+                        if !self.rises(i) {
+                            self.on_kill(i);
+                        }
                         continue;
                     }
                 }
             }
+            e.thaw = (e.thaw - DT).max(0.0);
+            if e.frozen > 0.0 {
+                // Solid: it does nothing, and touching it does nothing.
+                e.frozen -= DT;
+                e.vel = e.vel * 0.86;
+                e.tell = 0.0;
+                self.enemies[i] = e;
+                continue;
+            }
+            self.update_mark(&mut e);
             let slow = chill(&e);
             let def = e.kind.def();
             let speed = self.foe_speed(&e);
@@ -3532,7 +4088,7 @@ impl Sim {
             let sees = dist < 260.0 && self.sees(e.pos, pp);
             let direct = sees && self.clear_path(e.pos, pp, e.r.min(7.5));
             let hunt = if direct { dir } else { self.flow_dir(e.pos) };
-            e.t -= DT * slow;
+            e.t -= DT * slow * if e.mark == Some(Mark::Swift) { 1.33 } else { 1.0 };
             e.tell = 0.0;
             e.rays = 0;
             let mut mv = V2::ZERO;
@@ -3676,6 +4232,9 @@ impl Sim {
                     }
                 },
                 Kind::Boss => mv = self.boss_ai(&mut e, dir, hunt * speed, dist, slow),
+                Kind::Polyp | Kind::Crab | Kind::Angler | Kind::Urchin | Kind::Siren => {
+                    mv = self.silt_ai(&mut e, &Sense { dir, hunt, dist, sees, speed, slow, scale });
+                }
                 Kind::Hopper => match e.state {
                     0 => {
                         mv = hunt * speed;
@@ -3785,7 +4344,7 @@ impl Sim {
             // Keep off each other.
             let mut push = V2::ZERO;
             for (j, o) in self.enemies.iter().enumerate() {
-                if j != i && o.hp > 0.0 {
+                if j != i && o.hp > 0.0 && !o.under && !e.under {
                     let d = e.pos - o.pos;
                     let l = d.len();
                     let min = e.r + o.r;
@@ -3795,11 +4354,13 @@ impl Sim {
                 }
             }
             let heavy = if matches!(e.kind, Kind::Boss | Kind::Hive) { 0.0 } else { 1.0 };
-            let step = (mv + e.vel) * DT + push * (0.3 * heavy);
+            let floor = if e.under || e.lift > 0.0 { V2::ZERO } else { self.drift(e.pos) * heavy };
+            let grip = if e.under || e.kind == Kind::Boss { 1.0 } else { self.footing(e.pos) };
+            let step = (mv * grip + e.vel + floor) * DT + push * (0.3 * heavy);
             e.pos = self.slide(e.pos, step, e.r.min(7.5));
             e.vel = e.vel * 0.86;
             // Touch.
-            if def.touch > 0.0 && e.lift <= 0.0 && e.pos.dist(pp) < e.r + PLAYER_R - 1.0 {
+            if def.touch > 0.0 && e.lift <= 0.0 && !e.under && e.pos.dist(pp) < e.r + PLAYER_R - 1.0 {
                 let lunge = if e.state == 2 { 1.3 } else { 1.0 };
                 self.hurt_player(def.touch * scale * lunge * if e.elite { 1.3 } else { 1.0 });
             }
@@ -3811,7 +4372,8 @@ impl Sim {
     /// current move. Returns its movement.
     fn boss_ai(&mut self, e: &mut Enemy, dir: V2, walk: V2, dist: f32, slow: f32) -> V2 {
         let act = act_of(self.depth);
-        let moves = BOSSES[e.variant as usize].moves;
+        let own = if e.variant == GLEANER { self.gleaner_moves() } else { Vec::new() };
+        let moves: &[Pattern] = if own.is_empty() { BOSSES[e.variant as usize].moves } else { &own };
         // A twin left alone is as angry as any boss at half health.
         let alone = matches!(e.variant, 5 | 6) && !self.enemies.iter().any(|o| o.kind == Kind::Boss && o.id != e.id && o.hp > 0.0);
         let rage = e.hp < e.max_hp * 0.5 || alone;
@@ -3833,6 +4395,7 @@ impl Sim {
         let mut mv = V2::ZERO;
         let mut done = false;
         match pat {
+            Pattern::Dive | Pattern::Tide | Pattern::Grasp => (mv, done) = self.silt_move(e, pat, dir, rage, scale, slow),
             Pattern::Leap => {
                 // Even steps crouch, odd ones fly.
                 if e.step.is_multiple_of(2) {
@@ -4025,7 +4588,7 @@ impl Sim {
                         if self.blocked(pos, 6.0) {
                             pos = e.pos;
                         }
-                        let kind = [Kind::Mite, Kind::Cinder, Kind::Wisp][act];
+                        let kind = brood(act);
                         let m = self.make_enemy(kind, pos, false);
                         self.enemies.push(m);
                         self.events.push(Ev::Spawn(pos));
