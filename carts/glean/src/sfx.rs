@@ -1,5 +1,6 @@
 //! Sound: channel 0 is your casting, 1 hits and kills, 2 pickups and the
-//! interface, 3 the enemy: warnings, their shots, blasts. A patch only cuts
+//! interface, 3 the enemy: warnings, their shots, blasts. The music has the
+//! other four. A patch only cuts
 //! off a sound of the same or lower rank, so the fight's chatter can't
 //! swallow a level-up or a warning.
 
@@ -64,7 +65,7 @@ const SINE: Src = Src::Wave(&waves::SINE);
 const NOISE: Src = Src::Noise;
 
 // Casting, in the order of `sim::SKILLS`.
-pub const CASTS: [Patch; 12] = [
+pub const CASTS: [Patch; 14] = [
     Patch { filter: (snd::LOWPASS, 5200.0, 0.3), ..sweep(P25, 1300.0, 520.0, 5, 0.22) },
     Patch { filter: (snd::BANDPASS, 2600.0, 0.5), rank: 2, ..sweep(SAW, 1900.0, 300.0, 14, 0.34) },
     Patch { filter: (snd::HIGHPASS, 1800.0, 0.4), rank: 2, ..sweep(NOISE, 9000.0, 3000.0, 8, 0.3) },
@@ -77,6 +78,8 @@ pub const CASTS: [Patch; 12] = [
     Patch { rank: 2, ..arp(TRI, &[55, 62, 67], 3, 0.4) },
     Patch { env: (0.02, 0.3, 0.0, 0.1), filter: (snd::LOWPASS, 1400.0, 0.5), rank: 2, ..sweep(SAW, 420.0, 90.0, 22, 0.36) },
     Patch { filter: (snd::HIGHPASS, 1200.0, 0.3), rank: 2, ..sweep(NOISE, 6000.0, 1800.0, 7, 0.34) },
+    Patch { filter: (snd::BANDPASS, 1100.0, 0.4), rank: 2, ..sweep(NOISE, 900.0, 5200.0, 18, 0.46) },
+    Patch { env: (0.02, 0.2, 0.3, 0.1), filter: (snd::LOWPASS, 1300.0, 0.6), rank: 2, ..sweep(SAW, 130.0, 260.0, 18, 0.42) },
 ];
 
 pub const HIT: Patch = Patch { env: (0.001, 0.03, 0.0, 0.02), ..sweep(SQ, 420.0, 260.0, 3, 0.16) };
@@ -120,6 +123,25 @@ pub const BOSS: Patch = Patch { filter: (snd::LOWPASS, 900.0, 0.6), rank: 5, ..a
 pub const DEATH: Patch = Patch { env: (0.001, 0.8, 0.2, 0.4), rank: 6, ..sweep(SQ, 420.0, 40.0, 70, 0.4) };
 pub const EBEAM: Patch = Patch { filter: (snd::BANDPASS, 2000.0, 0.6), rank: 3, ..sweep(SAW, 2400.0, 500.0, 12, 0.4) };
 pub const BLOCK: Patch = Patch { rank: 4, ..arp(P25, &[84, 91], 2, 0.3) };
+/// A rune has spelled a word.
+pub const WORD: Patch = Patch { rank: 5, ..arp(TRI, &[67, 74, 79, 86, 91], 3, 0.5) };
+/// Lightning out of nowhere.
+pub const STRIKE: Patch =
+    Patch { env: (0.001, 0.18, 0.0, 0.08), filter: (snd::HIGHPASS, 900.0, 0.3), rank: 3, ..sweep(NOISE, 9000.0, 900.0, 12, 0.42) };
+pub const FREEZE: Patch = Patch { rank: 2, ..arp(P12, &[96, 91, 98], 2, 0.2) };
+pub const QUAKE: Patch = Patch { filter: (snd::LOWPASS, 700.0, 0.3), ..sweep(NOISE, 1200.0, 200.0, 6, 0.36) };
+/// A blow that glanced off a shell, and the shell giving way.
+pub const TINK: Patch = Patch { env: (0.001, 0.04, 0.0, 0.03), ..sweep(P12, 2500.0, 2100.0, 3, 0.16) };
+pub const CRACK: Patch = Patch { filter: (snd::HIGHPASS, 1500.0, 0.3), rank: 3, ..sweep(NOISE, 7000.0, 2200.0, 10, 0.42) };
+pub const RISE: Patch = Patch { filter: (snd::LOWPASS, 1000.0, 0.5), rank: 3, ..sweep(SAW, 70.0, 260.0, 22, 0.46) };
+pub const RIFT: Patch = Patch { rank: 3, ..sweep(SINE, 260.0, 1500.0, 12, 0.38) };
+pub const VOW: Patch = Patch { rank: 5, ..arp(TRI, &[64, 71, 76, 83, 88], 5, 0.5) };
+pub const VOW_BROKEN: Patch = Patch { filter: (snd::LOWPASS, 1600.0, 0.3), rank: 4, ..arp(SAW, &[52, 51, 45], 6, 0.4) };
+pub const OATH: Patch = Patch { filter: (snd::LOWPASS, 1100.0, 0.5), rank: 5, ..arp(SAW, &[45, 52, 57, 45], 9, 0.5) };
+pub const REROLL: Patch = Patch { rank: 5, ..arp(SQ, &[84, 79, 86, 81], 2, 0.22) };
+pub const FORGE: Patch = Patch { env: (0.001, 0.35, 0.0, 0.2), rank: 5, ..arp(P12, &[88, 88, 95], 7, 0.36) };
+/// The last boss goes under, and what it gleaned comes up.
+pub const TURN: Patch = Patch { env: (0.01, 1.0, 0.3, 0.3), filter: (snd::LOWPASS, 1500.0, 0.6), rank: 5, ..sweep(SAW, 320.0, 38.0, 60, 0.6) };
 pub const REVIVE: Patch = Patch { rank: 6, ..arp(SQ, &[55, 62, 67, 74, 79], 4, 0.4) };
 
 #[derive(Clone, Copy, Default)]

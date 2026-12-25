@@ -141,10 +141,15 @@ fn threats(s: &Sim, brave: Option<u32>, after: After) -> Vec<Threat> {
         }
     }
     for e in &s.enemies {
+        // Under the floor, only the spot where it comes up matters, and
+        // that is marked.
+        if e.under {
+            continue;
+        }
         let elite = if e.elite { 1.3 } else { 1.0 };
         let mut touch = e.kind.touch() * scale * elite * if Some(e.id) == brave { 0.25 } else { 1.0 };
         let mut reach = e.r + PLAYER_R - 1.0;
-        let (mut pos, mut wake, mut speed, mut lunge) = (e.pos, e.spawn.max(0.0), s.foe_speed(e), None);
+        let (mut pos, mut wake, mut speed, mut lunge) = (e.pos, e.spawn.max(e.frozen).max(0.0), s.foe_speed(e), None);
         let rush = |at: f32, dash: f32, dur: f32| Some(Lunge { dir: e.aim, at: at + wait, dash, till: at + wait + dur });
         let charge = if e.chill_t > 0.0 { 232.0 } else { 290.0 } * s.pace();
         match e.kind {
@@ -174,7 +179,8 @@ fn threats(s: &Sim, brave: Option<u32>, after: After) -> Vec<Threat> {
             Kind::Bomber if e.state == 0 => (reach, touch) = (26.0, 6.0 * scale),
             Kind::Bomber | Kind::Hive => continue,
             // They keep their distance rather than close in.
-            Kind::Spitter | Kind::Weaver | Kind::Lancer | Kind::Mortar => speed = 0.0,
+            Kind::Spitter | Kind::Weaver | Kind::Lancer | Kind::Mortar | Kind::Siren => speed = 0.0,
+            Kind::Crab if e.state != 0 => speed = 0.0,
             Kind::Hopper | Kind::Brute if e.state == 1 => speed = 0.0,
             _ => {}
         }
@@ -209,10 +215,13 @@ fn threats(s: &Sim, brave: Option<u32>, after: After) -> Vec<Threat> {
 /// `from` along `dir` at `speed`, rolling for the first `roll` seconds.
 fn path(s: &Sim, from: V2, dir: V2, speed: f32, roll: f32) -> [V2; SLICES + 1] {
     let mut at = [from; SLICES + 1];
+    let plain = speed / s.footing(from);
     for k in 0..SLICES {
         let t = k as f32 * SLICE;
         let dash = (roll - t).clamp(0.0, SLICE);
-        let step = dir * (dash * ROLL_SPEED + (SLICE - dash) * speed);
+        // The floor slows it here and carries it there, and sirens draw it.
+        let walk = dir * (plain * s.footing(at[k])) + s.drift(at[k]) + s.pull;
+        let step = dir * (dash * ROLL_SPEED) + walk * (SLICE - dash);
         // Near enough to the real slide, at a fraction of the cost: in
         // short steps, the whole step, else along one wall or the other,
         // else stuck.
@@ -224,6 +233,9 @@ fn path(s: &Sim, from: V2, dir: V2, speed: f32, roll: f32) -> [V2; SLICES + 1] {
                 .into_iter()
                 .find(|&q| !s.blocked(q, PLAYER_R))
                 .unwrap_or(here);
+        }
+        if k == 0 || s.ground_at(at[k]) != RIFT {
+            here = s.rift(here).unwrap_or(here);
         }
         at[k + 1] = here;
     }
@@ -381,21 +393,38 @@ fn weigh(s: &Sim, threats: &[Threat], path: &[V2; SLICES + 1], safe: f32) -> Cos
     c
 }
 
-/// How far from the player its skills hit, as far as the furthest one goes.
+/// How far from the player it can stand and still have most of what it does
+/// to foes land.
 fn reach(s: &Sim) -> f32 {
-    let mut most: f32 = 0.0;
+    // Each skill's reach, and roughly what it deals in a second.
+    let mut all: Vec<(f32, f32)> = Vec::new();
     for (slot, sp) in s.slots.iter().zip(&s.specs) {
-        most = most.max(match slot.skill {
-            Skill::Bolt | Skill::Lance | Skill::Chain | Skill::Meteor | Skill::Vortex | Skill::Totem => 170.0,
-            Skill::Glaive => 110.0,
-            Skill::Scatter | Skill::Rush => 85.0,
-            Skill::Nova => 46.0 * sp.area,
-            Skill::Orbit => 30.0 * sp.area,
+        let (far, hits) = match slot.skill {
+            Skill::Bolt | Skill::Lance | Skill::Chain | Skill::Meteor => (170.0, 1.0),
+            Skill::Vortex | Skill::Totem => (170.0, 8.0),
+            Skill::Hound => (170.0, 14.0),
+            Skill::Spire => (130.0, 1.0),
+            Skill::Glaive => (110.0, 2.0),
+            Skill::Scatter => (85.0, 4.0),
+            Skill::Rush => (85.0, 1.0),
+            Skill::Nova => (46.0 * sp.area, 1.0),
+            Skill::Orbit => (30.0 * sp.area, 10.0),
             // It waits where it is dropped, for a foe to come.
-            Skill::Mine => 0.0,
-        });
+            Skill::Mine => (0.0, 1.0),
+        };
+        all.push((far, hits * sp.dmg / sp.cd));
     }
-    most
+    all.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let half = all.iter().map(|x| x.1).sum::<f32>() * 0.5;
+    let mut sum = 0.0;
+    for (far, dealt) in all {
+        sum += dealt;
+        // A mine by itself is laid on the way past.
+        if sum >= half && far > 0.0 {
+            return far;
+        }
+    }
+    0.0
 }
 
 /// Which way to go in a fight, and whether to use the ability.
@@ -421,7 +450,7 @@ fn fight(s: &Sim) -> (V2, bool) {
         _ if lure => 400.0,
         Kind::Boss if near.mini() => (reach * 0.8).clamp(25.0, 70.0),
         Kind::Boss => (reach * 0.8).clamp(25.0, 90.0),
-        Kind::Spitter | Kind::Weaver | Kind::Lancer | Kind::Mortar | Kind::Hive => 0.0,
+        Kind::Spitter | Kind::Weaver | Kind::Lancer | Kind::Mortar | Kind::Hive | Kind::Siren => 0.0,
         _ => (reach * 0.7).clamp(20.0, 50.0),
     };
     let gap = near.pos.dist(p);
@@ -434,7 +463,8 @@ fn fight(s: &Sim) -> (V2, bool) {
     };
     let pull = if press || lure { 6.0 } else { 2.5 };
     let speed = s.walk_speed();
-    let stride = speed * LOOK;
+    // On plain floor, or getting out of brambles would look like progress.
+    let stride = speed / s.footing(p) * LOOK;
     let safe = s.player.inv;
     let mut best = (f32::MAX, V2::ZERO, 0.0);
     for k in 0..=WAYS {
@@ -453,7 +483,9 @@ fn fight(s: &Sim) -> (V2, bool) {
             best = (total, dir, c.soon);
         }
     }
-    let ready = s.player.ability_cd <= 0.0 && s.player.dodge_t <= 0.0 && s.player.rush.is_none();
+    // A vow not to use it is kept until keeping it looks like dying.
+    let vow = s.trial.is_some_and(|t| t.vow == Vow::Grounded && !t.broken) && s.player.hp > s.player.max_hp * 0.35;
+    let ready = !vow && s.player.ability_cd <= 0.0 && s.player.dodge_t <= 0.0 && s.player.rush.is_none();
     if ready && best.2 > 0.0 {
         if let Some(dir) = ability_way(s, brave, &threats, best.0) {
             return (dir, true);
@@ -573,7 +605,13 @@ fn route(s: &Sim, want: impl Fn(&Room) -> bool) -> Option<usize> {
 fn walk_to(s: &Sim, to: V2) -> V2 {
     let cell = |p: V2| ((p.y / TILE) as usize).min(RH - 1) * RW + ((p.x / TILE) as usize).min(RW - 1);
     let (from, goal) = (cell(s.player.pos), cell(to));
-    if from == goal || s.clear_path(s.player.pos, to, PLAYER_R) {
+    // Round a rift: it would only have to walk back.
+    let rift = |a: V2, b: V2| {
+        let n = (a.dist(b) / 6.0) as usize + 1;
+        (0..=n).any(|k| s.ground_at(a + (b - a) * (k as f32 / n as f32)) == RIFT)
+    };
+    let past = !rift(s.player.pos, to);
+    if from == goal || (past && s.clear_path(s.player.pos, to, PLAYER_R)) {
         return (to - s.player.pos).norm();
     }
     let around = |i: usize| {
@@ -589,7 +627,7 @@ fn walk_to(s: &Sim, to: V2) -> V2 {
         let i = queue[head] as usize;
         head += 1;
         for j in around(i).into_iter().flatten() {
-            if s.tiles[j] == 0 && dist[j] == u16::MAX {
+            if s.tiles[j] == 0 && dist[j] == u16::MAX && (s.ground[j] != RIFT || j == from) {
                 dist[j] = dist[i] + 1;
                 queue[tail] = j as u16;
                 tail += 1;
@@ -599,8 +637,18 @@ fn walk_to(s: &Sim, to: V2) -> V2 {
             }
         }
     }
-    match around(from).into_iter().flatten().min_by_key(|&j| dist[j]) {
-        Some(next) if dist[next] != u16::MAX => (tile_centre(next % RW, next / RW) - s.player.pos).norm(),
-        _ => (to - s.player.pos).norm(),
+    // As far along that way as it can go straight, so that of two ways as
+    // short as each other it keeps to the one it is on.
+    let centre_of = |i: usize| tile_centre(i % RW, i / RW);
+    let mut aim = None;
+    let mut here = from;
+    while let Some(next) = around(here).into_iter().flatten().filter(|&j| dist[j] < dist[here]).min_by_key(|&j| dist[j]) {
+        let c = centre_of(next);
+        if aim.is_some() && (rift(s.player.pos, c) || !s.clear_path(s.player.pos, c, PLAYER_R)) {
+            break;
+        }
+        aim = Some(c);
+        here = next;
     }
+    (aim.unwrap_or(to) - s.player.pos).norm()
 }

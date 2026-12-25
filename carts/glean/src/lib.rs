@@ -1,18 +1,25 @@
 //! GLEAN — an action roguelike for the Lumen console.
 //!
-//! Fight down through fifteen rooms. Every cleared room hands you a skill, a
-//! rune to bolt onto one, or a rank; every level a boon. Runes stack without
-//! limit and change what a skill does (fork it, echo it, link it to the next
-//! one), so a run is the build you pile up.
+//! Fight down through nine floors, and three more under them. Caches hand
+//! you a skill, a rune to bolt onto one, or a rank; every level a boon. Runes
+//! stack without limit and change what a skill does (fork it, echo it, link
+//! it to the next one), and some pairs spell a word that does something
+//! neither rune does, so a run is the build you pile up.
 //!
 //! The rules (`sim.rs`) are plain Rust with no console calls, so they build
-//! natively and are tested, a bot included. `game.rs` draws and plays them.
+//! natively and are tested, a bot included. So do the notes of the music
+//! (`score.rs`) and what the codex has seen (`codex.rs`). `game.rs` draws and
+//! plays them.
 
 pub mod bot;
+pub mod codex;
+pub mod score;
 pub mod sim;
 
 #[cfg(target_arch = "wasm32")]
 mod game;
+#[cfg(target_arch = "wasm32")]
+mod music;
 #[cfg(target_arch = "wasm32")]
 mod sfx;
 
