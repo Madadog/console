@@ -4,7 +4,7 @@ use crate::art::{self, Pic};
 use crate::bot::{Bot, Choice};
 use crate::cells::*;
 use crate::feel::Feel;
-use crate::gen::{Floor, Prop, Route, Works, BIOMES, FOES, ROOM_H, ROOM_W, TWISTS};
+use crate::gen::{Floor, Prop, Route, SiteKind, Works, BIOMES, FOES, ROOM_H, ROOM_W, TWISTS};
 use crate::sfx::{self, Sfx};
 use crate::hud::*;
 use crate::room_art::RoomArt;
@@ -226,9 +226,13 @@ impl Game {
                 for r in trying().iter().skip(5).filter_map(|&r| RELICS.get(r as usize)) {
                     run.bestow(*r);
                 }
-                if let Some(&kind) = trying().get(4).and_then(|&k| FOES.get(k as usize)) {
+                if let Some(&k) = trying().get(4) {
                     let (x, y) = run.world.floor.start_pos();
-                    run.mobs.push(Mob::new(kind, None, run.depth, x as f32 + 90.0, y as f32));
+                    if let Some(&kind) = FOES.get(k as usize) {
+                        run.mobs.push(Mob::new(kind, None, run.depth, x as f32 + 90.0, y as f32));
+                    } else if let Some(s) = run.sites.iter().find(|s| s.kind == SiteKind::Trial) {
+                        run.p.a = Actor::new(s.x as f32, s.y as f32, 8, 14);
+                    }
                 }
                 let (x, y) = run.p.a.mid();
                 self.cam = frame_on(&run, x, y);
@@ -720,8 +724,8 @@ fn finish(best: &mut Best, kept: &mut Option<Kept>, run: &Run) {
 }
 
 /// For trying things out: built with `RUBBLE_AT=seed:depth:biome:twist`, every
-/// run starts on that floor; with one more number, next to that foe, and any
-/// after it are relics to have. The numbers are places in `BIOMES`, `TWISTS`,
+/// run starts on that floor; with one more number, next to that foe, or at the
+/// trial if there is no such foe, and any after it are relics to have. The numbers are places in `BIOMES`, `TWISTS`,
 /// `FOES` and `RELICS`.
 fn trying() -> Vec<u32> {
     option_env!("RUBBLE_AT").map_or(Vec::new(), |s| s.split(':').filter_map(|n| n.parse().ok()).collect())
