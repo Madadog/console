@@ -96,7 +96,7 @@ impl Game {
             line(AT.0 - 4, AT.1 + top(depth) * ROOM.1 - s.down, W - AT.0 + 4, AT.1 + top(depth) * ROOM.1 - s.down, 0x241C34FF);
         }
         for (t, c) in &run.charts {
-            self.draw_chart(*t, c);
+            self.draw_chart(*t, c, run.seed);
         }
         // Waystones over all of it, and what one can be picked with.
         for (t, c) in &run.charts {
@@ -132,10 +132,11 @@ impl Game {
     }
 
     /// One part of the world, as far as it was seen.
-    fn draw_chart(&self, t: Tract, c: &Chart) {
+    fn draw_chart(&self, t: Tract, c: &Chart, seed: u32) {
         let (rx, ry) = t.corner();
         let (w, h) = ROOM;
         let col = biome_color(c.route.biome);
+        let holes = [(rows(t.depth) - 1, h - 1, t.sink(seed)), (0, -1, t.beside(0, -1).and_then(|o| o.sink(seed)))];
         for (i, p) in c.plots.iter().enumerate().filter(|(_, p)| p.seen) {
             let (cx, cy) = (i as i32 % WIDE, i as i32 / WIDE);
             let (x, y) = (AT.0 + (rx + cx) * w, AT.1 + (ry + cy) * h - self.sheet.down);
@@ -151,6 +152,9 @@ impl Game {
             };
             rectfill(x, y, w - 1, h - 1, fill);
             self.draw_doors(p, x, y, fill);
+            for (_, dy, _) in holes.iter().filter(|(row, _, s)| cy == *row && s.is_some_and(|s| s.col == cx)) {
+                line(x + 2, y + dy, x + 4, y + dy, fill);
+            }
             if p.spot == Spot::Gate {
                 // An arrow down, or the bars across it.
                 let open = c.open;
