@@ -74,6 +74,10 @@ pub enum Cue {
     Empty,
     /// Something the player should know.
     Say(&'static str),
+    /// Steam, a trap or a spring being wound, and a charge building up.
+    Hiss(f32, f32),
+    Click(f32, f32),
+    Hum(f32, f32),
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -101,7 +105,7 @@ pub struct Run {
     /// Things lying about to be picked up.
     pub loot: Vec<(Loot, Actor)>,
     pub sites: Vec<Site>,
-    /// Pistons, vents, dart traps and spouts.
+    /// Pistons, vents, dart traps, dynamos and spouts.
     pub machines: Vec<Machine>,
     pub route: Route,
     pub cues: Vec<Cue>,
@@ -387,7 +391,9 @@ impl Run {
         let (x, y) = (a.mid().0, a.y + a.h as f32 - h as f32 / 2.0);
         let spin = vx * 0.03;
         if let Some(s) = self.world.add_body(w, h, cells, Place::at(x, y), Vector::new(vx * 0.8, vy.min(0.0) - 70.0), spin, None) {
-            self.world.shatter(x, y - 1.0, h as f32 * 0.42, 1, vx * 0.4, -60.0);
+            // Clockwork flies apart: whole, no blade could clear it out of a doorway.
+            let (r, power) = if is_metal(m) { (0.75, info(m).hard) } else { (0.42, 1) };
+            self.world.shatter(x, y - 1.0, h as f32 * r, power, vx * 0.4, -60.0);
             if let Some(b) = &mut self.world.bodies[s] {
                 b.thrown = 60;
             }

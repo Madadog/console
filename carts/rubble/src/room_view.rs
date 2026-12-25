@@ -54,6 +54,10 @@ impl Game {
             for (p, px, py) in self.rooms.hung(biome, r.theme, (r.x, r.y)).into_iter().flatten() {
                 let (px, py) = (x + px - p.w / 2 - cx, y + py - cy);
                 if px < W && px + p.w > 0 && py < H && py + p.h > 0 {
+                    if biome == Biome::Clockworks && p.w == p.h {
+                        self.draw_wheels(p, px, py, r.x + r.y);
+                        continue;
+                    }
                     image(p).draw(px, py, 0);
                 }
             }

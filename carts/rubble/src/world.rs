@@ -37,6 +37,10 @@ const SAND_LIFT: f32 = 8.0;
 /// the share of its spin that they take away each tick.
 const TIPPING: f32 = 2.5;
 const RUB: f32 = 0.12;
+/// How fast a belt runs under feet and bodies, in cells a second, and how hard
+/// it pulls at a body each tick: harder than the ground holds on to it.
+pub const BELT: f32 = 42.0;
+const PULL: f32 = 15.0;
 
 pub struct Body {
     pub w: i32,
@@ -184,16 +188,22 @@ pub struct Part {
     life: u16,
 }
 
-/// Liquid cells that touch each other.
+/// Cells of liquid that touch each other, and of the metal that touches them.
 pub struct Pool {
     pub cells: Vec<(i32, i32)>,
+    pub metal: Vec<(i32, i32)>,
 }
 
 impl Pool {
-    /// Whether an actor stands in it, or right on it.
+    pub fn all(self) -> Vec<(i32, i32)> {
+        [self.cells, self.metal].concat()
+    }
+
+    /// Whether an actor stands in it, or right on it, or touches its metal.
     pub fn wets(&self, a: &crate::actor::Actor) -> bool {
         let (x, y) = a.cell();
         self.cells.iter().any(|&(cx, cy)| cx >= x && cx < x + a.w && cy >= y && cy <= y + a.h)
+            || self.metal.iter().any(|&(cx, cy)| cx >= x - 1 && cx <= x + a.w && cy >= y - 1 && cy <= y + a.h)
     }
 }
 
@@ -714,6 +724,7 @@ impl World {
             let g = rb.mass() * self.phys.gravity.y;
             let (mut touching, mut wet, mut lift, mut thick) = (0.0, 0.0, 0.0, 0.0);
             let mut hot = None;
+            let mut ride = 0;
             let mut pushes = [(Vector::ZERO, 0.0); 12];
             for (i, f) in b.feelers.iter().enumerate() {
                 let (x, y) = p.out(f.x, f.y);
@@ -725,6 +736,9 @@ impl World {
                     (cx, cy) = (x.floor() as i32, y.floor() as i32);
                 }
                 let m = self.grid.mat(cx, cy);
+                if y > p.y {
+                    ride += belt(m);
+                }
                 let mut part = 1.0;
                 let ratio = match info(m).kind {
                     // Drops in the air are not.
@@ -750,6 +764,20 @@ impl World {
                 touching += part;
                 lift += ratio / n;
                 pushes[i] = (Vector::new(x, y), ratio / n);
+            }
+            if ride != 0 && !b.tied {
+                let way = ride.signum() as f32;
+                let v = rb.linvel();
+                if asleep {
+                    // Blocked, it lies there until the way is clear.
+                    let (rx, ry) = b.reach(&p);
+                    let clear = |k: f32| !matches!(self.grid.kind((p.x + way * (rx + 2.0)) as i32, (p.y + ry * k) as i32), Kind::Solid | Kind::Body);
+                    if [-0.7, 0.0, 0.7].into_iter().all(clear) {
+                        rb.wake_up(true);
+                    }
+                } else if v.x * way < BELT {
+                    rb.set_linvel(Vector::new(v.x + way * (BELT - v.x * way).min(PULL), v.y), false);
+                }
             }
             let support = touching / n;
             if asleep {
@@ -1030,7 +1058,7 @@ impl World {
     }
 
     /// Turns cells of the grid into a body.
-    fn uproot(&mut self, cells: &[(i32, i32)]) {
+    pub(crate) fn uproot(&mut self, cells: &[(i32, i32)]) {
         // Webs and lone vines just go.
         let soft = cells.iter().filter(|&&(x, y)| matches!(self.grid.mat(x, y), WEB | VINE)).count();
         if soft * 4 > cells.len() * 3 {
@@ -1292,17 +1320,26 @@ impl World {
         }
     }
 
-    /// The liquid that a shock at a point runs through.
+    /// The liquid and metal that a shock at a point runs through.
     pub fn conduct(&mut self, x: f32, y: f32) -> Pool {
-        Pool { cells: self.grid.conduct(x as i32, y as i32, 5000) }
+        let all = self.grid.conduct(x as i32, y as i32, 5000);
+        let (metal, cells) = all.into_iter().partition(|&(x, y)| is_metal(self.grid.mat(x, y)));
+        Pool { cells, metal }
+    }
+
+    /// Whether an actor stands on metal that carries a shock.
+    pub(crate) fn on_metal(&self, a: &crate::actor::Actor) -> bool {
+        let (x, y) = a.cell();
+        (x..x + a.w).any(|x| is_metal(self.grid.mat(x, y + a.h)))
     }
 
     /// Like `conduct`, and lights the pool up for a moment.
     pub fn electrify(&mut self, x: f32, y: f32) -> Pool {
         let pool = self.conduct(x, y);
-        if !pool.cells.is_empty() {
-            for _ in 0..(4 + pool.cells.len() / 60).min(30) {
-                let (x, y) = pool.cells[self.grid.rand() as usize % pool.cells.len()];
+        for all in [&pool.cells, &pool.metal] {
+            let n = if all.is_empty() { 0 } else { (4 + all.len() / 60).min(30) };
+            for _ in 0..n {
+                let (x, y) = all[self.grid.rand() as usize % all.len()];
                 let t = 6 + (self.grid.rand() % 14) as u8;
                 self.live.push((x, y, t));
             }

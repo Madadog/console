@@ -13,6 +13,8 @@ pub const SLAG: u32 = 4;
 pub const COLD: u32 = 8;
 /// Batted back by the player: it hurts foes now.
 pub const BACK: u32 = 16;
+/// Out of a trap: it hurts whoever it meets.
+pub const WILD: u32 = 32;
 
 /// How fast each kind falls.
 pub fn shot_pull(k: ShotKind) -> f32 {
@@ -46,13 +48,14 @@ impl Run {
             s.vy += shot_pull(s.kind) * DT / N as f32;
             s.x += s.vx * DT / N as f32;
             s.y += s.vy * DT / N as f32;
-            if s.id & BACK != 0 {
+            if s.id & (BACK | WILD) != 0 {
                 let hit = self.mobs.iter().position(|m| {
                     let a = &m.a;
                     m.hp > 0.0 && !m.ghost() && !m.hidden() && s.x > a.x - 2.0 && s.y > a.y - 2.0 && s.x < a.x + a.w as f32 + 2.0 && s.y < a.y + a.h as f32 + 2.0
                 });
                 if let Some(i) = hit {
-                    self.wound_by(i, s.dmg * 2.0, s.vx.signum() * 90.0, -50.0, Blow::Blade);
+                    let k = if s.id & BACK != 0 { 2.0 } else { 1.4 };
+                    self.wound_by(i, s.dmg * k, s.vx.signum() * 90.0, -50.0, Blow::Blade);
                     return true;
                 }
             }

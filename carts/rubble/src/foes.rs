@@ -91,9 +91,9 @@ pub fn kit(f: Foe) -> Kit {
         Foe::Shaman => (8, 14, 28.0, 46.0, 0.0, 1.0),
         Foe::Frost => (8, 14, 30.0, 44.0, 0.0, 1.0),
         Foe::Sporeling => (10, 13, 32.0, 32.0, 0.0, 0.8),
-        Foe::Sentry => (10, 8, 24.0, 0.0, 0.0, 0.0),
-        Foe::Hound => (14, 9, 34.0, 96.0, 0.0, 0.8),
-        Foe::Coil => (10, 15, 44.0, 36.0, 0.0, 0.6),
+        Foe::Sentry => (10, 8, 26.0, 0.0, 0.0, 0.3),
+        Foe::Hound => (14, 9, 36.0, 96.0, 0.0, 0.7),
+        Foe::Coil => (10, 15, 58.0, 34.0, 0.0, 0.35),
         Foe::Scarab => (8, 5, 9.0, 82.0, 0.0, 1.0),
         Foe::Husk => (8, 14, 38.0, 34.0, 0.0, 0.9),
         Foe::Dervish => (10, 16, 38.0, 74.0, 0.0, 0.5),
@@ -338,6 +338,7 @@ impl Mob {
         match self.kind {
             Foe::Bat => if self.stun > 0 || self.status.frozen > 0 { 0.6 } else { 0.0 },
             Foe::Spider | Foe::Queen if matches!(self.act, Act::Hide | Act::Back) || self.act == Act::Wind && self.pick >= 8 => 0.0,
+            Foe::Sentry if self.hung() => 0.0,
             Foe::Warden if self.act == Act::Charge && self.pick == 3 => 0.75,
             _ => 1.0,
         }
@@ -531,6 +532,11 @@ impl Run {
         match m.kind {
             Foe::Spider if m.act != Act::Hide => self.perch(m),
             Foe::Spider => (m.a.vx, m.a.vy) = (0.0, 0.0),
+            Foe::Sentry => {
+                self.mount(m);
+                m.a.vx = 0.0;
+                m.a.vy = if m.hung() { 0.0 } else { m.a.vy };
+            }
             Foe::Mimic => {
                 m.a.vx *= 0.8;
                 if l.dx.abs() < 24.0 && l.dy.abs() < 20.0 && l.sees && self.lure.is_none() {
@@ -850,7 +856,8 @@ impl Run {
             // Rubble on the head: a moment's opening.
             (m.act, m.t, m.pick, m.flinch) = (Act::Stagger, 0, 0, 400);
         }
-        let (wet, shocked) = (m.a.wet > 4, m.status.shock > 0);
+        let shocked = m.status.shock > 0;
+        let wet = m.a.wet > 4 || shocked && self.world.on_metal(&m.a);
         let gore = gore(m.kind);
         self.cues.push(Cue::Hit(x, y, dmg));
         let n = (dmg / scale * 0.3).clamp(1.0, 9.0) as u32;
@@ -864,7 +871,7 @@ impl Run {
     }
 
     /// A shocked foe passes the blow on to those near it, and further through
-    /// water.
+    /// water and metal.
     pub(crate) fn spark(&mut self, i: usize, dmg: f32, wet: bool) {
         let (x, y) = self.mobs[i].a.mid();
         let mut n = 0;
@@ -917,7 +924,7 @@ impl Run {
                 (o.hp, o.awake, o.act) = (o.max_hp, true, Act::Roam);
                 (o.a.vx, o.a.vy, o.stun, o.flinch) = (side * 90.0, -120.0, 14, 40);
                 // Husks have got up once by now.
-                o.phase = (m.kind == Foe::Husk) as u8;
+                o.phase = if m.kind == Foe::Husk { 1 } else { m.phase };
                 self.mobs.push(o);
             }
         }

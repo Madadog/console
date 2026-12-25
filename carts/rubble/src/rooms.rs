@@ -523,6 +523,7 @@ impl<'a> Draft<'a> {
                 let s = side(self, tops);
                 self.ops.push(Web(s.0 + 4, CEIL + 6, 24));
             }
+            Biome::Clockworks if !calm => self.fit_out(halves),
             _ => {}
         }
         if calm {

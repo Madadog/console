@@ -78,6 +78,7 @@ impl Run {
         let dealt = (hp - self.mobs[i].hp).clamp(0.0, hp);
         if weapon {
             self.imbue(i, dealt);
+            self.sting_back(i);
         }
         self.mobs[i].hp <= 0.0
     }
@@ -225,6 +226,10 @@ impl Run {
         let n = self.p.fit(Mod::Frost);
         if n > 0 {
             self.world.freeze(x, y, 5.0 + 4.0 * n as f32);
+        }
+        let n = self.p.fit(Mod::Storm);
+        if n > 0 {
+            self.earth(x + c * 2.0, y + si * 2.0, 5.0 * n as f32);
         }
         let n = self.p.fit(Mod::Caustic);
         if n > 0 {
