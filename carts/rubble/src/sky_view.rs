@@ -29,6 +29,8 @@ const LEVEL: i32 = 660;
 const FOOT: i32 = 124;
 /// Columns of far hills that are painted in a frame in which none are seen.
 pub(crate) const READY: usize = 24;
+/// Rows of ground that fog and rain still cover.
+const DAMP: i32 = 14;
 /// What a block of open air under the ground leaves of the light from above.
 const DEEPER: f32 = 0.992;
 
@@ -174,6 +176,8 @@ pub(crate) struct Now {
     /// any of the sky can be seen there.
     pub near: bool,
     pub open: bool,
+    /// The row of the screen from which on down there is nothing but earth.
+    pub low: i32,
     pub weather: Weather,
     pub ticks: u32,
     /// Where the screen is, in the world's cells.
@@ -282,7 +286,7 @@ impl SkyView {
             flash: 0.0,
             bolt: None,
             noise: (0.0, 400.0),
-            now: Now { near: false, open: false, weather: fine, ticks: 0, cam: (0, 0), sky: [[0.0; 3]; 3], hills: [1.0; 3], light: [1.0; 3], night: 0.0 },
+            now: Now { near: false, open: false, low: 0, weather: fine, ticks: 0, cam: (0, 0), sky: [[0.0; 3]; 3], hills: [1.0; 3], light: [1.0; 3], night: 0.0 },
         }
     }
 
@@ -347,11 +351,14 @@ impl SkyView {
             // The bad weather sits on top; towards the hills it is lighter.
             mix(mix(of(l, c), of(r, c), t), times(dim(gloom), [0.82, 0.94, 1.08][i]), thick)
         });
-        let open = (cx..cx + W).step_by(4).any(|x| self.edge(x) > cy);
+        // From the lowest ground on the screen on down, all is earth.
+        let low = (cx..cx + W).step_by(4).map(|x| self.edge(x)).max().unwrap_or(cy) - cy;
+        let open = low > 0;
         self.paint_hills(cx, if open { usize::MAX } else { READY });
         self.now = Now {
             near: true,
             open,
+            low: (low + DAMP).min(H),
             weather: w,
             ticks: run.ticks,
             cam: (cx, cy),
@@ -495,6 +502,11 @@ fn shaft(run: &Run) -> Option<i32> {
     Some(l.x * ROOM_W + s.col * ROOM_W + s.x)
 }
 
+/// How much each row of hills goes up and down when the ground does, and how
+/// far under the first one its foot is.
+const RISE: [f32; 3] = [0.10, 0.17, 0.27];
+const DOWN: [i32; 3] = [0, 7, 16];
+
 /// The row where the open country ends, and the first layer begins.
 const SKY_FOOT: i32 = SKY_ROWS * ROOM_H;
 const SKY_ROWS: i32 = crate::atlas::SKY;
@@ -504,12 +516,14 @@ impl Game {
     pub(crate) fn draw_sky(&mut self) {
         fb_read(bytes_mut(&mut self.sky.front));
         camera(0, 0);
+        clip(0, 0, W, self.sky.now.low);
         self.draw_heaven();
         self.draw_hills();
         self.sky.veils.behind(self.sky.now(), self.t);
         self.draw_bolt();
         Image::new(bytes(&self.sky.front), 32, W, H).draw(0, 0, 0);
         self.draw_weather();
+        noclip();
         let (cx, cy) = self.sky.now.cam;
         camera(cx, cy);
     }
@@ -631,7 +645,7 @@ impl Game {
         let (n, flash) = (s.now, s.flash);
         for (i, (pace, high)) in ROWS.into_iter().enumerate() {
             let u = (n.cam.0 as f32 * pace).floor() as i32;
-            let y = s.horizon([0.10, 0.17, 0.27][i]) + [0, 7, 16][i];
+            let y = s.horizon(RISE[i]) + DOWN[i];
             // At night the far ones are nearly as light as the sky.
             let c = mix(n.hills, times(n.sky[2], 1.1), [0.32, 0.16, 0.04][i] * (1.0 + n.night));
             let tint = paint(mix(c, [0.8, 0.85, 1.0], flash * 0.35), 1.0);
@@ -646,14 +660,16 @@ impl Game {
                 let m = Xform::translate(-u0 + sway, (y - high) as f32);
                 img.draw_poly(&[[u0 - 2.0, v0], [u1 + 2.0, v0], [u1 + 2.0, v1], [u0 - 2.0, v1]], &m, tint, TEX_REPEAT);
             }
-            // Down from its foot, it goes on as it is there.
-            if y < H {
+            // Down from its foot, it goes on as it is there, until the next one
+            // is in front of it.
+            let foot = if i < 2 { s.horizon(RISE[i + 1]) + DOWN[i + 1] } else { n.low };
+            if y < foot {
                 let u0 = u.rem_euclid(LONG) as f32;
-                let m = Xform::translate(-u0, 1.0 - high as f32).scale(1.0, H as f32).then_translate(0.0, y as f32);
+                let m = Xform::translate(-u0, 1.0 - high as f32).scale(1.0, (foot - y) as f32).then_translate(0.0, y as f32);
                 img.draw_poly(&[[u0, high as f32 - 1.0], [u0 + W as f32, high as f32 - 1.0], [u0 + W as f32, high as f32], [u0, high as f32]], &m, tint, TEX_REPEAT);
                 let mist = mix(c, n.sky[2], 0.45);
                 gradient(0, y, W, 60, paint(mist, 0.0), paint(mist, 0.6), true);
-                rectfill(0, y + 60, W, (H - y - 60).max(0), paint(mist, 0.6));
+                rectfill(0, y + 60, W, (n.low - y - 60).max(0), paint(mist, 0.6));
             }
             let air = (n.weather.strength * match n.weather.kind {
                 Spell::Fog => [0.62, 0.52, 0.40][i],

@@ -273,7 +273,7 @@ impl Game {
                 verts[m..m + 6].copy_from_slice(&[a, b, c, c, b, d]);
                 m += 6;
             }
-            image(v).draw_tris(&verts[..m], paint(c, k * [0.8, 0.6][i]), TEX_REPEAT | TEX_LINEAR);
+            image(v).draw_tris(&verts[..m], paint(c, k * [0.8, 0.6][i]), TEX_REPEAT);
         }
         cover(part, paint(c, k * 0.2));
     }
