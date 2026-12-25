@@ -3,6 +3,7 @@
 use crate::cells::*;
 use crate::gen::*;
 use crate::sim::*;
+use crate::tests::on_floor;
 use crate::world::*;
 
 // -------------------------------------------------------------------- pictures
@@ -38,7 +39,7 @@ fn sheet() {
         let v: Vec<i32> = item.split(':').map(|v| v.parse().unwrap()).collect();
         let (seed, depth, biome, twist) = (v[0] as u32, v[1], BIOMES[v[2] as usize], TWISTS[v[3] as usize]);
         let route = Route { biome, twist };
-        let mut run = Run::new(seed, Class::Sword);
+        let mut run = on_floor(seed, Class::Sword);
         run.depth = depth;
         run.route = route;
         run.world = World::new(Floor::new(seed, depth, route));
@@ -339,7 +340,12 @@ fn secrets_are_closed_boxes() {
             let cell = |x: i32, y: i32| cells[(y * w + x) as usize];
             let mut seen = vec![false; (w * h) as usize];
             let mut stack = vec![(w / 2, h / 2)];
+            // But for a fissure under it, that leads further down.
+            let deep = f.well.is_some_and(|(x, y)| x >= s.x && x < s.x + s.w && y > s.y && y < s.y + h);
             while let Some((x, y)) = stack.pop() {
+                if deep && y >= h - 4 {
+                    continue;
+                }
                 assert!(x > 1 && y > 1 && x < w - 2 && y < h - 2, "{}: a secret leaks", tag(&f));
                 let i = (y * w + x) as usize;
                 if seen[i] || info(cell(x, y)).kind == Kind::Solid {
@@ -475,24 +481,4 @@ fn how_long() {
         }
         println!("floor {depth}: {:.2} ms", t.elapsed().as_secs_f32() * 20.0);
     }
-}
-
-#[test]
-fn the_well_leads_somewhere_rich() {
-    let down = |seed| {
-        let mut r = Run::new(seed, CLASSES[0]);
-        r.descend(Route { biome: Biome::Keep, twist: Twist::Plain });
-        r
-    };
-    let mut r = (0..200).map(down).find(|r| r.world.floor.well.is_some()).unwrap();
-    let (x, y) = r.world.floor.well.unwrap();
-    assert!(!r.at_well());
-    (r.p.a.x, r.p.a.y) = ((x - 4) as f32, (y - r.p.a.h) as f32);
-    r.world.focus(x as f32, y as f32);
-    r.mobs.clear();
-    assert!(r.at_well());
-    let picks = r.p.picks;
-    r.tick(&Input { enter: true, ..Default::default() });
-    assert_eq!((r.depth, r.route.twist, r.p.picks), (3, Twist::Rich, picks));
-    assert!(r.state == State::Play);
 }

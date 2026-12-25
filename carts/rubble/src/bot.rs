@@ -6,6 +6,7 @@
 //! fought: it backs out of blows that are being wound up, goes through charges,
 //! and strikes whoever is open. A careless one walks up and swings.
 
+use crate::atlas::Tract;
 use crate::cells::*;
 use crate::flail::Way;
 use crate::gen::*;
@@ -29,7 +30,7 @@ pub struct Bot {
     bound: Option<(usize, u32)>,
     /// Which way that is, for when there is no telling how to get there.
     ahead: f32,
-    depth: i32,
+    place: Option<Tract>,
     /// Ticks in the air, and left of climbing.
     aloft: u32,
     climb: u32,
@@ -47,7 +48,7 @@ pub enum Choice {
 
 impl Bot {
     pub fn new(sharp: bool) -> Bot {
-        Bot { sharp, t: 0, search: Search::default(), step: None, mark: (0.0, 0.0), stuck: 0, shut: Vec::new(), done: Vec::new(), errand: None, bound: None, ahead: 0.0, depth: 0, aloft: 0, climb: 0, bout: (0.0, 0, 0) }
+        Bot { sharp, t: 0, search: Search::default(), step: None, mark: (0.0, 0.0), stuck: 0, shut: Vec::new(), done: Vec::new(), errand: None, bound: None, ahead: 0.0, place: None, aloft: 0, climb: 0, bout: (0.0, 0, 0) }
     }
 
     /// What it is up to, in words.
@@ -58,8 +59,8 @@ impl Bot {
     /// Its next move.
     pub fn think(&mut self, r: &Run) -> Input {
         self.t += 1;
-        if self.depth != r.depth {
-            self.depth = r.depth;
+        if self.place != Some(r.tract()) {
+            self.place = Some(r.tract());
             (self.step, self.errand, self.bound, self.stuck) = (None, None, None, 0);
             self.shut.clear();
             self.done.clear();
@@ -116,7 +117,7 @@ impl Bot {
         if let Some(s) = self.step {
             self.follow(r, s, i);
         }
-        i.enter = self.t.is_multiple_of(6) && (r.at_exit() && r.exit_open() || r.near_site().is_some_and(|k| self.wants(r, k)));
+        i.enter = self.t.is_multiple_of(6) && (r.at_exit() && r.exit_open() && r.is_last() || r.near_site().is_some_and(|k| self.wants(r, k)));
         // A grate is missing overhead: up by the rail.
         let up = self.step.is_none_or(|s| s.how == How::Jump && s.y < y);
         if self.climb == 0 && up && self.stuck % 160 == 60 {
@@ -161,7 +162,7 @@ impl Bot {
     fn plan(&mut self, r: &Run, here: usize) {
         let f = &r.world.floor;
         if let Some((at, since)) = self.errand {
-            let gone = !r.sites.iter().any(|s| (s.x, s.y) == at && !s.used) && !r.loot.iter().any(|l| (l.1.mid().0 as i32 - at.0).abs() < 12 && (l.1.mid().1 as i32 - at.1).abs() < 20);
+            let gone = !r.sites.iter().any(|s| (s.x, s.y) == at && self.calls(r, s)) && !r.loot.iter().any(|l| (l.1.mid().0 as i32 - at.0).abs() < 12 && (l.1.mid().1 as i32 - at.1).abs() < 20);
             if gone || self.t - since > 540 {
                 self.done.push(at);
                 self.errand = None;
@@ -171,7 +172,8 @@ impl Bot {
             self.errand = self.wish(r, here).map(|p| (p, self.t));
         }
         let mut goal = self.errand.map(|e| e.0);
-        if goal.is_none() && here == f.exit && r.exit_open() {
+        let down = here == f.exit && r.exit_open();
+        if goal.is_none() && down && r.is_last() {
             goal = Some(f.exit_pos());
         }
         if let (None, false) = (goal, r.exit_open()) {
@@ -183,6 +185,11 @@ impl Bot {
         let found = if let Some((gx, gy)) = goal {
             let (gx, gy) = (gx as f32, gy as f32);
             nav.route(&r.p.a, speed, &|x, y| (x - gx).abs() < 9.0 && (y - gy).abs() < 16.0, (gx, gy), &mut self.search)
+        } else if down {
+            // Through the gate, into whatever is under it.
+            let (gx, gy) = f.exit_pos();
+            let (gx, under) = (gx as f32, (gy - FLOOR + ROOM_H) as f32);
+            nav.route(&r.p.a, speed, &|x, y| (x - gx).abs() < 100.0 && y > under + 24.0, (gx, under + 60.0), &mut self.search)
         } else if let Some(n) = self.towards(r, here) {
             let (x0, y0) = ((f.rooms[n].x * ROOM_W) as f32, (f.rooms[n].y * ROOM_H) as f32);
             let inside = |x: f32, y: f32| x > x0 + 20.0 && x < x0 + ROOM_W as f32 - 20.0 && y > y0 + 24.0 && y < y0 + ROOM_H as f32 - 4.0;
@@ -208,20 +215,27 @@ impl Bot {
     /// Whether to use a place it stands at. A trial only if it came for that.
     fn wants(&self, r: &Run, k: usize) -> bool {
         let s = &r.sites[k];
-        !self.done.contains(&(s.x, s.y)) && (s.kind != SiteKind::Trial || self.errand.is_some_and(|e| e.0 == (s.x, s.y)))
+        self.calls(r, s) && !self.done.contains(&(s.x, s.y)) && (s.kind != SiteKind::Trial || self.errand.is_some_and(|e| e.0 == (s.x, s.y)))
+    }
+
+    /// Whether a place has something for it now.
+    fn calls(&self, r: &Run, s: &Site) -> bool {
+        let hurt = r.p.hp < r.p.max_hp * 0.7;
+        !s.used && match s.kind {
+            SiteKind::Fountain => hurt,
+            SiteKind::Shop => r.p.gold > 40,
+            SiteKind::Shrine => self.sharp && !hurt,
+            SiteKind::Trial => self.sharp && (r.p.hp > r.p.max_hp * 0.8 || r.trial_won()),
+            SiteKind::Waystone => r.p.picks > 0 || !r.charts.get(&r.tract()).is_some_and(|c| c.lit),
+            _ => true,
+        }
     }
 
     /// Something in this room worth a detour.
     fn wish(&self, r: &Run, here: usize) -> Option<(i32, i32)> {
         let f = &r.world.floor;
         let hurt = r.p.hp < r.p.max_hp * 0.7;
-        let sites = r.sites.iter().filter(|s| !s.used).filter(|s| match s.kind {
-            SiteKind::Fountain => hurt,
-            SiteKind::Shop => r.p.gold > 40,
-            SiteKind::Shrine => self.sharp && !hurt,
-            SiteKind::Trial => self.sharp && (r.p.hp > r.p.max_hp * 0.8 || r.trial_won()),
-            _ => true,
-        });
+        let sites = r.sites.iter().filter(|s| self.calls(r, s));
         let loot = r.loot.iter().filter(|l| l.0 != Loot::Potion || hurt).map(|l| (l.1.mid().0 as i32, (l.1.y + l.1.h as f32) as i32));
         let me = r.p.a.mid();
         let far = |p: &(i32, i32)| ((p.0 as f32 - me.0).abs() + (p.1 as f32 - me.1).abs()) as i32;
@@ -483,12 +497,6 @@ impl Bot {
             Card::Tool(_) => 3,
             Card::Relic(_) | Card::Out => 9,
             Card::Deeper => 1,
-            Card::Route(t) => match t.twist {
-                Twist::Rich => 8,
-                Twist::Plain => 6,
-                Twist::Proud | Twist::Dark => 2,
-                _ => 4,
-            },
         };
         let price = |p: Price| match p {
             Price::Blood(_) if hurt => 9,
@@ -523,6 +531,9 @@ impl Bot {
                 {
                     r.choose(0);
                 }
+            }
+            State::Map => {
+                r.leave();
             }
             _ => {}
         }

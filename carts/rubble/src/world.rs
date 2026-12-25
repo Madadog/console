@@ -8,12 +8,13 @@
 //! still hold together. Solid cells work the other way round: a piece of the
 //! walls that nothing holds up any more is lifted out as a new body.
 
+use crate::atlas::Tract;
 use crate::cells::*;
 use crate::chains::*;
-use crate::gen::{prop_cells, shaded, Floor, Prop, Thing};
+use crate::gen::{shaded, Floor, Prop, Thing, Works};
 use rapier2d::prelude::*;
 use std::cell::RefCell;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 pub const GRAVITY: f32 = 620.0;
 const DT: f32 = 1.0 / 60.0;
@@ -226,15 +227,24 @@ struct TileState {
 
 pub struct World {
     pub grid: Grid,
+    /// The part of the world the player is in, and those around it that are
+    /// ready, or on their way: see `streams.rs`.
     pub floor: Floor,
+    pub(crate) around: Vec<Floor>,
+    pub(crate) works: Option<Works>,
+    /// The seed the world is made from.
+    pub(crate) seed: u32,
+    /// Parts whose loose things were handed out, and those with an open gate.
+    pub(crate) known: BTreeSet<Tract>,
+    pub(crate) opened: BTreeSet<Tract>,
     /// Which chunk each slot of the window holds.
     held: Vec<Option<(i32, i32)>>,
     /// Chunks changed and then unloaded.
-    saved: Vec<Option<Vec<u8>>>,
+    pub(crate) saved: BTreeMap<(i32, i32), Vec<u8>>,
     pub phys: PhysicsWorld,
     tiles: Vec<TileState>,
     pub bodies: Vec<Option<Box<Body>>>,
-    dormant: Vec<Dormant>,
+    pub(crate) dormant: Vec<Dormant>,
     pub parts: Vec<Part>,
     pub(crate) loose: VecDeque<(i32, i32)>,
     booms: Vec<(f32, f32, f32)>,
@@ -263,30 +273,39 @@ pub struct World {
     pub live: Vec<(i32, i32, u8)>,
     pub loaded_chunks: u32,
     /// Chains and bridges still to be hung, when their place is loaded.
-    unhung: Vec<(Thing, i32, i32)>,
+    pub(crate) unhung: Vec<(Thing, i32, i32)>,
     /// Chunks outside the window that were looked at, or that are about to be
     /// needed: see `look` and `foresee`. Nothing changes them until they load.
     pub(crate) peeked: RefCell<Vec<Peek>>,
     /// A cell of each piece of rubble that lies on sand alone.
     pub(crate) perches: Vec<(i32, i32)>,
     /// What the window was last asked to surround.
-    eye: (f32, f32),
+    pub(crate) eye: (f32, f32),
 }
 
 impl World {
-    pub fn new(mut floor: Floor) -> World {
-        let ready = std::mem::take(&mut floor.ready);
+    /// The world with this seed, from this part of it on.
+    pub fn open(seed: u32, t: Tract) -> World {
+        World::new(Floor::of(seed, t).finish())
+    }
+
+    /// The world that a floor is part of, or a floor by itself.
+    pub fn new(floor: Floor) -> World {
         let mut phys = PhysicsWorld::new();
         phys.gravity = Vector::new(0.0, GRAVITY * floor.gravity());
         phys.integration_parameters.length_unit = 14.0;
         let pawn = phys.insert_body(RigidBodyBuilder::kinematic_position_based());
         phys.insert_collider(ColliderBuilder::capsule_y(2.0, 2.5).friction(0.0).collision_groups(groups(PAWN, BODIES)), Some(pawn));
         let post = phys.insert_body(RigidBodyBuilder::fixed());
-        let (cw, ch) = floor.chunks();
         let mut w = World {
             grid: Grid::new(),
             held: vec![None; (SLOTS * SLOTS) as usize],
-            saved: vec![None; (cw * ch) as usize],
+            saved: BTreeMap::new(),
+            around: Vec::new(),
+            works: None,
+            seed: floor.lay.world,
+            known: BTreeSet::new(),
+            opened: BTreeSet::new(),
             phys,
             tiles: vec![TileState::default(); (TILES * TILES) as usize],
             bodies: (0..MAX_BODIES).map(|_| None).collect(),
@@ -309,24 +328,13 @@ impl World {
             live: Vec::new(),
             loaded_chunks: 0,
             unhung: Vec::new(),
-            peeked: RefCell::new(ready),
+            peeked: RefCell::default(),
             eye: (0.0, 0.0),
             perches: Vec::new(),
             floor,
         };
         w.grid.rng = w.floor.seed | 1;
-        for (i, room) in w.floor.rooms.iter().enumerate() {
-            for (k, t) in room.things.iter().enumerate() {
-                if matches!(t.0, Thing::Chain(..) | Thing::Bridge(_)) {
-                    w.unhung.push(*t);
-                }
-                if let (Thing::Prop(p), x, y) = *t {
-                    let (pw, ph, cells) = prop_cells(p, (i * 31 + k) as u32);
-                    let place = Place::at(x as f32, y as f32 - ph as f32 / 2.0);
-                    w.dormant.push(Dormant { place, w: pw, h: ph, cells, prop: Some(p), reach: pw.max(ph), plank: false });
-                }
-            }
-        }
+        w.hand_out();
         w
     }
 
@@ -340,6 +348,7 @@ impl World {
         if (nx, ny) == (self.grid.x0, self.grid.y0) && !first {
             return self.foresee(x - was.0, y - was.1);
         }
+        self.ready_around(nx, ny);
         let inside = |x0: i32, y0: i32, x1: i32, y1: i32| x0 >= nx && y0 >= ny && x1 < nx + N && y1 < ny + N;
         // Bodies leave first, so their cells don't get saved with a chunk.
         for s in 0..self.bodies.len() {
@@ -439,6 +448,10 @@ impl World {
         }
     }
 
+    pub(crate) fn is_held(&self, at: (i32, i32)) -> bool {
+        self.held[(at.1.rem_euclid(SLOTS) * SLOTS + at.0.rem_euclid(SLOTS)) as usize] == Some(at)
+    }
+
     /// Takes a body out of the world, to be brought back later.
     pub(crate) fn put_away(&mut self, s: usize) -> Option<Dormant> {
         self.unstamp(s);
@@ -455,16 +468,9 @@ impl World {
         Some(s)
     }
 
-    fn saved_index(&self, cx: i32, cy: i32) -> Option<usize> {
-        let (cw, ch) = self.floor.chunks();
-        (cx >= 0 && cy >= 0 && cx < cw && cy < ch).then(|| (cy * cw + cx) as usize)
-    }
-
     fn unload(&mut self, (cx, cy): (i32, i32)) {
-        if let Some(i) = self.saved_index(cx, cy) {
-            if self.grid.is_touched(cx, cy) {
-                self.saved[i] = Some(self.grid.pack_chunk(cx, cy));
-            }
+        if self.grid.is_touched(cx, cy) && self.floor_at(cx * CHUNK, cy * CHUNK).is_some() {
+            self.saved.insert((cx, cy), self.grid.pack_chunk(cx, cy));
         }
         for ty in 0..CHUNK / TILE {
             for tx in 0..CHUNK / TILE {
@@ -479,7 +485,7 @@ impl World {
 
     /// A chunk's cells: as they were left, or freshly painted.
     pub(crate) fn fetch(&self, cx: i32, cy: i32) -> [u16; (CHUNK * CHUNK) as usize] {
-        let mats = match self.saved_index(cx, cy).and_then(|i| self.saved[i].as_ref()) {
+        let mats = match self.saved.get(&(cx, cy)) {
             Some(rle) => {
                 let mut m = [EMPTY; (CHUNK * CHUNK) as usize];
                 let mut at = 0;
@@ -489,14 +495,14 @@ impl World {
                 }
                 m
             }
-            None => self.floor.paint(cx, cy),
+            None => self.floor_at(cx * CHUNK, cy * CHUNK).map_or([BEDROCK; (CHUNK * CHUNK) as usize], |f| f.paint(cx, cy)),
         };
         shaded(&mats, cx, cy)
     }
 
     /// Bytes held for chunks that were changed and unloaded.
     pub fn saved_bytes(&self) -> usize {
-        self.saved.iter().flatten().map(|s| s.len()).sum()
+        self.saved.values().map(|s| s.len()).sum()
     }
 
     // ---------------------------------------------------------------- bodies

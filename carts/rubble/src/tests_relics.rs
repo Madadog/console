@@ -13,12 +13,12 @@ fn with(r: Relic) -> Run {
     run
 }
 
-/// The same, but past the crates, with level floor to the right.
-fn past_crates(relic: Option<Relic>) -> Run {
+/// The same, but by the door, with level floor to the right.
+fn at_door(relic: Option<Relic>) -> Run {
     let mut r = relic.map_or_else(|| start(Class::Sword), with);
     let (x, y) = r.world.floor.start_pos();
     let room = x.div_euclid(ROOM_W) * ROOM_W;
-    r.p.a = Actor::new((room + 116) as f32, y as f32, 8, 14);
+    r.p.a = Actor::new((room + 32) as f32, y as f32, 8, 14);
     wait(&mut r, 5, &Input::default());
     assert!(r.p.a.ground);
     r
@@ -40,13 +40,18 @@ fn count(r: &Run, m: Mat, far: i32) -> usize {
 
 #[test]
 fn the_killed_turn_to_gold() {
-    let mut r = with(Relic::Midas);
-    foe(&mut r, 30.0);
-    r.wound(0, 1e6, 0.0, 0.0);
-    wait(&mut r, 3, &Input::default());
-    let of = |m: Mat| r.world.bodies.iter().flatten().flat_map(|b| b.cells.iter()).filter(|&&c| c != 0 && (c >> 8) as Mat == m).count();
-    assert!(of(BRASS) > 40, "{} of brass", of(BRASS));
-    assert!((4..30).contains(&of(ORE)), "{} of gold", of(ORE));
+    // Most of one goes to dust, so look at a few.
+    let mut left = (0, 0);
+    for n in 0..20 {
+        let mut r = with(Relic::Midas);
+        wait(&mut r, n, &Input::default());
+        foe(&mut r, 30.0);
+        r.wound(0, 1e6, 0.0, 0.0);
+        wait(&mut r, 1, &Input::default());
+        let of = |m: Mat| r.world.bodies.iter().flatten().flat_map(|b| b.cells.iter()).filter(|&&c| c != 0 && (c >> 8) as Mat == m).count();
+        left = (left.0 + of(BRASS), left.1 + of(ORE));
+    }
+    assert!(left.0 > 400 && (left.0 / 12..left.0 / 4).contains(&left.1), "{left:?}");
 }
 
 /// A pool of a liquid beside the player, with the near edge at `dx`.
@@ -72,9 +77,9 @@ fn water_and_lava_carry_whoever_walks_like_winter() {
             }
             (r.p.a.x - x, deep)
         };
-        let (far, deep) = across(&mut past_crates(Some(Relic::Tread)));
+        let (far, deep) = across(&mut at_door(Some(Relic::Tread)));
         assert!(far > 60.0 && deep < 4.0, "{} {far} {deep}", info(m).name);
-        let (_, deep) = across(&mut past_crates(None));
+        let (_, deep) = across(&mut at_door(None));
         assert!(deep > 6.0, "without it, it sinks: {deep}");
     }
 }
@@ -92,8 +97,8 @@ fn moles_walk_through_walls() {
         wait(r, 300, &Input { walk: 1, ..Default::default() });
         r.p.a.x - x
     };
-    assert!(wall(&mut past_crates(None)) < 14.0);
-    let far = wall(&mut past_crates(Some(Relic::Mole)));
+    assert!(wall(&mut at_door(None)) < 14.0);
+    let far = wall(&mut at_door(Some(Relic::Mole)));
     assert!(far > 45.0, "{far}");
     // The same to the left, out of the room itself.
     let mut r = with(Relic::Mole);
@@ -168,7 +173,7 @@ fn shots_bend_away_from_a_lodestone() {
 
 #[test]
 fn coins_come_to_a_lodestone() {
-    let mut r = past_crates(Some(Relic::Lodestone));
+    let mut r = at_door(Some(Relic::Lodestone));
     let (x, y) = r.p.a.mid();
     for i in 0..20 {
         r.world.grid.set_mat(x as i32 + 40 + i % 5, y as i32 + i / 5, COIN);
@@ -256,7 +261,7 @@ fn bombs_come_back_to_a_horn_but_do_not_pile_up() {
 // ------------------------------------------------------------------- the trial
 
 /// A run on the plinth of its floor's trial.
-fn on_trial(seed: u32) -> (Run, usize) {
+pub(crate) fn on_trial(seed: u32) -> (Run, usize) {
     let route = Route { biome: BIOMES[seed as usize % BIOMES.len()], twist: Twist::Plain };
     let mut r = Run::on(Floor::new(seed, 2, route), Class::Sword);
     let s = r.sites.iter().position(|s| s.kind == SiteKind::Trial).expect("a trial on floor 2");
@@ -376,7 +381,7 @@ fn whoever_leaves_a_trial_has_lost_it() {
 fn bots_hold_out_too() {
     let mut won = 0;
     std::thread::scope(|sc| {
-        let all: Vec<_> = (0..4)
+        let all: Vec<_> = (0..30)
             .map(|seed| {
                 sc.spawn(move || {
                     let (mut r, _) = on_trial(seed * 3 + 1);
@@ -395,7 +400,7 @@ fn bots_hold_out_too() {
             .collect();
         won = all.into_iter().map(|t| t.join().unwrap()).filter(|w| *w).count();
     });
-    assert!(won >= 3, "{won} of 4");
+    assert!(won >= 24, "{won} of 30");
 }
 
 // ---------------------------------------------------------------------- twists
@@ -453,12 +458,11 @@ fn a_run_is_kept_and_goes_on_the_same() {
     r.p.relics.extend([Relic::Horn, Relic::Midas]);
     r.p.tools = vec![(Tool::Decoy, 2), (Tool::Grapple, 1)];
     (r.p.gold, r.p.level, r.p.xp, r.p.hp, r.p.curses, r.p.element) = (321, 5, 17, 33.5, 2, Element::Acid);
-    r.descend(Route { biome: Biome::Buried, twist: Twist::Quake });
     let kept = Kept::of(&r);
     let best = Best { depth: 6, gold: 900, wins: 2 };
     let (b, k) = unpack(&pack(&best, Some(&kept)));
     assert_eq!((b, k.as_ref()), (best, Some(&kept)));
-    let mut back = kept.resume(kept.floor().finish());
+    let mut back = kept.resume(kept.world(kept.place().finish()));
     assert_eq!(Kept::of(&back), kept);
     assert_eq!((back.p.a.x, back.mobs.len(), back.p.max_hp), (r.p.a.x, r.mobs.len(), r.p.max_hp));
     // The same dice from here on.
@@ -514,10 +518,13 @@ fn the_last_way_out_also_leads_down() {
     assert_eq!(r.state, State::Won);
     let mut r = at_the_end();
     assert!(r.choose(1));
-    while r.depth == LAST_FLOOR {
-        assert!(r.choose(0));
+    // There is nothing in the way but a grate.
+    assert_eq!(r.state, State::Play);
+    let y = r.p.a.y;
+    for _ in 0..60 {
+        r.tick(&Input { down: true, ..Default::default() });
     }
-    assert_eq!((r.depth, r.state), (LAST_FLOOR + 1, State::Play));
+    assert!(r.p.a.y > y + 12.0);
 }
 
 #[test]

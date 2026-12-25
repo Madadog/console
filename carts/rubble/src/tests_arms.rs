@@ -8,7 +8,7 @@ use crate::tests::*;
 
 /// A run in an empty box with a flat floor at y = 300, the player in the middle.
 pub(crate) fn lab(class: Class) -> Run {
-    let mut r = Run::new(3, class);
+    let mut r = on_floor(3, class);
     r.world = arena();
     r.mobs.clear();
     r.torches.clear();
@@ -554,8 +554,8 @@ fn every_boon_does_something() {
                 // Rare cards among a hundred choices.
                 let mut n = 0;
                 for _ in 0..100 {
-                    r.p.picks = 0;
-                    r.stairs();
+                    (r.p.picks, r.owed) = (1, None);
+                    r.next_boon();
                     let State::Choose(p) = r.state else { panic!() };
                     n += p.cards.iter().flatten().filter(|c| matches!(c, Card::Boon(b) if b.rank().0 != Rarity::Common)).count();
                 }
@@ -570,18 +570,18 @@ fn every_boon_does_something() {
 #[test]
 fn boons_run_out() {
     let mut r = lab(Class::Sword);
-    // All there are to have, and then straight on to the routes.
+    // All there are to have, and then back to the game.
     r.p.picks = 200;
-    r.stairs();
+    r.next_boon();
     let mut n = 0;
-    while let State::Choose(Pick { why: Why::Stairs, cards, .. }) = r.state {
+    while let State::Choose(Pick { why: Why::Boon, cards, .. }) = r.state {
         let i = cards.iter().position(|c| c.is_some()).unwrap();
         assert!(r.choose(i));
         n += 1;
     }
     assert_eq!(n, BOONS.iter().map(|b| b.rank().1).sum::<i32>());
     assert!(BOONS.iter().all(|b| r.p.has(*b) == b.rank().1));
-    assert!(matches!(r.state, State::Choose(Pick { why: Why::Route, .. })));
+    assert_eq!((r.state, r.p.picks), (State::Play, 0));
 }
 
 // ----------------------------------------------------------------------- tools
@@ -750,30 +750,27 @@ fn levels_come_with_kills() {
 }
 
 #[test]
-fn the_stairs_give_boons_then_a_route() {
-    let mut r = lab(Class::Sword);
-    r.p.picks = 2;
-    r.stairs();
+fn a_waystone_gives_every_boon_that_is_owed() {
+    let mut r = at_site(SiteKind::Waystone);
+    r.p.picks = 3;
+    enter(&mut r);
+    let State::Choose(first) = r.state else { panic!() };
+    // Walking away does not turn up other cards.
+    assert!(r.leave() && r.state == State::Play);
+    enter(&mut r);
+    assert_eq!(r.state, State::Choose(first));
     for left in [3, 2, 1] {
         let State::Choose(p) = r.state else { panic!() };
-        assert_eq!((p.why, r.p.picks), (Why::Stairs, left));
-        assert!(!r.leave(), "no way back up");
+        assert_eq!((p.why, r.p.picks), (Why::Boon, left));
         assert!(r.choose(1));
     }
-    let State::Choose(p) = r.state else { panic!() };
-    assert_eq!(p.why, Why::Route);
-    let [Some(Card::Route(a)), Some(Card::Route(b)), None] = p.cards else { panic!() };
-    assert!(a.biome != b.biome && a.biome != Biome::Keep && b.biome != Biome::Keep && a.twist != b.twist);
-    assert!(!r.choose(2));
-    assert!(r.choose(1));
-    assert_eq!((r.depth, r.route, r.state), (2, b, State::Play));
-    assert_eq!(r.p.boons.len(), 3);
+    assert_eq!((r.state, r.p.boons.len()), (State::Play, 3));
 }
 
 fn at_site(kind: SiteKind) -> Run {
     let mut r = lab(Class::Sword);
     let (x, _) = r.p.a.mid();
-    r.sites.push(Site { kind, x: x as i32, y: 300, used: false });
+    r.sites.push(Site { kind, x: x as i32, y: 300, used: false, offer: None });
     r
 }
 
@@ -858,8 +855,9 @@ fn build(class: Class, floors: i32) -> Run {
     for f in 0..floors {
         r.learn(need(r.p.level));
         r.learn(need(r.p.level));
-        r.stairs();
-        while let State::Choose(Pick { why: Why::Stairs, cards, .. }) = r.state {
+        r.p.picks += 1;
+        r.next_boon();
+        while let State::Choose(Pick { why: Why::Boon, cards, .. }) = r.state {
             let rank = |c: &Option<Card>| match c {
                 Some(Card::Boon(b)) => like.iter().position(|l| l == b).unwrap_or(9),
                 _ => 99,
@@ -898,10 +896,7 @@ fn experience() {
         let mut sum = 0.0;
         let mut n = 0;
         for seed in 0..20 {
-            let mut r = Run::new(seed, Class::Sword);
-            r.depth = depth - 1;
-            r.seed = seed;
-            r.descend(FIRST);
+            let r = Run::on(Floor::new(seed, depth, FIRST), Class::Sword);
             n += r.mobs.len();
             sum += r.mobs.iter().map(|m| r.worth(m)).sum::<f32>();
         }

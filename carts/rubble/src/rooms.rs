@@ -2,6 +2,7 @@
 //! A room should be a toy: something in it falls, burns, floods or rolls.
 
 use crate::cells::*;
+use crate::atlas::*;
 use crate::gen::*;
 use crate::ops::*;
 use Op::*;
@@ -101,8 +102,7 @@ pub(crate) struct Draft<'a> {
     pub(crate) theme: Theme,
     pub(crate) style: i32,
     pub(crate) route: Route,
-    pub(crate) depth: i32,
-    pub(crate) seed: u32,
+    pub(crate) lay: &'a Lay,
     /// Cells across and down.
     pub(crate) size: (i32, i32),
     /// The level of the lowest floor.
@@ -114,12 +114,12 @@ pub(crate) struct Draft<'a> {
 pub(crate) type Span = (i32, i32);
 
 impl<'a> Draft<'a> {
-    pub(crate) fn new(r: &'a mut Rng, rooms: &'a mut [Room], cells: &'a [usize], route: Route, depth: i32, seed: u32) -> Draft<'a> {
+    pub(crate) fn new(r: &'a mut Rng, rooms: &'a mut [Room], cells: &'a [usize], route: Route, lay: &'a Lay) -> Draft<'a> {
         let (a, b) = (&rooms[cells[0]], &rooms[*cells.last().unwrap()]);
         let size = (b.x - a.x + 1, b.y - a.y + 1);
         let theme = a.theme;
         let style = r.range(0, styles(theme) - 1);
-        Draft { r, rooms, cells, ops: Vec::new(), things: Vec::new(), theme, style, route, depth, seed, size, floor: (size.1 - 1) * ROOM_H + FLOOR, pits: false, laden: false }
+        Draft { r, rooms, cells, ops: Vec::new(), things: Vec::new(), theme, style, route, lay, size, floor: (size.1 - 1) * ROOM_H + FLOOR, pits: false, laden: false }
     }
 
     // ------------------------------------------------------------- the shell
@@ -479,6 +479,8 @@ impl<'a> Draft<'a> {
             Theme::Sinkhole => self.sinkhole(k, &halves, &tops),
             Theme::Colonnade => self.colonnade(k, &halves, &tops),
             Theme::Trial => self.trial(k, &halves),
+            // Nothing here is built.
+            Theme::Open => {}
         }
         self.dress(&halves, &tops);
         self.finish();
@@ -562,7 +564,7 @@ impl<'a> Draft<'a> {
             let (ox, oy) = ((room.x - first.0) * ROOM_W, (room.y - first.1) * ROOM_H);
             (room.style, room.pits, room.laden) = (style, pits, laden);
             for op in &ops {
-                let op = op.shift(-ox, -oy);
+                let op = op.clone().shift(-ox, -oy);
                 let (x, y, w, h) = op.bounds();
                 if x < ROOM_W && y < ROOM_H && x + w > 0 && y + h > 0 {
                     room.ops.push(op);
@@ -614,12 +616,15 @@ impl<'a> Draft<'a> {
     // ------------------------------------------------------------- the layouts
 
     fn start(&mut self) {
-        let y = self.floor;
-        self.put(Thing::Torch, 40, 104);
-        self.prop(Prop::Crate, 86, y);
-        self.prop(Prop::Crate, 88, y - 16);
-        self.prop(Prop::Urn, 200, y);
-        self.gallery(162, 60, 122);
+        // The way in is by the left wall, or all of it the other way round.
+        let (y, flip) = (self.floor, self.lay.from.x > ROOM_W / 2);
+        let fx = |x: i32| if flip { ROOM_W - x } else { x };
+        self.put(Thing::Torch, fx(26), 104);
+        self.put(Thing::Site(SiteKind::Waystone), fx(94), y);
+        self.prop(Prop::Crate, fx(164), y);
+        self.prop(Prop::Crate, fx(166), y - 16);
+        self.prop(Prop::Urn, fx(200), y);
+        self.gallery(if flip { ROOM_W - 222 } else { 162 }, 60, 122);
     }
 
     fn hall(&mut self, k: i32, halves: &[Span], tops: &[Span]) {
@@ -992,7 +997,7 @@ impl<'a> Draft<'a> {
             2 => {
                 // On an island.
                 let c = (b.0 + b.1) / 2;
-                let m = if self.biome() == Biome::Foundry || self.depth > 4 { LAVA } else { self.liquid() };
+                let m = if self.biome() == Biome::Foundry || self.lay.depth > 4 { LAVA } else { self.liquid() };
                 self.pool(c - 36, 24, 18, m);
                 self.pool(c + 14, 24, 18, m);
                 self.prop(Prop::Chest, c + 1, y0);
@@ -1015,26 +1020,28 @@ impl<'a> Draft<'a> {
 
     /// The way down of a floor without a boss.
     fn way_out(&mut self, k: i32) {
-        let y0 = self.floor;
-        self.rect(172, y0, 48, 4, STONE);
+        let (y0, flip) = (self.floor, self.lay.gate.x < ROOM_W / 2);
+        let fx = |x: i32| if flip { ROOM_W - x } else { x };
+        let fw = |x: i32, w: i32| if flip { ROOM_W - x - w } else { x };
+        self.rect(fw(172, 48), y0, 48, 4, STONE);
         match k {
             1 => {
-                self.prop(Prop::Statue, 164, y0);
-                self.prop(Prop::Statue, 228, y0);
-                self.lamp(60);
-                self.heap(60, 20, 8, SPLINT);
+                self.prop(Prop::Statue, fx(164), y0);
+                self.prop(Prop::Statue, fx(228), y0);
+                self.lamp(fx(60));
+                self.heap(fx(60), 20, 8, SPLINT);
             }
             2 => {
-                self.shelf(12, 46, 120, STONE);
-                self.shelf(12, 32, 82, STONE);
-                self.prop(Prop::Coffin, 32, 120);
-                self.prop(Prop::Urn, 26, 82);
-                self.rope(70);
-                self.weight(196);
+                self.shelf(fw(12, 46), 46, 120, STONE);
+                self.shelf(fw(12, 32), 32, 82, STONE);
+                self.prop(Prop::Coffin, fx(32), 120);
+                self.prop(Prop::Urn, fx(26), 82);
+                self.rope(fx(70));
+                self.weight(fx(152));
             }
             _ => {
-                self.gallery(24, 56, 122);
-                self.prop(Prop::Crate, 50, 122);
+                self.gallery(fw(24, 56), 56, 122);
+                self.prop(Prop::Crate, fx(50), 122);
             }
         }
     }
@@ -1558,7 +1565,7 @@ impl<'a> Draft<'a> {
         let fx = |x: i32| if flip { width - x } else { x };
         let fw = |x: i32, w: i32| if flip { width - x - w } else { x };
         self.rect(fw(428, 48), y0, 48, 4, STONE);
-        let boss = boss_of(self.depth, self.seed).unwrap();
+        let boss = self.lay.keeper.unwrap();
         self.put(Thing::Foe(boss), fx(if boss == Foe::Engine { crate::halls::MIDST } else { 330 }), y0);
         match boss {
             Foe::Warden => {

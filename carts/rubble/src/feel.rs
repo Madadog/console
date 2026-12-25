@@ -2,7 +2,7 @@
 //! for what happened, and whether hands are on the keys or on a pad.
 
 use crate::game::*;
-use crate::gen::{Foe, LAST_FLOOR};
+use crate::gen::Foe;
 use crate::hud::shaded;
 use crate::icons::Icon;
 use crate::sfx;
@@ -141,7 +141,13 @@ impl Game {
                     self.sfx.play_bent(1, sfx::BLOCK, 0.0, pan(x));
                     self.flashes.push(Flash { what: *c, t: 0, life: 7 });
                 }
-                Cue::Descend => {}
+                Cue::Enter => {
+                    self.feel.banner = Some((Banner::Floor, 0));
+                    if run.p.a.vy > 60.0 && run.tract().depth > 0 {
+                        self.sfx.play(1, sfx::DESCEND);
+                    }
+                }
+                Cue::Stone => self.sfx.play(2, sfx::PICK),
                 Cue::Won => self.sfx.play(2, sfx::WIN),
                 Cue::Drip(x, y, d, harm) => self.pops.push(Pop { x: x + 4.0, y: y - 4.0, n: d.round().max(1.0) as i32, t: 10, harm, mine: false }),
                 Cue::Arc(x, ..) => {
@@ -269,7 +275,7 @@ impl Game {
             f.boss_lag = (f.boss_lag - m.max_hp * 0.004).max(m.hp);
         } else if f.boss.is_some() && !f.beaten && run.exit_open() {
             f.beaten = true;
-            f.tell(Say::Text(if run.depth >= LAST_FLOOR { "THE WAY OUT IS OPEN" } else { "THE WAY DOWN IS OPEN" }));
+            f.tell(Say::Text(if run.is_last() { "THE WAY OUT IS OPEN" } else { "THE WAY DOWN IS OPEN" }));
             self.sfx.play(2, sfx::OPEN);
         }
         f.banner = f.banner.and_then(|(b, t)| (t < BANNER).then_some((b, t + 1)));
@@ -373,11 +379,13 @@ impl Game {
                 Banner::Boss(k) => (k.name(), 0xFF7068FF),
                 Banner::Floor => {
                     use core::fmt::Write;
+                    let t = run.tract();
                     let _ = match run.route.twist {
-                        crate::gen::Twist::Plain => write!(s, "FLOOR {}", run.depth),
-                        w => write!(s, "FLOOR {}, {}", run.depth, w.text().0),
+                        _ if t.depth == 0 => write!(s, "UNDER THE SKY"),
+                        crate::gen::Twist::Plain => write!(s, "LAYER {}", t.depth),
+                        w => write!(s, "LAYER {}, {}", t.depth, w.text().0),
                     };
-                    (run.route.biome.text().0, PAPER)
+                    (if t.depth == 0 { t.place().name() } else { run.route.biome.text().0 }, PAPER)
                 }
             };
             let y = 38;

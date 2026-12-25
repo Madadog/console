@@ -7,6 +7,7 @@
 //! furnishes rooms, `people.rs` fills them with foes, `ops.rs` paints, and
 //! `props.rs` has the pictures of loose things.
 
+use crate::atlas::*;
 use crate::cells::*;
 use crate::ops::*;
 use crate::people::*;
@@ -107,6 +108,8 @@ pub enum Theme {
     Trial,
     /// The rest of a boss's hall; its exit is in an `Exit`.
     Arena,
+    /// Under the sky, or in the ground right under it.
+    Open,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -363,6 +366,9 @@ pub enum SiteKind {
     Cache,
     /// Waves of foes, and then one relic of three.
     Trial,
+    /// Where boons are chosen, runs are kept, and one waystone leads to
+    /// another.
+    Waystone,
 }
 
 /// A machine built into a room: see `machines.rs`.
@@ -465,21 +471,29 @@ pub struct Floor {
     pub route: Route,
     pub depth: i32,
     pub seed: u32,
+    /// Where it lies in the world, and what it joins.
+    pub lay: Lay,
     pub w: i32,
     pub h: i32,
     pub rooms: Vec<Room>,
     pub start: usize,
     pub exit: usize,
-    /// Where the way down stands in its room, from its left edge.
-    pub(crate) exit_x: i32,
-    /// A hidden second way down, past the stairs and their boons: the middle
-    /// of its bottom edge.
+    /// Where one arrives: the middle of the bottom edge.
+    pub(crate) arrive: (i32, i32),
+    /// A hidden second way down, past whoever guards the first: the middle of
+    /// its top edge.
     pub well: Option<(i32, i32)>,
     pub cracks: Vec<Crack>,
     pub secrets: Vec<Secret>,
-    /// Chunks around the start that are painted already.
-    pub(crate) ready: Vec<crate::world::Peek>,
+    /// Holes in the bedrock around it, as boxes from its corner.
+    pub(crate) gaps: Vec<(i32, i32, i32, i32)>,
+    /// The way down is shut, as its keeper stands.
+    pub(crate) sealed: bool,
 }
+
+/// How thick the bedrock around a floor is, and a seal.
+const RIM: i32 = 5;
+const SEAL: i32 = 4;
 
 const DIRS: [u8; 4] = [LEFT, RIGHT, UP, DOWN];
 
@@ -493,18 +507,19 @@ fn back(d: u8) -> u8 {
 }
 
 /// How the cells of a floor hang together, before anything is in them.
-struct Plan {
+pub(crate) struct Plan {
     w: i32,
     h: i32,
     doors: Vec<u8>,
     open: Vec<u8>,
     dist: Vec<i32>,
     path: Vec<bool>,
+    /// Sides with a way out of the floor altogether.
+    out: Vec<u8>,
     start: usize,
     exit: usize,
     /// The cells of the boss's hall, the top left one first.
     arena: Vec<usize>,
-    exit_x: i32,
 }
 
 impl Plan {
@@ -533,22 +548,25 @@ impl Plan {
         self.open[to] |= back(d);
     }
 
-    fn new(r: &mut Rng, depth: i32, seed: u32) -> Plan {
-        let boss = boss_of(depth, seed);
-        // Modest growth: 15 cells at first, 24 at the end.
-        let (w, h) = (if boss.is_none() && depth < 3 { r.range(4, 5) + 1 } else { 5 + (depth > 5) as i32 }, 3 + (depth > 3) as i32);
+    fn new(r: &mut Rng, lay: &Lay) -> Plan {
+        let (w, h) = (lay.w, lay.h);
         let n = (w * h) as usize;
-        let mut p = Plan { w, h, doors: vec![0; n], open: vec![0; n], dist: vec![i32::MAX; n], path: vec![false; n], start: 0, exit: 0, arena: Vec::new(), exit_x: 196 };
-        // The boss's hall fills a corner, with one way in, on its inner side.
+        let start = lay.from.col as usize;
+        let exit = ((h - 1) * w + lay.gate.col) as usize;
+        let mut p = Plan { w, h, doors: vec![0; n], open: vec![0; n], dist: vec![i32::MAX; n], path: vec![false; n], out: vec![0; n], start, exit, arena: Vec::new() };
+        for (row, x, d) in [(lay.left, 0, LEFT), (lay.right, w - 1, RIGHT)] {
+            if let Some(row) = row {
+                p.out[(row * w + x) as usize] |= d;
+            }
+        }
+        // The boss's hall fills the corner with the way down, with one way in,
+        // on its inner side.
         let mut entry = None;
-        if let Some(boss) = boss {
-            let right = r.chance(50);
-            let tall = boss == Foe::King;
-            let y = if tall { h - 1 } else { r.range(0, h - 1) };
-            let x = if right { w - 2 } else { 0 };
-            let low = (y * w + x) as usize;
+        if let Some(boss) = lay.keeper {
+            let right = lay.gate.col > 0;
+            let low = if right { exit - 1 } else { exit };
             p.merge(low, RIGHT);
-            if tall {
+            if boss == Foe::King {
                 let top = low - w as usize;
                 p.merge(top, RIGHT);
                 p.merge(top, DOWN);
@@ -556,20 +574,7 @@ impl Plan {
                 p.arena.extend([top, top + 1]);
             }
             p.arena.extend([low, low + 1]);
-            p.exit = if right { low + 1 } else { low };
-            p.exit_x = if right { 196 } else { 60 };
             entry = Some(if right { (low, LEFT) } else { (low + 1, RIGHT) });
-            // Start on the other side.
-            p.start = loop {
-                let i = if right { r.range(0, w - 3) } else { r.range(2, w - 1) };
-                let row = r.range(0, h - 1);
-                let s = (row * w + i) as usize;
-                if Some(s) != p.step(entry.unwrap().0, entry.unwrap().1) {
-                    break s;
-                }
-            };
-        } else {
-            p.start = r.range(0, w - 1) as usize;
         }
         // A maze by random depth-first search, then a few loops.
         let mut seen = vec![false; n];
@@ -601,8 +606,7 @@ impl Plan {
         if let Some((i, d)) = entry {
             p.join(i, d);
         }
-        // Distances from the start; without a boss the exit is as far as it
-        // gets.
+        // Distances from the start.
         p.dist[p.start] = 0;
         let mut queue = vec![p.start];
         let mut i = 0;
@@ -619,9 +623,6 @@ impl Plan {
                 }
             }
         }
-        if boss.is_none() {
-            p.exit = *queue.last().unwrap();
-        }
         let mut at = p.exit;
         while at != p.start {
             p.path[at] = true;
@@ -634,7 +635,7 @@ impl Plan {
     /// Cells off the way to the exit, dead ends first.
     fn aside(&self) -> Vec<usize> {
         let mut v: Vec<usize> = (0..self.doors.len()).filter(|&i| !self.path[i] && !self.arena.contains(&i)).collect();
-        v.sort_by_key(|&i| (self.doors[i].count_ones(), -self.dist[i]));
+        v.sort_by_key(|&i| ((self.doors[i] | self.out[i]).count_ones(), -self.dist[i]));
         v
     }
 
@@ -645,38 +646,33 @@ impl Plan {
     }
 }
 
-/// A floor on its way: laid out, but with rooms yet to be settled, and then the
-/// chunks around the start to be painted. That takes a while, so the game does
-/// it over several frames.
+/// A floor on its way: laid out, but with rooms yet to be settled. That takes a
+/// while, so it is done over many ticks.
 pub struct Works {
     floor: Floor,
     rng: Rng,
-    plan: Plan,
+    /// None out in the open.
+    plan: Option<Plan>,
     settled: usize,
 }
 
 impl Works {
-    /// Settles the next room, or paints a few chunks. `true` once there are
-    /// none left.
-    pub fn go_on(&mut self) -> bool {
-        if self.settle() {
-            return false;
-        }
-        let (x, y) = self.floor.first_view();
-        let (cx, cy) = (crate::world::corner(x, 0) / CHUNK, crate::world::corner(y, 0) / CHUNK);
-        for i in (self.floor.ready.len() as i32..SLOTS * SLOTS).take(4) {
-            let (cx, cy) = (cx + i % SLOTS, cy + i / SLOTS);
-            let cells = shaded(&self.floor.paint(cx, cy), cx, cy);
-            self.floor.ready.push(((cx, cy), Box::new(cells)));
-        }
-        self.floor.ready.len() as i32 == SLOTS * SLOTS
+    pub(crate) fn new(floor: Floor, rng: Rng, plan: Option<Plan>) -> Works {
+        Works { floor, rng, plan, settled: 0 }
+    }
+
+    pub fn tract(&self) -> Tract {
+        self.floor.lay.tract
     }
 
     /// Settles the next room, if there is one left.
-    fn settle(&mut self) -> bool {
+    pub fn go_on(&mut self) -> bool {
         let more = self.settled < self.floor.rooms.len();
         if more {
-            self.floor.settle(&mut self.rng, self.settled, &self.plan);
+            match &self.plan {
+                Some(p) => self.floor.settle(&mut self.rng, self.settled, p),
+                None => crate::lands::settle(&mut self.floor, &mut self.rng, self.settled),
+            }
             self.settled += 1;
         }
         more
@@ -684,19 +680,32 @@ impl Works {
 
     /// The floor, with all its rooms settled.
     pub fn finish(mut self) -> Floor {
-        while self.settle() {}
+        while self.go_on() {}
         self.floor
     }
 }
 
 impl Floor {
+    /// A floor by itself, with nothing around it.
     pub fn new(seed: u32, depth: i32, route: Route) -> Floor {
-        Floor::begin(seed, depth, route).finish()
+        Floor::alone(seed, depth, route).finish()
     }
 
-    pub fn begin(seed: u32, depth: i32, route: Route) -> Works {
+    /// The same, to be made bit by bit.
+    pub fn alone(seed: u32, depth: i32, route: Route) -> Works {
+        Floor::begin(Lay::lone(seed, depth), seed, route)
+    }
+
+    /// Part of the world with this seed.
+    pub fn of(seed: u32, t: Tract) -> Works {
+        let begin = if t.depth == 0 { crate::lands::begin } else { Floor::begin };
+        begin(Lay::of(seed, t), t.seed(seed), t.route(seed))
+    }
+
+    fn begin(lay: Lay, seed: u32, route: Route) -> Works {
+        let depth = lay.depth;
         let mut r = Rng::new(seed ^ (depth as u32).wrapping_mul(0x1357_9BDF));
-        let mut p = (0..5).map(|_| Plan::new(&mut r, depth, seed)).max_by_key(|p| p.score()).unwrap();
+        let mut p = (0..5).map(|_| Plan::new(&mut r, &lay)).max_by_key(|p| p.score()).unwrap();
         let (w, h) = (p.w, p.h);
         let n = (w * h) as usize;
         let Route { biome, twist } = route;
@@ -710,6 +719,9 @@ impl Floor {
         themes[p.exit] = Some(Theme::Exit);
         let mut free = p.aside();
         free.extend((0..n).filter(|&i| p.path[i] && themes[i].is_none() && p.dist[i] > 1));
+        // Nobody drops in on them, or has a fissure in the floor.
+        let rifts = [lay.rift.map(|c| (h - 1) * w + c), lay.crack];
+        free.retain(|&i| !rifts.contains(&Some(i as i32)));
         let mut wanted = vec![Theme::Armory];
         // Where no boss is in the way, something else tests the player.
         if depth > 1 && p.arena.is_empty() {
@@ -757,9 +769,9 @@ impl Floor {
                 });
                 last = theme;
                 Room {
-                    x: i as i32 % w,
-                    y: i as i32 / w,
-                    doors: p.doors[i],
+                    x: lay.x + i as i32 % w,
+                    y: lay.y + i as i32 / w,
+                    doors: p.doors[i] | p.out[i],
                     open: p.open[i],
                     theme,
                     style: 0,
@@ -767,7 +779,7 @@ impl Floor {
                     on_path: p.path[i],
                     pits: false,
                     laden: false,
-                    ways: p.doors[i],
+                    ways: p.doors[i] | p.out[i],
                     closet: 0,
                     high: 0,
                     ops: Vec::new(),
@@ -787,24 +799,27 @@ impl Floor {
 
         // What lies between rooms without a door: walls to break, high doors,
         // and hollow walls. These are settled first, as rooms make way for them.
-        let mut links = Links::plan(&mut r, &p, &mut rooms, depth, boss_of(depth, seed));
+        let mut links = Links::plan(&mut r, &p, &mut rooms, &lay);
         for cells in &big {
-            Draft::new(&mut r, &mut rooms, cells, route, depth, seed).furnish();
+            Draft::new(&mut r, &mut rooms, cells, route, &lay).furnish();
         }
-        let mut f = Floor { route, depth, seed, w, h, rooms, start: p.start, exit: p.exit, exit_x: p.exit_x, well: None, cracks: Vec::new(), secrets: Vec::new(), ready: Vec::new() };
+        let sealed = lay.keeper.is_some();
+        let arrive = (rooms[p.start].x * ROOM_W + lay.from.x, rooms[p.start].y * ROOM_H + FLOOR);
+        let mut f = Floor { route, depth, seed, lay, w, h, rooms, start: p.start, exit: p.exit, arrive, well: None, cracks: Vec::new(), secrets: Vec::new(), gaps: Vec::new(), sealed };
         links.dig(&mut r, &p, &mut f.rooms, biome);
         links.carve(&mut r, &mut f);
-        Works { floor: f, rng: r, plan: p, settled: 0 }
+        f.open_up();
+        Works::new(f, r, Some(p))
     }
 
     pub fn room_at(&self, x: i32, y: i32) -> Option<usize> {
-        let (rx, ry) = (x.div_euclid(ROOM_W), y.div_euclid(ROOM_H));
+        let (rx, ry) = (x.div_euclid(ROOM_W) - self.lay.x, y.div_euclid(ROOM_H) - self.lay.y);
         (rx >= 0 && ry >= 0 && rx < self.w && ry < self.h).then(|| (ry * self.w + rx) as usize)
     }
 
     /// Who bars the way out, if anyone does.
     pub fn boss(&self) -> Option<Foe> {
-        boss_of(self.depth, self.seed)
+        self.lay.keeper
     }
 
     /// What things weigh on this floor, next to any other.
@@ -813,26 +828,35 @@ impl Floor {
     }
 
     /// Chunks across and down.
+    #[cfg(test)]
     pub fn chunks(&self) -> (i32, i32) {
         (self.w * ROOM_W / CHUNK, self.h * ROOM_H / CHUNK)
+    }
+
+    /// The cells it covers: x, y, width, height.
+    pub fn bounds(&self) -> (i32, i32, i32, i32) {
+        (self.lay.x * ROOM_W, self.lay.y * ROOM_H, self.w * ROOM_W, self.h * ROOM_H)
+    }
+
+    pub fn holds(&self, x: i32, y: i32) -> bool {
+        self.room_at(x, y).is_some()
     }
 
     /// Where the player arrives, and where the way down is: the middle of the
     /// bottom edge, in the world.
     pub fn start_pos(&self) -> (i32, i32) {
-        let r = &self.rooms[self.start];
-        (r.x * ROOM_W + 60, r.y * ROOM_H + FLOOR)
+        self.arrive
     }
 
     /// What the window surrounds at first.
     pub(crate) fn first_view(&self) -> (f32, f32) {
-        let (x, y) = self.start_pos();
-        (x.max(192) as f32, y as f32)
+        let ((x, y), (x0, _, w, _)) = (self.start_pos(), self.bounds());
+        (x.clamp(x0 + 192, x0 + w - 192) as f32, y as f32)
     }
 
     pub fn exit_pos(&self) -> (i32, i32) {
         let r = &self.rooms[self.exit];
-        (r.x * ROOM_W + self.exit_x, r.y * ROOM_H + FLOOR)
+        (r.x * ROOM_W + self.lay.gate.x, r.y * ROOM_H + FLOOR)
     }
 
     /// The boss's hall as a box in the world, if there is one: x, y, width,
@@ -867,17 +891,84 @@ impl Floor {
                 op.paint(c);
             }
         }
-        // Nothing breaks out of the floor's outer edge.
+        // Nothing breaks out of the floor's outer edge, but where it is meant to.
         let (w, h) = (self.w * ROOM_W, self.h * ROOM_H);
-        let (x0, y0) = (room.x * ROOM_W + c.x, room.y * ROOM_H + c.y);
-        if x0 < 5 || y0 < 5 || x0 + c.w > w - 5 || y0 + c.h > h - 5 {
+        let (x0, y0) = ((room.x - self.lay.x) * ROOM_W + c.x, (room.y - self.lay.y) * ROOM_H + c.y);
+        if x0 < RIM || y0 < RIM || x0 + c.w > w - RIM || y0 + c.h > h - RIM {
             for y in 0..c.h {
                 for x in 0..c.w {
                     let (wx, wy) = (x0 + x, y0 + y);
-                    if wx < 5 || wy < 5 || wx >= w - 5 || wy >= h - 5 {
+                    let gap = |g: &(i32, i32, i32, i32)| wx >= g.0 && wy >= g.1 && wx < g.0 + g.2 && wy < g.1 + g.3;
+                    if (wx < RIM || wy < RIM || wx >= w - RIM || wy >= h - RIM) && !self.gaps.iter().any(gap) {
                         c.px[(y * c.w + x) as usize] = BEDROCK;
                     }
                 }
+            }
+        }
+        if self.sealed && i == self.exit {
+            Op::Rect(self.lay.gate.x - HALF, FLOOR + 3, 2 * HALF, SEAL, BEDROCK).paint(c);
+        }
+    }
+
+    /// The seal over the way down, as a box in the world.
+    pub fn seal(&self) -> (i32, i32, i32, i32) {
+        let (x, y) = self.exit_pos();
+        (x - HALF, y + 3, 2 * HALF, SEAL)
+    }
+
+    /// Cuts the shaft that leads on down.
+    pub(crate) fn cut_gate(&mut self) {
+        use Op::*;
+        let gx = self.lay.gate.x;
+        let down = &mut self.rooms[self.exit].ops;
+        down.push(Rect(gx - HALF, FLOOR, 2 * HALF, ROOM_H - FLOOR, EMPTY));
+        for x in [gx - HALF + 4, gx + HALF - 6] {
+            down.push(Rect(x, FLOOR, 2, ROOM_H - FLOOR, GRATE));
+        }
+        down.push(Rect(gx - HALF, FLOOR, 2 * HALF, 3, GRATE));
+        down.push(Rect(gx - HALF + 4, FLOOR + 24, 2 * HALF - 8, 3, GRATE));
+        // Nothing lies in front of it.
+        down.push(Rect(gx - 18, FLOOR - 38, 36, 38, EMPTY));
+        if !self.lay.lone {
+            self.gaps.push((self.lay.gate.col * ROOM_W + gx - HALF, self.h * ROOM_H - RIM, 2 * HALF, RIM));
+        }
+    }
+
+    /// Cuts the ways to whatever lies around it: the shaft it is reached by and
+    /// the one that leads on, fissures, and passages to either side.
+    fn open_up(&mut self) {
+        use Op::*;
+        self.cut_gate();
+        let (lay, h, sx) = (self.lay, self.h * ROOM_H, self.lay.from.x);
+        if lay.lone {
+            return;
+        }
+        let up = &mut self.rooms[self.start].ops;
+        up.push(Rect(sx - HALF, 0, 2 * HALF, CEIL + 34, EMPTY));
+        for x in [sx - HALF + 4, sx + HALF - 6] {
+            up.push(Fill(x, 0, 2, FLOOR, GRATE));
+        }
+        for k in 0..6 {
+            up.push(Rect(sx - HALF + 4, 16 + k * 24, 2 * HALF - 8, 3, GRATE));
+        }
+        self.gaps.push((lay.from.col * ROOM_W + sx - HALF, 0, 2 * HALF, RIM));
+        let mid = |col: i32| if col == 0 { RIFT.0 } else { ROOM_W - RIFT.0 };
+        if let Some(col) = lay.rift {
+            self.gaps.push((col * ROOM_W + mid(col) - RIFT.1, h - RIM, 2 * RIFT.1, RIM));
+        }
+        if let Some(col) = lay.crack {
+            // Something for whoever finds the way, and rungs to go back by.
+            let (x, room) = (mid(col) - RIFT.1, &mut self.rooms[col as usize]);
+            room.ops.push(Rect(x, 0, 2 * RIFT.1, CEIL + 34, EMPTY));
+            for k in 0..5 {
+                room.ops.push(Fill(x, 14 + k * 24, 2 * RIFT.1, 2, GRATE));
+            }
+            room.put(Thing::Prop(Prop::Chest), if col == 0 { 78 } else { ROOM_W - 78 }, FLOOR);
+            self.gaps.push((col * ROOM_W + x, 0, 2 * RIFT.1, RIM));
+        }
+        for (row, x) in [(lay.left, 0), (lay.right, self.w * ROOM_W - RIM)] {
+            if let Some(row) = row {
+                self.gaps.push((x, row * ROOM_H + DOOR_TOP, RIM, FLOOR - DOOR_TOP));
             }
         }
     }
@@ -902,7 +993,7 @@ struct Links {
     /// Tunnels under the floor to the right, and hatches down.
     crawl: Vec<usize>,
     hatch: Vec<(usize, i32)>,
-    /// Closets: cell and side. The first has the well, if there is to be one.
+    /// Closets: cell and side. The first has the fissure, if there is one.
     closets: Vec<(usize, u8)>,
     well: bool,
 }
@@ -913,8 +1004,8 @@ fn is_quiet(t: Theme) -> bool {
 }
 
 impl Links {
-    fn plan(r: &mut Rng, p: &Plan, rooms: &mut [Room], depth: i32, boss: Option<Foe>) -> Links {
-        let mut l = Links::default();
+    fn plan(r: &mut Rng, p: &Plan, rooms: &mut [Room], lay: &Lay) -> Links {
+        let mut l = Links { well: lay.rift.is_some(), ..Links::default() };
         let mut busy = vec![0u8; rooms.len()];
         for i in 0..rooms.len() {
             let Some(to) = p.step(i, RIGHT) else { continue };
@@ -937,33 +1028,11 @@ impl Links {
                 rooms[to].high |= LEFT;
             }
         }
-        // Closets: some, and at least one if the well needs it.
-        l.well = match boss {
-            None => true,
-            Some(Foe::King) => false,
-            Some(_) => depth > 1 && r.chance(35),
-        };
-        let walls = |rooms: &[Room], busy: &[u8]| -> Vec<(usize, u8)> {
-            let fits = |i: usize, d: u8| !is_quiet(rooms[i].theme) && (rooms[i].doors | busy[i] | rooms[i].high) & d == 0 && !(rooms[i].theme == Theme::Chasm && rooms[i].open & DOWN != 0);
-            (0..rooms.len()).flat_map(|i| [(i, LEFT), (i, RIGHT)]).filter(|&(i, d)| fits(i, d)).collect()
-        };
-        let mut spots = walls(rooms, &busy);
-        // The well comes first: a wall is kept whole for it if there is no other.
-        while l.well && spots.is_empty() {
-            if let Some(i) = l.high.pop() {
-                rooms[i].high &= !RIGHT;
-                rooms[i + 1].high &= !LEFT;
-            } else if let Some((i, _)) = l.thin.pop() {
-                for (i, d) in [(i, RIGHT), (i + 1, LEFT)] {
-                    busy[i] &= !d;
-                    rooms[i].ways &= !d;
-                }
-            } else {
-                break;
-            }
-            spots = walls(rooms, &busy);
-        }
-        let mut want = 1 + l.well as usize + (depth > 2) as usize + r.chance(50) as usize;
+        // The fissure is behind the outermost wall.
+        l.closets.extend(lay.rift.map(|c| (((p.h - 1) * p.w + c) as usize, if c == 0 { LEFT } else { RIGHT })));
+        let fits = |i: usize, d: u8| !is_quiet(rooms[i].theme) && (rooms[i].doors | busy[i] | rooms[i].high) & d == 0 && !(rooms[i].theme == Theme::Chasm && rooms[i].open & DOWN != 0);
+        let mut spots: Vec<(usize, u8)> = (0..rooms.len()).flat_map(|i| [(i, LEFT), (i, RIGHT)]).filter(|&(i, d)| fits(i, d) && l.closets.iter().all(|c| c.0 != i)).collect();
+        let mut want = 1 + (lay.depth > 2) as usize + r.chance(50) as usize;
         while want > 0 && !spots.is_empty() {
             let (i, d) = spots.swap_remove(r.range(0, spots.len() as i32 - 1) as usize);
             // One to a room.
@@ -974,7 +1043,6 @@ impl Links {
         for &(i, d) in &l.closets {
             rooms[i].closet |= d;
         }
-        l.well &= !l.closets.is_empty();
         l
     }
 
@@ -1012,9 +1080,6 @@ impl Links {
             let (rx, ry) = (f.rooms[i].x * ROOM_W, f.rooms[i].y * ROOM_H);
             f.cracks.push(Crack { x: rx + x, y: ry + y, w, h, m });
         };
-        // Nothing lies in front of the way down.
-        let (e, x) = (f.exit, f.exit_x);
-        f.rooms[e].ops.push(Rect(x - 18, FLOOR - 38, 36, 38, EMPTY));
         for &(i, m) in &self.thin {
             f.rooms[i].ops.extend([Rect(ROOM_W - WALL - 8, DOOR_TOP, WALL + 8, FLOOR - DOOR_TOP, EMPTY), Rect(ROOM_W - 4, DOOR_TOP, 4, FLOOR - DOOR_TOP, m)]);
             f.rooms[i + 1].ops.extend([Rect(0, DOOR_TOP, WALL + 8, FLOOR - DOOR_TOP, EMPTY), Rect(0, DOOR_TOP, 4, FLOOR - DOOR_TOP, m)]);
@@ -1061,6 +1126,7 @@ impl Links {
             let mid = flip(34, 0);
             let room = &mut f.rooms[i];
             if well {
+                room.ops.extend([Rect(mid - RIFT.1, FLOOR, 2 * RIFT.1, ROOM_H - FLOOR, EMPTY), Rect(mid - RIFT.1, FLOOR + 14, 2 * RIFT.1, 2, GRATE)]);
                 f.well = Some((rx + mid, ry + FLOOR));
                 continue;
             }

@@ -98,6 +98,11 @@ pub struct Ball {
 }
 
 impl Ball {
+    /// A ball in hand.
+    pub(crate) fn at((x, y): (f32, f32)) -> Ball {
+        Ball { x, y, was: (x, y), trace: [(x, y); TRACE], ..Ball::default() }
+    }
+
     pub fn speed(&self) -> f32 {
         self.vx.hypot(self.vy)
     }
@@ -214,7 +219,7 @@ impl Run {
         let mid = self.p.a.mid();
         // Left behind by some leap through space, or on arriving.
         if (b.x - mid.0).hypot(b.y - mid.1) > self.p.reach() * 3.5 {
-            b = Ball { x: mid.0, y: mid.1, was: mid, trace: [mid; TRACE], ..Ball::default() };
+            b = Ball::at(mid);
         }
         // A dodge, or anything else that ends a blow, ends the whirling too.
         if self.p.swing.is_none() && matches!(b.way, Way::Spin | Way::Tap) {

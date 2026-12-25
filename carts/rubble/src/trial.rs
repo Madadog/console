@@ -10,8 +10,8 @@ use crate::sim::*;
 
 /// A trial under way.
 pub struct Trial {
-    /// Its plinth, among the sites, and the corner of its room.
-    site: usize,
+    /// Its plinth's place, and the corner of its room.
+    site: (i32, i32),
     x: i32,
     y: i32,
     pub wave: i32,
@@ -114,7 +114,7 @@ impl Run {
         if room.doors & DOWN != 0 {
             shut(SHAFT.0, FLOOR + 5, SHAFT.1 - SHAFT.0, 6);
         }
-        self.trial = Some(Trial { site, x, y, wave: 0, t: -PAUSE, coming: Vec::new(), seal, away: 0 });
+        self.trial = Some(Trial { site: (s.x, s.y), x, y, wave: 0, t: -PAUSE, coming: Vec::new(), seal, away: 0 });
         self.cues.push(Cue::Say("THE DOORS ARE SHUT. HOLD OUT"));
         self.cues.push(Cue::Quake(s.x as f32, s.y as f32));
         self.shut_doors();
@@ -122,7 +122,7 @@ impl Run {
 
     /// Whether this floor's trial is won, and its relics wait.
     pub fn trial_won(&self) -> bool {
-        self.tricks.offers.iter().any(|o| self.sites[o.0].kind == SiteKind::Trial)
+        self.sites.iter().any(|s| s.kind == SiteKind::Trial && s.offer.is_some())
     }
 
     /// Fills whatever is open in the doorways: nothing breaks it.
@@ -144,7 +144,9 @@ impl Run {
         }
         if t.away > GONE {
             self.cues.push(Cue::Say("THE TRIAL IS LOST"));
-            self.sites[t.site].used = true;
+            if let Some(s) = self.sites.iter_mut().find(|s| (s.x, s.y) == t.site) {
+                s.used = true;
+            }
             return self.open_doors(&t.seal);
         }
         // A husk that lies in a heap is not done yet.
@@ -186,7 +188,8 @@ impl Run {
     }
 
     /// Lays out three relics on the plinth.
-    fn win_trial(&mut self, site: usize) {
+    fn win_trial(&mut self, at: (i32, i32)) {
+        let Some(site) = self.sites.iter().position(|s| (s.x, s.y) == at) else { return };
         let mut pool: Vec<Relic> = RELICS.iter().copied().filter(|r| !self.p.owns(*r)).collect();
         let mut cards = [None; 3];
         for c in &mut cards {
@@ -202,7 +205,7 @@ impl Run {
             return self.cues.push(Cue::Say("NO RELICS LEFT: ONE MORE BOON INSTEAD"));
         }
         self.cues.push(Cue::Say("YOU HELD OUT. CHOOSE A RELIC"));
-        self.tricks.offers.push((site, Pick { why: Why::Site(site), cards, prices: [Price::Free; 3] }));
+        self.sites[site].offer = Some(Pick { why: Why::Site(site), cards, prices: [Price::Free; 3] });
     }
 
     /// Who comes in a wave, and where.

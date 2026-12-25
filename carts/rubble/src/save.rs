@@ -1,7 +1,9 @@
 //! What is kept between sessions, as bytes: the best of all runs, and the run
 //! under way as it was on arriving at its floor.
 
+use crate::atlas::*;
 use crate::gen::*;
+use crate::world::World;
 use crate::relics::RELICS;
 use crate::sim::*;
 
@@ -18,6 +20,8 @@ pub struct Best {
 pub struct Kept {
     pub class: Class,
     pub seed: u32,
+    /// The part of the world it is in.
+    pub tract: Tract,
     pub depth: i32,
     pub route: Route,
     pub level: i32,
@@ -102,6 +106,7 @@ impl Kept {
         Kept {
             class: p.class,
             seed: run.seed,
+            tract: run.tract(),
             depth: run.depth,
             route: run.route,
             level: p.level,
@@ -122,14 +127,24 @@ impl Kept {
         }
     }
 
-    /// Its floor, to be made bit by bit.
-    pub fn floor(&self) -> Works {
-        Floor::begin(self.seed, self.depth, self.route)
+    /// The part of the world it is in, to be made bit by bit.
+    pub fn place(&self) -> Works {
+        Floor::of(self.seed, Tract::START)
     }
 
-    /// Goes on from here, on that floor.
-    pub fn resume(&self, floor: Floor) -> Run {
-        let mut run = Run::on(floor, self.class);
+    /// The world as it was left.
+    pub fn world(&self, floor: Floor) -> World {
+        World::new(floor)
+    }
+
+    /// Where the player is.
+    pub fn at(&self) -> (f32, f32) {
+        (0.0, 0.0)
+    }
+
+    /// Goes on from here.
+    pub fn resume(&self, world: World) -> Run {
+        let mut run = Run::start(world, self.class);
         (run.rng, run.kills, run.ticks) = (Rng(self.rng), self.kills, self.ticks);
         let p = &mut run.p;
         (p.hp, p.max_hp, p.gold) = (self.hp, self.max_hp, self.gold);
@@ -186,6 +201,7 @@ fn read_run(i: &mut In) -> Option<Kept> {
         route: Route { biome: i.at(&BIOMES)?, twist: i.at(&TWISTS)? },
         element: i.at(&ELEMENTS)?,
         seed: i.n()?,
+        tract: Tract::START,
         depth: i.n()? as i32,
         level: i.n()? as i32,
         rng: i.n()?,

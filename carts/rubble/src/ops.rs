@@ -5,7 +5,7 @@ use crate::cells::*;
 use crate::gen::*;
 
 /// Smooth 1D noise in 0..1, one bump about every `step` cells.
-fn bumps(x: i32, step: i32, seed: u32) -> f32 {
+pub(crate) fn bumps(x: i32, step: i32, seed: u32) -> f32 {
     let (i, f) = (x.div_euclid(step), x.rem_euclid(step) as f32 / step as f32);
     let v = |i| (hash(i, 0, seed) & 1023) as f32 / 1023.0;
     let t = f * f * (3.0 - 2.0 * f);
@@ -13,7 +13,7 @@ fn bumps(x: i32, step: i32, seed: u32) -> f32 {
 }
 
 /// Smooth 2D noise in 0..1.
-fn clouds(x: i32, y: i32, step: i32, seed: u32) -> f32 {
+pub(crate) fn clouds(x: i32, y: i32, step: i32, seed: u32) -> f32 {
     let (i, fx) = (x.div_euclid(step), x.rem_euclid(step) as f32 / step as f32);
     let (j, fy) = (y.div_euclid(step), y.rem_euclid(step) as f32 / step as f32);
     let v = |i, j| (hash(i, j, seed) & 1023) as f32 / 1023.0;
@@ -22,7 +22,7 @@ fn clouds(x: i32, y: i32, step: i32, seed: u32) -> f32 {
     top + (low - top) * fy
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) enum Op {
     Rect(i32, i32, i32, i32, Mat),
     /// Like `Rect`, but only over empty cells.
@@ -44,6 +44,8 @@ pub(crate) enum Op {
     /// Turns patches of one material in a box into another: box, from, to,
     /// percent, size of the patches, seed.
     Patch(i32, i32, i32, i32, Mat, Mat, u8, u8, u32),
+    /// Open country: sky, and the ground under it.
+    Land(std::sync::Arc<crate::lands::Ground>),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -95,6 +97,7 @@ impl Op {
             Slope(x, y, w, h, m) => Slope(x + dx, y + dy, w, h, m),
             Web(x, y, r) => Web(x + dx, y + dy, r),
             Patch(x, y, w, h, a, b, n, s, seed) => Patch(x + dx, y + dy, w, h, a, b, n, s, seed),
+            Land(_) => self,
         }
     }
 
@@ -108,6 +111,7 @@ impl Op {
             Op::Slope(x, y, w, h, _) => (x, y - h.abs(), w, h.abs()),
             Op::Web(x, y, r) => (x - r, y - r, r * 2 + 1, r * 2 + 1),
             Op::Cave(h) => (h.x, h.y, ROOM_W, ROOM_H),
+            Op::Land(_) => (0, 0, ROOM_W, ROOM_H),
         }
     }
 
@@ -171,6 +175,7 @@ impl Op {
                     *c = m
                 }
             }),
+            Op::Land(ref g) => g.paint(to),
             Op::Cave(h) => h.paint(to),
         }
     }

@@ -66,6 +66,18 @@ fn loose(m: Mat) -> bool {
     info(m).kind == Kind::Powder && m != COIN
 }
 
+/// Shuts the husks that lie where a coffin stands up in it.
+pub(crate) fn entomb<'a>(mobs: &mut [Mob], things: impl Iterator<Item = &'a (Thing, i32, i32)> + Clone) {
+    for m in mobs.iter_mut().filter(|m| m.kind == Foe::Husk) {
+        let (x, feet) = (m.a.mid().0, m.a.y + m.a.h as f32);
+        let near = |t: &(Thing, i32, i32)| matches!(t.0, Thing::Prop(Prop::Sarcophagus)) && (t.1 as f32 - x).abs() < 4.0 && (t.2 as f32 - feet).abs() < 12.0;
+        if things.clone().any(near) {
+            m.act = Act::Hide;
+            m.a.y -= 8.0;
+        }
+    }
+}
+
 impl Run {
     // ----------------------------------------------------------------- scarabs
 
@@ -235,18 +247,6 @@ impl Run {
                 }
             }
             _ => self.chase(m, l, speed),
-        }
-    }
-
-    /// Shuts the husks that lie where a coffin stands up in it.
-    pub(crate) fn entomb(&mut self) {
-        for m in self.mobs.iter_mut().filter(|m| m.kind == Foe::Husk) {
-            let (x, feet) = (m.a.mid().0, m.a.y + m.a.h as f32);
-            let near = |t: &&(Thing, i32, i32)| matches!(t.0, Thing::Prop(Prop::Sarcophagus)) && (t.1 as f32 - x).abs() < 4.0 && (t.2 as f32 - feet).abs() < 12.0;
-            if self.world.floor.rooms.iter().flat_map(|r| &r.things).find(near).is_some() {
-                m.act = Act::Hide;
-                m.a.y -= 8.0;
-            }
         }
     }
 

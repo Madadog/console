@@ -18,6 +18,7 @@
 pub mod actor;
 pub mod arms;
 pub mod art;
+pub mod atlas;
 pub mod art_foes;
 mod art_bosses;
 mod art_buried;
@@ -38,6 +39,7 @@ mod halls;
 pub mod hang;
 pub mod nav;
 pub mod icons;
+mod lands;
 pub mod machines;
 mod mason;
 pub mod mods;
@@ -45,6 +47,7 @@ mod ops;
 mod people;
 pub mod player;
 pub mod props;
+pub mod realm;
 pub mod relics;
 mod rooms;
 mod rooms_buried;
@@ -55,6 +58,7 @@ pub mod shots;
 pub mod sim;
 pub mod sites;
 pub mod status;
+mod streams;
 pub mod wits;
 pub mod tools;
 pub mod trial;
@@ -106,6 +110,8 @@ mod tests_classes;
 mod tests_clock;
 #[cfg(test)]
 mod tests_foes;
+#[cfg(test)]
+mod tests_realm;
 #[cfg(test)]
 mod tests_relics;
 #[cfg(test)]

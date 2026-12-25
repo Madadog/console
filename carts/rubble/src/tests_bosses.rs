@@ -19,7 +19,7 @@ fn den(kind: Foe, nth: u32, class: Class) -> Run {
     let depth = (1..=LAST_FLOOR).find(|&d| bosses_of(d).contains(&kind)).unwrap();
     let seed = (0..).filter(|&s| boss_of(depth, s) == Some(kind)).nth(nth as usize).unwrap();
     let route = Route { biome: if depth == 1 { Biome::Keep } else { BIOMES[(nth as usize + depth as usize) % BIOMES.len()] }, twist: Twist::Plain };
-    let mut r = Run::new(seed, class);
+    let mut r = on_floor(seed, class);
     (r.depth, r.route) = (depth, route);
     r.world = World::new(Floor::new(seed, depth, route));
     r.arrive();
@@ -226,15 +226,14 @@ fn the_worm_digs_but_spares_the_ways_in_and_out() {
     }
 }
 
-/// The boss is dead: can one get from where the player stands to the stairs?
+/// The boss is dead: can one get from where the player stands to the way down?
 fn walks_out(mut r: Run) {
     r.view = None;
-    let depth = r.depth;
     let mut bot = crate::bot::Bot::new(true);
     let out = (0..60 * 60).any(|_| {
         bot.play(&mut r);
         r.p.hp = r.p.max_hp;
-        matches!(r.state, State::Choose(Pick { why: Why::Stairs, .. })) || r.depth > depth
+        r.at_exit()
     });
     assert!(out, "stuck at {:?}, {}", r.p.a.mid(), bot.tell());
 }
@@ -322,7 +321,7 @@ fn a_stunned_worm_comes_out_and_lies_there() {
 // ---------------------------------------------------------------------- engine
 
 /// An engine in its hall, wide awake, and the player close by.
-fn works() -> (Run, usize) {
+pub(crate) fn works() -> (Run, usize) {
     let mut r = den(Foe::Engine, 0, Class::Sword);
     (r.p.hp, r.p.max_hp) = (1e6, 1e6);
     let i = whose(&r, Foe::Engine);
@@ -401,8 +400,11 @@ fn the_engine_can_always_be_hurt_and_the_most_when_its_core_is_open() {
 fn an_arm_of_the_engine_strikes_its_lane_and_jams_on_a_boulder() {
     let (mut r, i) = works();
     still(&mut r);
-    let lane = r.hunt.plant.arms.iter().map(|a| a.x).min_by_key(|x| (*x as f32 - r.p.a.mid().0).abs() as i32).unwrap();
-    let floor = r.hunt.plant.floor as f32;
+    // One over solid ground, and not over the ducts: it strikes there twice.
+    let under = r.hunt.plant.floor;
+    let solid = |x: i32| (x - 12..x + 12).all(|x| (under..under + 20).all(|y| r.world.grid.kind(x, y) == Kind::Solid));
+    let lane = r.hunt.plant.arms.iter().map(|a| a.x).filter(|x| solid(*x)).min_by_key(|x| (*x as f32 - r.p.a.mid().0).abs() as i32).unwrap();
+    let floor = under as f32;
     // On the lane, and beside it.
     for (off, hit) in [(0.0, true), (17.0, false)] {
         (r.p.a, r.p.safe) = (Actor::new(lane as f32 + off, floor, 8, 14), 0);

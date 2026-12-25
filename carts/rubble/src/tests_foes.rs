@@ -4,6 +4,7 @@ use crate::art;
 use crate::cells::*;
 use crate::gen::*;
 use crate::sim::*;
+use crate::tests::on_floor;
 use crate::tests::{arena, block, count};
 use crate::world::*;
 
@@ -37,7 +38,7 @@ fn line_up() {
 /// An empty hall with a floor at y = 300 from x = 20 to 492, the player in
 /// the middle with a lot of health, and nobody else.
 pub(crate) fn hall() -> Run {
-    let mut r = Run::new(3, Class::Sword);
+    let mut r = on_floor(3, Class::Sword);
     r.world = arena();
     r.mobs.clear();
     r.loot.clear();
@@ -575,7 +576,7 @@ fn forty_awake_foes_are_cheap() {
 fn nobody_ends_up_in_a_wall() {
     let (mut wedged, mut ghosts, mut sunk) = (Vec::new(), 0, Vec::new());
     for seed in [2, 9, 17, 30] {
-        let mut r = Run::new(seed, CLASSES[seed as usize % CLASSES.len()]);
+        let mut r = on_floor(seed, CLASSES[seed as usize % CLASSES.len()]);
         let mut bot = crate::bot::Bot::new(true);
         let mut since = std::collections::HashMap::new();
         for t in 0..60 * 100 {

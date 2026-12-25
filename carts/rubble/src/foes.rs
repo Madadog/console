@@ -436,15 +436,12 @@ impl Run {
         let far = |m: &Mob| !self.world.grid.holds(m.a.x as i32, m.a.y as i32, m.a.x as i32 + m.a.w, m.a.y as i32 + m.a.h, 14);
         // The worm and the engine never leave.
         let Some(i) = self.mobs.iter().position(|m| m.kind.is_boss() && m.awake && !m.thrall && !matches!(m.kind, Foe::Worm | Foe::Engine) && far(m)) else { return };
-        let what = self.mobs[i].kind;
-        let mut things = self.world.floor.rooms.iter().flat_map(|r| &r.things);
-        let Some(&(_, x, y)) = things.find(|t| matches!(t.0, Thing::Foe(f) if f == what)) else { return };
-        if (px - x as f32).abs() < 150.0 && (py - y as f32).abs() < 100.0 {
-            return;
-        }
         let m = &mut self.mobs[i];
-        m.a = Actor { face: m.a.face, ..Actor::new(x as f32, y as f32, m.a.w, m.a.h) };
-        (m.awake, m.act, m.leap, m.stun, m.lost, m.pick) = (false, Act::Roam, None, 0, 0, 0);
+        let Some(home) = self.world.floors().find(|f| f.boss() == Some(m.kind)) else { return };
+        let near = |t: &&(Thing, i32, i32)| (px - t.1 as f32).abs() < 150.0 && (py - t.2 as f32).abs() < 100.0;
+        if !home.rooms.iter().flat_map(|r| &r.things).filter(|t| matches!(t.0, Thing::Foe(f) if f == m.kind)).any(|t| near(&t)) {
+            crate::realm::send_home(m, home);
+        }
     }
 
     /// What foes are after: the player, or a lure.
@@ -525,11 +522,10 @@ impl Run {
             }
         }
         if m.ghost() {
-            // It stays on the floor's map, and in the loaded part of it.
-            let g = &self.world.grid;
-            let (w, h) = (self.world.floor.w * ROOM_W, self.world.floor.h * ROOM_H);
-            let (x0, y0) = (g.x0.max(0) + 16, g.y0.max(0) + 16);
-            let (x1, y1) = ((g.x0 + N).min(w) - 16 - m.a.w, (g.y0 + N).min(h) - 10 - m.a.h);
+            // It stays in the loaded part of the floor the player is on.
+            let (g, (fx, fy, w, h)) = (&self.world.grid, self.world.floor.bounds());
+            let (x0, y0) = (g.x0.max(fx) + 16, g.y0.max(fy) + 16);
+            let (x1, y1) = ((g.x0 + N).min(fx + w) - 16 - m.a.w, (g.y0 + N).min(fy + h) - 10 - m.a.h);
             m.a.x = (m.a.x + m.a.vx * DT).clamp(x0 as f32, x1 as f32);
             m.a.y = (m.a.y + m.a.vy * DT).clamp(y0 as f32, y1 as f32);
         } else {

@@ -17,6 +17,8 @@ pub struct Site {
     pub x: i32,
     pub y: i32,
     pub used: bool,
+    /// What it has on offer, once looked at.
+    pub offer: Option<Pick>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -24,9 +26,8 @@ pub enum Card {
     Boon(Boon),
     Mod(Mod),
     Tool(Tool),
-    Route(Route),
     Relic(Relic),
-    /// At the last way out: up and away with what there is, or further down.
+    /// At the way out: up and away with what there is, or further down.
     Out,
     Deeper,
     /// Heals `DRAUGHT.1`.
@@ -47,8 +48,8 @@ pub enum Price {
 /// Where the cards come from.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Why {
-    Stairs,
-    Route,
+    /// A boon that is owed, at a waystone.
+    Boon,
     /// The way out is open.
     End,
     /// A site, by index.
@@ -130,43 +131,27 @@ impl Run {
         pool[self.rng.range(0, pool.len() as i32 - 1) as usize]
     }
 
-    /// At the way down: a boon, one more for each new level, then a route.
-    pub(crate) fn stairs(&mut self) {
-        self.p.picks += 1;
-        self.next_step();
-    }
-
-    /// At the last floor's way out, and at every one after it.
+    /// Under the king's throne, where the way out is.
     pub(crate) fn threshold(&mut self) {
         self.state = State::Choose(Pick::free(Why::End, [Some(Card::Out), Some(Card::Deeper), None]));
     }
 
-    /// The next choice on the stairs.
-    fn next_step(&mut self) {
-        let pick = if self.p.picks > 0 {
-            let pool = self.boon_pool();
-            Pick::free(Why::Stairs, self.three(pool, |b| b.rank().0, Card::Boon))
-        } else {
-            let [a, b] = self.routes();
-            Pick::free(Why::Route, [Some(Card::Route(a)), Some(Card::Route(b)), None])
-        };
-        // Out of boons altogether: go on.
-        if pick.cards.iter().all(|c| c.is_none()) {
-            self.p.picks = 0;
-            return self.next_step();
+    /// The next of the boons that are owed, or back to the game.
+    pub(crate) fn next_boon(&mut self) {
+        self.state = State::Play;
+        if self.p.picks > 0 {
+            let pick = self.owed.take().unwrap_or_else(|| {
+                let pool = self.boon_pool();
+                Pick::free(Why::Boon, self.three(pool, |b| b.rank().0, Card::Boon))
+            });
+            if pick.cards.iter().all(|c| c.is_none()) {
+                // Out of boons altogether.
+                self.p.picks = 0;
+            } else {
+                self.owed = Some(pick);
+                self.state = State::Choose(pick);
+            }
         }
-        self.state = State::Choose(pick);
-    }
-
-    /// Two ways on: places unlike this one and each other, and never two
-    /// without a twist.
-    fn routes(&mut self) -> [Route; 2] {
-        let mut biomes: Vec<Biome> = BIOMES.iter().copied().filter(|b| *b != self.route.biome).collect();
-        let mut twists = TWISTS.to_vec();
-        std::array::from_fn(|_| Route {
-            biome: biomes.swap_remove(self.rng.range(0, biomes.len() as i32 - 1) as usize),
-            twist: twists.swap_remove(self.rng.range(0, twists.len() as i32 - 1) as usize),
-        })
     }
 
     pub fn can_pay(&self, p: Price) -> bool {
@@ -211,19 +196,13 @@ impl Run {
                 self.cues.push(Cue::Won);
                 return true;
             }
-            Card::Deeper => {
-                self.stairs();
-                return true;
-            }
-            Card::Route(r) => {
-                self.descend(r);
-                return true;
-            }
+            Card::Deeper => {}
         }
         match pick.why {
-            Why::Stairs => {
+            Why::Boon => {
                 self.p.picks -= 1;
-                self.next_step();
+                self.owed = None;
+                self.next_boon();
             }
             Why::Site(s) if self.sites[s].kind == SiteKind::Shop => {
                 // A shop stays open until it is sold out.
@@ -235,23 +214,22 @@ impl Run {
                 }
             }
             Why::Site(s) => self.close(s),
-            Why::Route | Why::End => self.state = State::Play,
+            Why::End => self.state = State::Play,
         }
         true
     }
 
-    /// Walks away from a site; what it offers stays as it is.
+    /// Walks away; what is on offer stays as it is.
     pub fn leave(&mut self) -> bool {
-        let State::Choose(Pick { why: Why::Site(_), .. }) = self.state else { return false };
-        self.state = State::Play;
-        true
+        let away = matches!(self.state, State::Choose(_) | State::Map);
+        if away {
+            self.state = State::Play;
+        }
+        away
     }
 
     fn offer(&mut self, s: usize, pick: Pick) {
-        match self.tricks.offers.iter_mut().find(|o| o.0 == s) {
-            Some(o) => o.1 = pick,
-            None => self.tricks.offers.push((s, pick)),
-        }
+        self.sites[s].offer = Some(pick);
         self.state = State::Choose(pick);
     }
 
@@ -274,9 +252,9 @@ impl Run {
         }
     }
 
-    /// Buys a draught of health, between floors.
+    /// Buys a draught of health, at a waystone.
     pub fn buy_draught(&mut self) -> bool {
-        let State::Choose(Pick { why: Why::Stairs | Why::Route | Why::End, .. }) = self.state else { return false };
+        let State::Choose(Pick { why: Why::Boon | Why::End, .. }) = self.state else { return false };
         let price = self.cost(DRAUGHT.0);
         let ok = self.p.gold >= price && self.p.hp < self.p.max_hp;
         if ok {
@@ -296,11 +274,12 @@ impl Run {
     /// Uses the site in reach. Returns whether there was one.
     pub(crate) fn use_site(&mut self) -> bool {
         let Some(s) = self.near_site() else { return false };
-        if let Some(&(_, pick)) = self.tricks.offers.iter().find(|o| o.0 == s) {
-            self.state = State::Choose(pick);
+        let why = Why::Site(s);
+        if let Some(pick) = self.sites[s].offer {
+            // Others may have come or gone since, and it has another number.
+            self.state = State::Choose(Pick { why, ..pick });
             return true;
         }
-        let why = Why::Site(s);
         let pick = match self.sites[s].kind {
             SiteKind::Fountain => {
                 if self.p.hp >= self.p.max_hp {
@@ -314,6 +293,10 @@ impl Run {
             }
             SiteKind::Trial => {
                 self.begin_trial(s);
+                return true;
+            }
+            SiteKind::Waystone => {
+                self.touch_stone();
                 return true;
             }
             SiteKind::Armory => {

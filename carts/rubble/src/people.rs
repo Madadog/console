@@ -17,6 +17,8 @@ pub(crate) struct Scout {
     y: i32,
     /// Where the player arrives, from the corner of this room.
     start: (i32, i32),
+    /// How far in from the left the way down is.
+    gate: i32,
 }
 
 const AREA: usize = (ROOM_W * ROOM_H) as usize;
@@ -35,7 +37,7 @@ impl Scout {
         let room = &f.rooms[i];
         let stops: [bool; 256] = std::array::from_fn(|m| INFO.get(m).is_some_and(|i| matches!(i.kind, Kind::Solid | Kind::Powder | Kind::Body)) && !is_platform(m as Mat));
         let firm = px.iter().map(|&m| stops[m as usize]).collect();
-        let mut s = Scout { px, firm, open: vec![false; AREA], x: room.x * ROOM_W, y: room.y * ROOM_H, start: (0, 0) };
+        let mut s = Scout { px, firm, open: vec![false; AREA], x: room.x * ROOM_W, y: room.y * ROOM_H, start: (0, 0), gate: f.lay.gate.x };
         let (sx, sy) = f.start_pos();
         s.start = (sx - s.x, sy - s.y);
         // Flood from the doors and the open sides.
@@ -303,7 +305,7 @@ fn at_home(t: Theme) -> Option<Foe> {
 /// it is for.
 pub fn budget(room: &Room, route: Route, depth: i32) -> i32 {
     let share = match room.theme {
-        Theme::Start | Theme::Shop | Theme::Shrine | Theme::Arena | Theme::Trial => return 0,
+        Theme::Start | Theme::Shop | Theme::Shrine | Theme::Arena | Theme::Trial | Theme::Open => return 0,
         Theme::Vault | Theme::Armory => 1.2,
         Theme::Barracks | Theme::Nest => 1.25,
         // The two halves of a big room are filled one by one.
@@ -380,7 +382,7 @@ pub(crate) fn people(r: &mut Rng, room: &mut Room, s: &mut Scout, route: Route, 
     if room.theme == Theme::Exit {
         // Someone minds the stairs.
         let f = if depth < 3 { Foe::Brute } else { Foe::Guard };
-        room.put(elite(r, f), 176, FLOOR);
+        room.put(elite(r, f), if s.gate < 128 { 80 } else { 176 }, FLOOR);
         left -= 5;
     }
     let big = s.spots(room, 18, 28);

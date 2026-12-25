@@ -1,5 +1,6 @@
 //! Menus, cards and what is written over the picture.
 
+use crate::atlas::Tract;
 use crate::game::*;
 use crate::gen::*;
 use crate::gen::{DOWN, LEFT, RIGHT, UP};
@@ -117,18 +118,18 @@ impl Game {
         }
     }
 
-    /// Hides the game while a floor is made.
-    pub(crate) fn draw_stairs(&self) {
-        let (depth, place) = match &self.screen {
-            _ if self.works.is_some() => self.going.as_ref().map_or((1, FIRST.biome), |k| (k.depth, k.route.biome)),
-            Screen::Run(run) if run.state == State::Down => (run.depth, run.route.biome),
+    /// Hides the game while the place it goes on at is made.
+    pub(crate) fn draw_curtain(&self) {
+        let at = match &self.screen {
+            _ if self.works.is_some() || self.dawn.is_some() => self.going.as_ref().map_or(Tract::START, |k| k.tract),
+            Screen::Run(run) if run.state == State::Down => run.heading(),
             _ => return,
         };
         cls(0x0A0612FF);
         font(FONT_8X8, 1);
-        centered!(W / 2, 98, PAPER, "FLOOR {depth}");
+        text_centered(at.place().name(), W / 2, 98, PAPER);
         font(FONT_MICRO, 1);
-        text_centered(place.text().0, W / 2, 112, biome_color(place));
+        text_centered(depth_name(at.depth).as_str(), W / 2, 112, DIM);
     }
 
     /// Says that a bot is playing.
@@ -157,7 +158,7 @@ impl Game {
                 rectfill(0, 0, W, H, 0x08040CD0);
                 return self.draw_pause(run);
             }
-            State::Down => return,
+            State::Down | State::Map => return,
             State::Play => {}
             State::Choose(pick) => return self.draw_pick(run, &pick),
             State::Dead | State::Won => return self.draw_end(run),
@@ -189,13 +190,12 @@ impl Game {
         shaded("LV", 6, 25, PALE);
         shadedf!(16, 25, if p.shine > 0 { GOLD } else { PAPER }, "{}", p.level);
         shadedf!(28, 25, GOLD, "{} GOLD", p.gold);
-        if run.depth > LAST_FLOOR {
-            shadedf!(6, 33, PALE, "FLOOR {}", run.depth);
-        } else {
-            shadedf!(6, 33, PALE, "FLOOR {}/{}", run.depth, LAST_FLOOR);
+        shaded(depth_name(run.tract().depth).as_str(), 6, 33, PALE);
+        if p.picks > 0 {
+            shadedf!(6, 41, if self.t / 24 % 3 > 0 { GOLD } else { PAPER }, "{} BOON{} WAIT{} AT A WAYSTONE", p.picks, if p.picks > 1 { "S" } else { "" }, if p.picks > 1 { "" } else { "S" });
         }
         // The tool in hand, and the one behind it.
-        let mut y = 42;
+        let mut y = if p.picks > 0 { 50 } else { 42 };
         if let Some(&(t, n)) = p.tools.first() {
             let ready = p.tool_wait == 0;
             rrectfill(6, y, 13, 13, 2, INK);
@@ -231,7 +231,7 @@ impl Game {
             let mut s = StrBuf::<32>::new();
             let _ = if t.wave == 0 { write!(s, "THE TRIAL BEGINS") } else { write!(s, "WAVE {} OF {}", t.wave, WAVES) };
             shaded_centered(s.as_str(), W / 2, 203);
-        } else if run.depth == 1 && run.theme() == Theme::Start && self.demo.is_none() {
+        } else if run.ticks < 900 && run.tract().depth == 0 && self.demo.is_none() {
             rectfill(0, 185, W, 31, 0x0A0612A0);
             self.draw_controls(188, PAPER);
         }
@@ -263,7 +263,7 @@ impl Game {
         font(FONT_8X8, 1);
         text_centered("PAUSED", W / 2, 16, PAPER);
         font(FONT_MICRO, 1);
-        centered!(W / 2, 28, DIM, "{}, LEVEL {}   FLOOR {}: {}   {} KILLS   {}:{:02}", p.class.stats().name, p.level, run.depth, run.route.biome.text().0, run.kills, secs / 60, secs % 60);
+        centered!(W / 2, 28, DIM, "{}, LEVEL {}   {}: {}   {} KILLS   {}:{:02}", p.class.stats().name, p.level, run.tract().place().name(), depth_name(run.tract().depth).as_str(), run.kills, secs / 60, secs % 60);
         self.draw_list(p, 42);
         self.draw_controls(174, DIM);
         let (on, up, later) = if self.pad { ("START", "B", "Y") } else { ("P", "G", "L") };
@@ -346,13 +346,14 @@ impl Game {
             return;
         }
         font(FONT_8X8, 2);
-        text_centered(if won && run.depth > LAST_FLOOR { "OUT, AT LAST" } else if won { "YOU GOT OUT" } else { "BURIED" }, W / 2, 18, if won { GOLD } else { BLOOD_RED });
+        text_centered(if won && run.deepest > LAST_FLOOR { "OUT, AT LAST" } else if won { "YOU GOT OUT" } else { "BURIED" }, W / 2, 18, if won { GOLD } else { BLOOD_RED });
         font(FONT_MICRO, 1);
         let secs = run.ticks / 60;
-        if run.depth > LAST_FLOOR {
-            centered!(W / 2, 42, PAPER, "{}, LEVEL {}, ON FLOOR {}, {} PAST THE END", p.class.stats().name, p.level, run.depth, run.depth - LAST_FLOOR);
+        let at = run.tract();
+        if at.depth > 0 {
+            centered!(W / 2, 42, PAPER, "{}, LEVEL {}, {} LAYERS UNDER {}", p.class.stats().name, p.level, at.depth, at.place().name());
         } else {
-            centered!(W / 2, 42, PAPER, "{}, LEVEL {}, ON FLOOR {} OF {}", p.class.stats().name, p.level, run.depth, LAST_FLOOR);
+            centered!(W / 2, 42, PAPER, "{}, LEVEL {}, IN {}", p.class.stats().name, p.level, at.place().name());
         }
         centered!(W / 2, 51, DIM, "{} KILLS   {} GOLD   {}:{:02}", run.kills, p.gold, secs / 60, secs % 60);
         self.draw_list(p, 68);
@@ -373,7 +374,6 @@ impl Game {
         let site = if let Why::Site(s) = pick.why { Some(run.sites[s].kind) } else { None };
         let (head, sub) = match (pick.why, site) {
             (Why::End, _) => ("THE WAY OUT", "DAYLIGHT, OR WHAT LIES UNDER EVERYTHING"),
-            (Why::Route, _) => ("WHERE TO?", "EACH WAY DOWN IS A PLACE, AND A TWIST ON IT"),
             (_, Some(SiteKind::Armory)) => ("ARMORY", "FIT ONE TO YOUR WEAPON"),
             (_, Some(SiteKind::Shrine)) => ("SHRINE", "IT GIVES, AND IT TAKES"),
             (_, Some(SiteKind::Shop)) => ("SHOP", "ALL SALES ARE FINAL"),
@@ -384,7 +384,7 @@ impl Game {
         font(FONT_8X8, 1);
         text_centered(head, W / 2, 26, PAPER);
         font(FONT_MICRO, 1);
-        if pick.why == Why::Stairs && run.p.picks > 1 {
+        if pick.why == Why::Boon && run.p.picks > 1 {
             centered!(W / 2, 39, GOLD, "{} TO CHOOSE", run.p.picks);
         } else {
             text_centered(sub, W / 2, 39, DIM);
@@ -421,7 +421,7 @@ impl Game {
             let can = p.gold >= price && p.hp < p.max_hp;
             let drink = if self.pad { "B" } else { "H" };
             centered!(W / 2, 197, if can { GOLD } else { DIM }, "{drink}: DRINK A DRAUGHT, +{} HEALTH FOR {} GOLD", DRAUGHT.1 as i32, price);
-            centered!(W / 2, 206, PAPER, "{take}: {}", if matches!(pick.why, Why::Route | Why::End) { "GO THERE" } else { "TAKE" });
+            centered!(W / 2, 206, PAPER, "{take}: {}", if pick.why == Why::End { "SO BE IT" } else { "TAKE" });
         }
     }
 
@@ -434,9 +434,6 @@ impl Game {
     fn draw_card(&self, run: &Run, c: &Card, x: i32, y: i32, on: bool) {
         let p = &run.p;
         let mid = x + CW / 2;
-        if let Card::Route(r) = c {
-            return self.draw_route(run, r, x, y, on);
-        }
         let (icon, (name, what), rarity) = match c {
             Card::Boon(b) => (Icon::Boon(*b), b.text(), Some(b.rank().0)),
             Card::Mod(m) => (Icon::Mod(*m), m.text(), Some(m.rarity())),
@@ -444,8 +441,7 @@ impl Game {
             Card::Draught => (Icon::Potion, ("DRAUGHT", "HEALS 40"), None),
             Card::Relic(r) => (Icon::Relic(*r), r.text(), None),
             Card::Out => (Icon::Sky, ("OUT", "UP THE LAST STAIRS, WITH\nALL YOU CARRY"), None),
-            Card::Deeper => (Icon::Stairs, ("DEEPER", "NO END TO IT. IT ONLY\nGETS WORSE, AND RICHER"), None),
-            Card::Route(_) => return,
+            Card::Deeper => (Icon::Stairs, ("NOT YET", "THE SHAFT GOES ON DOWN.\nIT ONLY GETS WORSE"), None),
         };
         let edge = rarity.map_or(icon.color(), rarity_color);
         rectfill(x + 10, y + 1, CW - 20, 1, edge);
@@ -468,29 +464,12 @@ impl Game {
             }
             Card::Relic(_) => write!(s, "RELIC"),
             Card::Out => write!(s, "A WIN"),
-            Card::Deeper => write!(s, "FLOOR {}", run.depth + 1),
+            Card::Deeper => write!(s, "LAYER {}", run.depth + 1),
             _ => Ok(()),
         };
         text_centered(s.as_str(), mid, y + 49, edge);
         for (k, l) in what.split('\n').enumerate() {
             text_centered(l, mid, y + 62 + k as i32 * 8, PALE);
-        }
-    }
-
-    /// A way down: the place, the twist, and how dangerous they are.
-    fn draw_route(&self, run: &Run, r: &Route, x: i32, y: i32, on: bool) {
-        let mid = x + CW / 2;
-        let tint = biome_color(r.biome);
-        rrectfill(x + 4, y + 4, CW - 8, 13, 3, (tint & !255) | 0x50);
-        text_centered(r.biome.text().0, mid, y + 8, if on { GOLD } else { PAPER });
-        let y1 = text_block(r.biome.text().1, mid, y + 21, 27, PALE);
-        rectfill(x + 20, y1 + 1, CW - 40, 1, 0x4A4060FF);
-        text_centered(r.twist.text().0, mid, y1 + 6, tint);
-        text_block(r.twist.text().1, mid, y1 + 15, 27, PALE);
-        let n = danger(r, run.depth + 1);
-        text("DANGER", x + 24, y + CH - 11, DIM);
-        for i in 0..6 {
-            rectfill(x + 52 + i * 7, y + CH - 11, 5, 5, if i < n { BLOOD_RED } else { INK });
         }
     }
 
@@ -532,15 +511,21 @@ impl Game {
                 SiteKind::Trial if run.trial.is_some() => ("", "HOLD OUT"),
                 SiteKind::Trial if run.trial_won() => (key, "TAKE A RELIC"),
                 SiteKind::Trial => (key, "BEGIN THE TRIAL: 3 WAVES, THEN A RELIC"),
+                SiteKind::Waystone if run.p.picks > 0 => (key, "CHOOSE A BOON"),
+                SiteKind::Waystone if run.can_travel() => (key, "TRAVEL"),
+                SiteKind::Waystone if run.here_lit() => ("", "WAKE ANOTHER TO TRAVEL"),
+                SiteKind::Waystone => (key, "WAKE THE WAYSTONE"),
             };
             say(s.x, s.y - 44, key, what);
         } else if run.at_exit() {
             let (x, y) = run.world.floor.exit_pos();
-            let (key, what) = if !run.exit_open() { ("", "SEALED WHILE ITS KEEPER STANDS") } else if run.depth >= LAST_FLOOR { (key, "THE WAY OUT") } else { (key, "GO DOWN") };
-            say(x, y - 46, key, what);
-        } else if let Some((x, y)) = run.world.floor.well.filter(|_| run.at_well()) {
-            say(x, y - 48, key, "CLIMB DOWN THE WELL");
-            say(x, y - 40, "", "NO BOON, BUT RICHES BELOW");
+            if !run.exit_open() {
+                say(x, y - 46, "", "SEALED WHILE ITS KEEPER STANDS");
+            } else if run.is_last() {
+                say(x, y - 46, key, "THE WAY OUT");
+            } else {
+                say(x, y - 46, "", "DOWN: DROP THROUGH THE GRATE");
+            }
         }
     }
 
@@ -549,11 +534,11 @@ impl Game {
         let (cw, ch) = (9, 6);
         let (x0, y0) = (W - 6 - f.w * (cw + 2), 6);
         let here = run.room().map(|r| (r.x, r.y));
-        for (r, seen) in f.rooms.iter().zip(&run.seen) {
-            if !seen {
+        for (i, r) in f.rooms.iter().enumerate() {
+            if !run.seen(i) || r.theme == Theme::Open {
                 continue;
             }
-            let (x, y) = (x0 + r.x * (cw + 2), y0 + r.y * (ch + 2));
+            let (x, y) = (x0 + (r.x - f.lay.x) * (cw + 2), y0 + (r.y - f.lay.y) * (ch + 2));
             let c = match r.theme {
                 Theme::Exit => 0x7A9AFFFF,
                 Theme::Vault => GOLD,
@@ -573,9 +558,9 @@ impl Game {
         }
         // Places seen and not yet used.
         for s in run.sites.iter().filter(|s| !s.used) {
-            let Some(i) = f.room_at(s.x, s.y - 8).filter(|i| run.seen[*i]) else { continue };
+            let Some(i) = f.room_at(s.x, s.y - 8).filter(|i| run.seen(*i) && f.rooms[*i].theme != Theme::Open) else { continue };
             let r = &f.rooms[i];
-            rectfill(x0 + r.x * (cw + 2) + 6, y0 + r.y * (ch + 2) + 1, 2, 2, 0x80FFB0FF);
+            rectfill(x0 + (r.x - f.lay.x) * (cw + 2) + 6, y0 + (r.y - f.lay.y) * (ch + 2) + 1, 2, 2, 0x80FFB0FF);
         }
     }
 }
@@ -594,20 +579,20 @@ fn biome_color(b: Biome) -> u32 {
     }
 }
 
-/// How dangerous a way looks, out of 6.
-fn danger(r: &Route, depth: i32) -> i32 {
-    let place = matches!(r.biome, Biome::Foundry | Biome::Glacial | Biome::Ossuary | Biome::Clockworks) as i32;
-    let twist = match r.twist {
-        Twist::Plain | Twist::Feather => 0,
-        Twist::Dark | Twist::Rich | Twist::Flood | Twist::Quake => 1,
-        Twist::Swarm | Twist::Volatile | Twist::Proud => 2,
+/// How far down that is, in words.
+pub(crate) fn depth_name(depth: i32) -> StrBuf<32> {
+    let mut s = StrBuf::<32>::new();
+    let _ = match depth {
+        0 => write!(s, "UNDER THE SKY"),
+        d if d <= LAST_FLOOR => write!(s, "LAYER {d} OF {LAST_FLOOR}"),
+        d => write!(s, "LAYER {d}"),
     };
-    (depth / 3 + 1 + place + twist).min(6)
+    s
 }
 
 /// How many cards wide a choice is laid out.
 pub fn slots(p: &Pick) -> i32 {
-    if matches!(p.why, Why::Route | Why::End) { 2 } else { 3 }
+    if p.why == Why::End { 2 } else { 3 }
 }
 
 /// Top-left corner of card `i` of `n`.

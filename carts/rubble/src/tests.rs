@@ -293,9 +293,14 @@ fn every_room_settles() {
 
 // --------------------------------------------------------------------- the game
 
+/// A run on the first floor by itself, with no world around it.
+pub(crate) fn on_floor(seed: u32, class: Class) -> Run {
+    Run::on(Floor::new(seed, 1, FIRST), class)
+}
+
 /// Waits for the arrival grace to run out, on level ground by the crates.
 pub(crate) fn start(class: Class) -> Run {
-    let mut r = Run::new(3, class);
+    let mut r = on_floor(3, class);
     r.mobs.clear();
     for _ in 0..70 {
         r.tick(&Input::default());
@@ -353,7 +358,7 @@ fn each_class_breaks_what_it_should() {
 }
 
 pub(crate) fn foe(r: &mut Run, dx: f32) {
-    let mut donor = (0..50).find_map(|s| Run::new(s, Class::Sword).mobs.into_iter().find(|m| m.kind == Foe::Skeleton)).unwrap();
+    let mut donor = (0..50).find_map(|s| on_floor(s, Class::Sword).mobs.into_iter().find(|m| m.kind == Foe::Skeleton && m.elite.is_none())).unwrap();
     donor.a = Actor::new(r.p.a.mid().0 + dx, r.p.a.y + 14.0, 8, 14);
     r.mobs.push(donor);
 }
@@ -363,6 +368,7 @@ fn blows_kill_and_the_dead_fall_to_pieces() {
     for class in CLASSES {
         let mut r = start(class);
         foe(&mut r, 14.0);
+        (r.p.hp, r.p.max_hp) = (1e4, 1e4);
         let bones = |r: &Run| r.world.bodies.iter().flatten().filter(|b| b.cells.iter().any(|&c| c != 0 && (c >> 8) as Mat == BONE)).count();
         let before = bones(&r);
         let mut ticks = 0;
@@ -399,9 +405,9 @@ pub(crate) fn play(seed: u32, class: Class, floors: i32, immortal: bool) -> (Run
 pub(crate) fn play_as(sharp: bool, seed: u32, class: Class, floors: i32, immortal: bool) -> (Run, u32) {
     let mut r = Run::new(seed, class);
     let mut bot = crate::bot::Bot::new(sharp);
-    let (mut t, mut on_floor, mut depth) = (0, 0, 1);
+    let (mut t, mut on_floor, mut depth) = (0, 0, 0);
     while on_floor < 60 * 240 && !matches!(r.state, State::Dead | State::Won) {
-        if r.depth == floors && matches!(r.state, State::Choose(Pick { why: Why::Stairs, .. })) {
+        if r.tract().depth > floors {
             break;
         }
         bot.play(&mut r);
@@ -409,8 +415,8 @@ pub(crate) fn play_as(sharp: bool, seed: u32, class: Class, floors: i32, immorta
             r.p.hp = r.p.max_hp;
         }
         t += 1;
-        on_floor = if r.depth == depth { on_floor + 1 } else { 0 };
-        depth = r.depth;
+        on_floor = if r.tract().depth == depth { on_floor + 1 } else { 0 };
+        depth = r.tract().depth;
     }
     (r, t)
 }
@@ -422,7 +428,7 @@ fn the_dungeon_can_be_played_through() {
         let mut lost = Vec::new();
         for seed in [0, 3, 5, 7] {
             let (r, t) = play(seed, class, 2, true);
-            if r.depth != 2 {
+            if r.tract().depth != 3 {
                 lost.push((seed, r.room().map(|r| (r.x, r.y, r.theme)), r.boss().map(|m| m.hp)));
             } else {
                 assert!(r.kills > 3, "{class:?} on {seed} after {}s", t / 60);
@@ -540,9 +546,10 @@ fn trace() {
     let mut bot = crate::bot::Bot::new(true);
     let (mut t, mut on_floor, mut depth) = (0, 0, 1);
     // All of a floor's last minute, or what comes from second `v[2]` on.
-    while on_floor < 60 * 240 && !matches!(r.state, State::Dead | State::Won) {
-        (t, on_floor) = (t + 1, if r.depth == depth { on_floor + 1 } else { 0 });
-        depth = r.depth;
+    let last = v.get(2).map_or(4, |d| *d as i32);
+    while on_floor < 60 * 240 && !matches!(r.state, State::Dead | State::Won) && r.tract().depth <= last {
+        (t, on_floor) = (t + 1, if r.tract().depth == depth { on_floor + 1 } else { 0 });
+        depth = r.tract().depth;
         if r.state == State::Play && on_floor > 60 * 210 && t % 40 == 0 {
             println!("{t} at {:?} vy {:.0} ground {} wall {} room {:?} exit {:?} next {:?} {}", r.p.a.cell(), r.p.a.vy, r.p.a.ground, r.p.a.wall, r.room().map(|r| (r.x, r.y)), { let e = &r.world.floor.rooms[r.world.floor.exit]; (e.x, e.y) }, r.world.floor.room_at(r.p.a.cell().0, r.p.a.cell().1).and_then(|h| bot.next_room(&r, h)).map(|n| (r.world.floor.rooms[n].x, r.world.floor.rooms[n].y)), bot.tell());
         } else if on_floor > 60 * 210 && t % 40 == 0 {

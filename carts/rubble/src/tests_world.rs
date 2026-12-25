@@ -248,7 +248,7 @@ fn a_long_board_tips_under_a_foot() {
 
 /// The player alone in an empty box, standing at `x` on its floor.
 fn alone(x: f32) -> Run {
-    let mut r = Run::new(3, Class::Sword);
+    let mut r = on_floor(3, Class::Sword);
     r.mobs.clear();
     r.loot.clear();
     r.torches.clear();

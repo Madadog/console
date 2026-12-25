@@ -32,13 +32,16 @@ impl Game {
     /// what hangs on it.
     pub(crate) fn draw_walls(&self, run: &Run, cx: i32, cy: i32) {
         let to_screen = Xform::translate(-cx as f32, -cy as f32);
-        let biome = run.world.floor.route.biome;
-        let wall = image(&self.rooms.walls[biome as usize]);
-        for r in &run.world.floor.rooms {
+        for (biome, r) in run.world.floors().flat_map(|f| f.rooms.iter().map(|r| (f.route.biome, r))) {
             let (x, y) = (r.x * ROOM_W, r.y * ROOM_H);
             if x > cx + W || x + ROOM_W < cx || y > cy + H || y + ROOM_H < cy {
                 continue;
             }
+            if r.theme == Theme::Open {
+                rectfill(x - cx, y - cy, ROOM_W, ROOM_H, 0x7FB4E8FF);
+                continue;
+            }
+            let wall = image(&self.rooms.walls[biome as usize]);
             let (x0, y0, x1, y1) = (x as f32, y as f32, (x + ROOM_W) as f32, (y + ROOM_H) as f32);
             let tint = match r.theme {
                 Theme::Dunes => 0xFFE4B8FF,
@@ -104,11 +107,16 @@ impl Game {
                     }
                 }
                 SiteKind::Cache => at(&self.rooms.cache, 0),
+                SiteKind::Waystone => {
+                    rectfill(s.x - 6, s.y - 4, 12, 4, 0x5A5468FF);
+                    rrectfill(s.x - 4, s.y - 26, 8, 23, 3, 0x7A7490FF);
+                    rectfill(s.x - 1, s.y - 20, 2, 9, if run.lit_at(s.x, s.y) { 0x80F0FFFF } else { 0x3A3448FF });
+                }
                 SiteKind::Trial => {
                     at(&self.rooms.plinth, 0);
                     // Three relics turn over it, once they are won.
-                    if let Some(o) = run.tricks.offers.iter().find(|o| !s.used && run.sites[o.0].kind == SiteKind::Trial) {
-                        for (k, c) in o.1.cards.iter().flatten().enumerate() {
+                    if let Some(o) = s.offer.filter(|_| !s.used) {
+                        for (k, c) in o.cards.iter().flatten().enumerate() {
                             let Card::Relic(r) = c else { continue };
                             let a = self.t as f32 * 0.03 + k as f32 * 2.1;
                             self.icon(crate::icons::Icon::Relic(*r), s.x + (math::cos(a) * 13.0) as i32 - 3, s.y - 27 + (math::sin(a) * 3.0) as i32, 1.0, WHITE_TINT);
@@ -117,7 +125,7 @@ impl Game {
                 }
             }
         }
-        if let Some((x, y)) = run.world.floor.well.filter(|&(x, y)| seen(x, y)) {
+        for (x, y) in run.world.floors().filter_map(|f| f.well).filter(|&(x, y)| seen(x, y)) {
             let p = &self.rooms.well;
             image(p).draw(x - p.w / 2, y - p.h, 0);
         }
@@ -132,7 +140,7 @@ impl Game {
     /// Cracks down hollow and thin walls, for as long as they stand.
     fn draw_cracks(&self, run: &Run, cx: i32, cy: i32) {
         let g = &run.world.grid;
-        for c in &run.world.floor.cracks {
+        for c in run.world.floors().flat_map(|f| &f.cracks) {
             if c.x > cx + W || c.x + c.w < cx || c.y > cy + H || c.y + c.h < cy {
                 continue;
             }
@@ -170,9 +178,10 @@ impl Game {
                 SiteKind::Fountain => halo(x, y - 10.0, 24.0 * k, 0x50A0FF48),
                 SiteKind::Cache => halo(x, y - 6.0, 16.0 * k, 0x80FFC038),
                 SiteKind::Trial => halo(x, y - 14.0, 28.0 * k, 0xC080FF50),
+                SiteKind::Waystone => halo(x, y - 16.0, 26.0 * k, if run.lit_at(s.x, s.y) { 0x60D0FF50 } else { 0x4060A028 }),
             }
         }
-        if let Some((x, y)) = run.world.floor.well {
+        for (x, y) in run.world.floors().filter_map(|f| f.well) {
             halo(x as f32, y as f32 - 14.0, 24.0 * k, 0x7050FF60);
         }
         for (what, a) in &run.loot {
@@ -190,10 +199,12 @@ impl Game {
                 SiteKind::Fountain => [0.4, 0.7, 1.0],
                 SiteKind::Cache => [0.4, 0.7, 0.55],
                 SiteKind::Trial => [0.7, 0.45, 1.0],
+                SiteKind::Waystone if run.lit_at(s.x, s.y) => [0.45, 0.8, 1.0],
+                SiteKind::Waystone => [0.25, 0.35, 0.5],
             };
             add(s.x as f32, s.y as f32 - 14.0, c);
         }
-        if let Some((x, y)) = run.world.floor.well {
+        for (x, y) in run.world.floors().filter_map(|f| f.well) {
             add(x as f32, y as f32 - 14.0, [0.5, 0.4, 1.1]);
         }
     }

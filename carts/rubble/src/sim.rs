@@ -3,12 +3,13 @@
 //! Nothing here talks to the console, so all of it runs under test.
 
 use crate::art;
+use crate::atlas::Tract;
 use crate::cells::*;
 use crate::gen::*;
 use crate::world::*;
-pub use crate::{actor::*, arms::*, foe_shots::*, foes::*, hang::*, machines::*, mods::*, relics::*, shots::*, sites::*, status::*, trial::*};
+pub use crate::{actor::*, arms::*, foe_shots::*, foes::*, hang::*, machines::*, mods::*, realm::*, relics::*, shots::*, sites::*, status::*, trial::*};
 use rapier2d::prelude::Vector;
-
+use std::collections::BTreeMap;
 
 /// What the player is asking for this tick.
 #[derive(Clone, Copy, Default, Debug)]
@@ -50,7 +51,10 @@ pub enum Cue {
     Quake(f32, f32),
     /// A blow stopped by a shield.
     Block(f32, f32),
-    Descend,
+    /// Into another part of the world.
+    Enter,
+    /// A waystone was touched.
+    Stone,
     Won,
     /// The next `Hit` is of this kind.
     As(Harm),
@@ -89,7 +93,9 @@ pub enum State {
     Play,
     /// The game waits while the player picks a card.
     Choose(Pick),
-    /// On the stairs, while the next floor is made: see `Run::dig`.
+    /// At a waystone, with the map open: see `Run::travel`.
+    Map,
+    /// On the way to another waystone: see `Run::dig`.
     Down,
     Dead,
     Won,
@@ -97,9 +103,19 @@ pub enum State {
 
 pub struct Run {
     pub world: World,
-    /// Makes new floors bit by bit, with `dig`, and not all at once.
+    /// Makes the way to another waystone bit by bit, with `dig`, and not all at
+    /// once.
     pub patient: bool,
-    works: Option<Works>,
+    /// Where that is.
+    pub(crate) bound: Option<(i32, i32)>,
+    /// The parts of the world where things happen, and what the others keep.
+    pub(crate) live: Vec<Tract>,
+    pub(crate) away: BTreeMap<Tract, Nook>,
+    /// What is known of the world.
+    pub charts: BTreeMap<Tract, Chart>,
+    pub deepest: i32,
+    /// The boon now on offer.
+    pub(crate) owed: Option<Pick>,
     pub p: Player,
     pub mobs: Vec<Mob>,
     /// What the foes share: the way to the player, fuses, eggs, omens.
@@ -118,7 +134,6 @@ pub struct Run {
     pub depth: i32,
     pub kills: u32,
     pub ticks: u32,
-    pub seen: Vec<bool>,
     /// The middle of the screen, which the loaded window keeps to; without it,
     /// the player.
     pub view: Option<(f32, f32)>,
@@ -135,22 +150,29 @@ pub struct Run {
 
 
 impl Run {
+    /// A run from its beginning, at home and in daylight.
     pub fn new(seed: u32, class: Class) -> Run {
-        Run::on(Floor::new(seed, 1, FIRST), class)
+        Run::start(World::open(seed, Tract::START), class)
     }
 
-    /// The first floor of a run, to be made bit by bit.
-    pub fn first(seed: u32) -> Works {
-        Floor::begin(seed, 1, FIRST)
-    }
-
-    /// A run that starts on this floor.
+    /// A run on a floor by itself.
     pub fn on(floor: Floor, class: Class) -> Run {
-        let (seed, depth, route) = (floor.seed, floor.depth, floor.route);
+        Run::start(World::new(floor), class)
+    }
+
+    /// A run that begins where one arrives in this part of the world.
+    pub fn start(world: World, class: Class) -> Run {
+        let f = &world.floor;
+        let (seed, depth, route) = (world.seed, f.depth, f.route);
         let mut run = Run {
-            world: World::new(floor),
+            world,
             patient: false,
-            works: None,
+            bound: None,
+            live: Vec::new(),
+            away: BTreeMap::new(),
+            charts: BTreeMap::new(),
+            deepest: depth,
+            owed: None,
             p: Player::new(class),
             mobs: Vec::new(),
             hunt: Hunt::default(),
@@ -166,7 +188,6 @@ impl Run {
             depth,
             kills: 0,
             ticks: 0,
-            seen: Vec::new(),
             view: None,
             freeze: 0,
             seed,
@@ -180,90 +201,27 @@ impl Run {
         run
     }
 
-    /// Puts the player and the foes on a fresh floor.
+    /// Puts the player where one arrives in the part of the world that is
+    /// there, and everyone else where they belong.
     pub(crate) fn arrive(&mut self) {
         let (x, y) = self.world.floor.start_pos();
         self.p.a = Actor::new(x as f32, y as f32, 8, 14);
-        (self.p.swing, self.p.step, self.p.dodge, self.p.quake) = (None, 0, 0, false);
-        self.p.status = Status::default();
-        self.p.hang = None;
         self.p.safe = 60;
         self.mobs.clear();
-        self.shots.clear();
-        self.hunt = Hunt::default();
         self.torches.clear();
         self.loot.clear();
         self.sites.clear();
         self.machines.clear();
-        (self.tricks, self.lure, self.trial) = (Tricks::default(), None, None);
-        self.p.wonders = Wonders::default();
-        (self.p.echo, self.p.pour, self.p.winded) = (None, 0, false);
-        for room in &self.world.floor.rooms {
-            for &(t, x, y) in &room.things {
-                match t {
-                    Thing::Foe(f) => self.mobs.push(Mob::new(f, None, self.depth, x as f32, y as f32)),
-                    Thing::Elite(f, e) => self.mobs.push(Mob::new(f, Some(e), self.depth, x as f32, y as f32)),
-                    Thing::Site(kind) => self.sites.push(Site { kind, x, y, used: false }),
-                    Thing::Tool(t) => self.loot.push((Loot::Tool(t), Actor::new(x as f32, y as f32, 8, 8))),
-                    Thing::Torch => self.torches.push((x, y)),
-                    Thing::Potion => self.loot.push((Loot::Potion, Actor::new(x as f32, y as f32, 6, 8))),
-                    Thing::Gadget(what) => self.machines.push(Machine::new(what, x, y)),
-                    // The world has these.
-                    Thing::Prop(_) | Thing::Chain(..) | Thing::Bridge(_) => {}
-                }
-            }
-        }
-        self.entomb();
-        let weak = tamed(self.route.twist).0;
-        for m in self.mobs.iter_mut().filter(|m| !m.kind.is_boss()) {
-            m.max_hp *= weak;
-            m.hp = m.max_hp;
-        }
-        self.seen = vec![false; self.world.floor.rooms.len()];
+        self.live.clear();
+        self.away.clear();
+        self.hunt = Hunt::default();
+        self.tricks = Tricks { ball: crate::flail::Ball::at(self.p.a.mid()), ..Tricks::default() };
         let (vx, vy) = self.world.floor.first_view();
         self.world.focus(vx, vy);
         self.world.warp_pawn(x as f32, y as f32 - 8.0);
-    }
-
-    pub fn descend(&mut self, route: Route) {
-        self.route = route;
-        self.depth += 1;
-        self.works = Some(Floor::begin(self.seed, self.depth, route));
-        self.state = State::Down;
-        if !self.patient {
-            while !self.dig() {}
-        }
-    }
-
-    /// Goes on with the next floor. `true` once the player stands on it.
-    pub fn dig(&mut self) -> bool {
-        let Some(works) = &mut self.works else { return true };
-        if !works.go_on() {
-            return false;
-        }
-        self.world = World::new(self.works.take().unwrap().finish());
-        self.state = State::Play;
-        self.arrive();
-        self.cues.push(Cue::Descend);
-        true
-    }
-
-    /// Whether the way down is open: a warden bars the last one.
-    pub fn exit_open(&self) -> bool {
-        !self.mobs.iter().any(|m| m.kind.is_boss())
-    }
-
-    pub fn at_exit(&self) -> bool {
-        let (x, y) = self.world.floor.exit_pos();
-        let (px, py) = self.p.a.mid();
-        // Rubble may lie in the doorway: on top of it or right beside it will do.
-        (px - x as f32).abs() < 19.0 && (-44.0..16.0).contains(&(py - y as f32 + 8.0))
-    }
-
-    /// Whether the hidden well is in reach.
-    pub fn at_well(&self) -> bool {
-        let (px, py) = self.p.a.mid();
-        self.world.floor.well.is_some_and(|(x, y)| (px - x as f32).abs() < 16.0 && (py - y as f32 + 8.0).abs() < 16.0)
+        self.enter();
+        self.rouse(self.tract());
+        self.cues.clear();
     }
 
     pub fn tick(&mut self, inp: &Input) {
@@ -309,9 +267,7 @@ impl Run {
                 self.blast(x, y, r);
             }
         }
-        if let Some(i) = self.world.floor.room_at(px as i32, py as i32) {
-            self.seen[i] = true;
-        }
+        self.roam();
         self.collect();
         self.bury();
         self.settle();
@@ -325,16 +281,8 @@ impl Run {
             let pic = art::player(self.p.class).swap_remove(0);
             self.remains(&pic, FLESH, self.p.a, self.p.a.face, 1.0, vx, vy);
         } else if inp.enter && self.use_site() {
-        } else if inp.enter && self.at_well() {
-            // Straight down, with no boon, to somewhere rich.
-            let biome = BIOMES[self.rng.range(0, BIOMES.len() as i32 - 1) as usize];
-            self.descend(Route { biome, twist: Twist::Rich });
-        } else if inp.enter && self.at_exit() && self.exit_open() {
-            if self.depth >= LAST_FLOOR {
-                self.threshold();
-            } else {
-                self.stairs();
-            }
+        } else if inp.enter && self.at_exit() && self.exit_open() && self.is_last() {
+            self.threshold();
         }
     }
 

@@ -1,6 +1,7 @@
 //! What the player sees and hears: screens, camera, light, sprites and sound.
 
 use crate::art::{self, Pic};
+use crate::atlas::*;
 use crate::bot::{Bot, Choice};
 use crate::cells::*;
 use crate::feel::Feel;
@@ -11,6 +12,7 @@ use crate::room_art::RoomArt;
 use crate::room_view::ambient;
 use crate::save::{self, Best, Kept};
 use crate::sim::*;
+use crate::world::World;
 use lumen_sdk::*;
 
 pub const W: i32 = 384;
@@ -52,6 +54,8 @@ pub struct Game {
     pub demo: Option<Bot>,
     /// The first floor of a run about to start.
     pub works: Option<Works>,
+    /// The world of a run about to start, while it gets ready.
+    pub dawn: Option<Box<World>>,
     /// The card it is about to take.
     want: Choice,
     pub t: u32,
@@ -75,6 +79,9 @@ pub struct Game {
     pub glow: Pic,
     pub light: Vec<[f32; 3]>,
     pub light_px: Vec<u32>,
+    /// The light that is there without any lamp, which changes on the way from
+    /// one place to another.
+    pub air: [f32; 3],
     /// The block the light map starts at.
     pub light_at: (i32, i32),
     pub choice: usize,
@@ -84,8 +91,8 @@ pub struct Game {
     pub mouse: bool,
     pub paused: bool,
     pub best: Best,
-    /// The run to go on with, as it was on arriving at its floor, and whether
-    /// it is the one about to start.
+    /// The run to go on with, as it was not long ago, and whether it is the one
+    /// about to start.
     pub kept: Option<Kept>,
     pub going: Option<Kept>,
     /// Damage numbers in the air.
@@ -126,6 +133,9 @@ const LETTERS: [[u8; 5]; 5] = [
     [0b10000, 0b10000, 0b10000, 0b10000, 0b11111], // L
     [0b11111, 0b10000, 0b11110, 0b10000, 0b11111], // E
 ];
+/// How many rooms to make in a frame behind the curtain: about as many as keep
+/// it from stuttering.
+const HASTE: i32 = 5;
 /// Where the title's sandbox starts, clear of the grid's resting edge.
 pub const TX: i32 = 24;
 pub const TY: i32 = 24;
@@ -166,6 +176,8 @@ impl Game {
             pick: 0,
             demo: None,
             works: None,
+            dawn: None,
+            air: [0.3; 3],
             want: Choice::Leave,
             t: 0,
             cam: (0.0, 0.0),
@@ -214,13 +226,25 @@ impl Game {
         let left = btnp(LEFT_PAD) || keyp(b'A' as u32);
         let right = btnp(RIGHT_PAD) || keyp(b'D' as u32);
         let mut next = None;
-        // A run about to start waits for its first floor.
+        // A run about to start waits for the place it starts in.
         if let Some(works) = &mut self.works {
-            if works.go_on() || works.go_on() {
+            if !(0..HASTE).all(|_| works.go_on()) {
                 let floor = self.works.take().unwrap().finish();
+                let world = match &self.going {
+                    Some(k) => k.world(floor),
+                    None => World::new(floor),
+                };
+                self.dawn = Some(Box::new(world));
+            }
+            return;
+        }
+        if let Some(world) = &mut self.dawn {
+            let (x, y) = self.going.as_ref().map_or(world.floor.first_view(), |k| k.at());
+            if (0..HASTE).any(|_| world.prepare(x, y)) {
+                let world = *self.dawn.take().unwrap();
                 let mut run = match self.going.take() {
-                    Some(k) => k.resume(floor),
-                    None => Run::on(floor, CLASSES[self.pick]),
+                    Some(k) => k.resume(world),
+                    None => Run::start(world, CLASSES[self.pick]),
                 };
                 run.patient = true;
                 for r in trying().iter().skip(5).filter_map(|&r| RELICS.get(r as usize)) {
@@ -239,6 +263,7 @@ impl Game {
                 self.pops.clear();
                 self.flashes.clear();
                 self.feel = Feel::on(&run);
+                self.air = air(&run);
                 (self.over, self.paused, self.sure) = (0, false, false);
                 self.screen = Screen::Run(Box::new(run));
             }
@@ -268,7 +293,7 @@ impl Game {
                     self.pick = CLASSES.iter().position(|c| *c == k.class).unwrap_or(0);
                     self.sfx.play(2, sfx::PICK);
                     self.mouse = mouse_inside();
-                    self.works = Some(k.floor());
+                    self.works = Some(k.place());
                     self.going = Some(k);
                 } else if watch || ok || (click && over.is_some()) {
                     self.demo = watch.then(|| Bot::new(true));
@@ -291,7 +316,7 @@ impl Game {
                     self.sfx.play(2, sfx::MOVE);
                 }
                 // START on a pad uses what is there, and otherwise pauses.
-                let idle = run.near_site().is_none() && !run.at_well() && !run.at_exit();
+                let idle = run.near_site().is_none() && !(run.at_exit() && run.is_last());
                 let start = self.pad && btnp(START) && (idle || self.paused);
                 if (keyp(b'P' as u32) || start) && run.state == State::Play {
                     (self.paused, self.sure, self.shake) = (!self.paused, false, 0.0);
@@ -301,6 +326,10 @@ impl Game {
                     }
                 }
                 match run.state {
+                    State::Map if self.demo.is_some() => {
+                        run.leave();
+                    }
+                    State::Map => self.over += 1,
                     State::Choose(_) if self.demo.is_some() => {
                         self.over += 1;
                         let bot = self.demo.as_mut().unwrap();
@@ -311,12 +340,11 @@ impl Game {
                                 self.choice = i;
                             }
                         } else if self.over > 130 {
-                            let floor = run.depth;
                             let took = matches!(self.want, Choice::Take(i) if run.choose(i));
                             if !took && !run.leave() {
                                 run.choose(0);
                             }
-                            self.sfx.play(2, if run.depth != floor { sfx::DESCEND } else { sfx::PICK });
+                            self.sfx.play(2, sfx::PICK);
                             (self.over, self.choice) = (0, 0);
                         }
                     }
@@ -347,13 +375,8 @@ impl Game {
                         if self.over > 8 && out && run.leave() {
                             self.sfx.play(2, sfx::MOVE);
                         } else if self.over > 20 && (ok || (click && over.is_some())) {
-                            let floor = run.depth;
                             if run.choose(self.choice) {
-                                let down = run.depth != floor;
-                                self.sfx.play(2, if down { sfx::DESCEND } else { sfx::PICK });
-                                if down {
-                                    self.choice = 0;
-                                }
+                                self.sfx.play(2, sfx::PICK);
                                 self.over = 0;
                             } else {
                                 self.sfx.play(2, sfx::NO);
@@ -361,18 +384,13 @@ impl Game {
                         }
                     }
                     State::Down => {
-                        // Two rooms a frame, and the last of it by itself.
-                        if run.dig() || run.dig() {
+                        if (0..HASTE).any(|_| run.dig()) {
                             let (x, y) = run.p.a.mid();
                             self.cam = frame_on(run, x, y);
                             self.pops.clear();
                             self.flashes.clear();
                             self.feel = Feel::on(run);
                             self.over = 0;
-                            if self.demo.is_none() {
-                                self.kept = Some(Kept::of(run));
-                                store(&self.best, &self.kept);
-                            }
                         }
                     }
                     State::Dead | State::Won => {
@@ -434,8 +452,12 @@ impl Game {
                         self.feel.falling = run.p.a.vy;
                         run.view = Some((self.cam.0 + W as f32 / 2.0, self.cam.1 + H as f32 / 2.0));
                         run.tick(&inp);
-                        if matches!(run.state, State::Choose(_)) {
+                        if matches!(run.state, State::Choose(_) | State::Map) {
                             (self.over, self.choice) = (0, 0);
+                        }
+                        let want = air(run);
+                        for (a, b) in self.air.iter_mut().zip(want) {
+                            *a += (b - *a) * 0.03;
                         }
                         // Look a little ahead of the player, towards the aim.
                         let (x, y) = run.p.a.mid();
@@ -499,7 +521,7 @@ impl Game {
                 self.draw_demo();
             }
         }
-        self.draw_stairs();
+        self.draw_curtain();
         // The pointer: a small cross.
         if mouse_inside() {
             cursor(false);
@@ -521,10 +543,13 @@ impl Game {
         camera(cx, cy);
         let on_screen = |x: f32, y: f32, m: f32| x > cx as f32 - m && x < (cx + W) as f32 + m && y > cy as f32 - m && y < (cy + H) as f32 + m;
 
-        // The way down.
-        let (ex, ey) = run.world.floor.exit_pos();
-        if on_screen(ex as f32, ey as f32, 40.0) {
-            let open = run.exit_open();
+        // The ways down.
+        for f in run.world.floors() {
+            let (ex, ey) = f.exit_pos();
+            if !on_screen(ex as f32, ey as f32, 40.0) {
+                continue;
+            }
+            let open = !f.sealed;
             rrectfill(ex - 15, ey - 36, 30, 52, 12, 0x5A5468FF);
             rrectfill(ex - 11, ey - 32, 22, 48, 9, 0x0C0814FF);
             for i in 0..5 {
@@ -627,8 +652,10 @@ impl Game {
             let k = 1.0 + 0.07 * math::sin(self.t as f32 * 0.21 + i as f32 * 2.0);
             add(x as f32, y as f32, [1.25 * k, 0.86 * k, 0.5 * k]);
         }
-        let (ex, ey) = run.world.floor.exit_pos();
-        add(ex as f32, ey as f32 - 16.0, if run.exit_open() { [0.45, 0.55, 1.1] } else { [0.8, 0.2, 0.25] });
+        for f in run.world.floors() {
+            let (ex, ey) = f.exit_pos();
+            add(ex as f32, ey as f32 - 16.0, if f.sealed { [0.8, 0.2, 0.25] } else { [0.45, 0.55, 1.1] });
+        }
         for s in &run.shots {
             add(s.x, s.y, match s.kind {
                 _ if s.foe => crate::foe_view::shot_light(s),
@@ -641,7 +668,7 @@ impl Game {
         }
         Self::lit_sites(run, &mut add);
         Self::lit_trial(run, &mut add);
-        let [r, g, b] = ambient(run.route).map(|v| (v * 255.0) as u32);
+        let [r, g, b] = self.air.map(|v| (v * 255.0) as u32);
         lightmap(light, &fade, &mut self.light_px, LW, r << 16 | g << 8 | b);
     }
 
@@ -704,9 +731,14 @@ impl Game {
     }
 }
 
+/// The light there is without any lamp where the player is.
+fn air(run: &Run) -> [f32; 3] {
+    ambient(run.route)
+}
+
 /// Whether the kept run is this one.
 fn same_run(kept: &Option<Kept>, run: &Run) -> bool {
-    kept.as_ref().is_some_and(|k| (k.seed, k.class, k.depth) == (run.seed, run.p.class, run.depth))
+    kept.as_ref().is_some_and(|k| (k.seed, k.class) == (run.seed, run.p.class))
 }
 
 /// Writes down everything there is to keep.
@@ -723,19 +755,21 @@ fn finish(best: &mut Best, kept: &mut Option<Kept>, run: &Run) {
     store(best, kept);
 }
 
-/// For trying things out: built with `RUBBLE_AT=seed:depth:biome:twist`, every
-/// run starts on that floor; with one more number, next to that foe, or at the
+/// For trying things out: built with `RUBBLE_AT=seed:land:depth`, every run
+/// starts in that part of the world. With `RUBBLE_AT=seed:depth:biome:twist` it
+/// is a floor by itself; with one more number, next to that foe, or at the
 /// trial if there is no such foe, and any after it are relics to have. The numbers are places in `BIOMES`, `TWISTS`,
 /// `FOES` and `RELICS`.
 fn trying() -> Vec<u32> {
     option_env!("RUBBLE_AT").map_or(Vec::new(), |s| s.split(':').filter_map(|n| n.parse().ok()).collect())
 }
 
-/// The first floor of a new run, to be made bit by bit.
+/// Where a new run starts, to be made bit by bit.
 fn first_floor() -> Works {
     match trying()[..] {
-        [seed, depth, biome, twist, ..] => Floor::begin(seed, depth as i32, Route { biome: BIOMES[biome as usize], twist: TWISTS[twist as usize] }),
-        _ => Run::first(random()),
+        [seed, depth, biome, twist, ..] => Floor::alone(seed, depth as i32, Route { biome: BIOMES[biome as usize], twist: TWISTS[twist as usize] }),
+        [seed, land, depth] => Floor::of(seed, Tract { land: land as i32, depth: depth as i32 }),
+        _ => Floor::of(random(), Tract::START),
     }
 }
 
@@ -772,11 +806,11 @@ fn read_input(cam: (f32, f32), with_mouse: bool) -> Input {
     }
 }
 
-/// The screen's corner for a view centred on a point, kept on the floor.
+/// The screen's corner for a view centred on a point, kept in the world.
 fn frame_on(run: &Run, x: f32, y: f32) -> (f32, f32) {
     let f = &run.world.floor;
-    let edge = |v: f32, n: i32| v.clamp(0.0, n as f32);
-    (edge(x - W as f32 / 2.0, f.w * ROOM_W - W), edge(y - 8.0 - H as f32 / 2.0, f.h * ROOM_H - H))
+    let (w, h) = if f.lay.lone { (f.w * ROOM_W, f.h * ROOM_H) } else { (LANDS * WIDE * ROOM_W, i32::MAX) };
+    ((x - W as f32 / 2.0).clamp(0.0, (w - W) as f32), (y - 8.0 - H as f32 / 2.0).clamp(0.0, (h - H) as f32))
 }
 
 /// Copies part of the grid's window to the screen. The window wraps, so this

@@ -1,0 +1,185 @@
+//! The world beyond the loaded window. The player is in one part of it; those
+//! around that are made in the background, a room at a time, so that nobody
+//! has to wait on the way from one to the next.
+
+use crate::atlas::*;
+use crate::cells::*;
+use crate::gen::*;
+use crate::world::*;
+
+/// How far around the window everything has to be ready: what hangs on chains
+/// is looked at from this far.
+const MARGIN: i32 = 3 * CHUNK;
+
+/// The parts of the world around a place, and the one it is in.
+fn near(x: i32, y: i32) -> impl Iterator<Item = Tract> {
+    let at = Tract::at(x, y.max(0));
+    (0..9).filter_map(move |k| at?.beside(k % 3 - 1, k / 3 - 1))
+}
+
+impl World {
+    /// The part that a place is in, if it is ready.
+    pub fn floor_at(&self, x: i32, y: i32) -> Option<&Floor> {
+        self.floors().find(|f| f.holds(x, y))
+    }
+
+    /// Everything that is ready, the part the player is in first.
+    pub fn floors(&self) -> impl Iterator<Item = &Floor> {
+        std::iter::once(&self.floor).chain(&self.around)
+    }
+
+    pub(crate) fn has(&self, t: Tract) -> bool {
+        self.floors().any(|f| f.lay.tract == t)
+    }
+
+    /// Puts the loose things of the part the player is in where they belong,
+    /// the first time.
+    pub(crate) fn hand_out(&mut self) {
+        if !self.known.insert(self.floor.lay.tract) {
+            return;
+        }
+        for (i, room) in self.floor.rooms.iter().enumerate() {
+            for (k, t) in room.things.iter().enumerate() {
+                if matches!(t.0, Thing::Chain(..) | Thing::Bridge(_)) {
+                    self.unhung.push(*t);
+                }
+                if let (Thing::Prop(p), x, y) = *t {
+                    let (pw, ph, cells) = prop_cells(p, (i * 31 + k) as u32);
+                    let place = Place::at(x as f32, y as f32 - ph as f32 / 2.0);
+                    self.dormant.push(Dormant { place, w: pw, h: ph, cells, prop: Some(p), reach: pw.max(ph), plank: false });
+                }
+            }
+        }
+    }
+
+    /// Adds a part that is done to those around.
+    fn take_in(&mut self, mut f: Floor) {
+        f.sealed &= !self.opened.contains(&f.lay.tract);
+        std::mem::swap(&mut self.floor, &mut f);
+        self.hand_out();
+        std::mem::swap(&mut self.floor, &mut f);
+        self.around.push(f);
+    }
+
+    /// Sees to it that a part is ready, however long it takes.
+    fn need(&mut self, t: Tract) {
+        if self.has(t) {
+            return;
+        }
+        let works = self.works.take_if(|w| w.tract() == t).unwrap_or_else(|| Floor::of(self.seed, t));
+        self.take_in(works.finish());
+    }
+
+    /// The parts that a window with this corner is close to.
+    fn touching(&self, nx: i32, ny: i32) -> Vec<Tract> {
+        if self.floor.lay.lone {
+            return Vec::new();
+        }
+        near(nx + N / 2, ny + N / 2).filter(|t| t.off(nx, ny, nx + N, ny + N) <= MARGIN).collect()
+    }
+
+    /// Before the window moves there: everything around it is made, if it
+    /// wasn't.
+    pub(crate) fn ready_around(&mut self, nx: i32, ny: i32) {
+        for t in self.touching(nx, ny) {
+            self.need(t);
+        }
+    }
+
+    /// Gets a place ready bit by bit: what is around it, then the picture of
+    /// it. `true` once the window can go there without a hitch.
+    pub fn prepare(&mut self, x: f32, y: f32) -> bool {
+        let (nx, ny) = (corner(x, 0), corner(y, 0));
+        if let Some(t) = self.touching(nx, ny).into_iter().find(|t| !self.has(*t)) {
+            self.further(t);
+            return false;
+        }
+        let mut left = 4;
+        for i in 0..SLOTS * SLOTS {
+            let at = (nx / CHUNK + i % SLOTS, ny / CHUNK + i / SLOTS);
+            if self.is_held(at) || self.peeked.get_mut().iter().any(|p| p.0 == at) {
+                continue;
+            }
+            if left == 0 {
+                return false;
+            }
+            left -= 1;
+            let cells = Box::new(self.fetch(at.0, at.1));
+            self.peeked.get_mut().push((at, cells));
+        }
+        true
+    }
+
+    /// Goes on with a part: one more room, or whatever comes first.
+    fn further(&mut self, t: Tract) {
+        match &mut self.works {
+            Some(w) if w.tract() == t => {
+                if !w.go_on() {
+                    let f = self.works.take().unwrap().finish();
+                    self.take_in(f);
+                }
+            }
+            _ => self.works = Some(Floor::of(self.seed, t)),
+        }
+    }
+
+    /// Goes on with whatever is closest and not ready, and forgets what is far
+    /// away: it can be made again.
+    pub fn tend(&mut self) {
+        if self.floor.lay.lone {
+            return;
+        }
+        let (x0, y0) = (self.grid.x0, self.grid.y0);
+        let off = |t: &Tract| t.off(x0, y0, x0 + N, y0 + N);
+        let (x, y) = (self.eye.0 as i32, self.eye.1 as i32);
+        if let Some(t) = near(x, y).filter(|t| !self.has(*t)).min_by_key(off) {
+            self.further(t);
+        }
+        let here = self.floor.lay.tract;
+        self.around.retain(|f| {
+            let t = f.lay.tract;
+            (t.land - here.land).abs() <= 1 && (t.depth - here.depth).abs() <= 1 || off(&t) <= 2 * MARGIN
+        });
+    }
+
+    /// Makes the part that a place is in the current one. Returns whether it
+    /// wasn't.
+    pub fn cross(&mut self, x: i32, y: i32) -> bool {
+        if self.floor.holds(x, y) {
+            return false;
+        }
+        let Some(i) = self.around.iter().position(|f| f.holds(x, y)) else { return false };
+        std::mem::swap(&mut self.floor, &mut self.around[i]);
+        self.phys.gravity.y = GRAVITY * self.floor.gravity();
+        true
+    }
+
+    /// Opens the way down out of a part, for good.
+    pub(crate) fn unseal(&mut self, t: Tract) {
+        self.opened.insert(t);
+        for f in std::iter::once(&mut self.floor).chain(&mut self.around).filter(|f| f.lay.tract == t) {
+            f.sealed = false;
+        }
+        self.clear_seals();
+    }
+
+    /// Takes away what is left of open seals, where they are loaded: the
+    /// chunk may have been kept from before.
+    pub(crate) fn clear_seals(&mut self) {
+        for k in 0..=self.around.len() {
+            let f = if k == 0 { &self.floor } else { &self.around[k - 1] };
+            if f.sealed || f.boss().is_none() {
+                continue;
+            }
+            let (x, y, w, h) = f.seal();
+            for (x, y) in (0..w * h).map(|i| (x + i % w, y + i / w)) {
+                if self.grid.mat(x, y) == BEDROCK && self.grid.inside(x, y) {
+                    self.grid.set(x, y, 0);
+                    if (x + y) % 5 == 0 {
+                        self.throw(x, y, cell(GRAVEL, 8), 0.0, -60.0);
+                    }
+                }
+            }
+        }
+    }
+}

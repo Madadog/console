@@ -3,13 +3,14 @@
 use crate::cells::*;
 use crate::gen::*;
 use crate::sim::*;
+use crate::tests::on_floor;
 use crate::tests::{arena, block, count, steps};
 use crate::world::*;
 
 /// An empty hall with a floor at y = 300 from x = 20 to 492, the player in
 /// the middle with a lot of health, and nobody else.
 fn hall() -> Run {
-    let mut r = Run::new(3, Class::Sword);
+    let mut r = on_floor(3, Class::Sword);
     r.world = arena();
     r.mobs.clear();
     r.loot.clear();
@@ -359,7 +360,7 @@ fn water_undoes_a_dervish() {
 /// The first room of a theme and layout, one cell wide, that turns up.
 fn room_of(theme: Theme, style: i32) -> (Run, usize) {
     for seed in 0..300 {
-        let mut r = Run::new(seed, Class::Sword);
+        let mut r = on_floor(seed, Class::Sword);
         r.route = Route { biome: Biome::Buried, twist: Twist::Plain };
         let floor = Floor::new(seed, 3, r.route);
         let Some(i) = floor.rooms.iter().position(|r| r.theme == theme && r.style == style && r.open == 0) else { continue };

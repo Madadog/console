@@ -3,6 +3,7 @@
 use crate::cells::*;
 use crate::gen::*;
 use crate::sim::*;
+use crate::tests::on_floor;
 use crate::tests::{arena, block, count, steps};
 use crate::world::{Place, World};
 
@@ -15,7 +16,7 @@ fn fill(g: &mut Grid, x: i32, y: i32, w: i32, h: i32, m: Mat) {
 /// An empty hall with a floor at y = 300 from x = 20 to 492, the player at
 /// `x` with a lot of health, and nobody else.
 fn hall(x: f32) -> Run {
-    let mut r = Run::new(3, Class::Sword);
+    let mut r = on_floor(3, Class::Sword);
     r.world = arena();
     r.mobs.clear();
     r.loot.clear();
@@ -734,7 +735,7 @@ fn the_clockworks_can_be_walked_through() {
     let lost: Vec<u32> = std::thread::scope(|s| {
         let runs = [1, 4, 8, 13, 21, 30, 34, 55].map(|seed: u32| {
             s.spawn(move || {
-                let mut r = Run::new(seed, CLASSES[seed as usize % CLASSES.len()]);
+                let mut r = on_floor(seed, CLASSES[seed as usize % CLASSES.len()]);
                 (r.depth, r.route) = (2, HERE);
                 r.world = World::new(Floor::new(seed, 2, HERE));
                 r.arrive();
@@ -742,7 +743,7 @@ fn the_clockworks_can_be_walked_through() {
                 for _ in 0..60 * 240 {
                     bot.play(&mut r);
                     r.p.hp = r.p.max_hp;
-                    if r.depth > 2 {
+                    if r.at_exit() {
                         return None;
                     }
                 }

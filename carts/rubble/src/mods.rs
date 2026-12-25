@@ -21,8 +21,6 @@ pub struct Tricks {
     pub thorn: f32,
     /// The mob now being thought for goes for the decoy, not the player.
     pub fooled: bool,
-    /// What sites have on offer, once looked at.
-    pub offers: Vec<(usize, Pick)>,
     /// Ticks on this floor, and cells of water that its tide has let in.
     pub clock: i32,
     pub poured: i32,
