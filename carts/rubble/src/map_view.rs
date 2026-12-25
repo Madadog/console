@@ -5,6 +5,7 @@ use crate::atlas::*;
 use crate::game::*;
 use crate::gen::{Biome, Twist, ROOM_H, ROOM_W};
 use crate::hud::*;
+use crate::lands::Ground;
 use crate::realm::{Chart, Plot, Spot};
 use crate::sim::*;
 use lumen_sdk::*;
@@ -15,6 +16,19 @@ const AT: (i32, i32) = (28, 24);
 const ROOM: (i32, i32) = (8, 5);
 /// Where the lines under it start.
 const FOOT: i32 = 190;
+
+/// What a land is covered with, seen from afar.
+fn turf(land: Land) -> u32 {
+    match land {
+        Land::Peaks => 0xD8E8F4FF,
+        Land::Barrows => 0x8C9468FF,
+        Land::Wood => 0x3C7048FF,
+        Land::Vale => 0x6CB048FF,
+        Land::Mire => 0x6A6C40FF,
+        Land::Dunes => 0xDCB464FF,
+        Land::Cinders => 0x9C5044FF,
+    }
+}
 
 /// A picture of rooms that can be scrolled down, and the waystone picked on it.
 #[derive(Clone, Copy)]
@@ -136,12 +150,13 @@ impl Game {
         let (rx, ry) = t.corner();
         let (w, h) = ROOM;
         let col = biome_color(c.route.biome);
+        let ground = (t.depth == 0).then(|| Ground::of(&Lay::of(seed, t)));
         let holes = [(rows(t.depth) - 1, h - 1, t.sink(seed)), (0, -1, t.beside(0, -1).and_then(|o| o.sink(seed)))];
         for (i, p) in c.plots.iter().enumerate().filter(|(_, p)| p.seen) {
             let (cx, cy) = (i as i32 % WIDE, i as i32 / WIDE);
             let (x, y) = (AT.0 + (rx + cx) * w, AT.1 + (ry + cy) * h - self.sheet.down);
             if t.depth == 0 && p.spot == Spot::Open {
-                self.draw_country(x, y, cy, col);
+                self.draw_country(x, y, cy, ground.as_ref().unwrap());
                 continue;
             }
             let fill = match p.spot {
@@ -175,16 +190,18 @@ impl Game {
         }
     }
 
-    /// A stretch of open country: grass, and the soil under it.
-    fn draw_country(&self, x: i32, y: i32, row: i32, col: u32) {
+    /// A room of open country: the lie of the land, and the soil under it.
+    fn draw_country(&self, x: i32, y: i32, row: i32, g: &Ground) {
         let (w, h) = ROOM;
-        match row {
-            3 => {
-                rectfill(x, y, w, h, 0x3A2A28FF);
-                line(x, y, x + w - 1, y, mix(col, 0x58A048FF, 0.5));
+        for i in 0..w {
+            let at = ((x - AT.0 + i) * 2 + 1) * ROOM_W / (2 * w);
+            let top = y + (g.top(at) - row * ROOM_H).div_euclid(ROOM_H / h);
+            if top < y + h {
+                line(x + i, top.max(y), x + i, y + h - 1, if row > 3 { 0x2A2026FF } else { 0x3A2A28FF });
             }
-            4.. => rectfill(x, y, w, h, 0x2A2026FF),
-            _ => {}
+            if (y..y + h).contains(&top) {
+                pset(x + i, top, turf(Tract::at(at, 0).map_or(Land::Vale, |t| t.place())));
+            }
         }
     }
 
