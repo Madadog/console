@@ -140,7 +140,6 @@ pub(crate) fn farm(yard: &mut Yard, r: &mut Rng, x: i32, y: i32) {
     yard.heap(barn - side * 22, y - STOREY, 11, 7, THATCH);
     yard.heap(barn - side * 14, y, 11, 7, THATCH);
     yard.treasure(r, barn, y - STOREY);
-    yard.prop(Prop::Barrel, barn + side * 9, y);
     yard.prop(Prop::Cart, x - side * 6, y);
     // Furrows, with corn as high as one's chest.
     let (a, b) = ((x + side * 14).min(x + side * 88), (x + side * 14).max(x + side * 88));

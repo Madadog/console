@@ -1081,7 +1081,7 @@ impl Floor {
                     _ => col == self.w - 1,
                 };
                 if there {
-                    r.ops.push(Op::Patch(x, y, w, h, ROCK, m, much, 13, seed ^ r.x as u32 * 31 ^ r.y as u32 * 977));
+                    r.ops.push(Op::Patch(x, y, w, h, ROCK, m, much, 13, seed ^ (r.x as u32 * 31) ^ (r.y as u32 * 977)));
                 }
             }
         }

@@ -13,7 +13,7 @@ single file) that builds to a WebAssembly module.
 | [`relay/`](#relay-the-example-shooter) | A first-person shooter |
 | [`glean/`](#glean-the-example-roguelike) | An action roguelike about stacking skills and runes |
 | [`dreamlog/`](#dreamlog-the-example-adventure) | An adventure where you write down your nightmares, and change them |
-| [`rubble/`](#rubble-the-falling-sand-dungeon) | A falling-sand dungeon crawler with rigid bodies |
+| [`rubble/`](#rubble-the-falling-sand-dungeon) | A falling-sand world and the dungeons under it, with rigid bodies |
 | `c/hello.c` | The same ABI from C, through `sdk/lumen.h` |
 | `wat/bounce.wat` | The raw ABI in WebAssembly text; Lumen loads `.wat` files as they are |
 
@@ -572,7 +572,7 @@ samples made at start-up, patch cords and the tape echo. Building with
 
 ## RUBBLE: the falling-sand dungeon
 
-`rubble/` is a dungeon crawler in which every pixel is a material. Sand
+`rubble/` is an open world over a dungeon in which every pixel is a material. Sand
 pours, water levels out, lava boils it, fire spreads along beams, and acid eats
 through walls. Whatever is solid can be broken, and a piece that nothing holds
 up any more falls as a rigid body, which can be shoved, cut, shattered and
@@ -580,7 +580,10 @@ burned in turn. [Rapier](https://rapier.rs) moves the bodies, inside the cart.
 
 | | |
 |---|---|
-| ![](../docs/rubble-title.png) | ![](../docs/rubble.png) |
+| ![](../docs/rubble-title.png) | ![](../docs/rubble-village.png) |
+| ![](../docs/rubble-wood.png) | ![](../docs/rubble-peaks.png) |
+| ![](../docs/rubble-cinders.png) | ![](../docs/rubble-dunes.png) |
+| ![](../docs/rubble-map.png) | ![](../docs/rubble.png) |
 | ![](../docs/rubble-flooded.png) | ![](../docs/rubble-ossuary.png) |
 | ![](../docs/rubble-forge.png) | ![](../docs/rubble-boss.png) |
 | ![](../docs/rubble-clockworks.png) | ![](../docs/rubble-buried.png) |

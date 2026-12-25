@@ -197,7 +197,11 @@ pub(crate) fn graves(yard: &mut Yard, r: &mut Rng, x: i32, y: i32) {
     let open = x - side * 14;
     yard.rect(open - 19, y, 38, 17, EMPTY);
     yard.heap(open + side * 25, y, 8, 6, DIRT);
-    yard.prop(Prop::Coffin, open, y + 17);
+    // A box with its lid off, stuck in the earth: a loose one would jam in there.
+    yard.rect(open - 13, y + 13, 26, 6, WOOD);
+    yard.rect(open - 11, y + 13, 22, 4, EMPTY);
+    yard.rect(open - 9, y + 15, 15, 2, BONE);
+    yard.rect(open + 3, y + 14, 6, 3, COIN);
     let tree = x - side * 44;
     bare(yard, r, tree, y, 66);
     // High enough to walk under.
