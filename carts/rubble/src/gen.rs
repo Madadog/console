@@ -500,6 +500,8 @@ pub struct Floor {
 
 /// How thick the bedrock around a floor is, and a seal.
 const RIM: i32 = 5;
+/// How far into the rock what is next door shows.
+const SEEP: i32 = 34;
 const SEAL: i32 = 4;
 
 const DIRS: [u8; 4] = [LEFT, RIGHT, UP, DOWN];
@@ -898,7 +900,7 @@ impl Floor {
                 op.paint(c);
             }
         }
-        // Nothing breaks out of the floor's outer edge, but where it is meant to.
+        // Along its outer edge there is rock at least, but where it is open.
         let (w, h) = (self.w * ROOM_W, self.h * ROOM_H);
         let (x0, y0) = ((room.x - self.lay.x) * ROOM_W + c.x, (room.y - self.lay.y) * ROOM_H + c.y);
         if x0 < RIM || y0 < RIM || x0 + c.w > w - RIM || y0 + c.h > h - RIM {
@@ -906,8 +908,15 @@ impl Floor {
                 for x in 0..c.w {
                     let (wx, wy) = (x0 + x, y0 + y);
                     let gap = |g: &(i32, i32, i32, i32)| wx >= g.0 && wy >= g.1 && wx < g.0 + g.2 && wy < g.1 + g.3;
-                    if (wx < RIM || wy < RIM || wx >= w - RIM || wy >= h - RIM) && !self.gaps.iter().any(gap) {
-                        c.px[(y * c.w + x) as usize] = BEDROCK;
+                    let edge = [(wx < RIM, LEFT), (wx >= w - RIM, RIGHT), (wy < RIM, UP), (wy >= h - RIM, DOWN)];
+                    let sides = edge.iter().filter(|e| e.0).fold(0, |s, e| s | e.1);
+                    if sides != 0 && !self.gaps.iter().any(gap) {
+                        let m = &mut c.px[(y * c.w + x) as usize];
+                        if sides & self.lay.hard != 0 {
+                            *m = BEDROCK;
+                        } else if info(*m).kind != Kind::Solid {
+                            *m = ROCK;
+                        }
                     }
                 }
             }
@@ -921,6 +930,15 @@ impl Floor {
     pub fn seal(&self) -> (i32, i32, i32, i32) {
         let (x, y) = self.exit_pos();
         (x - HALF, y + 3, 2 * HALF, SEAL)
+    }
+
+    /// Whether a place is in a room with a way to the layer below or above, and
+    /// over that or at most so far from it.
+    pub(crate) fn is_way(&self, x: i32, y: i32, near: i32) -> bool {
+        let Some(r) = self.room_at(x, y).map(|i| &self.rooms[i]) else { return false };
+        let (lay, col, row) = (&self.lay, r.x - self.lay.x, r.y - self.lay.y);
+        let by = |s: &Shaft| s.col == col && (x - r.x * ROOM_W - s.x).abs() <= HALF + near;
+        row == self.h - 1 && by(&lay.gate) || row == 0 && !lay.lone && by(&lay.from)
     }
 
     /// Cuts the shaft that leads on down.
@@ -950,6 +968,7 @@ impl Floor {
         if lay.lone {
             return;
         }
+        self.seep();
         let up = &mut self.rooms[self.start].ops;
         up.push(Rect(sx - HALF, 0, 2 * HALF, CEIL + 34, EMPTY));
         for x in [sx - HALF + 4, sx + HALF - 6] {
@@ -976,6 +995,28 @@ impl Floor {
         for (row, x) in [(lay.left, 0), (lay.right, self.w * ROOM_W - RIM)] {
             if let Some(row) = row {
                 self.gaps.push((x, row * ROOM_H + DOOR_TOP, RIM, FLOOR - DOOR_TOP));
+            }
+        }
+    }
+
+    /// Lets what is next door show in the rock on the way there.
+    pub(crate) fn seep(&mut self) {
+        let (t, seed) = (self.lay.tract, self.lay.world);
+        let sides = [(0, -1, (0, 0, ROOM_W, SEEP)), (0, 1, (0, ROOM_H - SEEP, ROOM_W, SEEP)), (-1, 0, (0, 0, SEEP, ROOM_H)), (1, 0, (ROOM_W - SEEP, 0, SEEP, ROOM_H))];
+        for (dx, dy, (x, y, w, h)) in sides {
+            let Some(to) = t.beside(dx, dy).filter(|_| dx == 0 || t.depth > 0) else { continue };
+            let (m, much) = if to.depth == 0 { (CLAY, 40) } else { vein(to.route(seed).biome) };
+            for r in self.rooms.iter_mut() {
+                let (col, row) = (r.x - self.lay.x, r.y - self.lay.y);
+                let there = match (dx, dy) {
+                    (0, -1) => row == 0,
+                    (0, _) => row == self.h - 1,
+                    (-1, _) => col == 0,
+                    _ => col == self.w - 1,
+                };
+                if there {
+                    r.ops.push(Op::Patch(x, y, w, h, ROCK, m, much, 13, seed ^ r.x as u32 * 31 ^ r.y as u32 * 977));
+                }
             }
         }
     }
@@ -1174,6 +1215,21 @@ fn soft(b: Biome) -> Mat {
         Biome::Fungal => FUNGUS,
         Biome::Clockworks => WOOD,
         Biome::Buried => CLAY,
+    }
+}
+
+/// What a biome sends into the rock around it, and how much of that.
+fn vein(b: Biome) -> (Mat, u8) {
+    match b {
+        Biome::Keep => (BRICK, 46),
+        Biome::Caverns => (ORE, 6),
+        Biome::Sunken => (MOSS, 46),
+        Biome::Foundry => (OBSIDIAN, 26),
+        Biome::Ossuary => (BONE, 40),
+        Biome::Glacial => (ICE, 50),
+        Biome::Fungal => (FUNGUS, 40),
+        Biome::Clockworks => (COPPER, 26),
+        Biome::Buried => (SANDSTONE, 50),
     }
 }
 

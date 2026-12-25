@@ -435,6 +435,25 @@ fn crowds() {
     }
 }
 
+/// A picture of what is around the player, as big as this.
+pub(crate) fn snap(r: &Run, file: &str, w: i32, h: i32) {
+    let (x, y) = r.p.a.mid();
+    let (x0, y0) = (x as i32 - w / 2, y as i32 - h / 2);
+    let mut px = vec![[24u8, 20, 32]; (w * h) as usize];
+    shoot(&r.world, x0, y0, w, h, |x, y, p| px[(y * w + x) as usize] = p);
+    for (a, c) in r.mobs.iter().map(|m| (m.a, [255, 0, 0])).chain([(r.p.a, [255; 3])]) {
+        for i in 0..a.w * a.h {
+            let (x, y) = (a.x as i32 + i % a.w - x0, a.y as i32 + i / a.w - y0);
+            if (0..w).contains(&x) && (0..h).contains(&y) {
+                px[(y * w + x) as usize] = c;
+            }
+        }
+    }
+    let mut out = format!("P6 {w} {h} 255\n").into_bytes();
+    out.extend(px.iter().flatten());
+    std::fs::write(file, out).unwrap();
+}
+
 /// Where immortal bots get stuck on their way down, with pictures if `SHEET`
 /// names a folder.
 #[test]
@@ -450,21 +469,7 @@ fn walks() {
                     let room = r.room().unwrap();
                     println!("{seed} {class:?}: floor {} {:?} {:?}, {:?} {} at {:.0} {:.0}, {}s, boss {:?}", r.depth, r.route, r.state == State::Play, room.theme, room.style, x - (room.x * ROOM_W) as f32, y - (room.y * ROOM_H) as f32, t / 60, r.boss().map(|m| m.hp));
                     let Ok(dir) = std::env::var("SHEET") else { continue };
-                    let (w, h) = (300, 200);
-                    let (x0, y0) = (x as i32 - w / 2, y as i32 - h / 2);
-                    let mut px = vec![[24u8, 20, 32]; (w * h) as usize];
-                    shoot(&r.world, x0, y0, w, h, |x, y, p| px[(y * w + x) as usize] = p);
-                    for (a, c) in r.mobs.iter().map(|m| (m.a, [255, 0, 0])).chain([(r.p.a, [255; 3])]) {
-                        for i in 0..a.w * a.h {
-                            let (x, y) = (a.x as i32 + i % a.w - x0, a.y as i32 + i / a.w - y0);
-                            if (0..w).contains(&x) && (0..h).contains(&y) {
-                                px[(y * w + x) as usize] = c;
-                            }
-                        }
-                    }
-                    let mut out = format!("P6 {w} {h} 255\n").into_bytes();
-                    out.extend(px.iter().flatten());
-                    std::fs::write(format!("{dir}/walk{seed}.ppm"), out).unwrap();
+                    snap(&r, &format!("{dir}/walk{seed}.ppm"), 300, 200);
                 }
             });
         }

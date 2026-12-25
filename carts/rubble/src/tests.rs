@@ -444,6 +444,27 @@ fn the_dungeon_can_be_played_through() {
     });
 }
 
+/// How many of `SEEDS` runs of each class lose their way on the first three
+/// layers, and where, for telling whether a change makes that worse.
+#[test]
+#[ignore]
+fn astray() {
+    let seeds: u32 = std::env::var("SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(10);
+    let left = std::sync::Mutex::new((0..seeds * CLASSES.len() as u32).collect::<Vec<_>>());
+    std::thread::scope(|s| {
+        for _ in 0..2 {
+            s.spawn(|| {
+                while let Some(i) = { let next = left.lock().unwrap().pop(); next } {
+                    let (seed, class) = (i + 100, CLASSES[i as usize % CLASSES.len()]);
+                    let (r, t) = play(seed, class, 2, true);
+                    let at = if r.tract().depth > 2 { "through".into() } else { format!("LOST {:?} at {:?} in {:?}", r.tract(), r.p.a.cell(), r.room().map(|r| (r.theme, r.style))) };
+                    println!("{seed} {class:?} {}s {at}", t / 60);
+                }
+            });
+        }
+    });
+}
+
 /// How bots fare, for tuning: run with `--ignored --nocapture`. For each class,
 /// how each careless and each sharp run ended: the floor it died on, with `b`
 /// for a boss and `t` for a trial, `L` and the floor for getting lost there, `W`
@@ -537,7 +558,8 @@ fn fingerprint() {
     }
 }
 
-/// Where a bot is stuck, as text: `TRACE=class,seed`.
+/// Where a bot is stuck, as text: `TRACE=class,seed`, and as a picture if
+/// `SHEET` names a folder.
 #[test]
 #[ignore]
 fn trace() {
@@ -559,6 +581,9 @@ fn trace() {
         r.p.hp = r.p.max_hp;
     }
     println!("{}s floor {} {:?} {:?}", t / 60, r.depth, r.route, r.room().map(|r| (r.theme, r.style, r.x, r.y, r.doors)));
+    if let Ok(dir) = std::env::var("SHEET") {
+        crate::tests_rooms::snap(&r, &format!("{dir}/trace.ppm"), 500, 400);
+    }
     let (px, py) = r.p.a.cell();
     for y in (py - 70..py + 70).step_by(4) {
         let line: String = (px - 130..px + 130).step_by(2).map(|x| {

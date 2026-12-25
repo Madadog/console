@@ -94,7 +94,8 @@ impl Run {
             }
             // Never into a shaft: what plugs one is in everybody's way.
             let shaft = |x: f32| (SHAFT.0 - 12..SHAFT.1 + 12).contains(&(x as i32).rem_euclid(ROOM_W));
-            self.hunt.omens.retain(|o| o.0 != Omen::Fall || !shaft(o.1));
+            let world = &self.world;
+            self.hunt.omens.retain(|o| o.0 != Omen::Fall || !shaft(o.1) && !world.floors().any(|f| f.is_way(o.1 as i32, o.2 as i32, 16)));
         }
         if t >= at && t % 9 == 0 {
             let x = px + (self.rng.range(-150, 150)) as f32;

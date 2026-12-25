@@ -263,11 +263,20 @@ pub struct Lay {
     /// Rows with a passage out on the left and on the right.
     pub left: Option<i32>,
     pub right: Option<i32>,
+    /// The sides, as door bits, that nobody digs through: the world's ends, and
+    /// all of them round a keeper.
+    pub hard: u8,
 }
 
 impl Lay {
     pub fn of(seed: u32, t: Tract) -> Lay {
         let ((x, y), over) = (t.corner(), t.beside(0, -1));
+        let hard = if t.keeper(seed).is_some() {
+            LEFT | RIGHT | UP | DOWN
+        } else {
+            let end = |at: bool, side: u8| if at { side } else { 0 };
+            end(t.land == 0, LEFT) | end(t.land == LANDS - 1, RIGHT) | end(over.is_none_or(|o| o.keeper(seed).is_some()), UP)
+        };
         Lay {
             tract: t,
             lone: false,
@@ -284,6 +293,7 @@ impl Lay {
             crack: over.and_then(|o| o.rift(seed)),
             left: t.beside(-1, 0).and_then(|l| l.passage(seed)),
             right: t.passage(seed),
+            hard,
         }
     }
 
@@ -293,6 +303,6 @@ impl Lay {
         let keeper = boss_of(depth, seed);
         let from = Shaft { col: r / 16 % WIDE, x: GATES[0] };
         let gate = Shaft::away(from.col, keeper.is_some(), r / 3);
-        Lay { tract: Tract { land: HOME, depth }, lone: true, world: seed, depth, x: 0, y: 0, w: WIDE, h: rows(depth.max(1)), from, gate, keeper, rift: rift(depth, keeper, gate.col, r / 7), crack: None, left: None, right: None }
+        Lay { tract: Tract { land: HOME, depth }, lone: true, world: seed, depth, x: 0, y: 0, w: WIDE, h: rows(depth.max(1)), from, gate, keeper, rift: rift(depth, keeper, gate.col, r / 7), crack: None, left: None, right: None, hard: LEFT | RIGHT | UP | DOWN }
     }
 }

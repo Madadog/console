@@ -236,3 +236,48 @@ fn what_lies_around_is_ready_before_one_gets_there() {
     }
     assert!(r.world.around.len() < 12);
 }
+
+#[test]
+fn one_can_dig_from_layer_to_layer_except_past_a_keeper() {
+    let (mut dug, mut kept) = (0, 0);
+    for (seed, land, depth) in (0..6).flat_map(|s| (1..5).map(move |d| (s, s as i32 % LANDS, d))) {
+        let t = Tract { land, depth };
+        let f = Floor::of(seed, t).finish();
+        let (x0, y0, w, h) = t.bounds();
+        // The last rows of cells, along the bottom but for the ends.
+        let y = y0 + h - 3;
+        let rock = (1..w / CHUNK - 1).filter(|c| {
+            let m = f.paint(x0 / CHUNK + c, y.div_euclid(CHUNK));
+            m[(y.rem_euclid(CHUNK) * CHUNK) as usize..][..CHUNK as usize].contains(&BEDROCK)
+        });
+        if t.keeper(seed).is_some() {
+            assert!(rock.count() > 18, "a way round the keeper of {t:?} in {seed}");
+            kept += 1;
+        } else {
+            assert_eq!(rock.count(), 0, "{t:?} in {seed}");
+            dug += 1;
+        }
+    }
+    assert!(dug > 3 && kept > 3);
+}
+
+#[test]
+fn no_rock_comes_down_on_the_way_between_layers() {
+    let (seed, t) = (0..200).flat_map(|s| tracts(4).map(move |t| (s, t))).find(|(s, t)| t.depth > 1 && t.route(*s).twist == Twist::Quake && t.keeper(*s).is_none()).unwrap();
+    let mut r = Run::start(World::open(seed, t), Class::Sword);
+    r.p.hp = 1e6;
+    r.p.max_hp = 1e6;
+    let (x, y) = r.world.floor.exit_pos();
+    r.p.a = Actor::new(x as f32 + 50.0, y as f32, 8, 14);
+    r.land();
+    let mut fell = 0;
+    for _ in 0..60 * 90 {
+        r.tick(&Input::default());
+        r.p.a.x = x as f32 + 46.0;
+        for o in r.hunt.omens.iter().filter(|o| o.0 == Omen::Fall) {
+            assert!((o.1 - x as f32).abs() > 30.0, "at {}, and the way down is at {x}", o.1);
+            fell += 1;
+        }
+    }
+    assert!(fell > 0, "nothing came down at all");
+}
