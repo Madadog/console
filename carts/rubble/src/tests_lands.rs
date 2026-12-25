@@ -11,6 +11,7 @@ use crate::plants;
 use crate::sim::*;
 use crate::soils::SPAN;
 use crate::tests::*;
+use crate::tests_arms::dummy;
 use crate::tests_rooms::Reach;
 use crate::world::*;
 use crate::yard::*;
@@ -416,11 +417,14 @@ fn a_sword_fells_a_tree_in_a_few_blows() {
     plant(&mut r.world, 260, plants::giant);
     r.p.a = Actor::new(278.0, 299.0, 8, 14);
     r.land();
+    let foe = dummy(&mut r, -70.0, 500.0);
+    let stay = |r: &mut Run| (r.mobs[foe].a.x, r.mobs[foe].stun, r.mobs[foe].a.vx) = (204.0, 3, 0.0);
     let mut blows = 0;
     while r.world.stats().0 == 0 {
         assert!(blows < 12, "it stands");
         r.tick(&Input { attack: true, aim: Some((240.0, 288.0)), ..Default::default() });
         for _ in 0..30 {
+            stay(&mut r);
             r.tick(&Input { aim: Some((240.0, 288.0)), ..Default::default() });
         }
         blows += 1;
@@ -428,4 +432,9 @@ fn a_sword_fells_a_tree_in_a_few_blows() {
     assert!(blows > 1, "not in one");
     // It goes down on the far side.
     assert!(r.world.bodies.iter().flatten().all(|b| b.pose.x < 262.0));
+    for _ in 0..150 {
+        stay(&mut r);
+        r.tick(&Input::default());
+    }
+    assert!(r.mobs[foe].hp < 490.0 && r.p.hp == r.p.max_hp, "on whoever stands there: {}", r.mobs[foe].hp);
 }
