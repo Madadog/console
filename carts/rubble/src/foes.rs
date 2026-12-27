@@ -457,6 +457,8 @@ impl Run {
             let a = &self.mobs[i].a;
             // Only foes in loaded chunks are up and about.
             if !self.world.grid.holds(a.x as i32, a.y as i32, a.x as i32 + a.w, a.y as i32 + a.h, 14) {
+                // What it stood on may be put away, and its slot go to another.
+                self.mobs[i].a.on = None;
                 continue;
             }
             if (self.ticks + i as u32).is_multiple_of(10) {

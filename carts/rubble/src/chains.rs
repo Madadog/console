@@ -31,6 +31,8 @@ const JERK: f32 = 120_000.0;
 /// Mass of whoever hangs on a chain, and of anyone standing on a bridge.
 const RIDER_MASS: f32 = 3.0;
 const FOOT_MASS: f32 = 0.9;
+/// How far off a body feet may be that stand on it.
+const ASTRIDE: f32 = 8.0;
 
 // What bumps into what: links and riders only into walls, and planks not into
 // the player's stand-in, who walks on them by the grid.
@@ -612,6 +614,11 @@ impl World {
     /// on something or is long enough to tip.
     pub fn weigh(&mut self, slot: usize, x: f32, y: f32) {
         let Some(b) = &self.bodies[slot] else { return };
+        let (rx, ry) = b.reach(&b.pose);
+        if (x - b.pose.x).abs() > rx + ASTRIDE || (y - b.pose.y).abs() > ry + ASTRIDE {
+            // Whoever it is stands somewhere else.
+            return;
+        }
         if b.tied || b.w.max(b.h) >= 26 {
             if let Some(rb) = self.phys.bodies.get_mut(b.rb) {
                 rb.apply_impulse_at_point(Vector::new(0.0, FOOT_MASS * GRAVITY / 60.0), Vector::new(x, y), true);
