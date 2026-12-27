@@ -30,9 +30,11 @@ pub fn seasoned(f: Foe, depth: i32) -> f32 {
     (toughness(depth) / toughness(home)).max(1.0)
 }
 
-/// How many times their base damage foes do at a depth.
+/// How many times their base damage foes do at a depth. It grows faster from the
+/// fourth on, where players have a build and more health. By the seventh the
+/// heaviest blows come to most of what health there is, but not to all of it.
 pub fn sting(depth: i32) -> f32 {
-    1.6 * 1.215f32.powi(depth - 1)
+    1.6 * 1.215f32.powi(depth - 1) * (1.0 + 0.25 * (depth - 3).max(0) as f32)
 }
 
 /// How much rubble, blasts, fire and poison are worth against foes, so that
@@ -667,9 +669,10 @@ impl Run {
         }
     }
 
-    /// Whether it is its turn to strike: never more than a few at once.
+    /// Whether it is its turn to strike: never more than a few at once, and one
+    /// more of them for every two floors down.
     pub(crate) fn may_strike(&self) -> bool {
-        self.hunt.winding < 3
+        self.hunt.winding < 3 + (self.depth - 1).max(0) / 2
     }
 
     /// Ticks something takes a foe that is quick or slow at the moment.

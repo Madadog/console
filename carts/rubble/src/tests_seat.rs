@@ -5,6 +5,7 @@
 use crate::bot::Bot;
 use crate::gen::{Theme, LAST_FLOOR};
 use crate::sim::*;
+use crate::tape::{Move, Scribe, Tape};
 use std::fmt::Write as _;
 use std::io::Write as _;
 
@@ -14,6 +15,8 @@ const REFLEX: i32 = 14;
 
 struct Seat {
     r: Run,
+    /// Writes it all down, to be watched in the cart.
+    tape: Scribe,
     /// Walks and swings for the longer orders.
     b: Bot,
     t: u32,
@@ -38,6 +41,7 @@ impl Seat {
 
     fn step(&mut self, i: &Input) {
         let was = self.r.p.hp;
+        self.tape.tick(&self.r, i);
         self.r.tick(i);
         self.t += 1;
         let d = self.r.p.hp - was;
@@ -269,9 +273,19 @@ impl Seat {
                 self.hold(w.get(1).unwrap_or(&""), n(2, 20), at, mind).into()
             }
             "use" => self.hold("E", 1, None, None).into(),
-            "take" => if self.r.choose(n(1, 1).max(1) as usize - 1) { "taken" } else { "can't have that" }.into(),
-            "draught" => if self.r.buy_draught() { "bought" } else { "not for sale, or no need" }.into(),
-            "leave" => if self.r.leave() { "left" } else { "nothing to leave" }.into(),
+            "take" => {
+                let card = n(1, 1).clamp(1, 9) as usize - 1;
+                self.tape.take(card);
+                if self.r.choose(card) { "taken" } else { "can't have that" }.into()
+            }
+            "draught" => {
+                self.tape.draught();
+                self.r.draught().map_or_else(|e| e.to_lowercase(), |_| if self.r.buy_draught() { "bought".into() } else { "no".into() })
+            }
+            "leave" => {
+                self.tape.leave();
+                if self.r.leave() { "left" } else { "nothing to leave" }.into()
+            }
             "look" => {
                 crate::tests_rooms::snap(&self.r, w[1], n(2, 384), n(3, 216));
                 "drawn".into()
@@ -283,15 +297,15 @@ impl Seat {
 }
 
 /// Reads orders from `$SEAT/in` as they come, and answers in `$SEAT/out`, until
-/// one says `quit`. Not to be run by hand: see `rubble/play.sh`.
+/// one says `quit`. What was pressed goes to `$SEAT/tape`. Not to be run by hand: see `rubble/play.sh`.
 #[test]
 #[ignore]
 fn seat() {
     let env = |k: &str| std::env::var(k).ok();
     let Some(dir) = env("SEAT") else { return };
     let num = |k: &str| env(k).and_then(|s| s.parse().ok()).unwrap_or(0);
-    let r = Run::new(num("SEED"), CLASSES[num("CLASS") as usize % CLASSES.len()]);
-    let mut s = Seat { r, b: Bot::new(false), t: 0, hits: Vec::new(), lost: 0.0, healed: 0.0, wary: false };
+    let (seed, class) = (num("SEED"), num("CLASS") as usize % CLASSES.len());
+    let mut s = Seat { r: Run::new(seed, CLASSES[class]), tape: Scribe::new(seed, class), b: Bot::new(false), t: 0, hits: Vec::new(), lost: 0.0, healed: 0.0, wary: false };
     let mut out = std::fs::File::create(format!("{dir}/out")).unwrap();
     writeln!(out, "{}#0", s.tell()).unwrap();
     let mut done = 0;
@@ -303,11 +317,44 @@ fn seat() {
             match l.trim() {
                 "quit" => return,
                 "" => writeln!(out, "#{done}").unwrap(),
-                l => writeln!(out, "{}#{done}", s.order(l)).unwrap(),
+                l => {
+                    let told = s.order(l);
+                    std::fs::write(format!("{dir}/tape"), &s.tape.bytes).unwrap();
+                    writeln!(out, "{told}#{done}").unwrap();
+                }
             }
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
+}
+
+/// A run that was written down goes the same way again, and says so if not.
+#[test]
+fn a_tape_plays_the_same_run_again() {
+    let mut s = Seat { r: Run::new(9, CLASSES[1]), tape: Scribe::new(9, 1), b: Bot::new(true), t: 0, hits: Vec::new(), lost: 0.0, healed: 0.0, wary: false };
+    s.r.p.picks = 1;
+    for o in ["draught", "hold RJ 20 30 -4", "use", "take 2", "hold LA 25", "use", "leave", "roam 12"] {
+        s.order(o);
+    }
+    let end = |r: &Run| (r.p.a.mid(), r.p.hp, r.ticks, r.p.boons.clone(), r.kills);
+    let play = |bytes: &[u8]| {
+        let mut t = Tape::new(bytes).unwrap();
+        let mut r = Run::new(t.seed, CLASSES[t.class]);
+        r.p.picks = 1;
+        while let Some(i) = t.input(&mut r) {
+            r.tick(&i);
+        }
+        (end(&r), t.at, t.strayed)
+    };
+    assert_eq!(play(&s.tape.bytes), (end(&s.r), s.t, None));
+    assert!(s.t > 400);
+    let moves: Vec<Move> = Tape::new(&s.tape.bytes).unwrap().collect();
+    assert_eq!(moves.iter().filter(|m| matches!(m, Move::Tick(_))).count(), s.t as usize);
+    assert!(moves.contains(&Move::Take(1)) && moves.contains(&Move::Draught) && moves.contains(&Move::Leave));
+    // From another seed it is another run.
+    let mut other = s.tape.bytes.clone();
+    other[0] = 10;
+    assert!(play(&other).2.is_some());
 }
 
 /// Where health goes and comes from on each layer, for tuning: `SEEDS` runs of

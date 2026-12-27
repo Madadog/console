@@ -498,7 +498,7 @@ fn write_chart(t: &Tract, c: &Chart, opened: bool) -> Vec<u8> {
     let mut o = Out(Vec::new());
     let (x0, y0, _, _) = t.bounds();
     o.tract(*t);
-    o.0.push(c.lit as u8 | (c.open as u8) << 1 | (opened as u8) << 2);
+    o.0.push(c.lit as u8 | (c.open as u8) << 1 | (opened as u8) << 2 | (c.drunk as u8) << 3);
     o.short((c.stone.0 - x0).max(0) as usize);
     o.short((c.stone.1 - y0).max(0) as usize);
     o.bits(&c.plots.iter().map(|p| p.seen).collect::<Vec<_>>());
@@ -527,7 +527,7 @@ fn read_chart(i: &mut In, seed: u32) -> Option<(Tract, Chart, bool)> {
         let (spot, doors, mark) = (i.at(&SPOTS)?, i.byte()?, i.byte()?);
         *p = Plot { spot, doors: doors & 15, open: doors >> 4, seen: true, mark: SITES.get(mark as usize).copied() };
     }
-    Some((t, Chart { route: t.route(seed), plots, lit: flags & 1 != 0, stone, open: flags & 2 != 0 }, flags & 4 != 0))
+    Some((t, Chart { route: t.route(seed), plots, lit: flags & 1 != 0, stone, open: flags & 2 != 0, drunk: flags & 8 != 0 }, flags & 4 != 0))
 }
 
 fn read_stray(i: &mut In) -> Option<Dormant> {

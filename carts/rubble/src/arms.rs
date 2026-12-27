@@ -354,7 +354,7 @@ pub mod worth {
     pub const VIGOR: f32 = 20.0;
     pub const EDGE: f32 = 0.18;
     pub const SWIFT: f32 = 0.1;
-    pub const LEECH: f32 = 3.0;
+    pub const LEECH: f32 = 1.5;
     pub const EYE: f32 = 0.1;
     pub const EYE_BY: f32 = 0.25;
     pub const THORNS: f32 = 1.5;
@@ -372,7 +372,7 @@ pub mod worth {
     pub const DIVER: f32 = 0.3;
     pub const SCHOLAR: f32 = 0.3;
     /// Health back per second.
-    pub const REGROWTH: f32 = 0.35;
+    pub const REGROWTH: f32 = 0.18;
     pub const RIPOSTE: f32 = 0.7;
 }
 
@@ -382,7 +382,7 @@ impl Boon {
             Boon::Vigor => ("VIGOR", "+20 HEALTH,\nAND HEAL AS MUCH"),
             Boon::Edge => ("EDGE", "+18% DAMAGE"),
             Boon::Swift => ("SWIFT", "+10% SPEED, ON\nFOOT AND IN HAND"),
-            Boon::Leech => ("LEECH", "HEAL 3 FOR\nEVERY KILL"),
+            Boon::Leech => ("LEECH", "HEAL 3 FOR\nEVERY TWO KILLS"),
             Boon::Breaker => ("BREAKER", "BREAK HARDER THINGS,\nSHOVE 30% HARDER"),
             Boon::Feather => ("FEATHER", "+1 JUMP IN\nTHE AIR"),
             Boon::Focus => ("FOCUS", "SPECIAL IS BACK\n25% SOONER"),
@@ -514,7 +514,7 @@ impl Mod {
             Mod::Shatter => ("SHATTER", "THE KILLED BURST\nINTO SHARDS"),
             Mod::Berserk => ("BERSERK", "THE LESS HEALTH LEFT,\nTHE HARDER YOU HIT"),
             Mod::Reaper => ("REAPER", "FINISHES OFF THE BADLY\nHURT, AND THE POISONED"),
-            Mod::Drinker => ("DRINKER", "HEAL 3% OF THE\nDAMAGE YOU DEAL"),
+            Mod::Drinker => ("DRINKER", "HEAL 1.5% OF THE\nDAMAGE YOU DEAL"),
             Mod::Forked => ("FORKED", "LOOSES EXTRA SHOTS,\nOR FLYING CUTS"),
             Mod::Keen => ("KEEN", "+10% CRITICAL HITS"),
             Mod::Delving => ("DELVING", "BLOWS BITE HOLES\nIN ROCK"),
@@ -738,6 +738,11 @@ impl Player {
     /// How many times a mod is fitted.
     pub(crate) fn fit(&self, m: Mod) -> i32 {
         self.mods.iter().filter(|x| **x == m).count() as i32
+    }
+
+    /// Whether health is full, as far as it is shown.
+    pub fn whole(&self) -> bool {
+        self.hp.ceil() >= self.max_hp
     }
 
     pub(crate) fn heal(&mut self, n: f32) {

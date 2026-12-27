@@ -652,7 +652,8 @@ the rock between the two, and water, sand and rubble fall from one into the othe
 Besides the shafts there are fissures, holes where a floor has fallen in, and
 passages to the dungeon under the next land, and one can always dig: only what
 lies beside and under a boss's layer is too hard. Waystones that were lit are on
-the map (`M`), and take you to any other.
+the map (`M`), and take you to any other. Each has one draught of health to
+sell, for when you choose a boon there.
 
 Each biome has rooms, foes and materials of its own. In the Clockworks belts
 carry whatever lies on them, presses come down, and copper carries a shock to
@@ -741,4 +742,5 @@ orders, for scripts and for anyone else who can't keep up with it live:
 ```sh
 rubble/play.sh start /tmp/seat 11 0          # seed 11, with a sword
 rubble/play.sh /tmp/seat "roam 60" "hold RA 30 w20" "look /tmp/seat/now.ppm"
+rubble/play.sh film /tmp/seat                # a replay of it, to watch in lumen
 ```

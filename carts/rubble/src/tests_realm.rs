@@ -381,3 +381,28 @@ fn the_world_ahead_is_made_a_little_at_a_time() {
         assert!(most <= 6 && long < 30);
     }
 }
+
+#[test]
+fn a_waystone_has_one_draught() {
+    let mut r = Run::new(5, Class::Sword);
+    (r.p.gold, r.p.picks) = (500, 2);
+    assert!(r.draught().is_err(), "only at a waystone");
+    r.next_boon();
+    r.p.hp = r.p.max_hp - 0.5;
+    assert!(!r.buy_draught(), "it shows as full health");
+    r.p.hp = 10.0;
+    let price = r.draught().unwrap();
+    assert!(r.buy_draught());
+    assert_eq!((r.p.hp, r.p.gold), (10.0 + DRAUGHT.1, 500 - price));
+    assert!(!r.buy_draught() && r.choose(0));
+    assert!(matches!(r.state, State::Choose(_)) && !r.buy_draught(), "nor with the next boon");
+    // Nor after a while, or in a run that was kept.
+    r.leave();
+    r.next_boon();
+    assert!(r.draught().is_err_and(|e| e.contains("SECOND")));
+    // The next waystone has its own.
+    let (x, y) = Floor::of(5, Tract { land: HOME, depth: 2 }).finish().start_pos();
+    put(&mut r, x, y);
+    r.next_boon();
+    assert!(r.buy_draught());
+}

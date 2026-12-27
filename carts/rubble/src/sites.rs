@@ -187,7 +187,7 @@ impl Run {
     pub fn choose(&mut self, i: usize) -> bool {
         let State::Choose(mut pick) = self.state else { return false };
         let Some(card) = pick.cards.get(i).copied().flatten() else { return false };
-        if !self.can_pay(pick.prices[i]) || (card == Card::Draught && self.p.hp >= self.p.max_hp) {
+        if !self.can_pay(pick.prices[i]) || (card == Card::Draught && self.p.whole()) {
             return false;
         }
         self.pay(pick.prices[i]);
@@ -258,17 +258,34 @@ impl Run {
         }
     }
 
-    /// Buys a draught of health, at a waystone.
-    pub fn buy_draught(&mut self) -> bool {
-        let State::Choose(Pick { why: Why::Boon | Why::End, .. }) = self.state else { return false };
+    /// What a draught costs at this waystone, if one is to be had: each has only
+    /// one, and it is not for those who are as good as well.
+    pub fn draught(&self) -> Result<u32, &'static str> {
+        let State::Choose(Pick { why: Why::Boon | Why::End, .. }) = self.state else { return Err("") };
         let price = self.cost(DRAUGHT.0);
-        let ok = self.p.gold >= price && self.p.hp < self.p.max_hp;
-        if ok {
+        if self.charts.get(&self.tract()).is_some_and(|c| c.drunk) {
+            Err("THERE IS NO SECOND DRAUGHT HERE")
+        } else if self.p.whole() {
+            Err("YOU NEED NO DRAUGHT")
+        } else if self.p.gold < price {
+            Err("YOU CAN'T PAY FOR A DRAUGHT")
+        } else {
+            Ok(price)
+        }
+    }
+
+    pub fn buy_draught(&mut self) -> bool {
+        let price = self.draught();
+        if let Ok(price) = price {
+            let t = self.tract();
+            if let Some(c) = self.charts.get_mut(&t) {
+                c.drunk = true;
+            }
             self.p.gold -= price;
             self.p.heal(DRAUGHT.1);
             self.cues.push(Cue::Heal);
         }
-        ok
+        price.is_ok()
     }
 
     /// The unused site in reach.
@@ -288,7 +305,7 @@ impl Run {
         }
         let pick = match self.sites[s].kind {
             SiteKind::Fountain => {
-                if self.p.hp >= self.p.max_hp {
+                if self.p.whole() {
                     self.cues.push(Cue::Empty);
                     return true;
                 }

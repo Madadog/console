@@ -73,7 +73,7 @@ fn the_world_is_as_it_was_left() {
         let mut r = Run::new(seed, Class::Hammer);
         let mut bot = crate::bot::Bot::new(true);
         let mut t = 0;
-        while !(r.tract().depth == 2 && r.p.a.ground && r.at_peace() && t % 600 == 0) {
+        while !(r.tract().depth == 2 && r.p.a.ground && r.at_peace() && t > 600) {
             bot.play(&mut r);
             r.p.hp = r.p.max_hp;
             t += 1;

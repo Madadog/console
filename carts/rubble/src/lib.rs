@@ -86,6 +86,7 @@ mod soils;
 pub mod status;
 mod squeeze;
 mod streams;
+pub mod tape;
 mod town;
 mod wilds;
 pub mod wits;
@@ -175,6 +176,8 @@ mod tests_ragdoll;
 mod tests_realm;
 #[cfg(test)]
 mod tests_relics;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests_maths;
 #[cfg(test)]
 mod tests_seat;
 #[cfg(test)]

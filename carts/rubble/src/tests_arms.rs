@@ -391,7 +391,7 @@ fn kills_shatter_reapers_reap_drinkers_drink_and_gold_falls() {
     r.p.hp = 20.0;
     dummy(&mut r, 16.0, 200.0);
     r.strike(0, 1.0, 0.0, 0.0, true);
-    assert!(r.p.hp > 20.5);
+    assert!(r.p.hp > 20.2);
 
     let mut r = give_mod(Class::Sword, Mod::Gilded, 3);
     dummy(&mut r, 16.0, 5000.0);
@@ -902,4 +902,14 @@ fn experience() {
         }
         println!("floor {depth}: {} foes, {:.0} experience; levels {} and {} ask {}", n / 20, sum / 20.0, depth * 2 - 1, depth * 2, need(depth * 2 - 1) + need(depth * 2));
     }
+}
+
+#[test]
+fn ice_that_bursts_can_come_back_by_a_spark() {
+    let mut r = give_mod(Class::Sword, Mod::Heavy, 3);
+    let (i, j) = (dummy(&mut r, 16.0, 1.0), dummy(&mut r, 26.0, 500.0));
+    r.mobs[i].status.frozen = 60;
+    r.mobs[j].status.shock = 60;
+    assert!(r.smite(i, 1.0, 0.0, 0.0, true, Harm::Plain));
+    assert!(r.mobs[i].hp < 0.0 && r.mobs[j].hp < 500.0);
 }

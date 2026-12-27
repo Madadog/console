@@ -7,6 +7,15 @@ publish = false
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+# Plays the run in the file that `RUBBLE_TAPE` names, and nothing else: see
+# `play.sh`.
+tape = []
+
 [dependencies]
 lumen-sdk.workspace = true
 rapier2d = { version = "0.36", default-features = false, features = ["dim2", "f32", "std"] }
+
+[dev-dependencies]
+# The maths that wasm gets from Rust itself: see `tests_maths.rs`.
+libm = "0.2.16"

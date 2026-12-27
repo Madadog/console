@@ -13,7 +13,7 @@ use rapier2d::prelude::Vector;
 use std::collections::BTreeMap;
 
 /// What the player is asking for this tick.
-#[derive(Clone, Copy, Default, Debug)]
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
 pub struct Input {
     /// -1, 0 or 1.
     pub walk: i32,

@@ -82,7 +82,9 @@ impl Run {
         self.cues.push(Cue::As(if crit { Harm::Crit } else { harm }));
         let hp = self.mobs[i].hp;
         self.wound_by(i, dmg, vx, vy, how);
-        let dealt = (hp - self.mobs[i].hp).clamp(0.0, hp);
+        // Ice that bursts hits those around, and one that is shocked passes it
+        // back: it may be dead before the blow lands.
+        let dealt = (hp - self.mobs[i].hp).clamp(0.0, hp.max(0.0));
         if weapon {
             self.imbue(i, dealt);
             self.sting_back(i);
@@ -165,7 +167,7 @@ impl Run {
         }
         let n = self.p.fit(Mod::Drinker);
         if n > 0 && self.p.hp > 0.0 {
-            self.p.heal((dealt * 0.03 * n as f32).min(4.0 + n as f32 * 2.0));
+            self.p.heal((dealt * 0.015 * n as f32).min(2.0 + n as f32));
         }
         let n = self.p.fit(Mod::Gilded);
         if n > 0 && self.rng.chance((22.0 * n as f32 * dose) as u32) {

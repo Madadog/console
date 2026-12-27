@@ -4,6 +4,7 @@
 #   rubble/play.sh start DIR [SEED [CLASS]]   sit down (CLASS is 0 to 8)
 #   rubble/play.sh DIR ORDER...               give orders, each one an argument
 #   rubble/play.sh DIR quit
+#   rubble/play.sh film DIR [LUMEN]           make a replay of it, to watch
 #
 # Orders (places are as seen from the player, down is positive):
 #   roam [SECS [LOW]]     go on and fight until there is something to decide, or
@@ -20,7 +21,10 @@
 #                         a site or waystone, card N, a draught at a waystone
 #   look FILE.ppm [W H]   a picture: the player is white, foes are red
 #
-# The same orders on the same seed always play out the same way.
+# The same orders on the same seed always play out the same way. What was pressed
+# is written to DIR/tape; `film` has the cart play that and lumen record it, with
+# a mark at each new place and boss, as DIR/replays/rubble-N.replay. It takes a
+# minute to build, and then a quarter of the time that the run took or so.
 set -euo pipefail
 
 if [[ ${1:-} == start && $# -ge 2 ]]; then
@@ -35,6 +39,21 @@ if [[ ${1:-} == start && $# -ge 2 ]]; then
   nohup cargo "${args[@]}" -- --exact tests_seat::seat --ignored >"$dir/log" 2>&1 &
   until grep -q '^#0$' "$dir/out" 2>/dev/null; do sleep 0.1; done
   cat "$dir/out"
+  exit
+fi
+
+if [[ ${1:-} == film && -s ${2:-}/tape ]]; then
+  dir=$(cd "$2" && pwd)
+  lumen=${3:-$(dirname "$0")/../../target/release/lumen}
+  [[ -x $lumen ]] || { echo "no $lumen: build it, or say where it is"; exit 1; }
+  lumen=$(cd "$(dirname "$lumen")" && pwd)/$(basename "$lumen")
+  cd "$(dirname "$0")"
+  RUBBLE_TAPE=$dir/tape cargo build --release -p rubble --features tape --target-dir ../target/tape
+  cp ../target/tape/wasm32-unknown-unknown/release/rubble.wasm "$dir/"
+  cd "$dir"
+  # It quits by itself at the end.
+  "$lumen" rubble.wasm --headless --record --mark-traces --frames 1000000
+  "$lumen" --replays .
   exit
 fi
 

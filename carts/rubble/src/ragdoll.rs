@@ -36,6 +36,8 @@ const HURLED: u8 = 80;
 /// one that has hardly moved is put to sleep.
 const LOOK: u32 = 12;
 const LOOKS: u8 = 4;
+/// The fastest that a limb which lies still may turn.
+const TREMBLE: f32 = 1.5;
 /// How far two limbs come apart before the hinge gives, in cells, and for how
 /// many ticks.
 const GAP: f32 = 3.5;
@@ -644,6 +646,16 @@ impl World {
                     Limb::Hurled(n) => Limb::Hurled(n - 1),
                     l => l,
                 };
+            }
+            // A wedged limb can tremble for good, faster than the physics lets
+            // anything sleep, whatever it was told.
+            if doll.still == LOOKS {
+                for p in &doll.parts {
+                    if self.phys.bodies.get(p.rb).is_some_and(|b| !b.is_sleeping() && b.angvel().abs() > TREMBLE) {
+                        let b = &mut self.phys.bodies[p.rb];
+                        b.set_angvel(b.angvel().clamp(-TREMBLE, TREMBLE), false);
+                    }
+                }
             }
             if (tick + doll.id).is_multiple_of(LOOK) {
                 self.rest_doll(d);

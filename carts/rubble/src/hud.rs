@@ -136,9 +136,7 @@ impl Game {
 
     /// Says that a bot is playing.
     pub(crate) fn draw_demo(&self) {
-        if self.demo.is_none() {
-            return;
-        }
+        let Some(Hand::Bot(_)) = self.demo else { return };
         font(FONT_MICRO, 1);
         let s = if self.pad { "DEMO: B TO LEAVE" } else { "DEMO: CLICK TO LEAVE" };
         // Clear of the player's health, and of the cards.
@@ -368,9 +366,9 @@ impl Game {
         self.draw_list(p, 68);
         if self.over > 70 {
             let c = if self.t / 20 % 3 > 0 { PAPER } else { DIM };
-            if self.demo.is_some() {
+            if let Some(Hand::Bot(_)) = self.demo {
                 centered!(W / 2, 203, c, "NEXT: {}", CLASSES[(self.pick + 1) % CLASSES.len()].stats().name);
-            } else {
+            } else if self.demo.is_none() {
                 text_centered(if self.pad { "A: GO ON" } else { "CLICK OR ENTER: GO ON" }, W / 2, 203, c);
             }
         }
@@ -422,14 +420,16 @@ impl Game {
         centered!(W / 2, 188, PALE, "{} GOLD    {}/{} HEALTH    LEVEL {}", p.gold, p.hp.ceil() as i32, p.max_hp as i32, p.level);
         let take = if self.pad { "A" } else { "CLICK OR ENTER" };
         if self.demo.is_some() {
-            text_centered("THE BOT IS CHOOSING", W / 2, 206, DIM);
+            let who = if let Some(Hand::Bot(_)) = self.demo { "THE BOT IS" } else { "" };
+            centered!(W / 2, 206, DIM, "{who} CHOOSING");
         } else if site.is_some() {
             centered!(W / 2, 206, PAPER, "{take}: TAKE    {}: LEAVE", if self.pad { "B" } else { "E OR RIGHT MOUSE" });
         } else {
-            let price = run.cost(DRAUGHT.0);
-            let can = p.gold >= price && p.hp < p.max_hp;
             let drink = if self.pad { "B" } else { "H" };
-            centered!(W / 2, 197, if can { GOLD } else { DIM }, "{drink}: DRINK A DRAUGHT, +{} HEALTH FOR {} GOLD", DRAUGHT.1 as i32, price);
+            match run.draught() {
+                Ok(price) => centered!(W / 2, 197, GOLD, "{drink}: DRINK THE DRAUGHT, +{} HEALTH FOR {price} GOLD", DRAUGHT.1 as i32),
+                Err(why) => centered!(W / 2, 197, DIM, "{why}"),
+            }
             centered!(W / 2, 206, PAPER, "{take}: {}", if pick.why == Why::End { "SO BE IT" } else { "TAKE" });
         }
     }

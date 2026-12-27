@@ -18,6 +18,7 @@ use crate::save::{self, Best, Filed, Kept, Opener};
 use crate::sim::*;
 use crate::sky::*;
 use crate::sky_view::{SkyView, READY};
+use crate::tape::{Move, Tape};
 use crate::world::World;
 use lumen_sdk::*;
 
@@ -53,11 +54,26 @@ pub enum Screen {
     Run(Box<Run>),
 }
 
+/// What plays when the player doesn't.
+pub enum Hand {
+    Bot(Bot),
+    Tape(Tape<'static>),
+}
+
+/// The run this cart was built to play.
+#[cfg(feature = "tape")]
+const TAPE: Option<&[u8]> = Some(include_bytes!(env!("RUBBLE_TAPE")));
+#[cfg(not(feature = "tape"))]
+const TAPE: Option<&[u8]> = None;
+/// How long a tape waits before it takes a card, and at its end.
+const READ: u32 = 75;
+const LINGER: u32 = 240;
+
 pub struct Game {
     pub screen: Screen,
     pub pick: usize,
     /// Plays instead of the player, for whoever watches.
-    pub demo: Option<Bot>,
+    pub demo: Option<Hand>,
     /// The first floor of a run about to start.
     pub works: Option<Works>,
     /// The world of a run about to start, while it gets ready.
@@ -121,6 +137,8 @@ pub struct Game {
     pub pad: bool,
     /// The class in hand before a demo went through the others.
     own: usize,
+    /// What was said about where a tape has got to.
+    noted: Vec<String>,
     /// Asked to give the run up, and waiting for a second press.
     pub sure: bool,
     pub icons: Vec<Pic>,
@@ -189,11 +207,13 @@ impl Game {
             let d = (1.0 - (x * x + y * y).sqrt() / 16.0).max(0.0);
             texel(rgba(255, 255, 255, (d * d * 255.0) as u8))
         });
+        let tape = TAPE.and_then(Tape::new);
         Game {
             screen: Screen::Title,
-            pick: 0,
-            demo: None,
-            works: None,
+            pick: tape.as_ref().map_or(0, |t| t.class),
+            works: tape.as_ref().map(|t| Floor::of(t.seed, Tract::START)),
+            mouse: tape.is_some(),
+            demo: tape.map(Hand::Tape),
             dawn: None,
             air: [0.3; 3],
             want: Choice::Leave,
@@ -222,7 +242,6 @@ impl Game {
             over: 0,
             map: false,
             sheet: Sheet::default(),
-            mouse: false,
             paused: false,
             best,
             kept,
@@ -235,6 +254,7 @@ impl Game {
             feel: Feel::default(),
             pad: false,
             own: 0,
+            noted: Vec::new(),
             sure: false,
             icons: crate::icons::all(),
             sky: SkyView::new(),
@@ -335,7 +355,7 @@ impl Game {
                     self.going = Some(k.who.clone());
                     self.opening = Some(Opener::new(k));
                 } else if watch || ok || (click && over.is_some()) {
-                    self.demo = watch.then(|| Bot::new(true));
+                    self.demo = watch.then(|| Hand::Bot(Bot::new(true)));
                     self.own = self.pick;
                     self.sfx.play(2, sfx::PICK);
                     self.mouse = mouse_inside();
@@ -343,7 +363,7 @@ impl Game {
                 }
             }
             // Any key ends a demo.
-            Screen::Run(_) if self.demo.is_some() && (ok || click || keyp(b'B' as u32) || keyp(b'E' as u32) || btnp(BTN_B)) => {
+            Screen::Run(_) if matches!(self.demo, Some(Hand::Bot(_))) && (ok || click || keyp(b'B' as u32) || keyp(b'E' as u32) || btnp(BTN_B)) => {
                 self.demo = None;
                 self.pick = self.own;
                 self.sfx.play(2, sfx::MOVE);
@@ -372,6 +392,25 @@ impl Game {
                     }
                 }
                 match run.state {
+                    State::Choose(_) | State::Map if let Some(Hand::Tape(tape)) = &mut self.demo => {
+                        self.over += 1;
+                        match tape.peek() {
+                            Some(Move::Take(k)) if self.over == READ / 2 => self.choice = k,
+                            Some(Move::Take(_) | Move::Draught | Move::Leave) if self.over < READ => {}
+                            Some(Move::Tick(i)) => {
+                                tape.next();
+                                run.tick(&i);
+                            }
+                            Some(m) => {
+                                tape.next();
+                                tape.make(m, run);
+                                self.sfx.play(2, if m == Move::Draught { sfx::HEAL } else { sfx::PICK });
+                                (self.over, self.choice) = (0, 0);
+                            }
+                            None if self.over > LINGER => quit(),
+                            None => {}
+                        }
+                    }
                     State::Map if self.demo.is_some() => {
                         run.leave();
                     }
@@ -395,9 +434,8 @@ impl Game {
                             self.sfx.play(2, if go { sfx::PICK } else { sfx::NO });
                         }
                     }
-                    State::Choose(_) if self.demo.is_some() => {
+                    State::Choose(_) if let Some(Hand::Bot(bot)) = &mut self.demo => {
                         self.over += 1;
-                        let bot = self.demo.as_mut().unwrap();
                         // Time to read the cards, then to see which it takes.
                         if self.over == 60 {
                             self.want = bot.choose(run);
@@ -460,6 +498,9 @@ impl Game {
                     }
                     State::Dead | State::Won => {
                         self.over += 1;
+                        if let (1, Some(Hand::Tape(_))) = (self.over, &self.demo) {
+                            trace(if run.state == State::Won { "OUT" } else { "DEAD" });
+                        }
                         if self.over == 1 && self.demo.is_none() {
                             finish(&mut self.best, &mut self.kept, run);
                         }
@@ -470,10 +511,14 @@ impl Game {
                         let to = frame_on(run, x, y);
                         self.cam.0 += (to.0 - self.cam.0) * 0.1;
                         self.cam.1 += (to.1 - self.cam.1) * 0.1;
-                        if self.over > 300 && self.demo.is_some() {
+                        if let Some(Hand::Tape(_)) = self.demo {
+                            if self.over > LINGER {
+                                quit();
+                            }
+                        } else if self.over > 300 && self.demo.is_some() {
                             // On with the next class.
                             self.pick = (self.pick + 1) % CLASSES.len();
-                            self.demo = Some(Bot::new(true));
+                            self.demo = Some(Hand::Bot(Bot::new(true)));
                             self.works = Some(first_floor());
                         } else if self.over > 70 && (ok || click) {
                             next = Some(Screen::Title);
@@ -508,21 +553,39 @@ impl Game {
                         if mouse_delta() != (0.0, 0.0) || click {
                             self.mouse = mouse_inside();
                         }
-                        if self.demo.is_some() {
+                        if let Some(Hand::Bot(_)) = self.demo {
                             // Nobody wants to watch a bot that has lost its way.
                             self.over += 1;
                             if self.over > 60 * 180 {
-                                self.demo = Some(Bot::new(true));
+                                self.demo = Some(Hand::Bot(Bot::new(true)));
                                 self.works = Some(first_floor());
                                 return;
                             }
                         }
+                        run.view = Some((self.cam.0 + W as f32 / 2.0, self.cam.1 + H as f32 / 2.0));
                         let inp = match &mut self.demo {
-                            Some(bot) => bot.think(run),
+                            Some(Hand::Bot(bot)) => bot.think(run),
+                            Some(Hand::Tape(tape)) => {
+                                // Nobody was looking when it was played.
+                                run.view = None;
+                                let strayed = tape.strayed.is_some();
+                                let Some(i) = tape.input(run) else {
+                                    self.over += 1;
+                                    if self.over > LINGER {
+                                        quit();
+                                    }
+                                    return;
+                                };
+                                if tape.strayed.is_some() && !strayed {
+                                    trace(&format!("the tape went another way by tick {}", tape.at));
+                                }
+                                self.over = 0;
+                                note(run, &mut self.noted);
+                                i
+                            }
                             None => read_input(self.cam, self.mouse),
                         };
                         self.feel.falling = run.p.a.vy;
-                        run.view = Some((self.cam.0 + W as f32 / 2.0, self.cam.1 + H as f32 / 2.0));
                         run.tick(&inp);
                         if matches!(run.state, State::Choose(_) | State::Map) {
                             (self.over, self.choice) = (0, 0);
@@ -832,6 +895,20 @@ impl Game {
         self.draw_tags(run, cx, cy);
         self.draw_prompt(run);
         self.draw_speech(run);
+    }
+}
+
+/// Says where a tape has got to, once for each place and boss, for whoever
+/// wants to find it again (`lumen --record --mark-traces`).
+fn note(run: &Run, said: &mut Vec<String>) {
+    let t = run.tract();
+    let place = format!("{}, {}", t.place().name(), depth_name(t.depth).as_str());
+    let boss = run.boss().filter(|b| b.awake).map(|b| b.kind.name().to_string());
+    for s in std::iter::once(place).chain(boss) {
+        if !said.contains(&s) {
+            trace(&s);
+            said.push(s);
+        }
     }
 }
 

@@ -73,6 +73,8 @@ pub struct Chart {
     pub stone: (i32, i32),
     /// Its keeper is beaten, or there never was one.
     pub open: bool,
+    /// The draught there was at its waystone is drunk.
+    pub drunk: bool,
 }
 
 impl Chart {
@@ -80,7 +82,7 @@ impl Chart {
         let plots = f.rooms.iter().map(Plot::of).collect();
         // The one at home is awake from the start: there is always a way back.
         let lit = !f.lay.lone && f.lay.tract == Tract::START;
-        Chart { route: f.route, plots, lit, stone: f.start_pos(), open: !f.sealed }
+        Chart { route: f.route, plots, lit, stone: f.start_pos(), open: !f.sealed, drunk: false }
     }
 }
 
