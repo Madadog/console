@@ -121,6 +121,12 @@ impl<'a> Dec<'a> {
         let n = self.u32()? as usize;
         self.take(n)
     }
+    /// All that is left.
+    pub fn rest(&mut self) -> &'a [u8] {
+        let s = &self.buf[self.pos..];
+        self.pos = self.buf.len();
+        s
+    }
     pub fn str(&mut self) -> R<String> {
         Ok(String::from_utf8_lossy(self.bytes()?).into_owned())
     }

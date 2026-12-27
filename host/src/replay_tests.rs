@@ -198,3 +198,60 @@ fn old_replays_make_room_but_marked_ones_stay() {
     assert_eq!(carts, 1, "the older build went with its replays");
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn any_place_can_be_gone_to_and_played_on_from() {
+    let dir = folder("jump");
+    let mut rt = begin(&dir, 21);
+    let mut dice = 9;
+    fidget(&mut rt, 700, &mut dice);
+    // The save goes back too.
+    rt.console_mut().input.begin_frame();
+    rt.console_mut().input.keys[b'S' as usize] ^= true;
+    rt.frame();
+    rt.mark("there").unwrap();
+    let then = screen(&rt);
+    fidget(&mut rt, 800, &mut dice);
+    let end = screen(&rt);
+    drop(rt);
+
+    let r = Replay::open(&dir.join("replays/nosy-1.replay")).unwrap();
+    assert_eq!((r.frames, r.keys.len(), r.keys[0].frame), (1501, 1, 701));
+    let mut rt = Runtime::again(&r.cart(), &r);
+    let mut p = Player::new(r.clone());
+    // To the mark at once, without what came before it.
+    p.jump(&mut rt, &r.keys[0]).unwrap();
+    assert_eq!((p.frame, screen(&rt)), (701, then));
+    play(&mut p, &mut rt);
+    assert_eq!((p.frame, screen(&rt), p.strayed), (1501, end, None));
+
+    // Moments kept on the way, some of them while nothing was pressed.
+    let mut rt = Runtime::again(&r.cart(), &r);
+    let mut p = Player::new(r.clone());
+    let mut kept = vec![(p.key(&rt).unwrap(), screen(&rt))];
+    while p.step(&mut rt) {
+        if p.frame % 97 == 0 {
+            kept.push((p.key(&rt).unwrap(), screen(&rt)));
+        }
+    }
+    for i in [15, 0, 7, 3, 12] {
+        let (k, look) = &kept[i];
+        p.jump(&mut rt, k).unwrap();
+        assert_eq!((p.frame as usize, screen(&rt)), (i * 97, *look));
+        for _ in 0..200 {
+            p.step(&mut rt);
+        }
+        assert_eq!(p.strayed, None);
+    }
+    play(&mut p, &mut rt);
+    assert_eq!((screen(&rt), p.strayed), (end, None));
+
+    // Another cart has no such place, and stays where it is.
+    std::fs::write(dir.join("other.wat"), NOSY.replace("16777619", "16777621")).unwrap();
+    let mut rt = Runtime::again(&dir.join("other.wat"), &r);
+    let mut p = Player::new(r.clone());
+    p.step(&mut rt);
+    assert!(p.jump(&mut rt, &r.keys[0]).is_err());
+    assert_eq!(p.frame, 1);
+    std::fs::remove_dir_all(&dir).ok();
+}

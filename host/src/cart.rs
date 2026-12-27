@@ -4,7 +4,7 @@ use crate::audio::modular::Cord;
 use crate::audio::{Chip, FilterMode, Source, RATE, VOICES};
 use crate::gfx::{Affine, ColorMode, Gfx, Sheet, Src, Tex};
 use crate::input::Input;
-use crate::replay::{Marked, Recorder, Replay, Start};
+use crate::replay::{Marked, Moment, Recorder, Replay, Start};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use crate::state::{self, Dec, Enc};
@@ -30,6 +30,10 @@ pub struct Console {
     pub quit: bool,
     save: Save,
     pub log: VecDeque<String>,
+    /// How many lines the cart has traced.
+    pub traced: usize,
+    /// Nobody is to hear of it: a run behind the scenes.
+    pub quiet: bool,
     /// Sound calls so far, when somebody wants to know (`--lint`).
     pub calls: Option<Vec<SoundCall>>,
 }
@@ -97,6 +101,8 @@ impl Console {
             quit: false,
             save,
             log: VecDeque::new(),
+            traced: 0,
+            quiet: false,
             calls: None,
         }
     }
@@ -129,8 +135,9 @@ impl Console {
     }
 
     pub fn push_log(&mut self, line: String) {
+        self.traced += 1;
         // Somebody listening to the sound isn't reading this.
-        if self.calls.is_none() {
+        if self.calls.is_none() && !self.quiet {
             eprintln!("[cart] {line}");
         }
         if self.log.len() == LOG_LINES {
@@ -290,7 +297,21 @@ impl Runtime {
 
     /// Marks this moment in the replay being recorded.
     pub fn mark(&mut self, what: &str) -> Option<Marked> {
-        self.rec.as_mut()?.mark(what)
+        self.rec.as_ref()?;
+        let now = Moment::of(self).ok();
+        self.rec.as_mut()?.mark(what, now)
+    }
+
+    /// The save file as it is now.
+    pub fn saved(&self) -> Option<Vec<u8>> {
+        self.store.data().save.read()
+    }
+
+    /// Changes the save of a cart that keeps it in memory, as replays do.
+    pub fn set_saved(&mut self, data: Option<Vec<u8>>) {
+        if let Save::Memory(m) = &mut self.store.data_mut().save {
+            *m = data;
+        }
     }
 
     /// The replay being recorded.

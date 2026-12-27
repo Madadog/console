@@ -163,9 +163,34 @@ again exactly: to talk about a bug, or to see what a change does to it.
 
 The message says which one: `RUBBLE-7 MARK 2 AT 3:12.4`. Replays go to
 `replays/rubble-7.replay` next to the cart, with a copy of the cart, so they
-still play after it has been rebuilt. Lumen keeps the last 30 of each cart, and
+still play after it has been rebuilt. A mark also keeps the state the cart was in
+(a megabyte or two for the bigger ones), so it can be gone to at once. Lumen keeps the last 30 of each cart, and
 all with marks; delete those by hand. Runs under five seconds are only kept if
 they have marks or the cart halted. `--no-record` turns it off.
+
+The browser lists them too, by cart and newest first: Tab goes there, and R goes
+to those of the highlighted cart. The preview plays the first minute, sped up;
+next to it are the length and the marks. Z or Enter watches one:
+
+| Watching | Keys |
+|---|---|
+| 5 seconds back or on, 30 with Shift | left / right |
+| The mark before / after | PgUp / PgDn |
+| Start / end | Home / End |
+| Slower / faster, from a quarter to 8 times | down / up |
+| Pause | Space, or a click |
+| Play on from here yourself | Enter |
+| Back to the list, and again to go on | Esc |
+
+![the list of replays](docs/replays.png)
+
+![watching a replay](docs/watching.png)
+
+The time line comes up when the mouse moves, and can be clicked and dragged. The
+paler stretch of it is what lumen has looked at already, running ahead in the
+background; going there is quick, and further on takes as long as the cart does.
+
+From a shell:
 
 ```sh
 lumen --replays carts                               # what there is, with marks
@@ -173,11 +198,16 @@ lumen --replay carts/out/replays/rubble-7.replay --from mark2      # watch it
 lumen --replay R --headless --from 3:00 --until mark2 --sheet s.png  # 24 moments
 lumen --replay R --headless --until 3:12.4 --screenshot shot.png --wav s.wav
 lumen --replay R --headless new.wasm                # with another build
+lumen --replay R --headless --video run.mp4 --shot-scale 3   # to show it around
+lumen game.wasm --headless --record --mark-traces --frames 9000   # record a bot
 ```
+
+`--video` needs ffmpeg, and makes a chapter of each mark. `--mark-traces` marks
+each moment the cart traces a line, for carts that play by themselves.
 
 A time is a frame (`900`), `3:12.4`, `62.5s` or `mark1`. In the window, pause,
 step and fast forward work as ever; when the replay ends the game is paused, and
-Ctrl+P plays on from there. The save file is left alone.
+Ctrl+P plays on from there, as Enter does at any point. The save file is left alone.
 
 A replay holds the random seed, the save file as it was, any states loaded, and
 the input of each frame; that is all a cart ever gets to see. It also has a
@@ -196,7 +226,8 @@ resolution and colour mode. Previews are made by running each cart for two
 seconds in the background, with saving turned off.
 
 Arrow keys choose a cart; Z or Enter plays it, and so does a double-click or a
-click on the preview. F5 rescans the folder, and Esc in the list quits.
+click on the preview. F5 rescans the folder, and Esc in the list quits. Tab turns
+to the [replays](#replays).
 
 Esc in a cart opens the list over it, with the cart paused and dimmed
 behind it, so a stray Esc costs nothing: Esc again (or choosing the cart,
@@ -646,6 +677,8 @@ host/     the console
   src/lint.rs      `--lint`
   src/cart.rs      cart loading, fuel limits, host API bindings, save states
   src/replay.rs    recording runs and playing them back
+  src/watch.rs     the time line of a replay in the window
+  src/video.rs     `--video`
   src/state.rs     save-state encoding and the wasm global-export patcher
   src/frontend.rs  backend-independent window logic: pacing, hotkeys, states, OSD
   src/backend_gl.rs, src/backend_minifb.rs   window backends
@@ -684,7 +717,8 @@ Run the tests with `cargo test`. They cover:
   the echo, and frame pacing; four-channel carts against hashes of the old
   chip's output; and carts that call everything with nonsense;
 * what `--lint` finds, and what it leaves alone;
-* replays: that they run as the game did, cut short or not, and which are kept;
+* replays: that they run as the game did, cut short or not, from the start or from
+  any place one goes to, and which are kept;
 * the frontend: pause, step, fast forward, save slots, mouse mapping
   through the letterbox, and the pointer grab (motion, Esc, pause).
 

@@ -7,8 +7,9 @@ use crate::cart::Options;
 use crate::font;
 use crate::input::key;
 use crate::post::{self, Shader};
-use crate::replay::{clock, Player, Replay};
+use crate::replay::{clock, Replay};
 use crate::shell::Shell;
+use crate::watch::{Deck, Wish, SLICE};
 use crate::Args;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
@@ -81,8 +82,11 @@ pub struct Frontend {
     cart_ms: f32,
     /// The grab was active last tick (to announce how to release it).
     grab_hinted: bool,
-    /// The replay being played back.
-    player: Option<Player>,
+    /// The time line of the replay that is on.
+    deck: Option<Deck>,
+    /// Where the pointer was, to notice when it moves.
+    pointer: Option<(i32, i32)>,
+    clicked: bool,
     #[cfg(feature = "audio")]
     audio: Option<crate::audio_out::AudioOut>,
 }
@@ -92,18 +96,22 @@ fn mtime(p: &Path) -> Option<SystemTime> {
 }
 
 /// Starts a replay, and runs it up to `--from`.
-fn open_replay(path: &Path, a: &Args, opts: Options) -> Result<(Shell, Player), String> {
+fn open_replay(path: &Path, a: &Args, opts: Options) -> Result<Shell, String> {
     let r = Replay::open(path)?;
     eprintln!("lumen: {}", r.about());
     let from = a.from.as_ref().map_or(Ok(0), |f| r.when(f))?.min(r.frames);
-    let mut shell = Shell::replaying(&a.cart.clone().unwrap_or_else(|| r.cart()), &r, opts);
-    let mut player = Player::new(r);
-    if let Some(c) = &mut shell.cart {
-        while player.frame < from && player.step(&mut c.rt) {
-            c.rt.console_mut().audio.take();
+    let near = r.keys.iter().rev().find(|k| k.frame <= from).cloned();
+    let mut shell = Shell::replaying(a.cart.as_deref(), r, opts);
+    if let Some((c, film)) = shell.cart.as_mut().and_then(|c| Some((&mut c.rt, c.film.as_mut()?))) {
+        // Another build of the cart has to get there from the start.
+        if let Some(k) = near {
+            film.jump(c, &k).ok();
+        }
+        while film.frame < from && film.step(c) {
+            c.console_mut().audio.take();
         }
     }
-    Ok((shell, player))
+    Ok(shell)
 }
 
 /// `game.wasm` -> `game.state2`.
@@ -117,12 +125,9 @@ impl Frontend {
             SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(7)
         });
         let opts = Options { fuel: a.fuel, seed, persist: true, record: !a.no_record };
-        let (shell, player) = match &a.replay {
-            Some(p) => {
-                let (shell, player) = open_replay(p, a, opts)?;
-                (shell, Some(player))
-            }
-            None => (Shell::new(a.cart.as_deref(), opts), None),
+        let shell = match &a.replay {
+            Some(p) => open_replay(p, a, opts)?,
+            None => Shell::new(a.cart.as_deref(), opts),
         };
         let mut shader = caps.default_shader;
         let mut osd = None;
@@ -170,7 +175,9 @@ impl Frontend {
             meter: (Instant::now(), 0, 0.0),
             cart_ms: 0.0,
             grab_hinted: false,
-            player,
+            deck: None,
+            pointer: None,
+            clicked: false,
             #[cfg(feature = "audio")]
             audio,
         };
@@ -204,13 +211,16 @@ impl Frontend {
 
     /// Whether the host pointer should be visible over the screen.
     pub fn cursor_visible(&self) -> bool {
-        self.player.is_none() && !self.grab_active() && (self.shell.browsing() || self.shell.cart.as_ref().is_none_or(|c| c.rt.console().input.cursor))
+        if self.shell.film().is_some() {
+            return self.deck.as_ref().is_some_and(|d| d.shown());
+        }
+        !self.grab_active() && (self.shell.browsing() || self.shell.cart.as_ref().is_none_or(|c| c.rt.console().input.cursor))
     }
 
     /// Whether the backend should hold the pointer in the window: the cart
     /// asked for it and is running.
     pub fn grab_active(&self) -> bool {
-        self.shell.grabbed() && !self.paused && self.player.is_none()
+        self.shell.grabbed() && !self.paused && self.shell.film().is_none()
     }
 
     /// The window lost the pointer (focus or minimise): the cart loses its grab.
@@ -218,20 +228,27 @@ impl Frontend {
         self.shell.release_grab();
     }
 
+    /// Frames for each one that real time asks for.
+    fn speed(&self) -> f64 {
+        let deck = self.deck.as_ref().filter(|_| self.shell.film().is_some()).map_or(1.0, Deck::speed);
+        deck * if self.fast { FF_SPEED } else { 1.0 }
+    }
+
     /// How long the backend may sleep before the next frame is due.
     pub fn until_next_frame(&self) -> Duration {
         if self.paused {
             return Duration::from_millis(8);
         }
-        let speed = if self.fast { FF_SPEED } else { 1.0 };
-        let secs = (1.0 - self.due).max(0.0) / (self.fps() as f64 * speed);
+        let secs = (1.0 - self.due).max(0.0) / (self.fps() as f64 * self.speed());
         Duration::from_secs_f64(secs.min(0.05))
     }
 
     /// Advance real time to `now`: handle hotkeys, run the console frames
     /// that are due, and rebuild [`Frontend::screen`].
     pub fn tick(&mut self, inp: &HostInput, now: Instant) {
+        let before = self.prev_keys;
         self.hotkeys(inp);
+        self.watch_replay(inp, &before);
         if self.quit || self.shell.quit {
             self.quit = true;
             return;
@@ -244,7 +261,7 @@ impl Frontend {
         // Displays refresh at ~60 Hz with jitter; snap near-exact intervals so a
         // 60 fps cart runs exactly one frame per refresh instead of 0, 2, 1...
         let dt = if (dt * fps - 1.0).abs() < 0.06 { 1.0 / fps } else { dt };
-        let speed = if self.fast { FF_SPEED } else { 1.0 };
+        let speed = self.speed();
         let stepping = self.step;
         let frames = if self.paused {
             self.due = 0.0;
@@ -254,10 +271,15 @@ impl Frontend {
             let n = self.due.floor();
             self.due -= n;
             // After a stall, don't try to catch up more than a few frames.
-            n.min(if self.fast { 2.0 * FF_SPEED } else { 3.0 }) as u32
+            n.min((2.0 * speed).max(3.0)) as u32
         };
 
+        let began = Instant::now();
         for i in 0..frames {
+            // A replay goes no faster than it can.
+            if i > 0 && speed > 1.0 && self.shell.film().is_some() && began.elapsed() > SLICE {
+                break;
+            }
             let t0 = Instant::now();
             if !self.play_back() {
                 if self.paused && !stepping {
@@ -268,8 +290,9 @@ impl Frontend {
             }
             self.cart_ms = self.cart_ms * 0.9 + t0.elapsed().as_secs_f32() * 100.0;
             let samples = self.shell.take_audio();
-            // While fast-forwarding, play one frame's sound per batch so pitch is unchanged.
-            if !self.fast || i == 0 {
+            // While fast-forwarding, play one frame's sound per batch so pitch
+            // is unchanged. In slow motion there isn't enough of it.
+            if speed == 1.0 || speed > 1.0 && i == 0 {
                 self.play(&samples);
             }
             self.meter.1 += 1;
@@ -290,18 +313,96 @@ impl Frontend {
         self.compose(inp);
     }
 
-    /// Runs the next frame of a replay, if one is playing. When it's over the
-    /// game stops there, and is the player's from then on.
+    /// Runs the next frame of a replay, if one is on. When it's over it stops
+    /// there, and can be played on from.
     fn play_back(&mut self) -> bool {
-        let (Some(p), Some(c)) = (&mut self.player, &mut self.shell.cart) else { return false };
-        if p.step(&mut c.rt) {
+        if self.shell.film().is_none() {
+            return false;
+        }
+        let Some(c) = &mut self.shell.cart else { return false };
+        let Some(film) = &mut c.film else { return false };
+        if self.deck.as_ref().is_some_and(Deck::seeking) || film.step(&mut c.rt) {
             return true;
         }
-        eprintln!("lumen: it looked {}", p.verdict());
-        self.player = None;
+        eprintln!("lumen: it looked {}", film.verdict());
         self.paused = true;
-        self.say("REPLAY OVER  (CTRL+P PLAYS ON FROM HERE)");
-        false
+        if let Some(d) = &mut self.deck {
+            d.show();
+        }
+        self.say("REPLAY OVER  (ENTER PLAYS ON FROM HERE, SPACE STARTS IT AGAIN)");
+        true
+    }
+
+    /// The keys and the mouse while a replay is on, which are not the cart's.
+    fn watch_replay(&mut self, inp: &HostInput, before: &[bool; 256]) {
+        let mouse = self.point(inp);
+        let moved = std::mem::replace(&mut self.pointer, mouse) != mouse && mouse.is_some();
+        let click = inp.mouse_buttons & 1 != 0;
+        let clicked = std::mem::replace(&mut self.clicked, click);
+        let size = (self.shell.gfx().w, self.shell.gfx().h);
+        let browsing = self.shell.overlay;
+        let Some((c, film)) = self.shell.cart.as_ref().and_then(|c| Some((c, c.film.as_ref()?))) else {
+            self.deck = None;
+            return;
+        };
+        if browsing {
+            return;
+        }
+        if self.deck.as_ref().is_none_or(|d| d.path != film.replay.path) {
+            self.deck = Some(Deck::new(c, film));
+        }
+        let Some(deck) = &mut self.deck else { return };
+        if moved {
+            deck.show();
+        }
+        let over = film.over();
+        #[cfg(feature = "audio")]
+        let sought = deck.seeking();
+        let wish = deck.keys(film, &inp.keys, before, size, mouse, [click, clicked]);
+        match wish {
+            // From the end, it goes on from wherever one goes back to.
+            Wish::None if over && deck.seeking() => self.paused = false,
+            Wish::None => {}
+            Wish::Pause if over => {
+                deck.go(0, &film.replay);
+                self.paused = false;
+            }
+            Wish::Pause => {
+                self.paused = !self.paused;
+                deck.show();
+            }
+            Wish::Take => return self.take_over(),
+            Wish::List => return self.open_list(inp),
+        }
+        #[cfg(feature = "audio")]
+        if let (Some(a), true) = (&self.audio, deck.seeking() && !sought) {
+            a.clear();
+        }
+        if let Some(c) = &mut self.shell.cart {
+            deck.seek(c);
+        }
+    }
+
+    /// Ends a replay where it is, and lets whoever watched play on from there.
+    fn take_over(&mut self) {
+        let Some(c) = &mut self.shell.cart else { return };
+        (c.film, self.deck, self.paused) = (None, None, false);
+        // The key that said so is not a press in the cart.
+        let i = &mut c.rt.console_mut().input;
+        for (k, (to, &from)) in i.keys.iter_mut().zip(&self.prev_keys).enumerate() {
+            *to = from && !host_key(k);
+        }
+        i.map_buttons();
+        i.grab = false;
+        (i.prev_keys, i.prev_buttons, i.prev_mouse_buttons) = (i.keys, i.buttons, i.mouse_buttons);
+        self.say("FROM HERE ON, IT IS YOU WHO PLAYS");
+    }
+
+    /// Opens the list over a replay.
+    fn open_list(&mut self, inp: &HostInput) {
+        self.paused = false;
+        self.feed_input(inp, true);
+        self.shell.open_list();
     }
 
     #[allow(unused_variables)]
@@ -354,7 +455,7 @@ impl Frontend {
     pub fn action(&mut self, a: &str) {
         match a {
             "quit" => self.quit = true,
-            "reload" | "load" if self.player.is_some() => self.say("NOT DURING A REPLAY"),
+            "reload" | "load" if self.shell.film().is_some() => self.say("NOT DURING A REPLAY"),
             "mark" => self.mark(""),
             "reload" => {
                 self.shell.reload();
@@ -385,6 +486,7 @@ impl Frontend {
                 }
             }
             "shot" => self.screenshot(),
+            "pause" if self.shell.film().is_some_and(|f| f.over()) => self.take_over(),
             "pause" => {
                 self.paused = !self.paused;
                 self.say(if self.paused { "PAUSED  (CTRL+N STEPS)" } else { "RESUMED" });
@@ -489,20 +591,21 @@ impl Frontend {
         self.map_mouse(inp);
     }
 
+    /// Where the pointer is on the console's screen, or beside it.
+    fn point(&self, inp: &HostInput) -> Option<(i32, i32)> {
+        let (gw, gh) = (self.shell.gfx().w as f32, self.shell.gfx().h as f32);
+        let (mx, my) = inp.mouse?;
+        let (x, y, w, h) = post::fit(inp.window.0, inp.window.1, gw, gh);
+        Some((((mx - x) / w * gw).floor() as i32, ((my - y) / h * gh).floor() as i32))
+    }
+
     /// Convert the window-space pointer into console pixels.
     fn map_mouse(&mut self, inp: &HostInput) {
-        let (gw, gh) = (self.shell.gfx().w as f32, self.shell.gfx().h as f32);
+        let (gw, gh) = (self.shell.gfx().w, self.shell.gfx().h);
+        let at = self.point(inp);
         let i = self.shell.input_mut();
-        match inp.mouse {
-            Some((mx, my)) => {
-                let (x, y, w, h) = post::fit(inp.window.0, inp.window.1, gw, gh);
-                let px = ((mx - x) / w * gw).floor() as i32;
-                let py = ((my - y) / h * gh).floor() as i32;
-                i.mouse = (px, py);
-                i.mouse_inside = px >= 0 && py >= 0 && px < gw as i32 && py < gh as i32;
-            }
-            None => i.mouse_inside = false,
-        }
+        i.mouse = at.unwrap_or(i.mouse);
+        i.mouse_inside = at.is_some_and(|(x, y)| x >= 0 && y >= 0 && x < gw && y < gh);
     }
 
     fn compose(&mut self, _inp: &HostInput) {
@@ -531,7 +634,13 @@ impl Frontend {
             );
             self.label(&text, 1, 1, 0x9be564);
         }
-        let playing = self.player.as_ref().map(|p| {
+        let film = self.shell.film();
+        let line = self.deck.as_ref().filter(|d| film.is_some() && d.shown() || film.is_some() && self.paused);
+        if let (Some(d), Some(film)) = (line, film) {
+            d.draw(film, self.paused, &mut self.screen, w as i32, h as i32);
+        }
+        let foot = line.map_or(0, Deck::tall);
+        let playing = film.filter(|_| line.is_none()).map(|p| {
             let fps = p.replay.start.fps;
             format!("REPLAY {} / {}", clock(p.frame, fps), clock(p.replay.frames, fps))
         });
@@ -553,7 +662,7 @@ impl Frontend {
         match self.osd.clone() {
             Some((msg, t)) if t.elapsed() < Duration::from_millis(2200) => {
                 let lines = msg.lines().count().max(1) as i32;
-                self.label(&msg, 1, h as i32 - lines * lh - 1, 0xffffff);
+                self.label(&msg, 1, h as i32 - lines * lh - 1 - foot, 0xffffff);
             }
             _ => self.osd = None,
         }
@@ -706,11 +815,119 @@ mod tests {
         assert_eq!(look(&f), end);
         run(&mut f, &inp, 20);
         assert_eq!(look(&f), end, "stopped where it ended");
-        assert!(f.paused && f.player.is_none());
+        assert!(f.paused && f.shell.film().unwrap().over());
         f.action("pause");
         run(&mut f, &inp, 10);
         assert_eq!(look(&f).0, end.0 + 10);
         assert!(!dir.join("replays/counter-2.replay").exists());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_replay_can_be_gone_along() {
+        let dir = std::env::temp_dir().join(format!("lumen-fe-w-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).unwrap();
+        let cart = dir.join("counter.wat");
+        std::fs::write(&cart, crate::cart::tests::STATEFUL).unwrap();
+        let look = |f: &Frontend| {
+            let mut v = Vec::new();
+            f.shell.gfx().to_rgb(&mut v);
+            v
+        };
+        let mut looks = Vec::new();
+        {
+            let mut rt = crate::cart::Runtime::load(&cart, &Options { fuel: 10_000_000, seed: 3, persist: false, record: true });
+            for n in 0..2400 {
+                if n == 900 {
+                    rt.mark("half way");
+                }
+                rt.console_mut().input.begin_frame();
+                rt.console_mut().input.buttons = (n / 50 % 3) << 1;
+                rt.frame();
+                let mut v = Vec::new();
+                rt.console().gfx.to_rgb(&mut v);
+                looks.push(v);
+            }
+        }
+        let a = Args { cart: None, replay: Some(dir.join("replays/counter-1.replay")), ..args(&cart) };
+        let mut f = Frontend::new(&a, caps()).unwrap();
+        let mut inp = HostInput { window: (640.0, 360.0), ..Default::default() };
+        let mut t = Instant::now();
+        let frame = |f: &Frontend| f.shell.film().unwrap().frame;
+        let mut run = |f: &mut Frontend, inp: &HostInput, n: u32| {
+            for _ in 0..n {
+                t += Duration::from_nanos(16_666_667);
+                f.tick(inp, t);
+            }
+        };
+        run(&mut f, &inp, 100);
+        assert_eq!(frame(&f), 100);
+        // Pressing a key once, and what it comes to when it gets there. The
+        // picture is that of the same frame when it was recorded.
+        let mut hit = |f: &mut Frontend, k: u8| {
+            inp.keys[k as usize] = true;
+            run(f, &inp, 1);
+            inp.keys[k as usize] = false;
+            for _ in 0..5000 {
+                if !f.deck.as_ref().is_some_and(|d| d.seeking()) {
+                    break;
+                }
+                run(f, &inp, 1);
+            }
+            if let Some(p) = f.shell.film() {
+                assert_eq!(p.strayed, None);
+                assert!(p.frame == 0 || look(f) == looks[p.frame as usize - 1], "frame {}", p.frame);
+            }
+        };
+        hit(&mut f, key::SPACE);
+        assert!(f.paused);
+        let here = frame(&f);
+        hit(&mut f, key::RIGHT);
+        assert_eq!(frame(&f), here + 300);
+        hit(&mut f, key::LEFT);
+        assert_eq!(frame(&f), here);
+        hit(&mut f, key::PAGE_DOWN);
+        assert_eq!(frame(&f), 900);
+        hit(&mut f, key::PAGE_UP);
+        assert_eq!(frame(&f), 0);
+        hit(&mut f, key::END);
+        assert_eq!(frame(&f), 2400);
+        assert!(f.screen_h > 0 && f.paused);
+        // Going back from the end sets it off again; and so does Space.
+        hit(&mut f, key::LEFT);
+        assert!(!f.paused && (2100..2110).contains(&frame(&f)), "{}", frame(&f));
+        hit(&mut f, key::END);
+        for _ in 0..3 {
+            hit(&mut f, b'X');
+        }
+        assert!(f.paused && f.shell.film().unwrap().over());
+        hit(&mut f, key::SPACE);
+        assert!(!f.paused && frame(&f) < 5);
+        // Twice as fast.
+        hit(&mut f, key::UP);
+        let at = frame(&f);
+        for _ in 0..10 {
+            hit(&mut f, b'X');
+        }
+        assert_eq!(frame(&f), at + 20);
+
+        // Esc opens a list, which has it, and closes it.
+        hit(&mut f, key::ESCAPE);
+        hit(&mut f, b'X');
+        assert!(f.shell.browsing() && f.shell.film().is_none());
+        hit(&mut f, key::ESCAPE);
+        assert!(f.shell.film().is_some());
+
+        // Enter takes over, and the cart hears nothing of it.
+        hit(&mut f, key::PAGE_DOWN);
+        hit(&mut f, key::ENTER);
+        assert!(f.shell.film().is_none() && f.deck.is_none());
+        assert!(!f.shell.cart.as_ref().unwrap().rt.console().input.keyp(key::ENTER as u32));
+        let n = f.shell.cart.as_ref().unwrap().rt.console().frame;
+        assert!((900..910).contains(&n), "{n}");
+        hit(&mut f, b'X');
+        assert_eq!(f.shell.cart.as_ref().unwrap().rt.console().frame, n + 1);
         std::fs::remove_dir_all(&dir).ok();
     }
 

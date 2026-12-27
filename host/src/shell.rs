@@ -9,11 +9,27 @@ use crate::browser::{Action, Browser};
 use crate::cart::{Options, Runtime};
 use crate::gfx::Gfx;
 use crate::input::{key, Input};
+use crate::replay::{Player, Replay};
 use std::path::{Path, PathBuf};
 
 pub struct Cart {
     pub rt: Runtime,
     pub path: PathBuf,
+    /// The replay that is being played into it, if it is one.
+    pub film: Option<Player>,
+}
+
+impl Cart {
+    /// A cart started the way a replay was. `path` runs in place of its own.
+    fn again(path: Option<&Path>, r: Replay) -> Cart {
+        let path = path.map_or_else(|| r.cart(), Path::to_path_buf);
+        Cart { rt: Runtime::again(&path, &r), path, film: Some(Player::new(r)) }
+    }
+
+    /// The file that was chosen for it: the cart, or the replay.
+    fn file(&self) -> &Path {
+        self.film.as_ref().map_or(&self.path, |f| &f.replay.path)
+    }
 }
 
 pub struct Shell {
@@ -31,7 +47,7 @@ impl Shell {
     pub fn new(target: Option<&Path>, opts: Options) -> Shell {
         let mut sh = Shell { opts, browser: None, cart: None, overlay: false, quit: false };
         match target {
-            Some(p) if !p.is_dir() => sh.cart = Some(Cart { rt: Runtime::load(p, &opts), path: p.to_path_buf() }),
+            Some(p) if !p.is_dir() => sh.cart = Some(Cart { rt: Runtime::load(p, &opts), path: p.to_path_buf(), film: None }),
             Some(dir) => sh.browser = Some(Browser::new(dir, &opts)),
             None => {
                 let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
@@ -41,10 +57,14 @@ impl Shell {
         sh
     }
 
-    /// A cart started the way a replay was. `cart` runs in place of its own.
-    pub fn replaying(cart: &Path, r: &crate::replay::Replay, opts: Options) -> Shell {
-        let rt = Runtime::again(cart, r);
-        Shell { opts, browser: None, cart: Some(Cart { rt, path: cart.to_path_buf() }), overlay: false, quit: false }
+    /// Plays a replay, into its own cart or into this one.
+    pub fn replaying(cart: Option<&Path>, r: Replay, opts: Options) -> Shell {
+        Shell { opts, browser: None, cart: Some(Cart::again(cart, r)), overlay: false, quit: false }
+    }
+
+    /// The replay that is on, and not behind the list.
+    pub fn film(&self) -> Option<&Player> {
+        self.cart.as_ref().filter(|_| !self.overlay)?.film.as_ref()
     }
 
     /// Whether the browser is what's on screen (alone, or over a cart).
@@ -82,7 +102,7 @@ impl Shell {
     /// Window title for what is on screen.
     pub fn title(&self) -> String {
         match &self.cart {
-            Some(c) if !self.overlay => format!("Lumen — {}", c.path.file_stem().unwrap_or_default().to_string_lossy()),
+            Some(c) if !self.overlay => format!("Lumen — {}", c.file().file_stem().unwrap_or_default().to_string_lossy()),
             _ => "Lumen — carts".into(),
         }
     }
@@ -118,12 +138,16 @@ impl Shell {
             // and that it lost the grab. Only a second Esc opens the browser.
             let input = &mut c.rt.console_mut().input;
             let back = esc && !std::mem::take(&mut input.grab);
-            if self.browser.is_some() && c.rt.console().quit {
+            if self.browser.is_some() && c.rt.console().quit && c.film.is_none() {
                 self.close_cart();
                 return;
             }
             if self.browser.is_some() && back {
                 self.open_overlay();
+                return;
+            }
+            if let Some(f) = &mut c.film {
+                f.step(&mut c.rt);
                 return;
             }
             c.rt.frame();
@@ -133,21 +157,39 @@ impl Shell {
             return;
         }
         let Some(b) = &mut self.browser else { return };
-        b.running = self.cart.as_ref().map(|c| c.path.clone());
+        b.running = self.cart.as_ref().map(|c| c.file().to_path_buf());
         match b.frame() {
             Action::None => {}
             Action::Quit => self.quit = true,
             Action::Resume => self.resume(),
-            Action::Launch(path) if self.cart.as_ref().is_some_and(|c| c.path == path) => self.resume(),
+            Action::Launch(path) if self.cart.as_ref().is_some_and(|c| c.file() == path) => self.resume(),
             Action::Launch(path) => {
-                let mut rt = Runtime::load(&path, &self.opts);
-                // Keys held while launching must not count as fresh presses in the cart.
-                rt.console_mut().input = b.input.clone();
-                self.cart = Some(Cart { rt, path });
+                self.cart = Some(if path.extension().is_some_and(|x| x == "replay") {
+                    match Replay::open(&path) {
+                        Ok(r) => Cart::again(None, r),
+                        Err(e) => return b.say(e),
+                    }
+                } else {
+                    let mut rt = Runtime::load(&path, &self.opts);
+                    // Keys held while launching must not count as fresh presses in the cart.
+                    rt.console_mut().input = b.input.clone();
+                    Cart { rt, path, film: None }
+                });
                 self.overlay = false;
                 b.backdrop = None;
             }
         }
+    }
+
+    /// Opens the list over a replay, even if there was none before.
+    pub fn open_list(&mut self) {
+        if let (None, Some(f)) = (&self.browser, self.film()) {
+            // The folder that has the cart in it, and `replays`.
+            let dir = f.replay.path.parent().map(|p| p.parent().filter(|_| p.ends_with("replays")).unwrap_or(p));
+            let dir = dir.filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+            self.browser = Some(Browser::new(dir, &self.opts));
+        }
+        self.open_overlay();
     }
 
     /// Open the browser over the running cart, which stops until resumed.
@@ -157,9 +199,9 @@ impl Shell {
         input.grab = false;
         b.input = input.clone();
         b.input.cursor = true;
-        b.running = Some(c.path.clone());
+        b.running = Some(c.file().to_path_buf());
         b.backdrop = Some(crate::browser::Shot::of(&c.rt.console().gfx, None));
-        b.select_path(&c.path);
+        b.select_path(c.file());
         self.overlay = true;
     }
 
@@ -303,6 +345,57 @@ mod tests {
         assert_eq!(sh.cart_path(), Some(b.as_path()));
         assert!(frame_no(&sh) <= 1, "a fresh start");
         assert!(sh.browser.as_ref().unwrap().backdrop.is_none());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+    #[test]
+    fn replays_are_found_watched_and_left() {
+        let dir = std::env::temp_dir().join(format!("lumen-shell-r-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).unwrap();
+        let (a, b) = (dir.join("a_one.wat"), dir.join("b_two.wat"));
+        std::fs::write(&a, crate::cart::tests::STATEFUL).unwrap();
+        std::fs::write(&b, crate::cart::tests::STATEFUL.replace("1023", "511")).unwrap();
+        let opts = Options { seed: 1, fuel: 10_000_000, persist: false, record: true };
+        for (cart, frames) in [(&a, 400), (&b, 301), (&b, 420)] {
+            let mut rt = Runtime::load(cart, &opts);
+            (0..frames).for_each(|_| rt.frame());
+        }
+        let mut sh = Shell::new(Some(&dir), Options { record: false, ..opts });
+        sh.browser.as_mut().unwrap().wait_for_previews();
+        let on = |sh: &Shell| {
+            let b = sh.browser.as_ref().unwrap();
+            let p = &b.pages[b.page];
+            p.entries[p.sel].name.clone()
+        };
+
+        // R on a cart goes to its newest replay, and back.
+        tap(&mut sh, None, Some(BTN_DOWN));
+        assert_eq!(on(&sh), "b_two");
+        tap(&mut sh, Some(b'R' as u32), None);
+        assert_eq!(on(&sh), "b_two-2");
+        let names: Vec<_> = sh.browser.as_ref().unwrap().pages[1].entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["b_two-2", "b_two-1", "a_one-1"]);
+        tap(&mut sh, Some(b'R' as u32), None);
+        assert_eq!(on(&sh), "b_two");
+        tap(&mut sh, Some(b'R' as u32), None);
+
+        // It plays as it was recorded, whatever is pressed, and stops there.
+        tap(&mut sh, None, Some(BTN_A));
+        assert!(sh.film().is_some() && sh.title().contains("b_two-2"));
+        for _ in 0..500 {
+            step(&mut sh, None, Some(BTN_DOWN));
+        }
+        let film = sh.film().unwrap();
+        assert_eq!((film.frame, film.over(), film.strayed), (420, true, None));
+
+        // Esc leaves it for the list, with the highlight on it.
+        tap(&mut sh, Some(key::ESCAPE as u32), None);
+        assert!(sh.overlay && sh.film().is_none());
+        assert_eq!(on(&sh), "b_two-2");
+        tap(&mut sh, None, Some(BTN_DOWN));
+        tap(&mut sh, None, Some(BTN_A));
+        assert!(sh.title().contains("b_two-1"));
+        assert!(!dir.join("replays/b_two-3.replay").exists(), "watching isn't recorded");
         std::fs::remove_dir_all(&dir).ok();
     }
 }

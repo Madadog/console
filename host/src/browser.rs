@@ -4,13 +4,18 @@
 //! Lists every `.wasm` and `.wat` file under a folder and shows a live preview
 //! of the highlighted cart. Previews come from running each cart for a couple
 //! of seconds on a background thread, with saving turned off.
+//!
+//! A second page lists the replays found there, by cart, newest first; one that
+//! is highlighted plays its beginning in the preview, sped up.
 
 use crate::cart::{Options, Runtime};
 use crate::font::FONT_MICRO;
 use crate::gfx::{ColorMode, Gfx, Src};
-use crate::input::{key, Input, BTN_A, BTN_DOWN, BTN_LEFT, BTN_RIGHT, BTN_START, BTN_UP};
+use crate::input::{key, Input, BTN_A, BTN_DOWN, BTN_LEFT, BTN_RIGHT, BTN_SELECT, BTN_START, BTN_UP};
+use crate::replay::{ago, clock, find, Player, Replay};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver};
+use std::time::SystemTime;
 
 pub const W: i32 = 320;
 pub const H: i32 = 180;
@@ -27,6 +32,19 @@ const ROW_H: i32 = 11;
 const ROWS: usize = ((H - LIST_Y - 12) / ROW_H) as usize;
 const PANE_X: i32 = 162;
 const THUMB: (i32, i32, i32, i32) = (PANE_X, LIST_Y, 154, 87);
+
+/// The pages, and where their names are in the bar at the top.
+const CARTS: usize = 0;
+const REPLAYS: usize = 1;
+const TABS: [(&str, i32, i32); 2] = [("CARTS", 50, 20), ("REPLAYS", 80, 28)];
+/// How much of a replay its preview shows, in seconds, one picture for each.
+const REEL: u32 = 60;
+/// Frames a replay is highlighted for before its preview begins, and those that
+/// each picture stays once all are there.
+const REST: u32 = 12;
+const TURN: u32 = 10;
+/// Frames that some of its marks are shown for, if there are too many.
+const LEAF: u32 = 180;
 
 // Colours (0xRRGGBBAA).
 const BG: u32 = 0x1a1c2cff;
@@ -82,6 +100,39 @@ pub struct Entry {
     pub dir: String,
     pub size: u64,
     pub preview: Preview,
+    /// What a replay is like. Carts have none.
+    film: Option<Film>,
+    /// How many replays there are of a cart.
+    replays: usize,
+}
+
+/// What the list says of a replay.
+#[derive(Clone)]
+struct Film {
+    when: SystemTime,
+    frames: u32,
+    fps: u32,
+    marks: Vec<(u32, String)>,
+    cart: String,
+    /// Why it can't be played.
+    bad: Option<String>,
+}
+
+/// The highlighted replay's preview.
+struct Reel {
+    path: PathBuf,
+    more: Option<Receiver<(u32, Shot)>>,
+    shots: Vec<(u32, Shot)>,
+}
+
+/// One list, and where one is in it.
+#[derive(Default)]
+pub struct Page {
+    pub entries: Vec<Entry>,
+    pub sel: usize,
+    rows: Vec<Row>,
+    /// First visible row.
+    scroll: usize,
 }
 
 /// A line of the list: a folder heading or a cart (index into `entries`).
@@ -103,17 +154,22 @@ pub struct Browser {
     pub root: PathBuf,
     pub gfx: Gfx,
     pub input: Input,
-    pub entries: Vec<Entry>,
-    pub sel: usize,
-    rows: Vec<Row>,
-    /// First visible row.
-    scroll: usize,
+    pub pages: [Page; 2],
+    /// Which of them is on.
+    pub page: usize,
     opts: Options,
     previews: Option<Receiver<(usize, Shot)>>,
     t: u32,
     held: [u32; 2],
     prev_mouse: u32,
     last_click: Option<(u32, usize)>,
+    /// How long the highlight has been where it is.
+    rest: u32,
+    reel: Option<Reel>,
+    /// Whether previews are waited for.
+    patient: bool,
+    /// Something that went wrong, and when.
+    note: Option<(u32, String)>,
     /// The cart paused under the overlay, if any.
     pub running: Option<PathBuf>,
     /// Its frozen screen, drawn behind the overlay.
@@ -142,6 +198,71 @@ pub fn scan(root: &Path) -> Vec<(PathBuf, u64)> {
     visit(root, 0, &mut out);
     out.sort_by(|a, b| (a.0.parent(), a.0.file_name()).cmp(&(b.0.parent(), b.0.file_name())));
     out
+}
+
+/// The replays under `root`, those of a cart together, newest first. Those that
+/// are `known` and haven't changed aren't read again.
+fn scan_replays(root: &Path, known: &[Entry]) -> Vec<Entry> {
+    let mut all: Vec<Entry> = find(root)
+        .into_iter()
+        .map(|(when, path)| {
+            let size = std::fs::metadata(&path).map_or(0, |m| m.len());
+            let same = known.iter().find(|e| e.path == path && e.size == size);
+            let film = same.and_then(|e| e.film.clone()).filter(|f| f.when == when && f.bad.is_none());
+            let film = film.unwrap_or_else(|| match Replay::open(&path) {
+                Ok(r) => {
+                    let bad = (!r.cart().exists()).then(|| "ITS COPY OF THE CART IS GONE".to_string());
+                    Film { when, frames: r.frames, fps: r.start.fps, marks: r.marks, cart: r.name, bad }
+                }
+                Err(e) => Film { when, frames: 0, fps: 60, marks: Vec::new(), cart: "?".into(), bad: Some(e) },
+            });
+            let folder = path.parent().filter(|p| p.file_name().is_some_and(|n| n == "replays")).and_then(Path::parent).or(path.parent());
+            let folder = folder.and_then(|p| p.strip_prefix(root).ok()).unwrap_or(Path::new(""));
+            Entry {
+                name: stem(&path),
+                dir: folder.join(&film.cart).display().to_string(),
+                size,
+                preview: Preview::Pending,
+                film: Some(film),
+                replays: 0,
+                path,
+            }
+        })
+        .collect();
+    all.reverse();
+    // Carts in the order of their newest.
+    let order: Vec<String> = all.iter().map(|e| e.dir.clone()).collect();
+    all.sort_by_key(|e| order.iter().position(|d| *d == e.dir));
+    all
+}
+
+fn stem(p: &Path) -> String {
+    p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+/// Whether a replay is one of this cart.
+fn is_of(replay: &Path, cart: &Path) -> bool {
+    let dir = cart.parent().unwrap_or(Path::new("")).join("replays");
+    replay.parent() == Some(&dir) && stem(replay).rsplit_once('-').is_some_and(|(n, _)| n == stem(cart))
+}
+
+/// Plays the first minute of a replay, and sends a picture for every second.
+fn project(path: PathBuf) -> Receiver<(u32, Shot)> {
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        let Ok(r) = Replay::open(&path) else { return };
+        let mut rt = Runtime::again(&r.cart(), &r);
+        rt.console_mut().quiet = true;
+        let fps = r.start.fps;
+        let mut p = Player::new(r);
+        while p.frame < REEL * fps && rt.error.is_none() && p.step(&mut rt) {
+            rt.console_mut().audio.take();
+            if (p.frame.is_multiple_of(fps) || p.over()) && tx.send((p.frame, Shot::of(&rt.console().gfx, None))).is_err() {
+                return; // something else is highlighted by now
+            }
+        }
+    });
+    rx
 }
 
 /// Run a cart headlessly and capture its screen.
@@ -197,45 +318,11 @@ fn truncate(s: &str, n: usize) -> String {
     }
 }
 
-impl Browser {
-    pub fn new(root: &Path, opts: &Options) -> Browser {
-        let mut b = Browser {
-            root: root.to_path_buf(),
-            gfx: Gfx::new(W, H, ColorMode::Rgba),
-            input: Input::default(),
-            entries: Vec::new(),
-            sel: 0,
-            rows: Vec::new(),
-            scroll: 0,
-            opts: *opts,
-            previews: None,
-            t: 0,
-            held: [0; 2],
-            prev_mouse: 0,
-            last_click: None,
-            running: None,
-            backdrop: None,
-        };
-        b.rescan();
-        b
-    }
-
-    /// Re-read the folder, keeping the selection on the same file if it is still there.
-    pub fn rescan(&mut self) {
+impl Page {
+    /// Shows these, with the highlight on the same file if it is still there.
+    fn fill(&mut self, entries: Vec<Entry>) {
         let keep = self.entries.get(self.sel).map(|e| e.path.clone());
-        self.entries = scan(&self.root)
-            .into_iter()
-            .map(|(path, size)| {
-                let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-                let dir = path
-                    .parent()
-                    .and_then(|p| p.strip_prefix(&self.root).ok())
-                    .map(|p| p.display().to_string())
-                    .filter(|d| !d.is_empty())
-                    .unwrap_or_else(|| ".".into());
-                Entry { path, name, dir, size, preview: Preview::Pending }
-            })
-            .collect();
+        self.entries = entries;
         self.rows.clear();
         for (i, e) in self.entries.iter().enumerate() {
             if i == 0 || self.entries[i - 1].dir != e.dir {
@@ -246,49 +333,6 @@ impl Browser {
         self.sel = keep.and_then(|k| self.entries.iter().position(|e| e.path == k)).unwrap_or(0);
         self.scroll = 0;
         self.follow();
-
-        // Capture previews in the background, highlighted cart first.
-        let mut jobs: Vec<(usize, PathBuf)> = self.entries.iter().map(|e| e.path.clone()).enumerate().collect();
-        let first = self.sel.min(jobs.len());
-        jobs.rotate_left(first);
-        let (tx, rx) = channel();
-        let opts = self.opts;
-        std::thread::spawn(move || {
-            for (i, path) in jobs {
-                if tx.send((i, capture(&path, &opts))).is_err() {
-                    return; // the browser rescanned or closed
-                }
-            }
-        });
-        self.previews = Some(rx);
-    }
-
-    fn poll(&mut self, block: bool) {
-        let Some(rx) = &self.previews else { return };
-        loop {
-            let got = if block { rx.recv().ok() } else { rx.try_recv().ok() };
-            match got {
-                Some((i, shot)) => {
-                    if let Some(e) = self.entries.get_mut(i) {
-                        e.preview = Preview::Ready(shot);
-                    }
-                }
-                None => break,
-            }
-        }
-    }
-
-    /// Highlight the cart at `path`, if it is listed.
-    pub fn select_path(&mut self, path: &Path) {
-        if let Some(i) = self.entries.iter().position(|e| e.path == path) {
-            self.sel = i;
-            self.follow();
-        }
-    }
-
-    /// Wait for every preview (used by headless runs so screenshots are repeatable).
-    pub fn wait_for_previews(&mut self) {
-        self.poll(true);
     }
 
     /// Scroll so the selected cart, and its folder heading when it is the
@@ -303,6 +347,160 @@ impl Browser {
         }
     }
 
+    /// Highlights the first one of which this is true. `false` if there is none.
+    fn select(&mut self, wanted: impl Fn(&Entry) -> bool) -> bool {
+        let i = self.entries.iter().position(wanted);
+        self.sel = i.unwrap_or(self.sel);
+        self.follow();
+        i.is_some()
+    }
+}
+
+impl Browser {
+    pub fn new(root: &Path, opts: &Options) -> Browser {
+        let mut b = Browser {
+            root: root.to_path_buf(),
+            gfx: Gfx::new(W, H, ColorMode::Rgba),
+            input: Input::default(),
+            pages: Default::default(),
+            page: CARTS,
+            opts: *opts,
+            previews: None,
+            t: 0,
+            held: [0; 2],
+            prev_mouse: 0,
+            last_click: None,
+            rest: 0,
+            reel: None,
+            patient: false,
+            note: None,
+            running: None,
+            backdrop: None,
+        };
+        b.rescan();
+        b
+    }
+
+    /// Re-read the folder, keeping the selection on the same file if it is still there.
+    pub fn rescan(&mut self) {
+        let replays = scan_replays(&self.root, &self.pages[REPLAYS].entries);
+        let carts = scan(&self.root)
+            .into_iter()
+            .map(|(path, size)| {
+                let dir = path
+                    .parent()
+                    .and_then(|p| p.strip_prefix(&self.root).ok())
+                    .map(|p| p.display().to_string())
+                    .filter(|d| !d.is_empty())
+                    .unwrap_or_else(|| ".".into());
+                let n = replays.iter().filter(|r| is_of(&r.path, &path)).count();
+                Entry { name: stem(&path), dir, size, preview: Preview::Pending, film: None, replays: n, path }
+            })
+            .collect();
+        self.pages[CARTS].fill(carts);
+        self.pages[REPLAYS].fill(replays);
+        self.reel = None;
+
+        // Capture previews in the background, highlighted cart first.
+        let page = &self.pages[CARTS];
+        let mut jobs: Vec<(usize, PathBuf)> = page.entries.iter().map(|e| e.path.clone()).enumerate().collect();
+        let first = page.sel.min(jobs.len());
+        jobs.rotate_left(first);
+        let (tx, rx) = channel();
+        let opts = self.opts;
+        std::thread::spawn(move || {
+            for (i, path) in jobs {
+                if tx.send((i, capture(&path, &opts))).is_err() {
+                    return; // the browser rescanned or closed
+                }
+            }
+        });
+        self.previews = Some(rx);
+    }
+
+    /// Looks again for replays: there is a new one whenever a cart was played.
+    fn find_replays(&mut self) {
+        let replays = scan_replays(&self.root, &self.pages[REPLAYS].entries);
+        for c in &mut self.pages[CARTS].entries {
+            c.replays = replays.iter().filter(|r| is_of(&r.path, &c.path)).count();
+        }
+        self.pages[REPLAYS].fill(replays);
+    }
+
+    fn poll(&mut self, block: bool) {
+        if let Some(rx) = &self.previews {
+            while let Some((i, shot)) = if block { rx.recv().ok() } else { rx.try_recv().ok() } {
+                if let Some(e) = self.pages[CARTS].entries.get_mut(i) {
+                    e.preview = Preview::Ready(shot);
+                }
+            }
+        }
+    }
+
+    /// Sees to the preview of the highlighted replay.
+    fn turn_reel(&mut self) {
+        let Page { entries, sel, .. } = &self.pages[self.page];
+        let Some(e) = entries.get(*sel).filter(|e| e.film.as_ref().is_some_and(|f| f.bad.is_none())) else {
+            self.reel = None;
+            return;
+        };
+        if self.reel.as_ref().is_none_or(|r| r.path != e.path) {
+            self.reel = None;
+            if self.rest < REST || self.running.as_ref() == Some(&e.path) {
+                return;
+            }
+            self.reel = Some(Reel { path: e.path.clone(), more: Some(project(e.path.clone())), shots: Vec::new() });
+        }
+        let Some(r) = &mut self.reel else { return };
+        while let Some(rx) = &r.more {
+            match if self.patient { rx.recv().map_err(Into::into) } else { rx.try_recv() } {
+                Ok(shot) => r.shots.push(shot),
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                Err(_) => r.more = None,
+            }
+        }
+    }
+
+    /// Highlight the cart or replay at `path`, if it is listed.
+    pub fn select_path(&mut self, path: &Path) {
+        self.find_replays();
+        for k in [CARTS, REPLAYS] {
+            if self.pages[k].select(|e| e.path == path) {
+                self.page = k;
+            }
+        }
+    }
+
+    /// Says something at the foot of the list for a while.
+    pub fn say(&mut self, what: String) {
+        self.note = Some((self.t, what));
+    }
+
+    /// Goes to the other page: from a cart, to its replays if it has any.
+    fn turn_page(&mut self, own: bool) {
+        if self.page == REPLAYS {
+            self.page = CARTS;
+            return;
+        }
+        self.find_replays();
+        let [carts, replays] = &mut self.pages;
+        if let Some(c) = carts.entries.get(carts.sel) {
+            // The one that is highlighted there may be of this cart already.
+            let there = replays.entries.get(replays.sel).is_some_and(|e| is_of(&e.path, &c.path));
+            if !there && !replays.select(|e| is_of(&e.path, &c.path)) && own {
+                let s = format!("NO REPLAYS OF {} YET: EVERY RUN OF 5 SECONDS OR MORE IS RECORDED", c.name.to_uppercase());
+                return self.say(s);
+            }
+        }
+        self.page = REPLAYS;
+    }
+
+    /// Wait for every preview (used by headless runs so screenshots are repeatable).
+    pub fn wait_for_previews(&mut self) {
+        self.patient = true;
+        self.poll(true);
+    }
+
     /// True on the first frame a button is held, then repeating.
     fn repeat(&mut self, slot: usize, down: bool) -> bool {
         self.held[slot] = if down { self.held[slot] + 1 } else { 0 };
@@ -313,21 +511,43 @@ impl Browser {
     pub fn frame(&mut self) -> Action {
         self.t += 1;
         self.poll(false);
+        let was = (self.page, self.pages[self.page].sel);
         let action = self.update();
+        self.rest = if was == (self.page, self.pages[self.page].sel) { self.rest + 1 } else { 0 };
+        self.turn_reel();
         self.draw();
+        if !matches!(action, Action::None) {
+            self.reel = None;
+        }
         action
     }
 
     fn update(&mut self) -> Action {
         let i = self.input.clone();
-        let n = self.entries.len();
         if i.keyp(key::ESCAPE as u32) {
+            if self.running.is_none() && self.page == REPLAYS {
+                self.page = CARTS;
+                return Action::None;
+            }
             return if self.running.is_some() { Action::Resume } else { Action::Quit };
         }
+        let clicked = i.mouse_buttons & 1 != 0 && self.prev_mouse & 1 == 0;
+        self.prev_mouse = i.mouse_buttons;
+        let (mx, my) = i.mouse;
+        let tab = TABS.iter().position(|t| clicked && my < 13 && (t.1 - 5..t.1 + t.2 + 5).contains(&mx));
+        if i.btnp(BTN_SELECT) || tab.is_some_and(|t| t != self.page) {
+            self.turn_page(false);
+            return Action::None;
+        }
+        if i.keyp(b'R' as u32) {
+            self.turn_page(true);
+            return Action::None;
+        }
+        let n = self.pages[self.page].entries.len();
         if n == 0 {
             return Action::None;
         }
-        let mut sel = self.sel as i64;
+        let mut sel = self.pages[self.page].sel as i64;
         if self.repeat(0, i.btn(BTN_UP)) {
             sel -= 1;
         }
@@ -347,38 +567,39 @@ impl Browser {
             sel = n as i64 - 1;
         }
         sel -= i.wheel as i64;
-        self.sel = sel.clamp(0, n as i64 - 1) as usize;
+        let page = &mut self.pages[self.page];
+        page.sel = sel.clamp(0, n as i64 - 1) as usize;
 
         // Mouse: click selects, double-click (or a click on the preview) plays.
-        let clicked = i.mouse_buttons & 1 != 0 && self.prev_mouse & 1 == 0;
-        self.prev_mouse = i.mouse_buttons;
-        let (mx, my) = i.mouse;
         if clicked {
             let (tx, ty, tw, th) = THUMB;
             if (LIST_X..LIST_X + LIST_W).contains(&mx) && my >= LIST_Y {
                 let line = ((my - LIST_Y) / ROW_H) as usize;
-                if let (true, Some(&Row::Cart(row))) = (line < ROWS, self.rows.get(self.scroll + line)) {
+                if let (true, Some(&Row::Cart(row))) = (line < ROWS, page.rows.get(page.scroll + line)) {
                     let double = matches!(self.last_click, Some((t, r)) if r == row && self.t - t < 20);
-                    self.sel = row;
+                    page.sel = row;
                     self.last_click = Some((self.t, row));
                     if double {
-                        return Action::Launch(self.entries[row].path.clone());
+                        return Action::Launch(page.entries[row].path.clone());
                     }
                 }
             } else if (tx..tx + tw).contains(&mx) && (ty..ty + th).contains(&my) {
-                return Action::Launch(self.entries[self.sel].path.clone());
+                return Action::Launch(page.entries[page.sel].path.clone());
             }
         }
-        self.follow();
+        page.follow();
 
         if i.btnp(BTN_A) || i.btnp(BTN_START) {
-            return Action::Launch(self.entries[self.sel].path.clone());
+            return Action::Launch(page.entries[page.sel].path.clone());
         }
         Action::None
     }
 
     fn draw(&mut self) {
         let t = self.t;
+        let films = self.page == REPLAYS;
+        let Page { entries, sel, rows, scroll } = &self.pages[self.page];
+        let (sel, scroll) = (*sel, *scroll);
         let g = &mut self.gfx;
         g.reset_state();
         g.cls(BG);
@@ -394,43 +615,48 @@ impl Browser {
         g.text("LUMEN", 5, 3, 0x000000ff);
         g.text("LUMEN", 4, 2, ACCENT);
         g.set_font(FONT_MICRO as i32, 1);
-        match &self.running {
-            Some(p) => {
-                let name = p.file_stem().map(|s| s.to_string_lossy().to_uppercase()).unwrap_or_default();
-                g.text(&format!("{} PAUSED", truncate(&name, 24)), 50, 4, ACCENT);
+        for (k, (name, x, w)) in TABS.into_iter().enumerate() {
+            let on = k == self.page;
+            if on {
+                g.rectfill(x - 4, 2, w + 7, 11, if self.backdrop.is_some() { EDGE } else { BG });
             }
-            None => {
-                g.text("CART BROWSER", 50, 4, DIM);
-            }
+            g.text(name, x, 4, if on { TEXT } else { DIM });
         }
-        let count = match self.entries.len() {
-            1 => "1 CART".to_string(),
-            n => format!("{n} CARTS"),
+        if let Some(p) = &self.running {
+            g.text(&format!("{} PAUSED", truncate(&stem(p).to_uppercase(), 24)), 124, 4, ACCENT);
+        }
+        let what = if films { "REPLAY" } else { "CART" };
+        let count = match entries.len() {
+            1 => format!("1 {what}"),
+            n => format!("{n} {what}S"),
         };
         g.text(&count, W - 4 - g.text_width(&count), 4, DIM);
 
         // Footer.
         g.rectfill(0, H - 10, W, 10, BAR);
-        let help = if self.running.is_some() {
-            "UP/DOWN CHOOSE   Z/ENTER PLAY   ESC RESUME   F5 RESCAN   CTRL+Q QUIT"
-        } else {
-            "UP/DOWN CHOOSE   Z/ENTER PLAY   ESC IN A CART: BACK HERE   F5 RESCAN   ESC QUIT"
+        let help = match (films, self.running.is_some()) {
+            (false, true) => "UP/DOWN CHOOSE  Z/ENTER PLAY  TAB/R REPLAYS  ESC RESUME  F5 RESCAN  CTRL+Q QUIT",
+            (false, false) => "UP/DOWN CHOOSE  Z/ENTER PLAY  TAB/R REPLAYS  F5 RESCAN  ESC QUIT",
+            (true, true) => "UP/DOWN CHOOSE  Z/ENTER WATCH  TAB/R CARTS  ESC RESUME  F5 RESCAN  CTRL+Q QUIT",
+            (true, false) => "UP/DOWN CHOOSE  Z/ENTER WATCH  TAB/R/ESC CARTS  F5 RESCAN",
         };
-        g.text(help, 4, H - 7, DIM);
+        match self.note.as_ref().filter(|n| t - n.0 < 240) {
+            Some((_, s)) => g.text(&truncate(s, 78), 4, H - 7, ACCENT),
+            None => g.text(help, 4, H - 7, DIM),
+        };
 
-        if self.entries.is_empty() {
+        if entries.is_empty() {
             g.set_font(0, 1);
-            let msg = "NO CARTS FOUND";
+            let msg = if films { "NO REPLAYS YET" } else { "NO CARTS FOUND" };
             g.text(msg, W / 2 - g.text_width(msg) / 2, 60, TEXT);
             g.set_font(FONT_MICRO as i32, 1);
             let root = truncate(&self.root.display().to_string(), 70);
-            for (k, line) in [
-                format!("LOOKED FOR .WASM AND .WAT FILES UNDER {root}"),
-                "BUILD THE EXAMPLES WITH CARTS/BUILD.SH, OR RUN: LUMEN <FOLDER>".into(),
-            ]
-            .iter()
-            .enumerate()
-            {
+            let lines = if films {
+                ["EVERY RUN OF 5 SECONDS OR MORE IS RECORDED,".into(), "TO REPLAYS/ NEXT TO THE CART.".to_string()]
+            } else {
+                [format!("LOOKED FOR .WASM AND .WAT FILES UNDER {root}"), "BUILD THE EXAMPLES WITH CARTS/BUILD.SH, OR RUN: LUMEN <FOLDER>".into()]
+            };
+            for (k, line) in lines.iter().enumerate() {
                 g.text(line, W / 2 - g.text_width(line) / 2, 80 + k as i32 * 9, DIM);
             }
             return;
@@ -439,12 +665,12 @@ impl Browser {
         // List.
         g.rrectfill(LIST_X - 2, LIST_Y - 2, LIST_W + 4, ROWS as i32 * ROW_H + 3, 2, PANEL);
         for line in 0..ROWS {
-            let Some(&r) = self.rows.get(self.scroll + line) else { break };
+            let Some(&r) = rows.get(scroll + line) else { break };
             let y = LIST_Y + line as i32 * ROW_H;
             let idx = match r {
                 Row::Folder(i) => {
                     g.set_font(FONT_MICRO as i32, 1);
-                    let dir = truncate(&self.entries[i].dir, 36);
+                    let dir = truncate(&entries[i].dir, 36);
                     g.text(&dir, LIST_X + 1, y + 4, ACCENT);
                     let x = LIST_X + 4 + g.text_width(&dir);
                     g.line(x, y + 6, LIST_X + LIST_W - 2, y + 6, EDGE);
@@ -452,8 +678,8 @@ impl Browser {
                 }
                 Row::Cart(i) => i,
             };
-            let e = &self.entries[idx];
-            let on = idx == self.sel;
+            let e = &entries[idx];
+            let on = idx == sel;
             if on {
                 g.rrectfill(LIST_X - 1, y, LIST_W + 2, ROW_H - 1, 2, HILITE);
             }
@@ -463,30 +689,47 @@ impl Browser {
             let running = self.running.as_ref().is_some_and(|p| *p == e.path);
             if running {
                 g.text("PAUSED", LIST_X + LIST_W - 26, y + 2, ACCENT);
+            } else if let Some(f) = &e.film {
+                let s = f.frames / f.fps.max(1);
+                let long = format!("{}:{:02}", s / 60, s % 60);
+                g.text(&long, LIST_X + LIST_W - 2 - g.text_width(&long), y + 2, if on { TEXT } else { DIM });
             } else {
                 let tag = if e.path.extension().is_some_and(|x| x == "wat") { "WAT" } else { "" };
                 g.text(tag, LIST_X + LIST_W - 14, y + 2, if on { TEXT } else { DIM });
             }
         }
         // Scrollbar.
-        let n = self.rows.len();
+        let n = rows.len();
         if n > ROWS {
             let track = ROWS as i32 * ROW_H;
             let h = (track * ROWS as i32 / n as i32).max(6);
-            let y = LIST_Y + (track - h) * self.scroll as i32 / (n - ROWS) as i32;
+            let y = LIST_Y + (track - h) * scroll as i32 / (n - ROWS) as i32;
             g.rectfill(LIST_X + LIST_W + 3, y, 2, h, EDGE);
         }
 
         // Preview, fitted to the box keeping its aspect ratio. The paused
         // cart shows where it is, not its start-up preview.
-        let running = self.running.as_ref().is_some_and(|p| *p == self.entries[self.sel].path);
-        let e = &self.entries[self.sel];
+        let running = self.running.as_ref().is_some_and(|p| *p == entries[sel].path);
+        let e = &entries[sel];
+        let reel = self.reel.as_ref().filter(|r| r.path == e.path && !r.shots.is_empty());
         let (bx, by, bw, bh) = THUMB;
         g.rectfill(bx, by, bw, bh, 0x000000ff);
-        match (&e.preview, &self.backdrop) {
-            (_, Some(b)) if running => b.draw_fit(g, THUMB, false),
-            (Preview::Ready(s), _) => s.draw_fit(g, THUMB, false),
-            (Preview::Pending, _) => {
+        match (&e.preview, &self.backdrop, reel) {
+            (_, Some(b), _) if running => b.draw_fit(g, THUMB, false),
+            _ if e.film.as_ref().is_some_and(|f| f.bad.is_some()) => {}
+            (_, _, Some(r)) => {
+                // As it comes, then round and round.
+                let last = r.shots.len() - 1;
+                let k = if r.more.is_some() || self.patient { last } else { (t / TURN) as usize % (last + 1) };
+                let (f, s) = &r.shots[k];
+                s.draw_fit(g, THUMB, false);
+                let at = clock(*f, e.film.as_ref().map_or(60, |f| f.fps));
+                let w = g.text_width(&at);
+                g.rectfill(bx + bw - w - 4, by + bh - 9, w + 4, 9, 0x000000b0);
+                g.text(&at, bx + bw - w - 2, by + bh - 7, TEXT);
+            }
+            (Preview::Ready(s), _, _) => s.draw_fit(g, THUMB, false),
+            (Preview::Pending, _, _) => {
                 let dots = &"..."[..(t / 15 % 4) as usize];
                 g.text(&format!("STARTING{dots}"), bx + bw / 2 - 18, by + bh / 2 - 2, DIM);
             }
@@ -502,22 +745,51 @@ impl Browser {
         g.text(&truncate(&e.dir, 38), bx, y, DIM);
         y += 8;
         let size = human_size(e.size);
-        match &e.preview {
-            Preview::Ready(s) => {
-                let mode = if s.mode == ColorMode::Indexed { "INDEXED" } else { "RGBA" };
-                g.text(&format!("{}X{} {mode}   {size}", s.w, s.h), bx, y, DIM);
-                if let Some(err) = &s.error {
-                    for line in wrap(&format!("HALTED: {err}"), 38).iter().take(3) {
-                        y += 7;
-                        g.text(line, bx, y, BAD);
+        if let Some(f) = &e.film {
+            g.text(&format!("{}   {}   {size}", clock(f.frames, f.fps), ago(f.when).to_uppercase()), bx, y, DIM);
+            y += 3;
+            for line in f.bad.iter().flat_map(|b| wrap(b, 38)).take(4) {
+                y += 7;
+                g.text(&line, bx, y, BAD);
+            }
+            // The marks, some at a time if there are many.
+            let n = f.marks.len();
+            let mut rows = ((H - 16 - y) / 7).max(2) as usize;
+            let mut from = 0;
+            if n > rows {
+                rows -= 1;
+                from = if self.patient { 0 } else { (t / LEAF) as usize % n.div_ceil(rows) * rows };
+                y += 7;
+                g.text(&format!("MARKS {}-{} OF {n}", from + 1, (from + rows).min(n)), bx, y, DIM);
+            }
+            for (k, (at, what)) in f.marks.iter().enumerate().skip(from).take(rows) {
+                let what = if what.is_empty() { format!("MARK {}", k + 1) } else { what.to_uppercase() };
+                let s = format!("{} {what}", clock(*at, f.fps).split('.').next().unwrap_or_default());
+                y += 7;
+                g.text(&truncate(&s, 38), bx, y, ACCENT);
+            }
+        } else {
+            match &e.preview {
+                Preview::Ready(s) => {
+                    let mode = if s.mode == ColorMode::Indexed { "INDEXED" } else { "RGBA" };
+                    g.text(&format!("{}X{} {mode}   {size}", s.w, s.h), bx, y, DIM);
+                    if let Some(err) = &s.error {
+                        for line in wrap(&format!("HALTED: {err}"), 38).iter().take(3) {
+                            y += 7;
+                            g.text(line, bx, y, BAD);
+                        }
                     }
                 }
-            }
-            Preview::Pending => {
-                g.text(&size, bx, y, DIM);
+                Preview::Pending => {
+                    g.text(&size, bx, y, DIM);
+                }
             }
         }
-        let play = if running { "Z RESUME" } else { "Z PLAY" };
+        if e.replays > 0 {
+            let s = format!("R  {} REPLAY{}", e.replays, if e.replays == 1 { "" } else { "S" });
+            g.text(&s, bx, H - 20, ACCENT);
+        }
+        let play = if running { "Z RESUME" } else if films { "Z WATCH" } else { "Z PLAY" };
         if (t / 30).is_multiple_of(2) {
             g.text(play, bx + bw - g.text_width(play), by + bh + 7, ACCENT);
         }
@@ -563,10 +835,10 @@ mod tests {
         let opts = Options { fuel: 1_000_000, seed: 1, persist: false, record: false };
         let mut b = Browser::new(&d, &opts);
         b.wait_for_previews();
-        assert_eq!(b.entries.len(), 2);
-        let Preview::Ready(bad) = &b.entries[0].preview else { panic!("no preview") };
+        assert_eq!(b.pages[CARTS].entries.len(), 2);
+        let Preview::Ready(bad) = &b.pages[CARTS].entries[0].preview else { panic!("no preview") };
         assert!(bad.error.is_some(), "broken cart should report an error");
-        let Preview::Ready(red) = &b.entries[1].preview else { panic!("no preview") };
+        let Preview::Ready(red) = &b.pages[CARTS].entries[1].preview else { panic!("no preview") };
         assert!(red.error.is_none());
         assert_eq!(&red.rgba[..4], &[0xc6, 0x42, 0x4f, 255]);
 

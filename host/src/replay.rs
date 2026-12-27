@@ -7,14 +7,16 @@
 //! way), next to a copy of the very cart it was made with.
 //!
 //! Windowed runs are recorded as they go: to `replays/NAME-N.replay` next to the
-//! cart. The last few of each cart are kept, and all of those with marks.
+//! cart. The last few of each cart are kept, and all of those with marks. A mark
+//! comes with the state the cart was in, so that it can be gone to at once.
 
 use crate::cart::Runtime;
 use crate::gfx::Gfx;
 use crate::input::Input;
 use crate::state::{Dec, Enc, R};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 const MAGIC: &[u8; 8] = b"LUMENRP1";
 /// Runs shorter than this many frames aren't kept, unless they have marks.
@@ -30,6 +32,7 @@ const FRAME: u8 = 1;
 const STATE: u8 = 2;
 const MARK: u8 = 3;
 const SCREEN: u8 = 4;
+const KEY: u8 = 5;
 
 /// What went into a run besides the input.
 #[derive(Clone, Debug, PartialEq)]
@@ -184,6 +187,38 @@ fn look(g: &Gfx) -> u64 {
     rgb.iter().fold(g.w as u64, |h, &p| (h ^ p as u64).wrapping_mul(0x100000001b3).rotate_left(23))
 }
 
+/// All that a cart was at some moment, packed: its state, and its save file.
+#[derive(Clone)]
+pub struct Moment(Vec<u8>);
+
+impl Moment {
+    pub fn of(rt: &Runtime) -> R<Moment> {
+        let mut e = Enc::default();
+        e.bool(rt.saved().is_some());
+        e.bytes(rt.saved().as_deref().unwrap_or_default());
+        e.buf.extend(rt.snapshot()?);
+        // There is a frame to be ready in time.
+        let mut z = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::fast());
+        z.write_all(&e.buf).and_then(|()| z.finish()).map(Moment).map_err(|e| e.to_string())
+    }
+
+    pub fn size(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Puts the cart back to how it was then. Only for one that replays: its
+    /// save file isn't on the disk.
+    fn put_back(&self, rt: &mut Runtime) -> R<()> {
+        let mut data = Vec::new();
+        flate2::read::DeflateDecoder::new(&self.0[..]).read_to_end(&mut data).map_err(|e| e.to_string())?;
+        let mut d = Dec::new(&data);
+        let (has, save) = (d.bool()?, d.bytes()?.to_vec());
+        rt.restore(d.rest())?;
+        rt.set_saved(has.then_some(save));
+        Ok(())
+    }
+}
+
 // ------------------------------------------------------------------- recording
 
 /// Where a mark went.
@@ -274,11 +309,15 @@ impl Recorder {
         }
     }
 
-    /// Marks the present moment.
-    pub fn mark(&mut self, what: &str) -> Option<Marked> {
+    /// Marks the present moment, at which the cart was like this.
+    pub fn mark(&mut self, what: &str, now: Option<Moment>) -> Option<Marked> {
         self.settle();
         self.enc.u8(MARK);
         self.enc.str(what);
+        if let Some(now) = now {
+            self.enc.u8(KEY);
+            self.enc.bytes(&now.0);
+        }
         self.marks += 1;
         self.flush();
         Some(Marked { replay: self.name()?, mark: self.marks, frame: self.frame, fps: self.start.fps })
@@ -420,6 +459,19 @@ pub struct Replay {
     pub frames: u32,
     /// After how many frames, and what for.
     pub marks: Vec<(u32, String)>,
+    /// Places to start from that came with it.
+    pub keys: Vec<Key>,
+}
+
+/// A place in a replay to go on from.
+#[derive(Clone)]
+pub struct Key {
+    pub frame: u32,
+    at: usize,
+    idle: u32,
+    last: Input,
+    strayed: Option<u32>,
+    pub now: Moment,
 }
 
 impl Replay {
@@ -437,7 +489,7 @@ impl Replay {
         let (hash, seed, fuel, fps) = (d.u64()?, d.u64()?, d.u64()?, d.u32()?);
         let (has, save) = (d.bool()?, d.bytes()?.to_vec());
         let start = Start { hash, seed, fuel, fps: fps.max(1), save: has.then_some(save) };
-        let mut r = Replay { name, path: path.to_path_buf(), start, events: Vec::new(), frames: 0, marks: Vec::new() };
+        let mut r = Replay { name, path: path.to_path_buf(), start, events: Vec::new(), frames: 0, marks: Vec::new(), keys: Vec::new() };
         let mut last = Input::default();
         // A run that was cut short ends in the middle of something.
         while let Ok(tag) = d.u8() {
@@ -451,13 +503,18 @@ impl Replay {
                         r.marks.push((r.frames, d.str()?));
                         return Ok(None);
                     }
+                    KEY => {
+                        let now = Moment(d.bytes()?.to_vec());
+                        r.keys.push(Key { frame: r.frames, at: r.events.len(), idle: 0, last: last.clone(), strayed: None, now });
+                        return Ok(None);
+                    }
                     _ => return Err("replay is corrupt".into()),
                 }))
             };
             let event = match next() {
                 Ok(Some(e)) => e,
                 Ok(None) => continue,
-                Err(_) if tag <= SCREEN => break,
+                Err(_) if tag <= KEY => break,
                 Err(e) => return Err(e),
             };
             match &event {
@@ -570,6 +627,26 @@ impl Player {
         true
     }
 
+    /// This place, to come back to.
+    pub fn key(&self, rt: &Runtime) -> R<Key> {
+        Ok(Key { frame: self.frame, at: self.at, idle: self.idle, last: self.last.clone(), strayed: self.strayed, now: Moment::of(rt)? })
+    }
+
+    /// Goes to another place. Stays where it was if the cart is not the one
+    /// that was there.
+    pub fn jump(&mut self, rt: &mut Runtime, k: &Key) -> R<()> {
+        k.now.put_back(rt)?;
+        (self.frame, self.at, self.idle, self.last) = (k.frame, k.at, k.idle, k.last.clone());
+        // Going back undoes no straying before that.
+        self.strayed = k.strayed.or(self.strayed.filter(|f| *f <= k.frame));
+        Ok(())
+    }
+
+    /// Whether there are frames left.
+    pub fn over(&self) -> bool {
+        self.frame >= self.replay.frames
+    }
+
     /// Whether all that was checked so far looked as it had, in words.
     pub fn verdict(&self) -> String {
         match self.strayed {
@@ -579,28 +656,43 @@ impl Player {
     }
 }
 
-/// Prints what replays there are in a folder and those below it, newest last.
-pub fn list(dir: &Path) -> R<()> {
+/// The replays in a folder and those below it, and when they were made, newest
+/// last.
+pub fn find(dir: &Path) -> Vec<(SystemTime, PathBuf)> {
     let mut found = Vec::new();
     let mut todo = vec![(dir.to_path_buf(), 0)];
     while let Some((d, deep)) = todo.pop() {
-        for e in std::fs::read_dir(&d).map_err(|e| format!("{}: {e}", d.display()))?.flatten() {
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
             let (p, name) = (e.path(), e.file_name().to_string_lossy().into_owned());
             if e.file_type().is_ok_and(|t| t.is_dir()) {
-                if deep < 5 && !name.starts_with('.') && name != "target" && name != "node_modules" && std::fs::read_dir(&p).is_ok() {
+                if deep < 5 && !name.starts_with('.') && name != "target" && name != "node_modules" {
                     todo.push((p, deep + 1));
                 }
             } else if p.extension().is_some_and(|x| x == "replay") {
-                found.push((e.metadata().and_then(|m| m.modified()).ok(), p));
+                found.push((e.metadata().and_then(|m| m.modified()).unwrap_or(SystemTime::UNIX_EPOCH), p));
             }
         }
     }
     found.sort();
+    found
+}
+
+/// How long ago that was, in words.
+pub fn ago(when: SystemTime) -> String {
+    match when.elapsed().map_or(0, |t| t.as_secs() / 60) {
+        m @ 0..120 => format!("{m} min ago"),
+        m @ 120..2880 => format!("{} h ago", m / 60),
+        m => format!("{} days ago", m / 1440),
+    }
+}
+
+/// Prints what replays there are in a folder and those below it, newest last.
+pub fn list(dir: &Path) -> R<()> {
+    std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let found = find(dir);
     for (when, p) in &found {
-        let ago = when.and_then(|t| t.elapsed().ok()).map_or(0, |t| t.as_secs() / 60);
-        let ago = if ago < 120 { format!("{ago} min ago") } else if ago < 2880 { format!("{} h ago", ago / 60) } else { format!("{} days ago", ago / 1440) };
         match Replay::open(p) {
-            Ok(r) => println!("{ago}  {}", r.about()),
+            Ok(r) => println!("{}  {}", ago(*when), r.about()),
             Err(e) => println!("{e}"),
         }
     }

@@ -25,6 +25,8 @@ mod replay;
 mod shell;
 mod shot;
 mod state;
+mod video;
+mod watch;
 mod wav;
 
 use std::path::PathBuf;
@@ -73,9 +75,12 @@ OPTIONS:
     --from WHEN         start from there: a frame (900), a time (1:02 or 62.5s)
     --until WHEN        or a mark (mark1); headless: and stop there
     --sheet FILE        headless replay: save a PNG of 24 moments between the two
+    --video FILE        headless replay: save it as an MP4, with a chapter for each
+                        mark (needs ffmpeg; --shot-scale makes it bigger)
     --replays           list the replays in FOLDER, with their marks
     --no-record         don't record a replay of this run
     --record            headless: record one
+    --mark-traces       with that: mark each moment the cart traces something
     --bench [FILTER]    time every drawing primitive in both colour modes; with
                         a CART or FOLDER, also time whole carts per frame
     --lint              look over a CART, or every cart in FOLDER, for sound the
@@ -95,9 +100,17 @@ KEYS (window):
     Ctrl+B  mark this moment in the replay, which is always being recorded
         (to replays/ next to the cart; F12 marks it too)
     Ctrl+P / Pause  pause        Ctrl+N  step one frame
+    Tab or R in the browser      the replays, to watch
     Esc releases a grabbed mouse, then opens the browser over the cart
         (Esc again resumes it)
     Ctrl+Q quit
+
+KEYS (watching a replay):
+    Left / Right    5 seconds back or on (with Shift, 30)
+    PgUp / PgDn     mark before / after   Home / End  start / end
+    Up / Down       speed, 1/4 to 8 times
+    Space, or click pause                 the time line can be dragged
+    Enter           play on from here     Esc         back to the list
 ";
 
 /// Window backends compiled into this build, in order of preference.
@@ -138,6 +151,7 @@ pub struct Args {
     /// Scripted pointer motion for headless runs: (first frame, last frame, dx, dy).
     pub motion: Vec<(u32, u32, f32, f32)>,
     pub wav: Option<PathBuf>,
+    pub video: Option<PathBuf>,
     pub backend: Option<String>,
     pub shader: Option<post::Shader>,
     pub mute: bool,
@@ -151,6 +165,7 @@ pub struct Args {
     pub replays: bool,
     pub no_record: bool,
     pub record: bool,
+    pub mark_traces: bool,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -182,6 +197,7 @@ fn parse_args() -> Result<Args, String> {
             "--mouse" => a.mouse.push(parse_mouse(&it.next().ok_or("--mouse needs FRAME:X,Y")?)?),
             "--key" => a.keys.push(parse_keys(&it.next().ok_or("--key needs FRAME:KEYS")?)?),
             "--mouse-move" => a.motion.push(parse_motion(&it.next().ok_or("--mouse-move needs FRAME:DX,DY")?)?),
+            "--video" => a.video = Some(it.next().ok_or("--video needs a path")?.into()),
             "--wav" => a.wav = Some(it.next().ok_or("--wav needs a path")?.into()),
             "--mute" => a.mute = true,
             "--lint" => a.lint = true,
@@ -192,6 +208,7 @@ fn parse_args() -> Result<Args, String> {
             "--replays" => a.replays = true,
             "--no-record" => a.no_record = true,
             "--record" => a.record = true,
+            "--mark-traces" => a.mark_traces = true,
             "--bench" => {
                 a.bench = Some(String::new());
                 // An optional filter word follows, unless it is a path.
@@ -341,7 +358,15 @@ fn run_headless(a: &Args) -> Result<(), String> {
         inp.begin_frame();
         scripted(a, f, inp);
         let (before, burnt) = (sh.spent(), sh.burnt());
+        let traced = sh.cart.as_ref().map_or(0, |c| c.rt.console().traced);
         sh.frame();
+        if let (true, Some(c)) = (a.mark_traces, &mut sh.cart) {
+            let log = &c.rt.console().log;
+            let new = c.rt.console().traced.saturating_sub(traced).min(log.len());
+            for line in log.range(log.len() - new..).cloned().collect::<Vec<_>>() {
+                c.rt.mark(&line);
+            }
+        }
         let took: f64 = sh.spent().iter().zip(before).map(|(a, b)| a - b).sum();
         if f > 0 && took > slowest.0 {
             slowest = (took, f);
@@ -401,6 +426,7 @@ fn run_replay(a: &Args, path: &std::path::Path) -> Result<(), String> {
     let moments: Vec<u32> = (0..MOMENTS).map(|i| from + ((until - from) as u64 * i as u64 / (MOMENTS as u64 - 1)) as u32).collect();
     let mut shots: Vec<(u32, Vec<u32>, usize, usize)> = Vec::new();
     let mut sound = Vec::new();
+    let mut video = a.video.as_ref().map(|f| video::Video::new(f, fps, a.shot_scale.unwrap_or(1)));
     loop {
         if a.sheet.is_some() && moments.contains(&p.frame) {
             let g = &rt.console().gfx;
@@ -413,8 +439,11 @@ fn run_replay(a: &Args, path: &std::path::Path) -> Result<(), String> {
             break;
         }
         let s = rt.console_mut().audio.take();
-        if a.wav.is_some() && p.frame > from {
+        if (a.wav.is_some() || video.is_some()) && p.frame > from {
             sound.extend(s);
+        }
+        if let Some(v) = video.as_mut().filter(|_| p.frame > from) {
+            v.frame(&rt.console().gfx)?;
         }
     }
     // The check of the last frame comes after it.
@@ -429,6 +458,11 @@ fn run_replay(a: &Args, path: &std::path::Path) -> Result<(), String> {
     if let Some(path) = &a.wav {
         wav::write(path, &sound)?;
         println!("wrote {} ({:.2} s of sound)", path.display(), sound.len() as f32 / 2.0 / audio::RATE as f32);
+    }
+    if let Some(v) = video {
+        let there = p.replay.marks.iter().filter(|m| (from..until).contains(&m.0));
+        v.finish(&sound, until - from, &there.map(|m| (m.0 - from, m.1.clone())).collect::<Vec<_>>())?;
+        println!("wrote {}", a.video.as_ref().unwrap().display());
     }
     if let Some(path) = &a.sheet {
         let (w, h) = shots.iter().fold((1, 1), |(w, h), s| (w.max(s.2 + 2), h.max(s.3 + 2)));

@@ -511,6 +511,7 @@ name = "lumen"
 version = "0.1.0"
 dependencies = [
  "cpal",
+ "flate2",
  "font8x8",
  "lumen-sdk",
  "minifb",
