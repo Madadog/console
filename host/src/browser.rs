@@ -635,9 +635,9 @@ impl Browser {
         // Footer.
         g.rectfill(0, H - 10, W, 10, BAR);
         let help = match (films, self.running.is_some()) {
-            (false, true) => "UP/DOWN CHOOSE  Z/ENTER PLAY  TAB/R REPLAYS  ESC RESUME  F5 RESCAN  CTRL+Q QUIT",
+            (false, true) => "UP/DOWN CHOOSE  Z/ENTER PLAY  TAB REPLAYS  ESC RESUME  F5 RESCAN  CTRL+Q QUIT",
             (false, false) => "UP/DOWN CHOOSE  Z/ENTER PLAY  TAB/R REPLAYS  F5 RESCAN  ESC QUIT",
-            (true, true) => "UP/DOWN CHOOSE  Z/ENTER WATCH  TAB/R CARTS  ESC RESUME  F5 RESCAN  CTRL+Q QUIT",
+            (true, true) => "UP/DOWN CHOOSE  Z/ENTER WATCH  TAB CARTS  ESC RESUME  F5 RESCAN  CTRL+Q QUIT",
             (true, false) => "UP/DOWN CHOOSE  Z/ENTER WATCH  TAB/R/ESC CARTS  F5 RESCAN",
         };
         match self.note.as_ref().filter(|n| t - n.0 < 240) {
