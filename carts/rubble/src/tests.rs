@@ -616,7 +616,7 @@ fn toll() {
                             let mut bot = crate::bot::Bot::new(sharp);
                             let mut on_floor = 0;
                             let mut depth = 1;
-                            while on_floor < 60 * 200 && r.state != State::Won {
+                            while on_floor < 60 * 200 && r.state != State::Won && r.depth <= LAST_FLOOR {
                                 let d = r.depth as usize;
                                 let boss = r.boss().is_some_and(|m| m.awake);
                                 bot.play(&mut r);

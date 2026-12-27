@@ -176,6 +176,8 @@ mod tests_realm;
 #[cfg(test)]
 mod tests_relics;
 #[cfg(test)]
+mod tests_seat;
+#[cfg(test)]
 mod tests_settle;
 #[cfg(test)]
 mod tests_spin;

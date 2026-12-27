@@ -719,9 +719,26 @@ How it works:
 
 The rules make no console calls. The tests cover the materials, bodies,
 breaking, streaming, the plan of the world, saves, foes, ragdolls, weather and
-chains, and a bot that has to find its way down with each class. The ignored test `survey` tells how far the bot
-gets, played carelessly and played well, for balancing:
+chains, and a bot that has to find its way down with each class:
 
 ```sh
 cargo test -p rubble --lib --release --target x86_64-unknown-linux-gnu
+```
+
+For balancing there are ignored tests, which measure and print. `survey` tells
+how far the bot gets, played carelessly and played well, `toll` what each layer
+costs one that cannot die, `duels` how it fares against bosses, and `ledger` where
+health is lost and healed on each layer. `SEEDS` sets how many runs of each class
+they make:
+
+```sh
+SEEDS=3 cargo test -p rubble --lib --release --target x86_64-unknown-linux-gnu -- --exact tests_seat::ledger --ignored --nocapture
+```
+
+`rubble/play.sh` plays a run from the shell, with the game waiting between
+orders, for scripts and for anyone else who can't keep up with it live:
+
+```sh
+rubble/play.sh start /tmp/seat 11 0          # seed 11, with a sword
+rubble/play.sh /tmp/seat "roam 60" "hold RA 30 w20" "look /tmp/seat/now.ppm"
 ```

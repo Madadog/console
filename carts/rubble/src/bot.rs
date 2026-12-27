@@ -17,17 +17,17 @@ pub struct Bot {
     pub sharp: bool,
     /// Where it was told to go, before anything else.
     pub told: Option<(i32, i32)>,
-    t: u32,
+    pub(crate) t: u32,
     search: Search,
-    step: Option<Step>,
+    pub(crate) step: Option<Step>,
     /// Where it last got anywhere, and how long ago.
-    mark: (f32, f32),
-    stuck: u32,
+    pub(crate) mark: (f32, f32),
+    pub(crate) stuck: u32,
     /// Ways between rooms that it could not get through.
     shut: Vec<(usize, usize)>,
     /// Places it has been to, or given up on.
-    done: Vec<(i32, i32)>,
-    errand: Option<((i32, i32), u32)>,
+    pub(crate) done: Vec<(i32, i32)>,
+    pub(crate) errand: Option<((i32, i32), u32)>,
     /// The room it is making for, and since when.
     bound: Option<(usize, u32)>,
     /// Which way that is, for when there is no telling how to get there.
@@ -58,8 +58,8 @@ impl Bot {
         format!("step {:?} stuck {} errand {:?} shut {:?}", self.step, self.stuck, self.errand, self.shut)
     }
 
-    /// Its next move.
-    pub fn think(&mut self, r: &Run) -> Input {
+    /// Notes where it is, and whether it is getting anywhere.
+    pub(crate) fn look_round(&mut self, r: &Run) {
         self.t += 1;
         if self.place != Some(r.tract()) {
             self.place = Some(r.tract());
@@ -72,6 +72,11 @@ impl Bot {
             (self.mark, self.stuck) = ((x, y), 0);
         }
         self.stuck += 1;
+    }
+
+    /// Its next move.
+    pub fn think(&mut self, r: &Run) -> Input {
+        self.look_round(r);
         let mut i = Input { jump_held: true, ..Default::default() };
         if self.fight(r, &mut i) {
             // Fighting on the spot is not being stuck.
@@ -90,7 +95,7 @@ impl Bot {
 
     // ------------------------------------------------------------- getting on
 
-    fn travel(&mut self, r: &Run, i: &mut Input) {
+    pub(crate) fn travel(&mut self, r: &Run, i: &mut Input) {
         if let Some(t) = &r.trial {
             // Shut in: up to whoever keeps away, or nothing to do but wait.
             (self.errand, self.bound) = (None, None);
@@ -215,7 +220,7 @@ impl Bot {
     }
 
     /// Whether to use a place it stands at. A trial only if it came for that.
-    fn wants(&self, r: &Run, k: usize) -> bool {
+    pub(crate) fn wants(&self, r: &Run, k: usize) -> bool {
         let s = &r.sites[k];
         self.calls(r, s) && !self.done.contains(&(s.x, s.y)) && (s.kind != SiteKind::Trial || self.errand.is_some_and(|e| e.0 == (s.x, s.y)))
     }
@@ -277,7 +282,7 @@ impl Bot {
         self.bound.map(|b| b.0)
     }
 
-    fn follow(&self, r: &Run, s: Step, i: &mut Input) {
+    pub(crate) fn follow(&self, r: &Run, s: Step, i: &mut Input) {
         let a = &r.p.a;
         let (x, feet) = (a.mid().0, a.y + a.h as f32);
         let dx = s.x - x;
@@ -313,7 +318,7 @@ impl Bot {
     // --------------------------------------------------------------- fighting
 
     /// Goes for the nearest foe. Returns whether there is one to fight.
-    fn fight(&mut self, r: &Run, i: &mut Input) -> bool {
+    pub(crate) fn fight(&mut self, r: &Run, i: &mut Input) -> bool {
         let p = &r.p;
         let (x, y) = p.a.mid();
         let shoots = p.class.shoots();
@@ -401,7 +406,7 @@ impl Bot {
     }
 
     /// Gets out of the way of what is coming.
-    fn evade(&mut self, r: &Run, i: &mut Input) {
+    pub(crate) fn evade(&mut self, r: &Run, i: &mut Input) {
         let p = &r.p;
         let (x, y) = p.a.mid();
         let safe = |side: f32| r.hunt.nav.safe(&p.a, side, 26.0, 40.0);
