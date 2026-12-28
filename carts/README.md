@@ -16,6 +16,7 @@ single file) that builds to a WebAssembly module.
 | [`dreamlog/`](#dreamlog-the-example-adventure) | An adventure where you write down your nightmares, and change them |
 | [`rubble/`](#rubble-the-falling-sand-dungeon) | A falling-sand world and the dungeons under it, with rigid bodies |
 | [`octave/`](#octave-the-dungeon-in-3d) | A 3D dungeon of seven floors in which every cell can be broken |
+| [`topple/`](#topple-down-before-it-falls) | A tower to get down from while it is brought down: parkour, and stone that bears weight |
 | `c/hello.c` | The same ABI from C, through `sdk/amigo.h` |
 | `wat/bounce.wat` | The raw ABI in WebAssembly text; Amigo loads `.wat` files as they are |
 
@@ -823,3 +824,73 @@ The tests cover the lattice, what pours and burns, bodies that stack, break and 
 chest and gate can be walked to on many floors, that nothing falls apart before
 one gets there, that a run comes back as it was kept, and that a bot of
 each calling finishes the whole dungeon.
+
+## TOPPLE: down before it falls
+
+`topple/` started as a copy of OCTAVE, and is a race. You are on the roof of a tower on a floating
+island. A giant is hitting the foot of it, vermin eat the piers, stones fall from the sky, and there
+is a boat at the gate. Get down and aboard before the tower comes down, or while it does.
+
+| | |
+|---|---|
+| ![](../docs/topple-inside.png) | ![](../docs/topple-falling.png) |
+| ![](../docs/topple-wrecker.png) | ![](../docs/topple-towers.png) |
+
+There are six towers of five to ten storeys, each laid out anew every time, and getting out of
+one opens the next. Left alone they stand for about two minutes. Stairs lead all the way down, but a hole
+in the floor, a balcony, a scaffold or the outside wall is quicker.
+
+**Getting about.** Jump at a wall and keep running, and you run along it; jump again to leave it, off
+another wall if there is one. You pull yourself up ledges and over what is knee high by yourself. A slide
+goes under low things and faster down ramps. Your cloak lets you glide a little, the hook pulls
+you up or swings you, and holds on to loose pieces too. Rolling just before you land takes a third
+off a fall. You can stand on a falling piece of the tower and ride it down, for points.
+
+**Falling down.** The world is made of cubes and of what fits between them: slabs, ramps, corners of roofs,
+wedges, pillars, posts and spires, thirty forms in all. The tower really stands on them. Every layer
+bears the weight above it, more on the side it leans to, and one that has lost too much gives way, so
+that the tower tips over that way. What reaches out too far without a pier cracks and drops. Whatever comes loose is a rigid body: it lands on floors, goes through
+them, breaks up, and hurts you, the vermin and the giant. The bar on the left is the tower, layer by layer: green
+stands, red is about to go. Props hold up a ceiling; bombs, fire and kegs of powder do the
+opposite.
+
+| Foe | |
+|---|---|
+| Gnawer | Eats walls and piers, and bites |
+| Sapper | Puts kegs of powder against them. Kill it, or knock the keg away |
+| Ram | Runs into walls, and into you |
+| Kite | Flies round the tower and throws fire, which you can hit back |
+| The Wrecker | More than two floors tall, walks round the island and hits the tower. It can be brought down |
+
+Chests, one on nearly every floor, have bombs, props, bread, or something that lasts until you are out: a wider
+cloak, quicker boots, a heavier mallet, more health, better knees.
+
+| | Keyboard and mouse | Pad |
+|---|---|---|
+| Look, run | Mouse, `W A S D`; or the arrows (`Ctrl` with them looks up and down) | D-pad or stick (with Y up and down) |
+| Jump, and held in the air glide | `Space` | A |
+| Slide, roll | `Shift` or `C` | B |
+| Mallet; in the air and looking down, through the floor | Left click or `Z` | X |
+| Hook, held | Right click or `X` | Y + X |
+| Bomb / prop | `Q` / `E` | Select / Y + B |
+| Pause | `Esc` or `P` | Start |
+
+`B` on the title screen has a bot play, and `1` to `6` there show it on that tower.
+
+**How it is built.** `world.rs` is the grid, 64 by 112 by 64 cells, and `shapes.rs` the forms. `loads.rs`
+finds what still reaches the ground and how hard each layer is pressed, `bodies.rs` has the rigid bodies, and
+`site.rs` runs the two together with fire and blasts. `gen.rs` builds island and tower.
+`actor.rs` and `legs.rs` are how one moves, `foes.rs` who one meets, `run.rs` the rules, and `bot.rs`
+plays. None of these call the console. `mesh.rs` turns chunks of cells into triangles with sun, sky and lamps
+worked out once and painted on, `art.rs` paints the textures, and `scene.rs` draws it all in GL mode, on the
+graphics card if there is one.
+
+```sh
+cargo test -p topple --release --target x86_64-unknown-linux-gnu
+# How long each tower stands, and how a bot fares:
+SEEDS=8 cargo test -p topple --release --target x86_64-unknown-linux-gnu survey -- --ignored --nocapture
+```
+
+The tests cover that all forms are closed and fit together, that new towers stand and can be walked down,
+that one cut on one side falls to that side and one eaten away comes down, each way of moving, riding
+on what falls, what is saved, and that a bot gets out of the first tower.

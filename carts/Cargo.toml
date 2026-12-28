@@ -1,7 +1,7 @@
 # Example carts. Built for wasm32 (see .cargo/config.toml): `cargo build --release`
 [workspace]
 resolver = "2"
-members = ["showcase", "plasma", "dodge", "sixfold", "loopbox", "relay", "glean", "dreamlog", "rubble", "octave", "solids"]
+members = ["showcase", "plasma", "dodge", "sixfold", "loopbox", "relay", "glean", "dreamlog", "rubble", "octave", "solids", "topple"]
 
 [workspace.dependencies]
 amigo-sdk = { path = "../sdk" }
@@ -15,6 +15,8 @@ strip = true
 
 # Simulating every grain of sand wants speed more than a small file.
 [profile.release.package.rubble]
+opt-level = 3
+[profile.release.package.topple]
 opt-level = 3
 [profile.release.package.octave]
 opt-level = 3
