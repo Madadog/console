@@ -30,6 +30,7 @@ use host::{audio, font, gfx, input, state};
 
 use audio::modular::Cord;
 use audio::{Chip, FilterMode, Source, RATE, VOICES};
+use gfx::card::{self, Card, Copied, Draw, Vertex};
 use gfx::d3::{self, Corner, Mesh, Picture, Place, Shape, Stamp};
 use gfx::{Affine, ColorMode, Gfx, Sheet, Src, Tex};
 use input::{key, Input};
@@ -44,6 +45,74 @@ extern "C" {
     /// Stops the cart, by throwing: this never returns.
     fn halt(msg: *const u8, len: usize) -> !;
     fn log(msg: *const u8, len: usize);
+    // The graphics card, in card.js: see `Card`.
+    /// Takes what the card has to know, as JSON. 0 if there can't be one.
+    fn card_open(about: *const u8, len: usize) -> i32;
+    fn card_show(w: i32, h: i32, pixels: *const u32) -> i32;
+    fn card_take(w: i32, h: i32, pixels: *mut u32) -> i32;
+    fn card_clear_depth();
+    fn card_mesh(id: u32, corners: *const Vertex, bytes: usize);
+    fn card_image(id: u32, w: u32, h: u32, rgba: *const u8);
+    fn card_drop_mesh(id: u32);
+    fn card_drop_image(id: u32);
+    fn card_draw(what: *const [i32; 14], uniforms: *const [f32; 4], copies: *const Copied, n: usize);
+}
+
+/// The card of the page.
+struct PageCard;
+
+impl PageCard {
+    /// Whether the page has one.
+    fn open() -> bool {
+        let parts = |p: &[(&str, i32, u32, bool, usize)]| {
+            let all: Vec<_> = p.iter().map(|(name, n, kind, share, at)| format!("[\"{name}\",{n},{kind},{share},{at}]")).collect();
+            format!("[{}]", all.join(","))
+        };
+        let about = format!(
+            "{{\"vertex\":{:?},\"fragment\":{:?},\"corner\":{},\"cornerBytes\":{},\"copy\":{},\"copyBytes\":{},\"uniforms\":{}}}",
+            card::VERTEX_SHADER,
+            card::FRAGMENT_SHADER,
+            parts(&card::VERTEX),
+            size_of::<Vertex>(),
+            parts(&card::COPIED),
+            size_of::<Copied>(),
+            card::UNIFORMS,
+        );
+        unsafe { card_open(about.as_ptr(), about.len()) != 0 }
+    }
+}
+
+impl Card for PageCard {
+    fn show(&mut self, w: i32, h: i32, pixels: &[u32]) -> bool {
+        unsafe { card_show(w, h, pixels.as_ptr()) != 0 }
+    }
+    fn take(&mut self, w: i32, h: i32, pixels: &mut [u32]) -> bool {
+        unsafe { card_take(w, h, pixels.as_mut_ptr()) != 0 }
+    }
+    fn clear_depth(&mut self) {
+        unsafe { card_clear_depth() }
+    }
+    fn mesh(&mut self, id: u32, corners: &[Vertex]) {
+        unsafe { card_mesh(id, corners.as_ptr(), size_of_val(corners)) }
+    }
+    fn image(&mut self, id: u32, w: u32, h: u32, rgba: &[u8]) {
+        unsafe { card_image(id, w, h, rgba.as_ptr()) }
+    }
+    fn drop_mesh(&mut self, id: u32) {
+        unsafe { card_drop_mesh(id) }
+    }
+    fn drop_image(&mut self, id: u32) {
+        unsafe { card_drop_image(id) }
+    }
+    fn draw(&mut self, d: &Draw) {
+        let (x0, y0, x1, y1) = d.clip;
+        let is = |b: bool| b as i32;
+        let what = [
+            d.mesh as i32, d.n as i32, d.image as i32, is(d.linear), is(d.repeat), is(d.two_sided), is(d.turned),
+            is(d.keep), is(d.heed), d.blend as i32, x0, y0, x1 - x0, y1 - y0,
+        ];
+        unsafe { card_draw(&what, d.uniforms.as_ptr(), d.copies.as_ptr(), d.copies.len()) }
+    }
 }
 
 struct Console {
@@ -88,7 +157,15 @@ fn con() -> &'static mut Console {
     unsafe { &mut *CONSOLE.0.get() }.as_mut().expect("player_boot comes first")
 }
 
+/// The screen, to draw on or to look at.
 fn g() -> &'static mut Gfx {
+    let g = still();
+    g.settle();
+    g
+}
+
+/// The same for functions that do neither, so that a card may keep it.
+fn still() -> &'static mut Gfx {
     &mut con().gfx
 }
 
@@ -209,6 +286,9 @@ extern "C" fn player_boot(seed: u32) {
     };
     // SAFETY: as in `con`.
     unsafe { *CONSOLE.0.get() = Some(console) };
+    if PageCard::open() {
+        card::plug_in(Box::new(PageCard));
+    }
 }
 
 /// 256 bytes for the page to write to: which keys are down.
@@ -242,6 +322,7 @@ extern "C" fn player_begin_frame(pad: u32, x: i32, y: i32, inside: i32, buttons:
 #[no_mangle]
 extern "C" fn player_end_frame() {
     let c = con();
+    c.gfx.settle();
     c.audio.render_frame(c.fps);
     c.sound.extend(c.audio.take());
     c.frame = c.frame.wrapping_add(1);
@@ -252,6 +333,8 @@ extern "C" fn player_end_frame() {
 #[no_mangle]
 extern "C" fn player_screen() -> *const u32 {
     let c = con();
+    // `init` may have drawn too, before the first frame.
+    c.gfx.settle();
     c.gfx.to_rgb(&mut c.rgb);
     for p in &mut c.rgb {
         *p = p.swap_bytes() >> 8 | 0xFF00_0000;
@@ -310,7 +393,7 @@ macro_rules! api {
 // System.
 api! {
     fn set_mode(w: i32, h: i32, mode: i32) -> i32 {
-        match g().set_mode_number(w, h, mode) {
+        match still().set_mode_number(w, h, mode) {
             Ok(()) => 0,
             Err(e) => {
                 note(&format!("set_mode: {e}"));
@@ -318,9 +401,9 @@ api! {
             }
         }
     }
-    fn width() -> i32 { g().w }
-    fn height() -> i32 { g().h }
-    fn color_mode() -> i32 { g().mode_number() }
+    fn width() -> i32 { still().w }
+    fn height() -> i32 { still().h }
+    fn color_mode() -> i32 { still().mode_number() }
     fn set_fps(fps: i32) { con().fps = fps.clamp(1, 240) as u32 }
     fn time() -> f64 { con().time }
     fn frame() -> i32 { con().frame as i32 }
@@ -339,25 +422,25 @@ api! {
 
 // Draw state.
 api! {
-    fn cls(c: i32) { g().cls(c as u32) }
-    fn clip(x: i32, y: i32, w: i32, h: i32) { g().clip(x, y, w, h) }
-    fn noclip() { g().noclip() }
-    fn camera(x: i32, y: i32) { g().camera(x, y) }
-    fn pattern(bits: i32) { g().set_pattern(bits as u32, None) }
-    fn pattern_alt(bits: i32, alt: i32) { g().set_pattern(bits as u32, Some(alt as u32)) }
-    fn blend(mode: i32) { g().set_blend(mode) }
-    fn pal(from: i32, to: i32) { g().pal(from as u32, to as u32) }
-    fn palt(c: i32, t: i32) { g().palt(c as u32, t != 0) }
-    fn pal_reset() { g().pal_reset() }
-    fn palette_set(i: i32, rgb: i32) { g().palette_set(i as u32, rgb as u32) }
-    fn palette_get(i: i32) -> i32 { g().palette[(i & 0xFF) as usize] as i32 }
-    fn palette_reset() { g().palette_reset() }
+    fn cls(c: i32) { still().cls(c as u32) }
+    fn clip(x: i32, y: i32, w: i32, h: i32) { still().clip(x, y, w, h) }
+    fn noclip() { still().noclip() }
+    fn camera(x: i32, y: i32) { still().camera(x, y) }
+    fn pattern(bits: i32) { still().set_pattern(bits as u32, None) }
+    fn pattern_alt(bits: i32, alt: i32) { still().set_pattern(bits as u32, Some(alt as u32)) }
+    fn blend(mode: i32) { still().set_blend(mode) }
+    fn pal(from: i32, to: i32) { still().pal(from as u32, to as u32) }
+    fn palt(c: i32, t: i32) { still().palt(c as u32, t != 0) }
+    fn pal_reset() { still().pal_reset() }
+    fn palette_set(i: i32, rgb: i32) { still().palette_set(i as u32, rgb as u32) }
+    fn palette_get(i: i32) -> i32 { still().palette[(i & 0xFF) as usize] as i32 }
+    fn palette_reset() { still().palette_reset() }
     fn palette_load(ptr: i32, count: i32) {
         for (i, [rgb]) in read_records::<1>(ptr, count.clamp(0, 256)).enumerate() {
-            g().palette_set(i as u32, u32::from_le_bytes(rgb));
+            still().palette_set(i as u32, u32::from_le_bytes(rgb));
         }
     }
-    fn font(id: i32, scale: i32) { g().set_font(id, scale) }
+    fn font(id: i32, scale: i32) { still().set_font(id, scale) }
 }
 
 // Primitives and text.
@@ -387,7 +470,7 @@ api! {
     fn poly(ptr: i32, n: i32, c: i32) { g().poly(&read_points(ptr, n), c as u32) }
     fn polyfill(ptr: i32, n: i32, c: i32) { g().polyfill(&read_points(ptr, n), c as u32) }
     fn text(ptr: i32, len: i32, x: i32, y: i32, c: i32) -> i32 { g().text(&read_str(ptr, len), x, y, c as u32) }
-    fn text_width(ptr: i32, len: i32) -> i32 { g().text_width(&read_str(ptr, len)) }
+    fn text_width(ptr: i32, len: i32) -> i32 { still().text_width(&read_str(ptr, len)) }
 }
 
 // Images.
@@ -437,7 +520,7 @@ api! {
         image(&read_image(ptr, bpp, w, h), bpp, w, h);
         con().sheet_at = ptr as u32;
         // `read_sheet` brings it to the start of a buffer.
-        g().sheet = Some(Sheet { ptr: 0, bpp: bpp as u32, w, h, cw: cw.max(1) as u32, ch: ch.max(1) as u32 });
+        still().sheet = Some(Sheet { ptr: 0, bpp: bpp as u32, w, h, cw: cw.max(1) as u32, ch: ch.max(1) as u32 });
     }
     fn spr(n: i32, x: i32, y: i32, flags: i32) { spr_ex(n, x, y, 1, 1, 1, flags) }
     fn spr_ex(n: i32, x: i32, y: i32, cw: i32, ch: i32, scale: i32, flags: i32) {
@@ -461,7 +544,7 @@ api! {
         let lit: Vec<u8> = map.into_iter().flat_map(|l| gfx::light::pixel(l, ambient as u32)).collect();
         write(out as u32, &lit);
     }
-    fn fb_write(ptr: i32) { g().fb_write(&read(ptr as u32, g().fb_bytes())) }
+    fn fb_write(ptr: i32) { still().fb_write(&read(ptr as u32, still().fb_bytes())) }
     fn fb_read(ptr: i32) {
         let mut screen = vec![0; g().fb_bytes()];
         g().fb_read(&mut screen);
@@ -471,25 +554,25 @@ api! {
 
 // 3D.
 api! {
-    fn d3_view(m: i32) { g().d3_view(read_floats::<16>(m, 1)[0]) }
-    fn d3_model(m: i32) { g().d3_model(read_floats::<16>(m, 1)[0]) }
+    fn d3_view(m: i32) { still().d3_view(read_floats::<16>(m, 1)[0]) }
+    fn d3_model(m: i32) { still().d3_model(read_floats::<16>(m, 1)[0]) }
     fn d3_light(i: i32, x: f32, y: f32, z: f32, reach: f32, rgb: i32, power: f32) {
-        g().d3_light(i, [x, y, z], reach, rgb as u32, power)
+        still().d3_light(i, [x, y, z], reach, rgb as u32, power)
     }
-    fn d3_ambient(sky: i32, ground: i32) { g().d3_ambient(sky as u32, ground as u32) }
-    fn d3_fog(rgb: i32, near: f32, far: f32) { g().d3_fog(rgb as u32, near, far) }
-    fn d3_clear() { g().d3_clear() }
+    fn d3_ambient(sky: i32, ground: i32) { still().d3_ambient(sky as u32, ground as u32) }
+    fn d3_fog(rgb: i32, near: f32, far: f32) { still().d3_fog(rgb as u32, near, far) }
+    fn d3_clear() { still().d3_clear() }
     fn d3_tris(ptr: i32, bpp: i32, w: i32, h: i32, verts: i32, n: i32, tint: i32, flags: i32) {
         let (w, h) = (w.max(0) as u32, h.max(0) as u32);
         let bytes = read(verts as u32, n.clamp(0, d3::MOST_CORNERS) as usize * Corner::BYTES);
         let corners = bytes.chunks_exact(Corner::BYTES).map(Corner::read);
         if bpp == 0 || w == 0 || h == 0 {
-            return g().d3_tris(None, corners, flags as u32);
+            return still().d3_tris(None, corners, flags as u32);
         }
         let texels = read_image(ptr, bpp, w, h);
         let src = image(&texels, bpp, w, h);
         let tex = Tex { src: &src, x: 0, y: 0, w, h, flags: flags as u32, tint: tint as u32 };
-        g().d3_tris(Some(&tex), corners, flags as u32);
+        still().d3_tris(Some(&tex), corners, flags as u32);
     }
     fn d3_image(ptr: i32, bpp: i32, w: i32, h: i32, version: i32) {
         let p = Picture { ptr: ptr as u32, bpp: bpp as u32, w: w.max(0) as u32, h: h.max(0) as u32, version: version as u32 };
@@ -497,7 +580,7 @@ api! {
         if some {
             con().picture(p);
         }
-        g().d3_image(some.then_some(p));
+        still().d3_image(some.then_some(p));
     }
     fn d3_mesh(corners: i32, n: i32, version: i32, places: i32, count: i32, flags: i32) {
         let mesh = Mesh::new(corners, n, version);
@@ -508,18 +591,18 @@ api! {
             bytes.chunks_exact(Place::BYTES).map(Place::read).collect()
         };
         let flags = flags as u32;
-        let corners = read(mesh.ptr, mesh.bytes());
-        let Some(p) = g().d3_picture() else {
-            return g().d3_mesh(None, &corners, &places, flags);
+        let corners = if still().d3_needs(&mesh) { read(mesh.ptr, mesh.bytes()) } else { Vec::new() };
+        let Some(p) = still().d3_picture() else {
+            return still().d3_mesh(&mesh, None, &corners, &places, flags);
         };
         let src = image(con().picture(p), p.bpp as i32, p.w, p.h);
         let tex = Tex { src: &src, x: 0, y: 0, w: p.w, h: p.h, flags, tint: !0 };
-        g().d3_mesh(Some(&tex), &corners, &places, flags);
+        still().d3_mesh(&mesh, Some(&tex), &corners, &places, flags);
     }
     fn d3_shapes(shape: i32, stamps: i32, n: i32, flags: i32) {
         let shape = or_stop(Shape::load(|words| Ok(read(shape as u32, words * 4)), |e| e));
         let bytes = read(stamps as u32, n.clamp(0, d3::MOST_STAMPS) as usize * Stamp::BYTES);
-        g().d3_shapes(&shape, bytes.chunks_exact(Stamp::BYTES).map(Stamp::read), flags as u32);
+        still().d3_shapes(&shape, bytes.chunks_exact(Stamp::BYTES).map(Stamp::read), flags as u32);
     }
 }
 

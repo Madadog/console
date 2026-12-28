@@ -7,10 +7,13 @@
 
 use crate::font;
 
+pub mod card;
 pub mod d3;
 pub mod light;
 mod tex;
 pub use tex::{Affine, Tex};
+use tex::{TEX_LINEAR, TEX_REPEAT};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 pub const MIN_DIM: i32 = 16;
 pub const MAX_W: i32 = 1280;
@@ -79,6 +82,12 @@ pub struct Gfx {
     pub mode: ColorMode,
     /// The cart asked for the graphics card.
     gl: bool,
+    /// The screen is on the card, and `rgba` is as it was before that.
+    on_card: bool,
+    /// Some of the screen may have been drawn by a card, or on its behalf.
+    shown_by_card: bool,
+    /// Tells carts apart on the card.
+    id: u32,
     idx: Vec<u8>,
     rgba: Vec<u32>,
     /// Display palette, 0xRRGGBB.
@@ -103,6 +112,7 @@ pub struct Gfx {
     d3: d3::D3,
 }
 
+static LAST_ID: AtomicU32 = AtomicU32::new(0);
 const NEAREST_SLOTS: usize = 4096;
 
 impl Gfx {
@@ -112,6 +122,9 @@ impl Gfx {
             h: 0,
             mode,
             gl: false,
+            on_card: false,
+            shown_by_card: false,
+            id: LAST_ID.fetch_add(1, Ordering::Relaxed),
             idx: Vec::new(),
             rgba: Vec::new(),
             palette: default_palette(),
@@ -145,7 +158,7 @@ impl Gfx {
         self.w = w;
         self.h = h;
         self.mode = mode;
-        self.gl = false;
+        (self.gl, self.on_card, self.shown_by_card) = (false, false, false);
         let n = (w * h) as usize;
         match mode {
             ColorMode::Indexed => {
@@ -165,6 +178,8 @@ impl Gfx {
     pub fn set_mode_number(&mut self, w: i32, h: i32, mode: i32) -> Result<(), String> {
         self.set_mode(w, h, if mode == 1 || mode == MODE_GL { ColorMode::Rgba } else { ColorMode::Indexed })?;
         self.gl = mode == MODE_GL;
+        // The card still has the depths of the screen that was.
+        self.d3.stale |= self.gl;
         Ok(())
     }
 
@@ -245,7 +260,8 @@ impl Gfx {
     pub fn save_state(&self, e: &mut crate::state::Enc) {
         e.i32(self.w);
         e.i32(self.h);
-        e.u8(self.mode_number() as u8);
+        debug_assert!(!self.on_card);
+        e.u8(self.mode_number() as u8 | (self.shown_by_card as u8) << 2);
         e.sparse(&self.idx);
         let rgba: Vec<u8> = self.rgba.iter().flat_map(|p| p.to_le_bytes()).collect();
         e.sparse(&rgba);
@@ -273,7 +289,9 @@ impl Gfx {
 
     pub fn load_state(&mut self, d: &mut crate::state::Dec) -> crate::state::R<()> {
         let (w, h) = (d.i32()?, d.i32()?);
-        self.set_mode_number(w, h, d.u8()? as i32)?;
+        let mode = d.u8()?;
+        self.set_mode_number(w, h, (mode & 3) as i32)?;
+        self.shown_by_card = mode & 4 != 0;
         let idx = d.sparse()?;
         let rgba = d.sparse()?;
         if idx.len() != self.idx.len() || rgba.len() != self.rgba.len() * 4 {
@@ -436,6 +454,8 @@ impl Gfx {
     // ------------------------------------------------------------- primitives
 
     pub fn cls(&mut self, c: u32) {
+        // Whatever a card has drawn is gone.
+        (self.on_card, self.shown_by_card) = (false, false);
         match self.mode {
             ColorMode::Indexed => self.idx.fill(c as u8),
             ColorMode::Rgba => self.rgba.fill(c),
@@ -1026,6 +1046,7 @@ impl Gfx {
 
     /// Replace the screen with raw bytes (indices, or R,G,B,A quads).
     pub fn fb_write(&mut self, bytes: &[u8]) {
+        (self.on_card, self.shown_by_card) = (false, false);
         match self.mode {
             ColorMode::Indexed => self.idx.copy_from_slice(bytes),
             ColorMode::Rgba => {
@@ -1048,6 +1069,18 @@ impl Gfx {
     }
 
     // ---------------------------------------------------------------- output
+
+    /// Stands for what the frame looks like, the same on every machine. That
+    /// can't be the pixels if a card had a hand in them: then it is what it
+    /// was told to draw.
+    pub fn look(&self) -> u64 {
+        if self.shown_by_card {
+            return self.d3.tally ^ self.w as u64;
+        }
+        let mut rgb = Vec::new();
+        self.to_rgb(&mut rgb);
+        rgb.iter().fold(self.w as u64, |h, &p| (h ^ p as u64).wrapping_mul(0x100000001b3).rotate_left(23))
+    }
 
     /// Screen as 0x00RRGGBB (for the window).
     pub fn to_rgb(&self, out: &mut Vec<u32>) {

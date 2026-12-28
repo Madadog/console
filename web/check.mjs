@@ -13,7 +13,11 @@ if (abi.size < 90) problems.push(`found only ${abi.size} functions in host/src/c
 
 const web = new WebAssembly.Module(readFileSync(at("dist/amigo_web.wasm")));
 const nothing = () => 0;
-const con = new WebAssembly.Instance(web, { page: { cart_read: nothing, cart_write: nothing, halt: nothing, log: nothing } }).exports;
+// Whatever it needs of the page, player.js has; here nothing comes of it.
+const page = Object.fromEntries(WebAssembly.Module.imports(web).map((i) => [i.name, nothing]));
+const playerCode = ["player.js", "card.js"].map((f) => readFileSync(at(`site/${f}`), "utf8")).join("\n");
+for (const name of Object.keys(page)) if (!playerCode.includes(`${name}: `)) problems.push(`the page has no \`${name}\``);
+const con = new WebAssembly.Instance(web, { page }).exports;
 const api = { trace: nothing, save: nothing, load: nothing };
 for (const [name, f] of Object.entries(con)) if (typeof f === "function" && !name.startsWith("player_")) api[name] = f;
 for (const name of abi) if (!api[name]) problems.push(`the web console has no \`${name}\``);

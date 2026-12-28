@@ -35,23 +35,28 @@ pub type Mat4 = [f32; 16];
 
 const IDENTITY: Mat4 = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
 
-fn mul(a: &Mat4, b: &Mat4) -> Mat4 {
+pub(super) fn mul(a: &Mat4, b: &Mat4) -> Mat4 {
     std::array::from_fn(|i| (0..4).map(|k| a[k * 4 + i % 4] * b[i / 4 * 4 + k]).sum())
 }
 
-fn sub(a: V3, b: V3) -> V3 {
+pub(super) fn sub(a: V3, b: V3) -> V3 {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
 
-fn cross(a: V3, b: V3) -> V3 {
+pub(super) fn cross(a: V3, b: V3) -> V3 {
     [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+
+/// Whether it mirrors.
+pub(super) fn turned(m: &Mat4) -> bool {
+    m[0] * (m[5] * m[10] - m[6] * m[9]) - m[4] * (m[1] * m[10] - m[2] * m[9]) + m[8] * (m[1] * m[6] - m[2] * m[5]) < 0.0
 }
 
 fn dot(a: V3, b: V3) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-fn unit(a: V3) -> V3 {
+pub(super) fn unit(a: V3) -> V3 {
     let l = dot(a, a).sqrt();
     if l > 0.0 { a.map(|v| v / l) } else { a }
 }
@@ -95,18 +100,18 @@ impl Clip {
 }
 
 #[derive(Clone, Copy)]
-struct Light {
+pub(super) struct Light {
     /// Where it is; or, with no reach, which way it comes from.
-    at: V3,
-    reach: f32,
-    rgb: V3,
+    pub at: V3,
+    pub reach: f32,
+    pub rgb: V3,
 }
 
 #[derive(Clone, Copy)]
-struct Fog {
-    rgb: V3,
-    near: f32,
-    far: f32,
+pub(super) struct Fog {
+    pub rgb: V3,
+    pub near: f32,
+    pub far: f32,
 }
 
 /// A corner on the screen: pixels, depth, and 1/w.
@@ -153,18 +158,21 @@ impl Plane {
 }
 
 pub struct D3 {
-    view: Mat4,
-    model: Mat4,
-    lights: [Option<Light>; LIGHTS],
-    sky: V3,
-    ground: V3,
-    fog: Option<Fog>,
+    pub(super) view: Mat4,
+    pub(super) model: Mat4,
+    pub(super) lights: [Option<Light>; LIGHTS],
+    pub(super) sky: V3,
+    pub(super) ground: V3,
+    pub(super) fog: Option<Fog>,
     /// What `d3_mesh` cuts its triangles out of.
-    picture: Option<Picture>,
+    pub(super) picture: Option<Picture>,
+    /// Stands for all the 3D since the frame began, for carts whose pixels
+    /// aren't the same everywhere.
+    pub(super) tally: u64,
     /// How far away what is on each pixel is. Kept only by carts that use it.
     depth: Vec<f32>,
     /// Whether `depth` is as `frame_start` left it, to be cleared on first use.
-    stale: bool,
+    pub(super) stale: bool,
     touched: bool,
     /// Where each row of the face being filled starts and ends.
     left: Vec<f32>,
@@ -181,6 +189,7 @@ impl Default for D3 {
             ground: [1.0; 3],
             fog: None,
             picture: None,
+            tally: 0,
             depth: Vec::new(),
             stale: true,
             touched: false,
@@ -248,8 +257,8 @@ pub const MOST_STAMPS: i32 = 1 << 20;
 
 /// A convex shape, ready to be stamped.
 pub struct Shape {
-    corners: Vec<V3>,
-    faces: Vec<Vec<u8>>,
+    pub(super) corners: Vec<V3>,
+    pub(super) faces: Vec<Vec<u8>>,
 }
 
 impl Shape {
@@ -411,6 +420,7 @@ struct Fat {
 impl Gfx {
     /// Between frames: 3D starts from nothing each time.
     pub fn frame_start(&mut self) {
+        self.card_frame();
         if self.d3.touched {
             self.d3.reset();
         }
@@ -468,8 +478,42 @@ impl Gfx {
         self.d3.right.resize(self.h as usize, 0.0);
     }
 
+    /// Adds a call to the tally of what was drawn.
+    fn count(&mut self, words: impl Iterator<Item = u32>) {
+        self.shown_by_card = true;
+        self.d3.touched = true;
+        self.d3.tally = words.fold(self.d3.tally, |h, w| card::stir(h, w as u64));
+    }
+
+    /// Adds all that decides how the next call looks.
+    fn count_scene(&mut self, call: u32, flags: u32) {
+        let d = &self.d3;
+        let mut w = vec![call, flags, self.blend as u32, self.clip.0 as u32, self.clip.1 as u32, self.clip.2 as u32, self.clip.3 as u32];
+        let mut floats: Vec<f32> = [&d.view[..], &d.model, &d.sky, &d.ground].concat();
+        for l in &d.lights {
+            floats.extend(l.map_or([0.0; 7], |l| [l.at[0], l.at[1], l.at[2], l.reach, l.rgb[0], l.rgb[1], l.rgb[2]]));
+        }
+        floats.extend(d.fog.map_or([0.0; 5], |f| [f.rgb[0], f.rgb[1], f.rgb[2], f.near, f.far]));
+        // Not a number comes in many ways, not the same on every machine.
+        w.extend(floats.iter().map(|f| if f.is_nan() { 1 } else { f.to_bits() }));
+        self.count(w.into_iter());
+    }
+
     /// Stamps a shape at many places, a flat colour to each face.
     pub fn d3_shapes(&mut self, shape: &Shape, stamps: impl Iterator<Item = Stamp>, flags: u32) {
+        if !self.gl {
+            return self.soft_shapes(shape, stamps, flags);
+        }
+        let stamps: Vec<Stamp> = stamps.collect();
+        self.count_scene(1, flags);
+        self.count(shape.corners.iter().flatten().map(|v| v.to_bits()));
+        self.count(stamps.iter().flat_map(|s| [s.at[0].to_bits(), s.at[1].to_bits(), s.at[2].to_bits(), s.size.to_bits(), s.faces, s.rgba]));
+        if !self.card_shapes(shape, &stamps, flags) {
+            self.soft_shapes(shape, stamps.into_iter(), flags);
+        }
+    }
+
+    fn soft_shapes(&mut self, shape: &Shape, stamps: impl Iterator<Item = Stamp>, flags: u32) {
         self.d3_ready();
         let m = self.d3.model;
         let mvp = mul(&self.d3.view, &m);
@@ -495,7 +539,7 @@ impl Gfx {
         let mut dots = [Dot::default(); SHAPE_CORNERS];
         let mut poly = [Dot::default(); FACE_CORNERS + 1];
         let (hw, hh) = (self.w as f32 * 0.5, self.h as f32 * 0.5);
-        let turned = m[0] * (m[5] * m[10] - m[6] * m[9]) - m[4] * (m[1] * m[10] - m[2] * m[9]) + m[8] * (m[1] * m[6] - m[2] * m[5]) < 0.0;
+        let turned = turned(&m);
         for s in stamps {
             let c = Clip::at(&mvp, s.at);
             if !c.finite() || !s.size.is_finite() || s.size <= 0.0 || s.rgba & 0xFF == 0 {
@@ -662,7 +706,19 @@ impl Gfx {
 
     /// Draws triangles, three corners to each. The texture is multiplied by the
     /// colours of the corners.
-    pub fn d3_tris(&mut self, tex: Option<&Tex>, mut corners: impl Iterator<Item = Corner>, flags: u32) {
+    pub fn d3_tris(&mut self, tex: Option<&Tex>, corners: impl Iterator<Item = Corner>, flags: u32) {
+        if !self.gl {
+            return self.soft_tris(tex, corners, flags);
+        }
+        let corners: Vec<Corner> = corners.collect();
+        self.count_scene(2, flags);
+        self.count(corners.iter().flat_map(|c| [c.at[0].to_bits(), c.at[1].to_bits(), c.at[2].to_bits(), c.uv.0.to_bits(), c.uv.1.to_bits(), c.rgba]));
+        if !self.card_tris(tex, &corners, flags) {
+            self.soft_tris(tex, corners.into_iter(), flags);
+        }
+    }
+
+    fn soft_tris(&mut self, tex: Option<&Tex>, mut corners: impl Iterator<Item = Corner>, flags: u32) {
         self.d3_ready();
         let m = self.d3.model;
         let mvp = mul(&self.d3.view, &m);
@@ -711,8 +767,18 @@ impl Gfx {
         self.d3.picture
     }
 
-    /// Draws a mesh, `corners` as bytes, at each of the places.
-    pub fn d3_mesh(&mut self, tex: Option<&Tex>, corners: &[u8], places: &[Place], flags: u32) {
+    /// Draws a mesh, `corners` as bytes, at each of the places. The corners
+    /// may be left out when [`Gfx::d3_needs`] says so.
+    pub fn d3_mesh(&mut self, mesh: &Mesh, tex: Option<&Tex>, corners: &[u8], places: &[Place], flags: u32) {
+        if self.gl {
+            self.count_scene(3, flags);
+            let p = self.d3.picture.map_or([0; 5], |p| [p.ptr, p.bpp, p.w, p.h, p.version]);
+            self.count([mesh.ptr, mesh.n, mesh.version].into_iter().chain(p));
+            self.count(places.iter().flat_map(|p| p.m.iter().flatten().map(|v| v.to_bits()).chain([p.rgba])));
+            if self.card_mesh(mesh, tex, corners, places, flags) {
+                return;
+            }
+        }
         let model = self.d3.model;
         for p in places {
             if p.rgba & 0xFF == 0 {
@@ -723,7 +789,7 @@ impl Gfx {
                 let c = Corner::read(b);
                 Corner { rgba: tex::tinter(p.rgba)(c.rgba), ..c }
             });
-            self.d3_tris(tex, corners, flags);
+            self.soft_tris(tex, corners, flags);
         }
         self.d3.model = model;
     }

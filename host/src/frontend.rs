@@ -637,7 +637,15 @@ impl Frontend {
     fn compose(&mut self, _inp: &HostInput) {
         let g = self.shell.gfx();
         let (w, h) = (g.w as usize, g.h as usize);
-        let mode = if g.mode == crate::gfx::ColorMode::Indexed { "IDX" } else { "RGBA" };
+        let mode = if g.mode == crate::gfx::ColorMode::Indexed {
+            "IDX"
+        } else if g.mode_number() != crate::gfx::MODE_GL {
+            "RGBA"
+        } else if crate::gfx::card::plugged_in() {
+            "GL"
+        } else {
+            "GL (IN SOFTWARE)"
+        };
         g.to_rgb(&mut self.screen);
         self.screen_w = w;
         self.screen_h = h;

@@ -268,6 +268,7 @@ impl Runtime {
                 f.call(&mut self.store, ()).map_err(|e| describe(&e, name))?;
             }
         }
+        self.store.data_mut().gfx.settle();
         Ok(code.into_owned())
     }
 
@@ -294,6 +295,7 @@ impl Runtime {
             }
         }
         let c = self.store.data_mut();
+        c.gfx.settle();
         let fps = c.fps;
         c.audio.render_frame(fps);
         c.frame = c.frame.wrapping_add(1);
@@ -559,8 +561,15 @@ pub fn wrap(s: &str, width: usize) -> String {
 
 // ---------------------------------------------------------------------- ABI
 
-/// Borrow cart memory and console state together.
+/// Borrow cart memory and console state together, to draw.
 fn split<'a>(caller: &'a mut Caller<'_, Console>) -> Result<(&'a mut [u8], &'a mut Console), Error> {
+    let (mem, c) = split_still(caller)?;
+    c.gfx.settle();
+    Ok((mem, c))
+}
+
+/// The same for functions that neither look at the screen nor draw on it.
+fn split_still<'a>(caller: &'a mut Caller<'_, Console>) -> Result<(&'a mut [u8], &'a mut Console), Error> {
     let mem = caller.data().memory.ok_or_else(|| Error::new("cart does not export `memory`"))?;
     Ok(mem.data_and_store_mut(caller))
 }
@@ -614,6 +623,18 @@ macro_rules! gfx {
     ($l:ident, $name:literal, |$g:ident $(, $a:ident : $t:ty)*| $body:expr) => {
         $l.func_wrap(MODULE, $name, |mut c: C<'_> $(, $a: $t)*| {
             let $g = &mut c.data_mut().gfx;
+            $g.settle();
+            $body
+        })?;
+    };
+}
+
+/// The same for functions that neither look at the screen nor draw on it, so
+/// that a card may keep it.
+macro_rules! still {
+    ($l:ident, $name:literal, |$g:ident $(, $a:ident : $t:ty)*| $body:expr) => {
+        $l.func_wrap(MODULE, $name, |mut c: C<'_> $(, $a: $t)*| {
+            let $g = &mut c.data_mut().gfx;
             $body
         })?;
     };
@@ -651,9 +672,9 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
             }
         }
     });
-    gfx!(l, "width", |g| g.w);
-    gfx!(l, "height", |g| g.h);
-    gfx!(l, "color_mode", |g| g.mode_number());
+    still!(l, "width", |g| g.w);
+    still!(l, "height", |g| g.h);
+    still!(l, "color_mode", |g| g.mode_number());
     con!(l, "set_fps", |c, fps: i32| {
         c.fps = fps.clamp(1, 240) as u32;
         c.fps_changed = true;
@@ -663,13 +684,13 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
     con!(l, "random", |c| c.random() as i32);
     con!(l, "quit", |c| c.quit = true);
     l.func_wrap(MODULE, "trace", |mut caller: C<'_>, ptr: i32, len: i32| -> Result<(), Error> {
-        let (mem, c) = split(&mut caller)?;
+        let (mem, c) = split_still(&mut caller)?;
         let s = read_str(mem, ptr, len)?;
         c.push_log(s);
         Ok(())
     })?;
     l.func_wrap(MODULE, "save", |mut caller: C<'_>, ptr: i32, len: i32| -> Result<i32, Error> {
-        let (mem, c) = split(&mut caller)?;
+        let (mem, c) = split_still(&mut caller)?;
         let r = range(mem.len(), ptr, len)?;
         if r.len() > MAX_SAVE {
             return Ok(-1);
@@ -684,7 +705,7 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
         })
     })?;
     l.func_wrap(MODULE, "load", |mut caller: C<'_>, ptr: i32, cap: i32| -> Result<i32, Error> {
-        let (mem, c) = split(&mut caller)?;
+        let (mem, c) = split_still(&mut caller)?;
         let r = range(mem.len(), ptr, cap)?;
         let Some(data) = c.save.read() else {
             return Ok(-1);
@@ -695,21 +716,21 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
     })?;
 
     // ---------------------------------------------------------- draw state
-    gfx!(l, "cls", |g, c: i32| g.cls(c as u32));
-    gfx!(l, "clip", |g, x: i32, y: i32, w: i32, h: i32| g.clip(x, y, w, h));
-    gfx!(l, "noclip", |g| g.noclip());
-    gfx!(l, "camera", |g, x: i32, y: i32| g.camera(x, y));
-    gfx!(l, "pattern", |g, bits: i32| g.set_pattern(bits as u32, None));
-    gfx!(l, "pattern_alt", |g, bits: i32, alt: i32| g.set_pattern(bits as u32, Some(alt as u32)));
-    gfx!(l, "blend", |g, mode: i32| g.set_blend(mode));
-    gfx!(l, "pal", |g, from: i32, to: i32| g.pal(from as u32, to as u32));
-    gfx!(l, "palt", |g, c: i32, t: i32| g.palt(c as u32, t != 0));
-    gfx!(l, "pal_reset", |g| g.pal_reset());
-    gfx!(l, "palette_set", |g, i: i32, rgb: i32| g.palette_set(i as u32, rgb as u32));
-    gfx!(l, "palette_get", |g, i: i32| g.palette[(i & 0xFF) as usize] as i32);
-    gfx!(l, "palette_reset", |g| g.palette_reset());
+    still!(l, "cls", |g, c: i32| g.cls(c as u32));
+    still!(l, "clip", |g, x: i32, y: i32, w: i32, h: i32| g.clip(x, y, w, h));
+    still!(l, "noclip", |g| g.noclip());
+    still!(l, "camera", |g, x: i32, y: i32| g.camera(x, y));
+    still!(l, "pattern", |g, bits: i32| g.set_pattern(bits as u32, None));
+    still!(l, "pattern_alt", |g, bits: i32, alt: i32| g.set_pattern(bits as u32, Some(alt as u32)));
+    still!(l, "blend", |g, mode: i32| g.set_blend(mode));
+    still!(l, "pal", |g, from: i32, to: i32| g.pal(from as u32, to as u32));
+    still!(l, "palt", |g, c: i32, t: i32| g.palt(c as u32, t != 0));
+    still!(l, "pal_reset", |g| g.pal_reset());
+    still!(l, "palette_set", |g, i: i32, rgb: i32| g.palette_set(i as u32, rgb as u32));
+    still!(l, "palette_get", |g, i: i32| g.palette[(i & 0xFF) as usize] as i32);
+    still!(l, "palette_reset", |g| g.palette_reset());
     l.func_wrap(MODULE, "palette_load", |mut caller: C<'_>, ptr: i32, count: i32| -> Result<(), Error> {
-        let (mem, c) = split(&mut caller)?;
+        let (mem, c) = split_still(&mut caller)?;
         let count = count.clamp(0, 256);
         let r = range(mem.len(), ptr, count * 4)?;
         for (i, b) in mem[r].chunks_exact(4).enumerate() {
@@ -717,7 +738,7 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
         }
         Ok(())
     })?;
-    gfx!(l, "font", |g, id: i32, scale: i32| g.set_font(id, scale));
+    still!(l, "font", |g, id: i32, scale: i32| g.set_font(id, scale));
 
     // ---------------------------------------------------------- primitives
     gfx!(l, "pset", |g, x: i32, y: i32, c: i32| g.pset(x, y, c as u32));
@@ -766,7 +787,7 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
         Ok(c.gfx.text(&s, x, y, col as u32))
     })?;
     l.func_wrap(MODULE, "text_width", |mut caller: C<'_>, ptr: i32, len: i32| -> Result<i32, Error> {
-        let (mem, c) = split(&mut caller)?;
+        let (mem, c) = split_still(&mut caller)?;
         let s = read_str(mem, ptr, len)?;
         Ok(c.gfx.text_width(&s))
     })?;
@@ -867,7 +888,7 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
         MODULE,
         "sheet",
         |mut caller: C<'_>, ptr: i32, bpp: i32, w: i32, h: i32, cw: i32, ch: i32| -> Result<(), Error> {
-            let (mem, c) = split(&mut caller)?;
+            let (mem, c) = split_still(&mut caller)?;
             let sheet = Sheet {
                 ptr: ptr as u32,
                 bpp: bpp as u32,
@@ -920,7 +941,7 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
         MODULE,
         "lightmap",
         |mut caller: C<'_>, light: i32, fade: i32, out: i32, w: i32, h: i32, ambient: i32| -> Result<(), Error> {
-            let (mem, _) = split(&mut caller)?;
+            let (mem, _) = split_still(&mut caller)?;
             if !(0..=1024).contains(&w) || !(0..=1024).contains(&h) {
                 return Err(Error::new(format!("lightmap: bad size {w}x{h}")));
             }
@@ -936,7 +957,7 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
         },
     )?;
     l.func_wrap(MODULE, "fb_write", |mut caller: C<'_>, ptr: i32| -> Result<(), Error> {
-        let (mem, c) = split(&mut caller)?;
+        let (mem, c) = split_still(&mut caller)?;
         let r = range(mem.len(), ptr, c.gfx.fb_bytes() as i32)?;
         c.gfx.fb_write(&mem[r]);
         Ok(())
@@ -950,25 +971,25 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
 
     // ------------------------------------------------------------------ 3D
     l.func_wrap(MODULE, "d3_view", |mut caller: C<'_>, m: i32| -> Result<(), Error> {
-        let (mem, c) = split(&mut caller)?;
+        let (mem, c) = split_still(&mut caller)?;
         c.gfx.d3_view(read_floats::<16>(mem, m, 1)?[0]);
         Ok(())
     })?;
     l.func_wrap(MODULE, "d3_model", |mut caller: C<'_>, m: i32| -> Result<(), Error> {
-        let (mem, c) = split(&mut caller)?;
+        let (mem, c) = split_still(&mut caller)?;
         c.gfx.d3_model(read_floats::<16>(mem, m, 1)?[0]);
         Ok(())
     })?;
-    gfx!(l, "d3_light", |g, i: i32, x: f32, y: f32, z: f32, reach: f32, rgb: i32, power: f32| g
+    still!(l, "d3_light", |g, i: i32, x: f32, y: f32, z: f32, reach: f32, rgb: i32, power: f32| g
         .d3_light(i, [x, y, z], reach, rgb as u32, power));
-    gfx!(l, "d3_ambient", |g, sky: i32, ground: i32| g.d3_ambient(sky as u32, ground as u32));
-    gfx!(l, "d3_fog", |g, rgb: i32, near: f32, far: f32| g.d3_fog(rgb as u32, near, far));
-    gfx!(l, "d3_clear", |g| g.d3_clear());
+    still!(l, "d3_ambient", |g, sky: i32, ground: i32| g.d3_ambient(sky as u32, ground as u32));
+    still!(l, "d3_fog", |g, rgb: i32, near: f32, far: f32| g.d3_fog(rgb as u32, near, far));
+    still!(l, "d3_clear", |g| g.d3_clear());
     l.func_wrap(
         MODULE,
         "d3_tris",
         |mut caller: C<'_>, ptr: i32, bpp: i32, w: i32, h: i32, verts: i32, n: i32, tint: i32, flags: i32| -> Result<(), Error> {
-            let (mem, c) = split(&mut caller)?;
+            let (mem, c) = split_still(&mut caller)?;
             let (w, h) = (w.max(0) as u32, h.max(0) as u32);
             let n = n.clamp(0, d3::MOST_CORNERS);
             let corners = mem[range(mem.len(), verts, n * Corner::BYTES as i32)?].chunks_exact(Corner::BYTES).map(Corner::read);
@@ -983,7 +1004,7 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
         },
     )?;
     l.func_wrap(MODULE, "d3_shapes", |mut caller: C<'_>, shape: i32, stamps: i32, n: i32, flags: i32| -> Result<(), Error> {
-        let (mem, c) = split(&mut caller)?;
+        let (mem, c) = split_still(&mut caller)?;
         let shape = Shape::load(|words| Ok(mem[range(mem.len(), shape, words as i32 * 4)?].to_vec()), host_err)?;
         let n = n.clamp(0, d3::MOST_STAMPS);
         let stamps = mem[range(mem.len(), stamps, n * Stamp::BYTES as i32)?].chunks_exact(Stamp::BYTES).map(Stamp::read);
@@ -992,7 +1013,7 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
     })?;
 
     l.func_wrap(MODULE, "d3_image", |mut caller: C<'_>, ptr: i32, bpp: i32, w: i32, h: i32, version: i32| -> Result<(), Error> {
-        let (mem, c) = split(&mut caller)?;
+        let (mem, c) = split_still(&mut caller)?;
         let (w, h) = (w.max(0) as u32, h.max(0) as u32);
         let p = Picture { ptr: ptr as u32, bpp: bpp as u32, w, h, version: version as u32 };
         let some = bpp != 0 && w != 0 && h != 0;
@@ -1006,7 +1027,7 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
         MODULE,
         "d3_mesh",
         |mut caller: C<'_>, corners: i32, n: i32, version: i32, places: i32, count: i32, flags: i32| -> Result<(), Error> {
-            let (mem, c) = split(&mut caller)?;
+            let (mem, c) = split_still(&mut caller)?;
             let mesh = Mesh::new(corners, n, version);
             let corners = &mem[range(mem.len(), corners, mesh.bytes() as i32)?];
             let places: Vec<Place> = if places == 0 {
@@ -1017,12 +1038,12 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
             };
             let flags = flags as u32;
             let Some(p) = c.gfx.d3_picture() else {
-                c.gfx.d3_mesh(None, corners, &places, flags);
+                c.gfx.d3_mesh(&mesh, None, corners, &places, flags);
                 return Ok(());
             };
             let src = Src::new(mem, p.ptr, p.bpp, p.w, p.h).map_err(host_err)?;
             let tex = Tex { src: &src, x: 0, y: 0, w: p.w, h: p.h, flags, tint: !0 };
-            c.gfx.d3_mesh(Some(&tex), corners, &places, flags);
+            c.gfx.d3_mesh(&mesh, Some(&tex), corners, &places, flags);
             Ok(())
         },
     )?;
@@ -1035,7 +1056,7 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
     con!(l, "keyp", |c, k: i32| c.input.keyp(k as u32) as i32);
     // --------------------------------------------------------------- audio
     l.func_wrap(MODULE, "snd_wave", |mut caller: C<'_>, ch: i32, ptr: i32, len: i32| -> Result<i32, Error> {
-        let (mem, c) = split(&mut caller)?;
+        let (mem, c) = split_still(&mut caller)?;
         let r = range(mem.len(), ptr, len)?;
         c.heard("snd_wave", ch, &[(state::fnv1a(&mem[r.clone()]) & 0xFF_FFFF) as f32, len as f32]);
         let ok = c.audio.set_wave(ch, &mem[r]);
@@ -1090,7 +1111,7 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
 
     // ------------------------------------------------------ audio: samples
     l.func_wrap(MODULE, "snd_sample", |mut caller: C<'_>, slot: i32, ptr: i32, len: i32, format: i32| -> Result<i32, Error> {
-        let (mem, c) = split(&mut caller)?;
+        let (mem, c) = split_still(&mut caller)?;
         let r = range(mem.len(), ptr, len)?;
         c.heard("snd_sample", -1, &[slot as f32, len as f32, format as f32]);
         let done = c.audio.bank.load(slot, &mem[r], format);
@@ -1151,7 +1172,7 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
         }
     });
     l.func_wrap(MODULE, "snd_seq", |mut caller: C<'_>, ch: i32, ptr: i32, len: i32, hz: f32, flags: i32| -> Result<i32, Error> {
-        let (mem, c) = split(&mut caller)?;
+        let (mem, c) = split_still(&mut caller)?;
         let r = range(mem.len(), ptr, len)?;
         c.heard("snd_seq", ch, &[len as f32, hz, flags as f32]);
         let ok = c.audio.set_seq(ch, &mem[r], finite(hz), flags);

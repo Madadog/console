@@ -2,7 +2,9 @@
 //! as one letterboxed quad through a GLSL shader, so scaling to any window
 //! size or fullscreen costs the CPU nothing.
 
+use crate::card_gl::GlCard;
 use crate::frontend::{Caps, Frontend, HostInput};
+use crate::gfx::card;
 use crate::input::key;
 use crate::post::{self, Shader};
 use crate::Args;
@@ -105,6 +107,16 @@ impl Stage {
                 Err(e) => eprintln!("amigo: {} shader failed to compile: {e:?}", sh.name()),
             }
         }
+        // Without instancing the console draws the 3D itself, as it does anyway
+        // for carts that don't ask for the card.
+        if !ctx.info().features.instancing {
+            eprintln!("amigo: this OpenGL is too old for carts' 3D, which is drawn without it");
+        } else {
+            match GlCard::new() {
+                Ok(c) => card::plug_in(Box::new(c)),
+                Err(e) => eprintln!("amigo: carts' 3D is drawn without the graphics card: {e}"),
+            }
+        }
         let bindings = Bindings { vertex_buffers: vec![vb], index_buffer: ib, images: vec![tex] };
         Stage {
             fe,
@@ -182,6 +194,7 @@ impl EventHandler for Stage {
             self.inp.pad = self.pads.poll(self.focused);
         }
         self.fe.tick(&self.inp, Instant::now());
+        card::rest();
         self.inp.wheel = 0;
         self.inp.motion = (0.0, 0.0);
         if self.fe.quit {

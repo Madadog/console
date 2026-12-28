@@ -175,7 +175,7 @@ impl Gfx {
 
     /// Display colour of a palette index drawn as part of an image.
     #[inline(always)]
-    fn lookup(&self, c: u8) -> u32 {
+    pub(super) fn lookup(&self, c: u8) -> u32 {
         if self.transparent[c as usize] {
             0
         } else {

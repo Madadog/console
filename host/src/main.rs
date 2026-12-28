@@ -10,6 +10,8 @@ mod audio;
 mod audio_out;
 #[cfg(feature = "gl")]
 mod backend_gl;
+#[cfg(feature = "gl")]
+mod card_gl;
 #[cfg(feature = "minifb")]
 mod backend_minifb;
 mod bench;
