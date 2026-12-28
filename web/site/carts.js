@@ -11,6 +11,12 @@ export const CARTS = [
     keys: [["A D or arrows", "Walk"], ["Space, W or up", "Jump, and again off a wall"], ["Left / right click, or J / K", "Strike / special"], ["Shift or L", "Dodge"], ["F / R", "Use a tool / take out the next"], ["E", "Talk, shops, waystones"], ["M / P", "Map / pause"], ["B on the title screen", "Watch a bot play"]],
   },
   {
+    id: "topple", title: "TOPPLE", kind: "game", shot: "topple-falling.png", pad: true, size: [480, 270],
+    line: "Get down the tower before it falls",
+    about: "A tower on a floating island, and you are on the roof. A giant hits the foot of it, vermin eat the piers, stones fall from the sky. Run along walls, climb, slide, glide and swing from a hook to reach the boat. The tower bears its own weight, so it leans and falls where it is weakest, and you can ride the pieces down. Six towers, drawn by your graphics card.",
+    keys: [["Mouse, W A S D", "Look and run"], ["Space", "Jump, also off walls; hold to glide"], ["Shift", "Slide; roll as you land"], ["Left click", "Mallet; in the air, looking down, through the floor"], ["Right click, held", "Hook and rope"], ["Q / E", "Bomb / prop up the ceiling"], ["Esc", "Pause"], ["Arrows", "Run and turn without a mouse"], ["B on the title screen", "Watch a bot play"]],
+  },
+  {
     id: "octave", title: "OCTAVE", kind: "game", shot: "octave-cisterns.png", pad: true, size: [480, 270],
     line: "A 3D dungeon of seven floors where every octahedron can be broken",
     about: "Ring the chimes, open the gate, beat the guardian and win back one note of the scale on each of seven floors. Walls break, roofs come down on whoever is under them, sand pours and lava sets. Four callings, eight songs, and gear to find. Your run is kept at the top of each floor.",

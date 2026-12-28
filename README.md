@@ -35,6 +35,10 @@ both at any time:
 |---|
 | ![](docs/solids.png) |
 
+| `topple`: get down a tower before it falls | and it does fall |
+|---|---|
+| ![](docs/topple-inside.png) | ![](docs/topple-falling.png) |
+
 ![dodge](docs/dodge.png)
 
 ## Features
@@ -107,6 +111,7 @@ target/release/amigo carts/out/glean.wasm
 target/release/amigo carts/out/rubble.wasm
 target/release/amigo carts/out/octave.wasm
 target/release/amigo carts/out/solids.wasm
+target/release/amigo carts/out/topple.wasm
 target/release/amigo carts/wat/bounce.wat
 ```
 
@@ -365,6 +370,7 @@ and what their tests cover.
 | [DREAMLOG](carts/README.md#dreamlog-the-example-adventure) | An adventure about a nightmare diary, in which rewriting the dream changes the place |
 | [RUBBLE](carts/README.md#rubble-the-falling-sand-dungeon) | A falling-sand world of seven lands and the dungeons under them, where anything solid can be broken off and becomes a rigid body |
 | [OCTAVE](carts/README.md#octave-the-dungeon-in-3d) | A 3D dungeon of seven floors, built of octahedra that can all be broken |
+| [TOPPLE](carts/README.md#topple-down-before-it-falls) | Run, climb and swing down a tower on a floating island while it is being knocked down round you |
 | `c/hello.c`, `wat/bounce.wat` | The same ABI from C and from raw WebAssembly text |
 
 ## In the browser
@@ -821,7 +827,7 @@ host/     the console
   src/shell.rs     switches between the browser and a running cart
   src/bench.rs     `--bench`
 sdk/      amigo-sdk crate (Rust bindings) + amigo.h (C bindings)
-carts/    example carts: showcase, plasma, dodge, sixfold, loopbox, relay, glean, dreamlog, rubble, octave, solids (Rust), wat/, c/
+carts/    example carts: showcase, plasma, dodge, sixfold, loopbox, relay, glean, dreamlog, rubble, octave, solids, topple (Rust), wat/, c/
   README.md              what each cart is and how it plays
   sixfold/src/sim.rs     platformer rules and physics (native-testable)
   sixfold/src/levels.rs  stage maps (ASCII)
@@ -842,6 +848,10 @@ carts/    example carts: showcase, plasma, dodge, sixfold, loopbox, relay, glean
   octave/src/bodies.rs   what has broken off and falls
   octave/src/run.rs      the rules of the game, with `foes.rs`, `hero.rs`, `items.rs`
   octave/src/scene.rs    draws it with the 3D functions (wasm only)
+  topple/src/loads.rs    what bears what in a tower, and when it gives way (native-testable)
+  topple/src/shapes.rs   the thirty forms a cell can have: cubes, ramps, wedges, posts
+  topple/src/legs.rs     running, wall runs, ledges, slides, gliding and the hook
+  topple/src/scene.rs    draws it in GL mode, with `mesh.rs` and `art.rs` (wasm only)
 ```
 
 Run the tests with `cargo test`. They cover:
