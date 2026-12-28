@@ -4,6 +4,7 @@
 use crate::audio::modular::{self, dst, src, Cord};
 use crate::audio::{pcm, Chip, FilterMode, RATE, VOICES};
 use crate::cart::{Options, Runtime};
+use crate::gfx::d3::{Corner, Shape, Stamp};
 use crate::gfx::{Affine, ColorMode, Gfx, Sheet, Src, Tex};
 use std::hint::black_box;
 use std::path::{Path, PathBuf};
@@ -64,6 +65,32 @@ fn memory() -> Vec<u8> {
 fn turned(r: &mut Rng) -> Affine {
     let (c, s) = [(0.6, 0.8), (-0.8, 0.6), (0.96, 0.28), (-0.28, -0.96)][r.range(0, 4) as usize];
     Affine([c, s, -s, c, r.range(-16, W) as f32, r.range(-16, H) as f32])
+}
+
+/// Looks into a box of things 80 wide, with lamps and fog.
+fn field(g: &mut Gfx, r: &mut Rng) {
+    let mut m = [0.0; 16];
+    (m[0], m[5], m[10], m[11], m[14], m[15]) = (0.75, 1.25, -1.0, -1.0, 40.0, 40.0);
+    g.d3_view(m);
+    g.d3_ambient(0x404050, 0x202020);
+    g.d3_fog(0x101018, 30.0, 80.0);
+    for i in 0..8 {
+        g.d3_light(i, [0, 0, 0].map(|_| r.range(-30, 30) as f32), 20.0, r.next(), 1.0);
+    }
+    g.d3_clear();
+}
+
+/// An octahedron, as `OCTAHEDRON` in the SDK.
+fn octahedron() -> Shape {
+    let mut words = vec![6, 8];
+    for i in 0..6 {
+        words.extend((0..3).map(|k| if i / 2 != k { 0.0f32 } else if i % 2 == 0 { 1.0 } else { -1.0 }.to_bits()));
+    }
+    for f in 0..8u32 {
+        let (x, y, z) = (f & 1, 2 + (f >> 1 & 1), 4 + (f >> 2));
+        words.extend(if f.count_ones() % 2 == 1 { [3, x, z, y] } else { [3, x, y, z] });
+    }
+    Shape::read(&words).expect("a whole shape")
 }
 
 type Case = (&'static str, u32, fn(&mut Gfx, &[u8], &mut Rng));
@@ -165,6 +192,28 @@ fn cases() -> Vec<Case> {
             let tex = Tex { src: &src, x: 0, y: 0, w: 128, h: 128, flags: 16, tint: u32::MAX };
             let hex = [(20.0, 0.0), (10.0, 17.0), (-10.0, 17.0), (-20.0, 0.0), (-10.0, -17.0), (10.0, -17.0)];
             g.tex_poly(&tex, &hex, &turned(r))
+        }),
+        ("d3_shapes 1000 stamps", 20, |g, _, r| {
+            field(g, r);
+            let stamps: Vec<Stamp> = (0..1000)
+                .map(|_| Stamp { at: [0, 0, 0].map(|_| r.range(-40, 40) as f32), size: 1.0, faces: r.next(), rgba: r.color() | 0xFF })
+                .collect();
+            g.d3_shapes(&octahedron(), stamps.into_iter(), 0);
+        }),
+        ("d3_tris 100 textured", 20, |g, m, r| {
+            field(g, r);
+            let src = Src::new(m, 0, 8, 128, 128).unwrap();
+            let tex = Tex { src: &src, x: 0, y: 0, w: 128, h: 128, flags: 16, tint: u32::MAX };
+            let mut corners = Vec::new();
+            for _ in 0..100 {
+                let mid = [0, 0, 0].map(|_| r.range(-20, 20) as f32);
+                corners.extend((0..3).map(|_| Corner {
+                    at: mid.map(|v| v + r.range(-3, 4) as f32),
+                    uv: (r.range(0, 128) as f32, r.range(0, 128) as f32),
+                    rgba: r.color(),
+                }));
+            }
+            g.d3_tris(Some(&tex), corners.into_iter(), 128);
         }),
     ]
 }
@@ -441,5 +490,7 @@ mod tests {
         ("blit_xf 32x32 rgba", 0x634911a98f2ad087), // these three: checked against blit in gfx::tex::tests
         ("blit_xf 32x32 linear tint", 0x4d4c791caef05d71),
         ("tex_poly hexagon 8bpp", 0xe6bc36875a2b842e),
+        ("d3_shapes 1000 stamps", 0x5857b0f35d62f5f9), // these two: checked against each other in gfx::d3::tests
+        ("d3_tris 100 textured", 0x774a687ec481c84e),
     ];
 }

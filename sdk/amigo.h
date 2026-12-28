@@ -102,6 +102,28 @@ AMIGO_IMPORT(lightmap) void lightmap(const float *rgb, const float *fade, uint32
 AMIGO_IMPORT(fb_write) void fb_write(const void *buf);
 AMIGO_IMPORT(fb_read)  void fb_read(void *buf);
 
+/* 3D: solid shapes that hide one another. Matrices are 16 floats laid out as in OpenGL.
+   Each frame starts with no view, lamps or fog, so set them every frame, the view first. */
+enum {
+    AMIGO_D3_UNLIT = 32, AMIGO_D3_NO_FOG = 64, AMIGO_D3_TWO_SIDED = 128,
+    AMIGO_D3_GHOST = 256,  /* hidden by what is nearer, but hides nothing */
+    AMIGO_D3_ON_TOP = 512  /* not hidden by anything */
+};
+typedef struct { float x, y, z, u, v; uint32_t rgba; } amigo_corner;
+typedef struct { float x, y, z, size; uint32_t faces, rgba; } amigo_stamp;  /* faces: bit 0 is the first */
+AMIGO_IMPORT(d3_view)    void d3_view(const float m[16]);    /* projection * eye */
+AMIGO_IMPORT(d3_model)   void d3_model(const float m[16]);
+AMIGO_IMPORT(d3_light)   void d3_light(int32_t i, float x, float y, float z, float reach, uint32_t rgb, float power); /* i: 0-15; reach 0: the sun */
+AMIGO_IMPORT(d3_ambient) void d3_ambient(uint32_t sky, uint32_t ground);
+AMIGO_IMPORT(d3_fog)     void d3_fog(uint32_t rgb, float near, float far);
+AMIGO_IMPORT(d3_clear)   void d3_clear(void);                /* what comes next is in front */
+/* triangles, three corners to each; bpp 0 is without a texture */
+AMIGO_IMPORT(d3_tris)    void d3_tris(const void *px, int32_t bpp, int32_t w, int32_t h,
+                                      const amigo_corner *corners, int32_t n, uint32_t tint, int32_t flags);
+/* one convex shape at many places. A shape is 32-bit words: how many corners and faces, x y z
+   of each corner (floats), then for each face how many corners it has and which. */
+AMIGO_IMPORT(d3_shapes)  void d3_shapes(const void *shape, const amigo_stamp *stamps, int32_t n, int32_t flags);
+
 /* input */
 AMIGO_IMPORT(btn)           int32_t btn(int32_t i);
 AMIGO_IMPORT(btnp)          int32_t btnp(int32_t i);

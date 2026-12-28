@@ -30,6 +30,7 @@ use host::{audio, font, gfx, input, state};
 
 use audio::modular::Cord;
 use audio::{Chip, FilterMode, Source, RATE, VOICES};
+use gfx::d3::{self, Corner, Shape, Stamp};
 use gfx::{Affine, ColorMode, Gfx, Sheet, Src, Tex};
 use input::{key, Input};
 use std::cell::UnsafeCell;
@@ -206,6 +207,7 @@ extern "C" fn player_keys() -> *mut u8 {
 #[no_mangle]
 extern "C" fn player_begin_frame(pad: u32, x: i32, y: i32, inside: i32, buttons: u32, wheel: i32, dx: f32, dy: f32) {
     let c = con();
+    c.gfx.frame_start();
     let i = &mut c.input;
     i.begin_frame();
     for (down, &k) in i.keys.iter_mut().zip(&c.keys) {
@@ -449,6 +451,35 @@ api! {
         let mut screen = vec![0; g().fb_bytes()];
         g().fb_read(&mut screen);
         write(ptr as u32, &screen);
+    }
+}
+
+// 3D.
+api! {
+    fn d3_view(m: i32) { g().d3_view(read_floats::<16>(m, 1)[0]) }
+    fn d3_model(m: i32) { g().d3_model(read_floats::<16>(m, 1)[0]) }
+    fn d3_light(i: i32, x: f32, y: f32, z: f32, reach: f32, rgb: i32, power: f32) {
+        g().d3_light(i, [x, y, z], reach, rgb as u32, power)
+    }
+    fn d3_ambient(sky: i32, ground: i32) { g().d3_ambient(sky as u32, ground as u32) }
+    fn d3_fog(rgb: i32, near: f32, far: f32) { g().d3_fog(rgb as u32, near, far) }
+    fn d3_clear() { g().d3_clear() }
+    fn d3_tris(ptr: i32, bpp: i32, w: i32, h: i32, verts: i32, n: i32, tint: i32, flags: i32) {
+        let (w, h) = (w.max(0) as u32, h.max(0) as u32);
+        let bytes = read(verts as u32, n.clamp(0, d3::MOST_CORNERS) as usize * Corner::BYTES);
+        let corners = bytes.chunks_exact(Corner::BYTES).map(Corner::read);
+        if bpp == 0 || w == 0 || h == 0 {
+            return g().d3_tris(None, corners, flags as u32);
+        }
+        let texels = read_image(ptr, bpp, w, h);
+        let src = image(&texels, bpp, w, h);
+        let tex = Tex { src: &src, x: 0, y: 0, w, h, flags: flags as u32, tint: tint as u32 };
+        g().d3_tris(Some(&tex), corners, flags as u32);
+    }
+    fn d3_shapes(shape: i32, stamps: i32, n: i32, flags: i32) {
+        let shape = or_stop(Shape::load(|words| Ok(read(shape as u32, words * 4)), |e| e));
+        let bytes = read(stamps as u32, n.clamp(0, d3::MOST_STAMPS) as usize * Stamp::BYTES);
+        g().d3_shapes(&shape, bytes.chunks_exact(Stamp::BYTES).map(Stamp::read), flags as u32);
     }
 }
 

@@ -31,6 +31,8 @@
 #[cfg(feature = "std")]
 extern crate std;
 
+pub mod d3;
+
 /// Raw imports. Prefer the safe wrappers at the crate root.
 pub mod sys {
     use crate::Point;
@@ -106,6 +108,15 @@ pub mod sys {
         pub fn lightmap(rgb: *const f32, fade: *const f32, out: *mut u32, w: i32, h: i32, ambient: u32);
         pub fn fb_write(ptr: *const u8);
         pub fn fb_read(ptr: *mut u8);
+
+        pub fn d3_view(m: *const f32);
+        pub fn d3_model(m: *const f32);
+        pub fn d3_light(i: i32, x: f32, y: f32, z: f32, reach: f32, rgb: u32, power: f32);
+        pub fn d3_ambient(sky: u32, ground: u32);
+        pub fn d3_fog(rgb: u32, near: f32, far: f32);
+        pub fn d3_clear();
+        pub fn d3_tris(ptr: *const u8, bpp: i32, w: i32, h: i32, corners: *const crate::d3::Corner, n: i32, tint: u32, flags: i32);
+        pub fn d3_shapes(shape: *const u32, stamps: *const crate::d3::Stamp, n: i32, flags: i32);
 
         pub fn btn(i: i32) -> i32;
         pub fn btnp(i: i32) -> i32;
