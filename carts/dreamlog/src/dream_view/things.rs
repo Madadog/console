@@ -5,8 +5,8 @@ use crate::art::*;
 use crate::maps;
 use crate::words::*;
 use crate::world::*;
-use lumen_sdk::math::{cos, sin};
-use lumen_sdk::*;
+use amigo_sdk::math::{cos, sin};
+use amigo_sdk::*;
 
 fn wood() -> u32 {
     hex(0x7a5638)

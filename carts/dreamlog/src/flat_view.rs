@@ -8,8 +8,8 @@ pub use door::*;
 
 use crate::art::*;
 use crate::maps::{self, FlatSpot};
-use lumen_sdk::math::{cos, sin};
-use lumen_sdk::*;
+use amigo_sdk::math::{cos, sin};
+use amigo_sdk::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Hour {

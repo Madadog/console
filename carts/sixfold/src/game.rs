@@ -3,7 +3,7 @@
 
 use crate::sim::{beam_off_left, beam_on, FAN_REACH, Event, Input, Kind, Level, Player, Power, Script, Tile, World, CHARS, CRUMBLE_FRAMES, EH, EW, PH, PLAT_H, PW, STAR_FRAMES, BOOTS_FRAMES, TILE};
 use crate::{demo, levels};
-use lumen_sdk::*;
+use amigo_sdk::*;
 
 const W: i32 = 320;
 const H: i32 = 180;

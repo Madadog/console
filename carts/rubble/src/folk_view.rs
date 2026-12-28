@@ -9,7 +9,7 @@ use crate::hud::{shaded, wrap};
 use crate::sim::*;
 use crate::town::*;
 use crate::sky::is_night;
-use lumen_sdk::*;
+use amigo_sdk::*;
 
 /// Name and trade.
 const NAMES: [(&str, &str); FOLK] = [("HESTER", "KEEPS THE BOARD"), ("BRAM", "SMITH"), ("TILDA", "HERBS AND BROTH"), ("OSRIC", "DUG HERE ONCE"), ("PIP", "NINE YEARS OLD")];

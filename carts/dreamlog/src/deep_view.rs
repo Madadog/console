@@ -5,8 +5,8 @@ use crate::art::*;
 use crate::deep::{self, copies, dark, line as exchange, Area, Deep, Mover, AGAIN, RH, RW};
 use crate::script::{UNDER, UNDER_WHO};
 use crate::world::middle;
-use lumen_sdk::math::{cos, sin};
-use lumen_sdk::*;
+use amigo_sdk::math::{cos, sin};
+use amigo_sdk::*;
 
 const TOP: i32 = 2;
 const S: i32 = 16;

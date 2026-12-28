@@ -1,10 +1,10 @@
-//! Cart-side bindings for the Lumen fantasy console.
+//! Cart-side bindings for the Amigo fantasy console.
 //!
 //! Build carts as `cdylib` for `wasm32-unknown-unknown`. The quickest way to
 //! write one is to implement [`Cart`] and invoke [`cart!`]:
 //!
 //! ```ignore
-//! use lumen_sdk::*;
+//! use amigo_sdk::*;
 //!
 //! struct Game { x: i32 }
 //!
@@ -34,7 +34,7 @@ extern crate std;
 /// Raw imports. Prefer the safe wrappers at the crate root.
 pub mod sys {
     use crate::Point;
-    #[link(wasm_import_module = "lumen")]
+    #[link(wasm_import_module = "amigo")]
     extern "C" {
         pub fn set_mode(w: i32, h: i32, mode: i32) -> i32;
         pub fn width() -> i32;
@@ -1167,29 +1167,29 @@ pub fn __install_panic_hook() {
 #[macro_export]
 macro_rules! cart {
     ($t:ty) => {
-        static mut __LUMEN_CART: Option<$t> = None;
+        static mut __AMIGO_CART: Option<$t> = None;
 
         #[allow(static_mut_refs)]
-        fn __lumen_cart() -> &'static mut $t {
+        fn __amigo_cart() -> &'static mut $t {
             // SAFETY: wasm32 carts are single-threaded and the host never re-enters.
-            unsafe { (*core::ptr::addr_of_mut!(__LUMEN_CART)).as_mut().expect("cart not initialised") }
+            unsafe { (*core::ptr::addr_of_mut!(__AMIGO_CART)).as_mut().expect("cart not initialised") }
         }
 
         #[no_mangle]
         pub extern "C" fn init() {
             $crate::__install_panic_hook();
             let cart = <$t as $crate::Cart>::init();
-            unsafe { *core::ptr::addr_of_mut!(__LUMEN_CART) = Some(cart) };
+            unsafe { *core::ptr::addr_of_mut!(__AMIGO_CART) = Some(cart) };
         }
 
         #[no_mangle]
         pub extern "C" fn update() {
-            $crate::Cart::update(__lumen_cart());
+            $crate::Cart::update(__amigo_cart());
         }
 
         #[no_mangle]
         pub extern "C" fn draw() {
-            $crate::Cart::draw(__lumen_cart());
+            $crate::Cart::draw(__amigo_cart());
         }
     };
 }

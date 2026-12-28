@@ -1,15 +1,15 @@
-;; A cart written directly in WebAssembly text. Lumen loads .wat files as-is:
-;;   lumen carts/wat/bounce.wat
-;; Shows the raw ABI: import functions from module "lumen", export
+;; A cart written directly in WebAssembly text. Amigo loads .wat files as-is:
+;;   amigo carts/wat/bounce.wat
+;; Shows the raw ABI: import functions from module "amigo", export
 ;; `memory`, `init`, `update` and `draw`. RGBA mode, 128x128.
 (module
-  (import "lumen" "set_mode" (func $set_mode (param i32 i32 i32) (result i32)))
-  (import "lumen" "cls"      (func $cls (param i32)))
-  (import "lumen" "circfill" (func $circfill (param i32 i32 i32 i32)))
-  (import "lumen" "circ"     (func $circ (param i32 i32 i32 i32)))
-  (import "lumen" "font"     (func $font (param i32 i32)))
-  (import "lumen" "text"     (func $text (param i32 i32 i32 i32 i32) (result i32)))
-  (import "lumen" "btn"      (func $btn (param i32) (result i32)))
+  (import "amigo" "set_mode" (func $set_mode (param i32 i32 i32) (result i32)))
+  (import "amigo" "cls"      (func $cls (param i32)))
+  (import "amigo" "circfill" (func $circfill (param i32 i32 i32 i32)))
+  (import "amigo" "circ"     (func $circ (param i32 i32 i32 i32)))
+  (import "amigo" "font"     (func $font (param i32 i32)))
+  (import "amigo" "text"     (func $text (param i32 i32 i32 i32 i32) (result i32)))
+  (import "amigo" "btn"      (func $btn (param i32) (result i32)))
 
   (memory (export "memory") 1)
   (data (i32.const 0) "HELLO FROM WAT")   ;; 14 bytes

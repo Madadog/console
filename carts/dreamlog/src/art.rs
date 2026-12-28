@@ -17,7 +17,7 @@ pub use people::*;
 pub use say::*;
 pub use tram::*;
 
-use lumen_sdk::*;
+use amigo_sdk::*;
 
 pub const W: i32 = 320;
 pub const H: i32 = 180;

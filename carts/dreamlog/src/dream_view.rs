@@ -20,8 +20,8 @@ use crate::script::{PLACES, PRESENCES};
 use crate::words::*;
 use crate::world::*;
 use ground::Stage;
-use lumen_sdk::math::{cos, sin};
-use lumen_sdk::*;
+use amigo_sdk::math::{cos, sin};
+use amigo_sdk::*;
 
 /// What the thing in the dream looks like just now.
 #[derive(Clone, Copy, Debug)]

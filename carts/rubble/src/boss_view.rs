@@ -8,7 +8,7 @@ use crate::gen::*;
 use crate::glutton::*;
 use crate::sim::*;
 use crate::worm::{DIVE, LEAP, QUAKE};
-use lumen_sdk::*;
+use amigo_sdk::*;
 
 impl Game {
     /// Which picture of a boss, how far it is stretched each way, and tilted.

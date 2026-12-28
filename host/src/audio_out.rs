@@ -121,7 +121,7 @@ where
                     }
                 }
             },
-            |e| eprintln!("lumen: audio stream error: {e}"),
+            |e| eprintln!("amigo: audio stream error: {e}"),
             None,
         )
         .map_err(|e| format!("audio: {e}"))

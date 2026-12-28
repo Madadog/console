@@ -381,7 +381,7 @@ fn demos_show_their_ability() {
     }
 }
 
-/// Print the bot's run of `BOT=level,char` as lumen `--at` arguments starting at
+/// Print the bot's run of `BOT=level,char` as amigo `--at` arguments starting at
 /// frame `OFFSET`, to replay it through the real cart in headless mode.
 #[test]
 #[ignore]

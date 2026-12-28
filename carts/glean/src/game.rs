@@ -13,7 +13,7 @@ use crate::score::Mood;
 use crate::sfx::{self, Sfx};
 use crate::sim::*;
 use core::f32::consts::{FRAC_PI_2, TAU};
-use lumen_sdk::*;
+use amigo_sdk::*;
 
 pub const W: i32 = 384;
 pub const H: i32 = 216;

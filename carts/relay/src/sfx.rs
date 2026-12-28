@@ -1,7 +1,7 @@
 //! Sound: channel 0 is the player's weapon, 1 the enemies (panned to where
 //! they are), 2 pickups, pain and the interface, 3 the station's hum.
 
-use lumen_sdk::snd::{self, waves};
+use amigo_sdk::snd::{self, waves};
 
 #[derive(Clone, Copy)]
 enum Src {

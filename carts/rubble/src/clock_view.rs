@@ -7,7 +7,7 @@ use crate::game::*;
 use crate::gen::*;
 use crate::sim::*;
 use crate::world::BELT;
-use lumen_sdk::*;
+use amigo_sdk::*;
 use std::f32::consts::TAU;
 
 const BRIGHT: u32 = 0xF6DC8EFF;

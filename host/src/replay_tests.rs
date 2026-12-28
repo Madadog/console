@@ -4,22 +4,22 @@ use crate::cart::Options;
 /// Everything a cart can be told goes into its screen: a hash of input, random
 /// numbers, the clock and a counter in its save file.
 const NOSY: &str = r#"(module
-    (import "lumen" "set_mode" (func $set_mode (param i32 i32 i32) (result i32)))
-    (import "lumen" "random" (func $random (result i32)))
-    (import "lumen" "time" (func $time (result f64)))
-    (import "lumen" "key" (func $key (param i32) (result i32)))
-    (import "lumen" "keyp" (func $keyp (param i32) (result i32)))
-    (import "lumen" "btnp" (func $btnp (param i32) (result i32)))
-    (import "lumen" "mouse_x" (func $mx (result i32)))
-    (import "lumen" "mouse_y" (func $my (result i32)))
-    (import "lumen" "mouse_buttons" (func $mb (result i32)))
-    (import "lumen" "mouse_wheel" (func $wheel (result i32)))
-    (import "lumen" "mouse_dx" (func $dx (result f32)))
-    (import "lumen" "mouse_grab" (func $grab (param i32)))
-    (import "lumen" "mouse_grabbed" (func $grabbed (result i32)))
-    (import "lumen" "save" (func $save (param i32 i32) (result i32)))
-    (import "lumen" "load" (func $load (param i32 i32) (result i32)))
-    (import "lumen" "rectfill" (func $rectfill (param i32 i32 i32 i32 i32)))
+    (import "amigo" "set_mode" (func $set_mode (param i32 i32 i32) (result i32)))
+    (import "amigo" "random" (func $random (result i32)))
+    (import "amigo" "time" (func $time (result f64)))
+    (import "amigo" "key" (func $key (param i32) (result i32)))
+    (import "amigo" "keyp" (func $keyp (param i32) (result i32)))
+    (import "amigo" "btnp" (func $btnp (param i32) (result i32)))
+    (import "amigo" "mouse_x" (func $mx (result i32)))
+    (import "amigo" "mouse_y" (func $my (result i32)))
+    (import "amigo" "mouse_buttons" (func $mb (result i32)))
+    (import "amigo" "mouse_wheel" (func $wheel (result i32)))
+    (import "amigo" "mouse_dx" (func $dx (result f32)))
+    (import "amigo" "mouse_grab" (func $grab (param i32)))
+    (import "amigo" "mouse_grabbed" (func $grabbed (result i32)))
+    (import "amigo" "save" (func $save (param i32 i32) (result i32)))
+    (import "amigo" "load" (func $load (param i32 i32) (result i32)))
+    (import "amigo" "rectfill" (func $rectfill (param i32 i32 i32 i32 i32)))
     (memory (export "memory") 1)
     (global $h (mut i32) (i32.const 7))
     (func $mix (param i32) (global.set $h (i32.add (i32.mul (global.get $h) (i32.const 16777619)) (local.get 0))))
@@ -42,7 +42,7 @@ const NOSY: &str = r#"(module
     (func (export "draw") (call $rectfill (i32.const 0) (i32.const 0) (i32.const 32) (i32.const 32) (i32.or (global.get $h) (i32.const 255)))))"#;
 
 fn folder(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("lumen-replay-{name}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("amigo-replay-{name}-{}", std::process::id()));
     std::fs::remove_dir_all(&dir).ok();
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("nosy.wat"), NOSY).unwrap();
@@ -150,7 +150,7 @@ fn a_run_cut_short_plays_up_to_there() {
         play(&mut p, &mut rt);
         assert_eq!(p.strayed, None);
     }
-    assert!(Replay::parse(&path, b"LUMENST2").is_err());
+    assert!(Replay::parse(&path, b"AMIGOST2").is_err());
     std::fs::remove_dir_all(&dir).ok();
 }
 

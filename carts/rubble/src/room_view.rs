@@ -3,7 +3,7 @@
 use crate::game::*;
 use crate::gen::*;
 use crate::sim::*;
-use lumen_sdk::*;
+use amigo_sdk::*;
 
 /// How a biome tints its back walls, and the light that is there without any
 /// lamp, in 255ths.

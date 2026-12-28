@@ -2,8 +2,8 @@
 //!
 //! LEFT/RIGHT: page   Z (A): next resolution   X (B): toggle indexed / RGBA
 
-use lumen_sdk::math::{cos, sin};
-use lumen_sdk::*;
+use amigo_sdk::math::{cos, sin};
+use amigo_sdk::*;
 
 const RESOLUTIONS: [(i32, i32); 7] =
     [res::TINY, res::POCKET, res::CLASSIC, res::WIDE, res::VGA_LO, res::WIDE_HI, res::HD_LO];

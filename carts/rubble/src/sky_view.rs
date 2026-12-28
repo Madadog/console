@@ -17,7 +17,7 @@ use crate::sim::*;
 use crate::sky::{self, *};
 use crate::vista::{Row, LONG, ROWS};
 use crate::weather_view::Veils;
-use lumen_sdk::*;
+use amigo_sdk::*;
 
 /// Columns kept of the ground's edge, and how many past the screen's edges are
 /// known.

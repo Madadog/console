@@ -4,7 +4,7 @@
 //! off a sound of the same or lower rank, so the fight's chatter can't
 //! swallow a level-up or a warning.
 
-use lumen_sdk::snd::{self, waves};
+use amigo_sdk::snd::{self, waves};
 
 #[derive(Clone, Copy)]
 enum Src {

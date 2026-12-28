@@ -1,4 +1,5 @@
-//! Cart loading and the host API exposed to WASM under the import module `lumen`.
+//! Cart loading and the host API exposed to WASM under the import module `amigo`
+//! (and `lumen`, its old name).
 
 use crate::audio::modular::Cord;
 use crate::audio::{Chip, FilterMode, Source, RATE, VOICES};
@@ -11,6 +12,11 @@ use crate::state::{self, Dec, Enc};
 use wasmi::errors::{ErrorKind, InstantiationError, LinkerError};
 use wasmi::{Caller, Config, Engine, Error, ExternType, Instance, Linker, Memory, Module, Store, TrapCode, TypedFunc, Val};
 
+/// What carts import the console's functions from.
+const MODULE: &str = "amigo";
+/// The same, for carts built when the console was called Lumen. Replays hold
+/// copies of such carts too.
+const OLD_MODULE: &str = "lumen";
 pub const DEFAULT_W: i32 = 320;
 pub const DEFAULT_H: i32 = 180;
 pub const MAX_SAVE: usize = 64 * 1024;
@@ -368,7 +374,7 @@ impl Runtime {
         let instance = self.instance.ok_or("the cart is not running")?;
         let old = data.get(..8) == Some(&state::OLD_MAGIC[..]);
         if data.len() < 16 || !(old || &data[..8] == state::MAGIC) {
-            return Err("not a Lumen save state".into());
+            return Err("not an Amigo save state".into());
         }
         let mut d = Dec::new(&data[8..]);
         if d.u64()? != self.hash {
@@ -455,7 +461,7 @@ impl Runtime {
     fn fail(&mut self, msg: String) {
         let c = self.store.data_mut();
         if c.calls.is_none() {
-            eprintln!("lumen: {msg}");
+            eprintln!("amigo: {msg}");
         }
         let mut text = format!("CART HALTED\n\n{}\n", wrap(&msg, 76));
         if !c.log.is_empty() {
@@ -496,10 +502,10 @@ pub fn bad_imports(bytes: &[u8]) -> Result<Vec<String>, String> {
         let Err(e) = &result else { return Ok(bad) };
         let (name, ty) = match e.kind() {
             ErrorKind::Linker(LinkerError::MissingDefinition { name, ty: ExternType::Func(ty) }) => {
-                let why = if name.module() == "lumen" {
+                let why = if is_ours(name.module()) {
                     "which this console doesn't have: a newer one may, or the name is wrong"
                 } else {
-                    "but carts only have `lumen` to import from: build for wasm32-unknown-unknown"
+                    "but carts only have `amigo` to import from: build for wasm32-unknown-unknown"
                 };
                 bad.push(format!("imports `{}` from `{}`, {why}.", name.name(), name.module()));
                 (name, ty)
@@ -514,6 +520,11 @@ pub fn bad_imports(bytes: &[u8]) -> Result<Vec<String>, String> {
         let nothing = |_: Caller<'_, Console>, _: &[Val], _: &mut [Val]| Ok(());
         linker.func_new(name.module(), name.name(), ty.clone(), nothing).map_err(|e| format!("host API: {e}"))?;
     }
+}
+
+/// Whether the console's functions can be imported from this module.
+pub fn is_ours(module: &str) -> bool {
+    module == MODULE || module == OLD_MODULE
 }
 
 fn describe(e: &Error, during: &str) -> String {
@@ -599,7 +610,7 @@ type C<'a> = Caller<'a, Console>;
 /// `gfx!(linker, "name", |g, a: i32, ...| expr)` — wraps a function that only needs `Gfx`.
 macro_rules! gfx {
     ($l:ident, $name:literal, |$g:ident $(, $a:ident : $t:ty)*| $body:expr) => {
-        $l.func_wrap("lumen", $name, |mut c: C<'_> $(, $a: $t)*| {
+        $l.func_wrap(MODULE, $name, |mut c: C<'_> $(, $a: $t)*| {
             let $g = &mut c.data_mut().gfx;
             $body
         })?;
@@ -609,7 +620,7 @@ macro_rules! gfx {
 /// `con!(linker, "name", |c, a: i32, ...| expr)` — wraps a function on `Console`.
 macro_rules! con {
     ($l:ident, $name:literal, |$c:ident $(, $a:ident : $t:ty)*| $body:expr) => {
-        $l.func_wrap("lumen", $name, |mut caller: C<'_> $(, $a: $t)*| {
+        $l.func_wrap(MODULE, $name, |mut caller: C<'_> $(, $a: $t)*| {
             let $c = caller.data_mut();
             $body
         })?;
@@ -619,7 +630,7 @@ macro_rules! con {
 /// Like `con!`, for a sound function on channel `$ch`; also noted for `--lint`.
 macro_rules! snd {
     ($l:ident, $name:literal, |$c:ident, $ch:ident $(, $a:ident : $t:ty)*| $body:expr) => {
-        $l.func_wrap("lumen", $name, |mut caller: C<'_>, $ch: i32 $(, $a: $t)*| {
+        $l.func_wrap(MODULE, $name, |mut caller: C<'_>, $ch: i32 $(, $a: $t)*| {
             let $c = caller.data_mut();
             $c.heard($name, $ch, &[$($a as f32),*]);
             $body
@@ -650,13 +661,13 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
     con!(l, "frame", |c| c.frame as i32);
     con!(l, "random", |c| c.random() as i32);
     con!(l, "quit", |c| c.quit = true);
-    l.func_wrap("lumen", "trace", |mut caller: C<'_>, ptr: i32, len: i32| -> Result<(), Error> {
+    l.func_wrap(MODULE, "trace", |mut caller: C<'_>, ptr: i32, len: i32| -> Result<(), Error> {
         let (mem, c) = split(&mut caller)?;
         let s = read_str(mem, ptr, len)?;
         c.push_log(s);
         Ok(())
     })?;
-    l.func_wrap("lumen", "save", |mut caller: C<'_>, ptr: i32, len: i32| -> Result<i32, Error> {
+    l.func_wrap(MODULE, "save", |mut caller: C<'_>, ptr: i32, len: i32| -> Result<i32, Error> {
         let (mem, c) = split(&mut caller)?;
         let r = range(mem.len(), ptr, len)?;
         if r.len() > MAX_SAVE {
@@ -671,7 +682,7 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
             None => -1,
         })
     })?;
-    l.func_wrap("lumen", "load", |mut caller: C<'_>, ptr: i32, cap: i32| -> Result<i32, Error> {
+    l.func_wrap(MODULE, "load", |mut caller: C<'_>, ptr: i32, cap: i32| -> Result<i32, Error> {
         let (mem, c) = split(&mut caller)?;
         let r = range(mem.len(), ptr, cap)?;
         let Some(data) = c.save.read() else {
@@ -696,7 +707,7 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
     gfx!(l, "palette_set", |g, i: i32, rgb: i32| g.palette_set(i as u32, rgb as u32));
     gfx!(l, "palette_get", |g, i: i32| g.palette[(i & 0xFF) as usize] as i32);
     gfx!(l, "palette_reset", |g| g.palette_reset());
-    l.func_wrap("lumen", "palette_load", |mut caller: C<'_>, ptr: i32, count: i32| -> Result<(), Error> {
+    l.func_wrap(MODULE, "palette_load", |mut caller: C<'_>, ptr: i32, count: i32| -> Result<(), Error> {
         let (mem, c) = split(&mut caller)?;
         let count = count.clamp(0, 256);
         let r = range(mem.len(), ptr, count * 4)?;
@@ -709,7 +720,7 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
 
     // ---------------------------------------------------------- primitives
     gfx!(l, "pset", |g, x: i32, y: i32, c: i32| g.pset(x, y, c as u32));
-    l.func_wrap("lumen", "points", |mut caller: C<'_>, ptr: i32, n: i32| -> Result<(), Error> {
+    l.func_wrap(MODULE, "points", |mut caller: C<'_>, ptr: i32, n: i32| -> Result<(), Error> {
         let (mem, c) = split(&mut caller)?;
         let n = n.clamp(0, 1 << 20);
         for p in mem[range(mem.len(), ptr, n * 12)?].chunks_exact(12) {
@@ -734,13 +745,13 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
         .trifill(x0, y0, x1, y1, x2, y2, c as u32));
     gfx!(l, "gradient", |g, x: i32, y: i32, w: i32, h: i32, c0: i32, c1: i32, vertical: i32| g
         .gradient(x, y, w, h, c0 as u32, c1 as u32, vertical != 0));
-    l.func_wrap("lumen", "poly", |mut caller: C<'_>, ptr: i32, n: i32, col: i32| -> Result<(), Error> {
+    l.func_wrap(MODULE, "poly", |mut caller: C<'_>, ptr: i32, n: i32, col: i32| -> Result<(), Error> {
         let (mem, c) = split(&mut caller)?;
         let pts = read_points(mem, ptr, n)?;
         c.gfx.poly(&pts, col as u32);
         Ok(())
     })?;
-    l.func_wrap("lumen", "polyfill", |mut caller: C<'_>, ptr: i32, n: i32, col: i32| -> Result<(), Error> {
+    l.func_wrap(MODULE, "polyfill", |mut caller: C<'_>, ptr: i32, n: i32, col: i32| -> Result<(), Error> {
         let (mem, c) = split(&mut caller)?;
         let pts = read_points(mem, ptr, n)?;
         c.gfx.polyfill(&pts, col as u32);
@@ -748,12 +759,12 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
     })?;
 
     // ---------------------------------------------------------------- text
-    l.func_wrap("lumen", "text", |mut caller: C<'_>, ptr: i32, len: i32, x: i32, y: i32, col: i32| -> Result<i32, Error> {
+    l.func_wrap(MODULE, "text", |mut caller: C<'_>, ptr: i32, len: i32, x: i32, y: i32, col: i32| -> Result<i32, Error> {
         let (mem, c) = split(&mut caller)?;
         let s = read_str(mem, ptr, len)?;
         Ok(c.gfx.text(&s, x, y, col as u32))
     })?;
-    l.func_wrap("lumen", "text_width", |mut caller: C<'_>, ptr: i32, len: i32| -> Result<i32, Error> {
+    l.func_wrap(MODULE, "text_width", |mut caller: C<'_>, ptr: i32, len: i32| -> Result<i32, Error> {
         let (mem, c) = split(&mut caller)?;
         let s = read_str(mem, ptr, len)?;
         Ok(c.gfx.text_width(&s))
@@ -761,7 +772,7 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
 
     // -------------------------------------------------------------- images
     l.func_wrap(
-        "lumen",
+        MODULE,
         "blit",
         |mut caller: C<'_>, ptr: i32, bpp: i32, w: i32, h: i32, x: i32, y: i32, flags: i32| -> Result<(), Error> {
             let (mem, c) = split(&mut caller)?;
@@ -773,7 +784,7 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
         },
     )?;
     l.func_wrap(
-        "lumen",
+        MODULE,
         "blit_ex",
         |mut caller: C<'_>,
          ptr: i32,
@@ -801,7 +812,7 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
         },
     )?;
     l.func_wrap(
-        "lumen",
+        MODULE,
         "blit_xf",
         |mut caller: C<'_>,
          ptr: i32,
@@ -827,7 +838,7 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
         },
     )?;
     l.func_wrap(
-        "lumen",
+        MODULE,
         "tex_poly",
         |mut caller: C<'_>, ptr: i32, bpp: i32, w: i32, h: i32, pts: i32, n: i32, m: i32, tint: i32, flags: i32| -> Result<(), Error> {
             let (mem, c) = split(&mut caller)?;
@@ -840,7 +851,7 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
         },
     )?;
     l.func_wrap(
-        "lumen",
+        MODULE,
         "tex_tris",
         |mut caller: C<'_>, ptr: i32, bpp: i32, w: i32, h: i32, verts: i32, n: i32, tint: i32, flags: i32| -> Result<(), Error> {
             let (mem, c) = split(&mut caller)?;
@@ -852,7 +863,7 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
         },
     )?;
     l.func_wrap(
-        "lumen",
+        MODULE,
         "sheet",
         |mut caller: C<'_>, ptr: i32, bpp: i32, w: i32, h: i32, cw: i32, ch: i32| -> Result<(), Error> {
             let (mem, c) = split(&mut caller)?;
@@ -869,12 +880,12 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
             Ok(())
         },
     )?;
-    l.func_wrap("lumen", "spr", |mut caller: C<'_>, n: i32, x: i32, y: i32, flags: i32| -> Result<(), Error> {
+    l.func_wrap(MODULE, "spr", |mut caller: C<'_>, n: i32, x: i32, y: i32, flags: i32| -> Result<(), Error> {
         let (mem, c) = split(&mut caller)?;
         draw_sprite(mem, &mut c.gfx, n, x, y, 1, 1, 1, flags)
     })?;
     l.func_wrap(
-        "lumen",
+        MODULE,
         "spr_ex",
         |mut caller: C<'_>, n: i32, x: i32, y: i32, cw: i32, ch: i32, scale: i32, flags: i32| -> Result<(), Error> {
             let (mem, c) = split(&mut caller)?;
@@ -882,7 +893,7 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
         },
     )?;
     l.func_wrap(
-        "lumen",
+        MODULE,
         "map",
         |mut caller: C<'_>,
          ptr: i32,
@@ -905,7 +916,7 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
         },
     )?;
     l.func_wrap(
-        "lumen",
+        MODULE,
         "lightmap",
         |mut caller: C<'_>, light: i32, fade: i32, out: i32, w: i32, h: i32, ambient: i32| -> Result<(), Error> {
             let (mem, _) = split(&mut caller)?;
@@ -923,13 +934,13 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
             Ok(())
         },
     )?;
-    l.func_wrap("lumen", "fb_write", |mut caller: C<'_>, ptr: i32| -> Result<(), Error> {
+    l.func_wrap(MODULE, "fb_write", |mut caller: C<'_>, ptr: i32| -> Result<(), Error> {
         let (mem, c) = split(&mut caller)?;
         let r = range(mem.len(), ptr, c.gfx.fb_bytes() as i32)?;
         c.gfx.fb_write(&mem[r]);
         Ok(())
     })?;
-    l.func_wrap("lumen", "fb_read", |mut caller: C<'_>, ptr: i32| -> Result<(), Error> {
+    l.func_wrap(MODULE, "fb_read", |mut caller: C<'_>, ptr: i32| -> Result<(), Error> {
         let (mem, c) = split(&mut caller)?;
         let r = range(mem.len(), ptr, c.gfx.fb_bytes() as i32)?;
         c.gfx.fb_read(&mut mem[r]);
@@ -943,7 +954,7 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
     con!(l, "key", |c, k: i32| c.input.key(k as u32) as i32);
     con!(l, "keyp", |c, k: i32| c.input.keyp(k as u32) as i32);
     // --------------------------------------------------------------- audio
-    l.func_wrap("lumen", "snd_wave", |mut caller: C<'_>, ch: i32, ptr: i32, len: i32| -> Result<i32, Error> {
+    l.func_wrap(MODULE, "snd_wave", |mut caller: C<'_>, ch: i32, ptr: i32, len: i32| -> Result<i32, Error> {
         let (mem, c) = split(&mut caller)?;
         let r = range(mem.len(), ptr, len)?;
         c.heard("snd_wave", ch, &[(state::fnv1a(&mem[r.clone()]) & 0xFF_FFFF) as f32, len as f32]);
@@ -998,7 +1009,7 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
     });
 
     // ------------------------------------------------------ audio: samples
-    l.func_wrap("lumen", "snd_sample", |mut caller: C<'_>, slot: i32, ptr: i32, len: i32, format: i32| -> Result<i32, Error> {
+    l.func_wrap(MODULE, "snd_sample", |mut caller: C<'_>, slot: i32, ptr: i32, len: i32, format: i32| -> Result<i32, Error> {
         let (mem, c) = split(&mut caller)?;
         let r = range(mem.len(), ptr, len)?;
         c.heard("snd_sample", -1, &[slot as f32, len as f32, format as f32]);
@@ -1059,7 +1070,7 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
             v.env2.set(finite(a), finite(d), finite(s), finite(r));
         }
     });
-    l.func_wrap("lumen", "snd_seq", |mut caller: C<'_>, ch: i32, ptr: i32, len: i32, hz: f32, flags: i32| -> Result<i32, Error> {
+    l.func_wrap(MODULE, "snd_seq", |mut caller: C<'_>, ch: i32, ptr: i32, len: i32, hz: f32, flags: i32| -> Result<i32, Error> {
         let (mem, c) = split(&mut caller)?;
         let r = range(mem.len(), ptr, len)?;
         c.heard("snd_seq", ch, &[len as f32, hz, flags as f32]);
@@ -1109,6 +1120,7 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
     con!(l, "mouse_grabbed", |c| c.input.grab as i32);
     con!(l, "mouse_dx", |c| c.input.motion.0);
     con!(l, "mouse_dy", |c| c.input.motion.1);
+    l.alias_module(MODULE, OLD_MODULE)?;
     Ok(())
 }
 
@@ -1122,7 +1134,7 @@ pub(crate) mod tests {
     use super::*;
 
     fn run_wat(name: &str, wat: &str, frames: u32) -> Runtime {
-        let dir = std::env::temp_dir().join(format!("lumen-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("amigo-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(format!("{name}.wat"));
         std::fs::write(&path, wat).unwrap();
@@ -1134,20 +1146,20 @@ pub(crate) mod tests {
     }
 
     const HEADER: &str = r#"
-        (import "lumen" "set_mode" (func $set_mode (param i32 i32 i32) (result i32)))
-        (import "lumen" "rectfill" (func $rectfill (param i32 i32 i32 i32 i32)))
-        (import "lumen" "text" (func $text (param i32 i32 i32 i32 i32) (result i32)))
+        (import "amigo" "set_mode" (func $set_mode (param i32 i32 i32) (result i32)))
+        (import "amigo" "rectfill" (func $rectfill (param i32 i32 i32 i32 i32)))
+        (import "amigo" "text" (func $text (param i32 i32 i32 i32 i32) (result i32)))
         (memory (export "memory") 1)
     "#;
 
     /// A cart whose state lives in a non-exported global and in memory, and
     /// which also drives the sound chip.
     pub(crate) const STATEFUL: &str = r#"(module
-        (import "lumen" "set_mode" (func $set_mode (param i32 i32 i32) (result i32)))
-        (import "lumen" "rectfill" (func $rectfill (param i32 i32 i32 i32 i32)))
-        (import "lumen" "random" (func $random (result i32)))
-        (import "lumen" "snd_freq" (func $freq (param i32 f32)))
-        (import "lumen" "snd_on" (func $on (param i32)))
+        (import "amigo" "set_mode" (func $set_mode (param i32 i32 i32) (result i32)))
+        (import "amigo" "rectfill" (func $rectfill (param i32 i32 i32 i32 i32)))
+        (import "amigo" "random" (func $random (result i32)))
+        (import "amigo" "snd_freq" (func $freq (param i32 f32)))
+        (import "amigo" "snd_on" (func $on (param i32)))
         (memory (export "memory") 1)
         (global $x (mut i32) (i32.const 0))
         (func (export "init") (drop (call $set_mode (i32.const 32) (i32.const 32) (i32.const 0))) (call $on (i32.const 0)))
@@ -1163,6 +1175,16 @@ pub(crate) mod tests {
         let mut v = Vec::new();
         rt.console().gfx.to_rgb(&mut v);
         v
+    }
+
+    #[test]
+    fn carts_from_when_it_was_lumen_still_run() {
+        let old = STATEFUL.replace("\"amigo\"", "\"lumen\"");
+        assert_ne!(old, STATEFUL);
+        let (was, is) = (run_wat("lumen", &old, 10), run_wat("amigo", STATEFUL, 10));
+        assert!(was.error.is_none(), "{:?}", was.error);
+        assert_eq!(screen(&was), screen(&is));
+        assert_eq!(bad_imports(&wat::parse_str(&old).unwrap()), Ok(vec![]));
     }
 
     #[test]
@@ -1243,9 +1265,9 @@ pub(crate) mod tests {
         let cart = |call: &str| {
             format!(
                 r#"(module
-                (import "lumen" "set_mode" (func $set_mode (param i32 i32 i32) (result i32)))
-                (import "lumen" "blit_xf" (func $blit_xf (param i32 i32 i32 i32 i32 i32 i32 i32 i32 i32)))
-                (import "lumen" "tex_tris" (func $tex_tris (param i32 i32 i32 i32 i32 i32 i32 i32)))
+                (import "amigo" "set_mode" (func $set_mode (param i32 i32 i32) (result i32)))
+                (import "amigo" "blit_xf" (func $blit_xf (param i32 i32 i32 i32 i32 i32 i32 i32 i32 i32)))
+                (import "amigo" "tex_tris" (func $tex_tris (param i32 i32 i32 i32 i32 i32 i32 i32)))
                 (memory (export "memory") 1)
                 (data (i32.const 0) "\11\22\33\ff")
                 (func (export "init") (drop (call $set_mode (i32.const 32) (i32.const 32) (i32.const 1)))
@@ -1275,10 +1297,10 @@ pub(crate) mod tests {
         let cart = |n: i32, w: i32| {
             format!(
                 r#"(module
-                (import "lumen" "set_mode" (func $set_mode (param i32 i32 i32) (result i32)))
-                (import "lumen" "points" (func $points (param i32 i32)))
-                (import "lumen" "lightmap" (func $lightmap (param i32 i32 i32 i32 i32 i32)))
-                (import "lumen" "pset" (func $pset (param i32 i32 i32)))
+                (import "amigo" "set_mode" (func $set_mode (param i32 i32 i32) (result i32)))
+                (import "amigo" "points" (func $points (param i32 i32)))
+                (import "amigo" "lightmap" (func $lightmap (param i32 i32 i32 i32 i32 i32)))
+                (import "amigo" "pset" (func $pset (param i32 i32 i32)))
                 (memory (export "memory") 1)
                 (data (i32.const 0) "\03\00\00\00\04\00\00\00\ff\33\22\11")
                 (func (export "init") (drop (call $set_mode (i32.const 32) (i32.const 32) (i32.const 1)))
@@ -1359,17 +1381,17 @@ pub(crate) mod tests {
         }
         format!(
             r#"(module
-            (import "lumen" "frame" (func $frame (result i32)))
-            (import "lumen" "snd_wave" (func $wave (param i32 i32 i32) (result i32)))
-            (import "lumen" "snd_noise" (func $noise (param i32 i32)))
-            (import "lumen" "snd_freq" (func $freq (param i32 f32)))
-            (import "lumen" "snd_vol" (func $vol (param i32 f32)))
-            (import "lumen" "snd_pan" (func $pan (param i32 f32)))
-            (import "lumen" "snd_env" (func $env (param i32 f32 f32 f32 f32)))
-            (import "lumen" "snd_filter" (func $filter (param i32 i32 f32 f32)))
-            (import "lumen" "snd_on" (func $on (param i32)))
-            (import "lumen" "snd_off" (func $off (param i32)))
-            (import "lumen" "snd_master" (func $master (param f32)))
+            (import "amigo" "frame" (func $frame (result i32)))
+            (import "amigo" "snd_wave" (func $wave (param i32 i32 i32) (result i32)))
+            (import "amigo" "snd_noise" (func $noise (param i32 i32)))
+            (import "amigo" "snd_freq" (func $freq (param i32 f32)))
+            (import "amigo" "snd_vol" (func $vol (param i32 f32)))
+            (import "amigo" "snd_pan" (func $pan (param i32 f32)))
+            (import "amigo" "snd_env" (func $env (param i32 f32 f32 f32 f32)))
+            (import "amigo" "snd_filter" (func $filter (param i32 i32 f32 f32)))
+            (import "amigo" "snd_on" (func $on (param i32)))
+            (import "amigo" "snd_off" (func $off (param i32)))
+            (import "amigo" "snd_master" (func $master (param f32)))
             (memory (export "memory") 1)
             (data (i32.const 0) "\00\19\31\47\5a\6a\75\7d\7f\7d\75\6a\5a\47\31\19\00\e7\cf\b9\a6\96\8b\83\81\83\8b\96\a6\b9\cf\e7")
             (data (i32.const 32) "\7f\7f\7f\7f\81\81\81\81\7f\7f\81\81\7f\81\7f\81\81\91\a1\b1\c1\d1\e1\f1\01\11\21\31\41\51\61\71")
@@ -1434,34 +1456,34 @@ pub(crate) mod tests {
 
     /// Every sound import, as WebAssembly text.
     const SOUND: &str = r#"
-        (import "lumen" "frame" (func $frame (result i32)))
-        (import "lumen" "snd_wave" (func $wave (param i32 i32 i32) (result i32)))
-        (import "lumen" "snd_noise" (func $noise (param i32 i32)))
-        (import "lumen" "snd_freq" (func $freq (param i32 f32)))
-        (import "lumen" "snd_vol" (func $vol (param i32 f32)))
-        (import "lumen" "snd_pan" (func $pan (param i32 f32)))
-        (import "lumen" "snd_env" (func $env (param i32 f32 f32 f32 f32)))
-        (import "lumen" "snd_filter" (func $filter (param i32 i32 f32 f32)))
-        (import "lumen" "snd_on" (func $on (param i32)))
-        (import "lumen" "snd_off" (func $off (param i32)))
-        (import "lumen" "snd_sample" (func $sample (param i32 i32 i32 i32) (result i32)))
-        (import "lumen" "snd_pcm" (func $pcm (param i32 i32 f32 i32) (result i32)))
-        (import "lumen" "snd_loop" (func $loop (param i32 i32 i32)))
-        (import "lumen" "snd_offset" (func $offset (param i32 i32)))
-        (import "lumen" "snd_on_for" (func $on_for (param i32 f32)))
-        (import "lumen" "snd_shape" (func $shape (param i32 f32)))
-        (import "lumen" "snd_dirt" (func $dirt (param i32 f32 f32)))
-        (import "lumen" "snd_glide" (func $glide (param i32 f32)))
-        (import "lumen" "snd_lfo" (func $lfo (param i32 i32 i32 f32 f32)))
-        (import "lumen" "snd_env2" (func $env2 (param i32 f32 f32 f32 f32)))
-        (import "lumen" "snd_seq" (func $seq (param i32 i32 i32 f32 i32) (result i32)))
-        (import "lumen" "snd_knob" (func $knob (param i32 f32)))
-        (import "lumen" "snd_patch" (func $patch (param i32 i32 i32 f32) (result i32)))
-        (import "lumen" "snd_send" (func $send (param i32 f32)))
-        (import "lumen" "snd_echo" (func $echo (param f32 f32 f32 f32 f32)))
-        (import "lumen" "snd_reset" (func $reset (param i32)))
-        (import "lumen" "snd_busy" (func $busy (param i32) (result i32)))
-        (import "lumen" "snd_meter" (func $meter (param i32) (result f32)))
+        (import "amigo" "frame" (func $frame (result i32)))
+        (import "amigo" "snd_wave" (func $wave (param i32 i32 i32) (result i32)))
+        (import "amigo" "snd_noise" (func $noise (param i32 i32)))
+        (import "amigo" "snd_freq" (func $freq (param i32 f32)))
+        (import "amigo" "snd_vol" (func $vol (param i32 f32)))
+        (import "amigo" "snd_pan" (func $pan (param i32 f32)))
+        (import "amigo" "snd_env" (func $env (param i32 f32 f32 f32 f32)))
+        (import "amigo" "snd_filter" (func $filter (param i32 i32 f32 f32)))
+        (import "amigo" "snd_on" (func $on (param i32)))
+        (import "amigo" "snd_off" (func $off (param i32)))
+        (import "amigo" "snd_sample" (func $sample (param i32 i32 i32 i32) (result i32)))
+        (import "amigo" "snd_pcm" (func $pcm (param i32 i32 f32 i32) (result i32)))
+        (import "amigo" "snd_loop" (func $loop (param i32 i32 i32)))
+        (import "amigo" "snd_offset" (func $offset (param i32 i32)))
+        (import "amigo" "snd_on_for" (func $on_for (param i32 f32)))
+        (import "amigo" "snd_shape" (func $shape (param i32 f32)))
+        (import "amigo" "snd_dirt" (func $dirt (param i32 f32 f32)))
+        (import "amigo" "snd_glide" (func $glide (param i32 f32)))
+        (import "amigo" "snd_lfo" (func $lfo (param i32 i32 i32 f32 f32)))
+        (import "amigo" "snd_env2" (func $env2 (param i32 f32 f32 f32 f32)))
+        (import "amigo" "snd_seq" (func $seq (param i32 i32 i32 f32 i32) (result i32)))
+        (import "amigo" "snd_knob" (func $knob (param i32 f32)))
+        (import "amigo" "snd_patch" (func $patch (param i32 i32 i32 f32) (result i32)))
+        (import "amigo" "snd_send" (func $send (param i32 f32)))
+        (import "amigo" "snd_echo" (func $echo (param f32 f32 f32 f32 f32)))
+        (import "amigo" "snd_reset" (func $reset (param i32)))
+        (import "amigo" "snd_busy" (func $busy (param i32) (result i32)))
+        (import "amigo" "snd_meter" (func $meter (param i32) (result f32)))
         (memory (export "memory") 1)
         (data (i32.const 0) "\00\19\31\47\5a\6a\75\7d\7f\7d\75\6a\5a\47\31\19\00\e7\cf\b9\a6\96\8b\83\81\83\8b\96\a6\b9\cf\e7")
     "#;

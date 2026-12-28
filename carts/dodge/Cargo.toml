@@ -8,4 +8,4 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-lumen-sdk.workspace = true
+amigo-sdk.workspace = true

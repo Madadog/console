@@ -2,7 +2,7 @@
 //! direction and step, from a head, a coat, and what they have in their hands.
 
 use super::*;
-use lumen_sdk::math::{cos, sin};
+use amigo_sdk::math::{cos, sin};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Person {

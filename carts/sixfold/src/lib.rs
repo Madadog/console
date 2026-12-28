@@ -1,4 +1,4 @@
-//! SIXFOLD — a platformer for the Lumen console with six playable characters.
+//! SIXFOLD — a platformer for the Amigo console with six playable characters.
 
 pub mod demo;
 pub mod levels;

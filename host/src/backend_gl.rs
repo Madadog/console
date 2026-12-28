@@ -102,7 +102,7 @@ impl Stage {
                     );
                     pipelines.push((sh, p));
                 }
-                Err(e) => eprintln!("lumen: {} shader failed to compile: {e:?}", sh.name()),
+                Err(e) => eprintln!("amigo: {} shader failed to compile: {e:?}", sh.name()),
             }
         }
         let bindings = Bindings { vertex_buffers: vec![vb], index_buffer: ib, images: vec![tex] };

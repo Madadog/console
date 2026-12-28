@@ -18,6 +18,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+/// From when the console was called Lumen; replays made since then start with it.
 const MAGIC: &[u8; 8] = b"LUMENRP1";
 /// Runs shorter than this many frames aren't kept, unless they have marks.
 const SHORT: u32 = 300;
@@ -338,7 +339,7 @@ impl Recorder {
         }
         self.settle();
         if let Err(e) = self.write() {
-            eprintln!("lumen: can't record a replay: {e}");
+            eprintln!("amigo: can't record a replay: {e}");
             self.off = true;
             self.enc.buf = Vec::new();
         }
@@ -482,7 +483,7 @@ impl Replay {
 
     fn parse(path: &Path, data: &[u8]) -> R<Replay> {
         if data.get(..8) != Some(&MAGIC[..]) {
-            return Err("not a Lumen replay".into());
+            return Err("not an Amigo replay".into());
         }
         let mut d = Dec::new(&data[8..]);
         let name = d.str()?;

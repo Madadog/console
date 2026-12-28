@@ -5,8 +5,8 @@
 mod places;
 
 use crate::art::*;
-use lumen_sdk::math::{cos, sin};
-use lumen_sdk::*;
+use amigo_sdk::math::{cos, sin};
+use amigo_sdk::*;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct StreetLook {

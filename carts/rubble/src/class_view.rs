@@ -6,7 +6,7 @@ use crate::game::*;
 use crate::mason::{JAB, TROWEL};
 use crate::sim::*;
 use core::f32::consts::{FRAC_PI_2, PI, TAU};
-use lumen_sdk::*;
+use amigo_sdk::*;
 
 /// The iron ball, lit from the upper left. Its spikes turn, and are drawn apart.
 #[rustfmt::skip]

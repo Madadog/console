@@ -3,7 +3,7 @@
 use crate::art::{self, rgb, Art, SHADES, SPR, TEX};
 use crate::sfx::{self, Sfx};
 use crate::world::{ray_circle, Hit, Level, Thing, FLOOR_GRATE, FLOOR_PAD, LEVELS};
-use lumen_sdk::*;
+use amigo_sdk::*;
 
 pub const W: i32 = 320;
 pub const H: i32 = 180;

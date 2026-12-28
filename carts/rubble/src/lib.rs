@@ -1,4 +1,4 @@
-//! RUBBLE — a falling-sand dungeon crawler for the Lumen console.
+//! RUBBLE — a falling-sand dungeon crawler for the Amigo console.
 //!
 //! Every pixel of the dungeon is a cell of some material: sand pours, water
 //! levels out, oil burns, lava sets. Solid pixels that lose their hold on the
@@ -198,7 +198,7 @@ mod tests_rooms;
 #[cfg(target_arch = "wasm32")]
 mod cart {
     use crate::game::{Game, H, W};
-    use lumen_sdk::*;
+    use amigo_sdk::*;
 
     struct Rubble(Game);
 

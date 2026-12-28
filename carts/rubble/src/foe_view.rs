@@ -5,7 +5,7 @@ use crate::game::*;
 use crate::gen::*;
 use crate::sim::*;
 use core::f32::consts::{FRAC_PI_2, PI, TAU};
-use lumen_sdk::*;
+use amigo_sdk::*;
 
 // Places in `Game::gear`, as `art_foes::gear` lists them.
 const BOW: usize = 0;
