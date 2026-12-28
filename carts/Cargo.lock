@@ -281,6 +281,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "octave"
+version = "0.1.0"
+dependencies = [
+ "amigo-sdk",
+]
+
+[[package]]
 name = "ordered-float"
 version = "5.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
