@@ -153,7 +153,7 @@ pub fn plugged_in() -> bool {
 }
 
 /// Does without the card from now on, as it is gone.
-fn unplug() {
+pub fn unplug() {
     DESK.with(|d| *d.borrow_mut() = None);
 }
 

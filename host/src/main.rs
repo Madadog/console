@@ -249,7 +249,7 @@ fn parse_args() -> Result<Args, String> {
         }
     }
     a.cart = cart;
-    a.frames = frames.unwrap_or(if a.lint { 1200 } else { 60 });
+    a.frames = frames.unwrap_or(if a.lint { 1200 } else if a.bench.is_some() { 300 } else { 60 });
     Ok(a)
 }
 
@@ -517,7 +517,7 @@ fn main() -> ExitCode {
         let script = |f: u32, i: &mut input::Input| scripted(&args, f, i);
         lint::run(cart, args.fuel, args.frames, if own { Some(&script) } else { None })
     } else if let Some(f) = &args.bench {
-        bench::run((!f.is_empty()).then_some(f.as_str()), args.cart.as_deref(), 1.0)
+        bench::run((!f.is_empty()).then_some(f.as_str()), args.cart.as_deref(), 1.0, args.frames, args.seed.unwrap_or(1))
     } else if args.headless {
         run_headless(&args)
     } else {

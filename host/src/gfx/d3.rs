@@ -13,6 +13,7 @@
 //! go round anticlockwise. Only `+ - * /` and square roots are used, which are
 //! the same on every machine.
 
+use super::tex::{fetch_rgba, TEX_LINEAR, TEX_REPEAT};
 use super::*;
 
 pub const UNLIT: u32 = 32;
@@ -112,6 +113,14 @@ pub(super) struct Fog {
     pub rgb: V3,
     pub near: f32,
     pub far: f32,
+}
+
+impl Fog {
+    /// How thick it is at a distance.
+    #[inline(always)]
+    fn at(&self, w: f32) -> f32 {
+        ((w - self.near) / (self.far - self.near)).clamp(0.0, 1.0)
+    }
 }
 
 /// A corner on the screen: pixels, depth, and 1/w.
@@ -233,11 +242,12 @@ impl D3 {
     /// 0 where there is no fog, 1 where there is nothing else.
     fn foggy(&self, w: f32, flags: u32) -> f32 {
         match self.fog {
-            Some(f) if flags & NO_FOG == 0 => ((w - f.near) / (f.far - f.near)).clamp(0.0, 1.0),
+            Some(f) if flags & NO_FOG == 0 => f.at(w),
             _ => 0.0,
         }
     }
 
+    #[inline(always)]
     fn fogged(&self, c: V3, f: f32) -> V3 {
         match self.fog {
             Some(fog) if f > 0.0 => std::array::from_fn(|i| c[i] + (fog.rgb[i] - c[i]) * f),
@@ -324,6 +334,7 @@ pub struct Stamp {
 
 impl Stamp {
     pub const BYTES: usize = 24;
+    #[inline]
     pub fn read(b: &[u8]) -> Stamp {
         let w = |i: usize| u32::from_le_bytes([b[i * 4], b[i * 4 + 1], b[i * 4 + 2], b[i * 4 + 3]]);
         Stamp { at: [w(0), w(1), w(2)].map(f32::from_bits), size: f32::from_bits(w(3)), faces: w(4), rgba: w(5) }
@@ -340,6 +351,7 @@ pub struct Corner {
 
 impl Corner {
     pub const BYTES: usize = 24;
+    #[inline]
     pub fn read(b: &[u8]) -> Corner {
         let w = |i: usize| u32::from_le_bytes([b[i * 4], b[i * 4 + 1], b[i * 4 + 2], b[i * 4 + 3]]);
         let f = |i: usize| f32::from_bits(w(i));
@@ -399,8 +411,8 @@ impl Place {
 }
 
 /// How a face of a shape looks from here, whichever stamp it is on.
-struct Side {
-    corners: Vec<u8>,
+struct Side<'a> {
+    corners: &'a [u8],
     normal: V3,
     /// Its middle, from the middle of the shape.
     middle: V3,
@@ -527,7 +539,7 @@ impl Gfx {
             // Right, up and forward are left-handed, which turns this about: it
             // is above 0 against what can be seen.
             let n = cross(sub(o(1), o(0)), sub(o(2), o(0)));
-            Side { corners: f.clone(), normal, middle: turn(mid), n, k: dot(o(0), n) }
+            Side { corners: f, normal, middle: turn(mid), n, k: dot(o(0), n) }
         }).collect();
         // How far the shape reaches past each edge of the view.
         let least = |f: fn(&Clip) -> f32| off.iter().map(f).fold(f32::MAX, f32::min);
@@ -570,7 +582,7 @@ impl Gfx {
                 }
                 let n = side.corners.len();
                 let fill = if whole {
-                    for (p, &ci) in poly.iter_mut().zip(&side.corners) {
+                    for (p, &ci) in poly.iter_mut().zip(side.corners) {
                         if done >> ci & 1 == 0 {
                             done |= 1 << ci;
                             dots[ci as usize] = project(c.plus(off[ci as usize], s.size), hw, hh);
@@ -586,7 +598,7 @@ impl Gfx {
                     }
                     cut.len()
                 };
-                if fill < 3 {
+                if fill < 3 || self.misses(&poly[..fill]) {
                     continue;
                 }
                 let mut rgb = base;
@@ -644,8 +656,10 @@ impl Gfx {
     }
 
     /// A true colour on either kind of screen, with alpha.
+    #[inline(always)]
     fn put_rgba(&mut self, i: usize, x: i32, y: i32, c: u32) {
         match self.mode {
+            ColorMode::Rgba if c & 0xFF == 0xFF && self.blend == Blend::Alpha => self.rgba[i] = c,
             ColorMode::Rgba => self.rgba[i] = blend(self.blend, self.rgba[i], c),
             ColorMode::Indexed => {
                 let dither = BAYER4[(y & 3) as usize][(x & 3) as usize] as i32;
@@ -677,6 +691,10 @@ impl Gfx {
         if y0 >= y1 {
             return None;
         }
+        // Nor is anything to be drawn between two columns of centres.
+        if first(l, cx0, cx1) >= first(r, cx0, cx1) {
+            return None;
+        }
         self.d3.left[y0 as usize..y1 as usize].fill(f32::MAX);
         self.d3.right[y0 as usize..y1 as usize].fill(f32::MIN);
         let mut prev = p[p.len() - 1];
@@ -689,16 +707,28 @@ impl Gfx {
                 continue;
             }
             let k = (b.x - a.x) / (b.y - a.y);
-            for y in e0..e1 {
+            let rows = e0 as usize..e1 as usize;
+            for ((l, r), y) in self.d3.left[rows.clone()].iter_mut().zip(&mut self.d3.right[rows]).zip(e0..) {
                 let x = a.x + (y as f32 + 0.5 - a.y) * k;
-                let (l, r) = (&mut self.d3.left[y as usize], &mut self.d3.right[y as usize]);
-                *l = l.min(x);
-                *r = r.max(x);
+                *l = if x < *l { x } else { *l };
+                *r = if x > *r { x } else { *r };
             }
         }
         Some((y0, y1))
     }
 
+    /// Whether no pixel to be drawn on has its centre in the box round `p`.
+    fn misses(&self, p: &[Dot]) -> bool {
+        let (cx0, cy0, cx1, cy1) = self.clip;
+        let (mut l, mut r, mut top, mut low) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
+        for d in p {
+            (l, r) = (l.min(d.x), r.max(d.x));
+            (top, low) = (top.min(d.y), low.max(d.y));
+        }
+        first(top, cy0, cy1) >= first(low, cy0, cy1) || first(l, cx0, cx1) >= first(r, cx0, cx1)
+    }
+
+    #[inline(always)]
     fn span_at(&self, y: i32) -> (i32, i32) {
         let (cx0, _, cx1, _) = self.clip;
         (first(self.d3.left[y as usize], cx0, cx1), first(self.d3.right[y as usize], cx0, cx1))
@@ -739,6 +769,12 @@ impl Gfx {
             if !facing && flags & TWO_SIDED == 0 {
                 continue;
             }
+            // Most triangles are small, and many have no pixel to themselves.
+            let whole = clip.iter().all(|c| c.near() - HAIR > 0.0);
+            let p = clip.map(|c| project(c, hw, hh));
+            if whole && self.misses(&p) {
+                continue;
+            }
             let world: [V3; 3] = t.map(|c| Clip::at(&m, c.at).into());
             let n = unit(cross(sub(world[1], world[0]), sub(world[2], world[0])));
             let n = if facing { n } else { n.map(|v| -v) };
@@ -750,9 +786,14 @@ impl Gfx {
                 }
                 Fat { c: clip[i], v: [t[i].uv.0, t[i].uv.1, c[0], c[1], c[2], (t[i].rgba & 0xFF) as f32] }
             });
+            if whole {
+                self.fill_tri(tex, &fat, p, flags);
+                continue;
+            }
             let cut = cut_near(&fat);
             for i in 2..cut.len() {
-                self.fill_tri(tex, &[cut[0], cut[i - 1], cut[i]], flags, (hw, hh));
+                let t = [cut[0], cut[i - 1], cut[i]];
+                self.fill_tri(tex, &t, t.map(|f| project(f.c, hw, hh)), flags);
             }
         }
     }
@@ -794,46 +835,90 @@ impl Gfx {
         self.d3.model = model;
     }
 
-    fn fill_tri(&mut self, tex: Option<&Tex>, t: &[Fat; 3], flags: u32, (hw, hh): (f32, f32)) {
-        let p = t.map(|f| project(f.c, hw, hh));
+    /// Fills a triangle that is all in front of the near plane, with its
+    /// corners on the screen at `p`.
+    fn fill_tri(&mut self, tex: Option<&Tex>, t: &[Fat; 3], p: [Dot; 3], flags: u32) {
+        match tex {
+            None => self.fill_with(t, p, flags, |_, _, _| None),
+            // An image just as it is, which is what most are.
+            Some(x) if x.src.bpp == 32 && x.tint == !0 && x.flags & (FLIP_X | FLIP_Y | TEX_LINEAR | TEX_REPEAT) == 0 => {
+                let (d, w, h) = (x.src.data, x.w as i32 - 1, x.h as i32 - 1);
+                let (from, stride) = ((x.y * x.src.stride + x.x) as usize, x.src.stride as usize);
+                // Rounding towards 0 is rounding down once below 0 is cut off.
+                self.fill_with(t, p, flags, |_, u, v| {
+                    Some(fetch_rgba(d, from + (v as i32).clamp(0, h) as usize * stride + (u as i32).clamp(0, w) as usize))
+                });
+            }
+            Some(x) => self.fill_with(t, p, flags, |g, u, v| Some(x.texel(g, (u * 65536.0).floor() as i64, (v * 65536.0).floor() as i64))),
+        }
+    }
+
+    /// The same with the colour that `sample` finds at a texel, if there is one.
+    #[inline(always)]
+    fn fill_with(&mut self, t: &[Fat; 3], p: [Dot; 3], flags: u32, sample: impl Fn(&Gfx, f32, f32) -> Option<u32>) {
+        /// How many pixels are worked out together.
+        const N: usize = 8;
         let Some((y0, y1)) = self.spans(&p) else { return };
         let Some(plane) = Plane::new(p) else { return };
         let z = plane.slope(p.map(|d| d.z));
         let q = plane.slope(p.map(|d| d.q));
         let v: [Slope; 6] = std::array::from_fn(|k| plane.slope(std::array::from_fn(|i| t[i].v[k] * p[i].q)));
         let (keep, always) = (flags & GHOST == 0, flags & ON_TOP != 0);
+        let fog = self.d3.fog.filter(|_| flags & NO_FOG == 0);
         for y in y0..y1 {
             let (x0, x1) = self.span_at(y);
             let row = (y * self.w) as usize;
-            for x in x0..x1 {
-                let i = row + x as usize;
-                let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
-                let d = z.at(fx, fy);
-                if !always && d >= self.d3.depth[i] {
+            let fy = y as f32 + 0.5;
+            // What a value is along this row, in the order `Slope::at` adds.
+            let along = |s: Slope, fx: &[f32; N]| -> [f32; N] {
+                let down = s.2 * fy;
+                std::array::from_fn(|j| s.0 + s.1 * fx[j] + down)
+            };
+            for from in (x0..x1).step_by(N) {
+                let n = ((x1 - from) as usize).min(N);
+                let at = row + from as usize;
+                let fx: [f32; N] = std::array::from_fn(|j| (from + j as i32) as f32 + 0.5);
+                let d = along(z, &fx);
+                let near = &self.d3.depth[at..at + n];
+                if !always && near.iter().zip(&d).all(|(near, d)| d >= near) {
                     continue;
                 }
-                let w = 1.0 / q.at(fx, fy);
-                let [u, tv, r, g, b, a] = v.map(|s| s.at(fx, fy) * w);
-                let mut c = [r, g, b].map(|v| v.clamp(0.0, 1.0));
-                let mut a = a.clamp(0.0, 255.0);
-                if let Some(tex) = tex {
-                    let t = tex.texel(self, (u * 65536.0).floor() as i64, (tv * 65536.0).floor() as i64);
-                    if t & 0xFF == 0 {
+                let w = along(q, &fx).map(|q| 1.0 / q);
+                let mut all = [[0f32; N]; 6];
+                for (l, s) in all.iter_mut().zip(&v) {
+                    let down = s.2 * fy;
+                    for j in 0..N {
+                        l[j] = (s.0 + s.1 * fx[j] + down) * w[j];
+                    }
+                }
+                let v = &all;
+                for j in 0..n {
+                    let i = at + j;
+                    if !always && d[j] >= self.d3.depth[i] {
                         continue;
                     }
-                    let s = rgb(t >> 8);
-                    c = std::array::from_fn(|k| c[k] * s[k]);
-                    a = a * (t & 0xFF) as f32 / 255.0;
+                    let mut c: V3 = std::array::from_fn(|k| v[2 + k][j].clamp(0.0, 1.0));
+                    let mut a = v[5][j].clamp(0.0, 255.0);
+                    if let Some(t) = sample(self, v[0][j], v[1][j]) {
+                        if t & 0xFF == 0 {
+                            continue;
+                        }
+                        let s = rgb(t >> 8);
+                        c = std::array::from_fn(|k| c[k] * s[k]);
+                        a = a * (t & 0xFF) as f32 / 255.0;
+                    }
+                    let a = (a + 0.5) as u32;
+                    if a == 0 {
+                        continue;
+                    }
+                    if keep {
+                        self.d3.depth[i] = d[j];
+                    }
+                    if let Some(fog) = &fog {
+                        c = self.d3.fogged(c, fog.at(w[j]));
+                    }
+                    self.put_rgba(i, from + j as i32, y, colour(c, a));
                 }
-                let a = (a + 0.5) as u32;
-                if a == 0 {
-                    continue;
-                }
-                if keep {
-                    self.d3.depth[i] = d;
-                }
-                let c = self.d3.fogged(c, self.d3.foggy(w, flags));
-                self.put_rgba(i, x, y, colour(c, a));
             }
         }
     }
@@ -859,10 +944,11 @@ fn project(c: Clip, hw: f32, hh: f32) -> Dot {
     Dot { x: hw + c.x * q * hw, y: hh - c.y * q * hh, z: c.z * q, q }
 }
 
+/// Corners right on the near plane would be divided by nothing.
+const HAIR: f32 = 1e-5;
+
 /// Cuts off what is nearer than the near plane.
 fn cut_near(p: &[Fat]) -> Vec<Fat> {
-    // Corners right on it would be divided by nothing.
-    const HAIR: f32 = 1e-5;
     let mut out = Vec::with_capacity(p.len() + 1);
     for (i, b) in p.iter().enumerate() {
         let a = &p[(i + p.len() - 1) % p.len()];
