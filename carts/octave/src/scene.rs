@@ -391,7 +391,7 @@ impl Scene {
     fn small(&mut self, r: &Run) {
         let s = &mut self.stamps;
         s.clear();
-        for p in self.sparks.iter().filter(|p| p.glow) {
+        for p in self.sparks.iter().filter(|p| p.glow && (p.p - self.eye).len2() > 9.0) {
             s.push(Stamp::new(p.p.arr(), p.size * (p.life * 3.0).min(1.0), shade(p.rgb, 1.0, 255)));
         }
         for x in &r.shots {
@@ -423,7 +423,7 @@ impl Scene {
         }
         d3::shapes(&d3::OCTAHEDRON, s, d3::UNLIT);
         s.clear();
-        for p in self.sparks.iter().filter(|p| !p.glow) {
+        for p in self.sparks.iter().filter(|p| !p.glow && (p.p - self.eye).len2() > 9.0) {
             s.push(Stamp::new(p.p.arr(), p.size * (p.life * 3.0).min(1.0), shade(p.rgb, 1.0, 255)));
         }
         d3::shapes(&d3::OCTAHEDRON, s, 0);

@@ -3,6 +3,7 @@
 use crate::actor::*;
 use crate::bodies::Body;
 use crate::cells::*;
+use crate::gen::GROUND;
 use crate::maths::*;
 use crate::nav::FAR;
 use crate::run::*;
@@ -264,6 +265,22 @@ impl Run {
         }
         f.stride += f.a.v.flat().len() * DT;
         self.foe_ails(f);
+        self.elbow(f);
+    }
+
+    /// Nobody stands inside anybody. One can roll past, though.
+    fn elbow(&mut self, f: &mut Foe) {
+        let to = (self.me.p - f.a.p).flat();
+        let big = f.kind == Kind::Guardian;
+        let near = f.a.r + self.me.r + if big { 3.2 } else { 1.0 } - to.len();
+        if near <= 0.0 || self.dodge > 0 || f.act == Act::Sleep || (self.me.p.y - f.a.p.y).abs() > f.a.h {
+            return;
+        }
+        let way = to.unit() * near.min(2.0);
+        self.me.v += way * if big { 5.0 } else { 1.5 };
+        if !big {
+            f.a.v += way * -3.0;
+        }
     }
 
     /// Fire, lava and being buried hurt foes as well.
@@ -472,7 +489,10 @@ impl Run {
                     V3::ZERO
                 }
                 Move::Pour => {
-                    if f.t % 14 == 1 {
+                    // Up to the knees, but it isn't to drown the hall.
+                    let l = crate::cells::LAYER;
+                    let much = || self.world.mat[GROUND as usize * l..(GROUND as usize + 16) * l].iter().filter(|&&m| m == theme.pool).count();
+                    if f.t % 14 == 1 && much() < if theme.pool == LAVA { 700 } else { 1600 } {
                         let at = self.me.p + self.rng.ball().flat() * 8.0 + v3(0.0, 15.0, 0.0);
                         for i in World::ball(at, if theme.pool == LAVA { 2.2 } else { 3.6 }) {
                             if self.world.mat[i] == AIR {

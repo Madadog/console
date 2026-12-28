@@ -12,12 +12,12 @@ use crate::stuff::*;
 
 #[derive(Default)]
 pub struct Bot {
-    pub flow: Flow,
-    pub goal: Option<V3>,
+    flow: Flow,
+    goal: Option<V3>,
     looked: u32,
     /// Where it was a while ago, to notice that it is stuck.
     was: V3,
-    pub stuck: u32,
+    stuck: u32,
     yaw: f32,
     pitch: f32,
     left: Vec<usize>,
@@ -39,8 +39,8 @@ impl Bot {
         if r.won {
             return Some(r.things.last()?.1);
         }
-        if r.boss.is_some() {
-            return None;
+        if let Some(b) = r.boss {
+            return r.foes.iter().find(|f| f.id == b).map(|f| f.a.p);
         }
         let k = of(&|t| matches!(t, Thing::Chime(_) | Thing::Chest | Thing::Shrine), &self.left);
         if r.chimes_left() > 0 || k.is_some() {
@@ -172,7 +172,9 @@ impl Bot {
                 let way = self.flow.way(&r.ground, me);
                 let straight = (g - me).flat();
                 want = if straight.len() < 5.0 || way == V3::ZERO { straight.unit() } else { way };
-                aim(self, eye + want * 10.0 - v3(0.0, 1.0, 0.0), 0.12);
+                // What is in the way may lie at its feet.
+                let low = if self.stuck > 1 || self.lost { [1.0, 7.0, 3.0][(self.turn / 50 % 3) as usize] } else { 1.0 };
+                aim(self, eye + want * 10.0 - v3(0.0, low, 0.0), 0.12);
                 if self.stuck > 1 || self.lost {
                     // Through it, or over it, or round it.
                     i.jump = self.turn % 25 == 0;

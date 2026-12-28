@@ -464,8 +464,8 @@ impl Hud {
         for (k, s) in items.iter().enumerate() {
             let y = y + k as i32 * MENU;
             if k == hover {
-                rectfill(W / 2 - 90, y - 3, 180, 13, 0xFFFFFF20);
-                gem(W / 2 - 82, y + 3, 3, GOLD, true);
+                rectfill(W / 2 - 120, y - 3, 240, 13, 0xFFFFFF20);
+                gem(W / 2 - 112, y + 3, 3, GOLD, true);
             }
             font(FONT_8X8, 1);
             text_centered(s, W / 2 + 1, y + 1, 0x000000C0);
@@ -503,7 +503,7 @@ impl Hud {
         rectfill(0, 0, W, H, 0x08060EC0);
         big("PAUSED", W / 2, 14, 2, PAPER);
         self.menu(items, hover, 40);
-        let y = 116;
+        let y = 126;
         let h = &r.hero;
         panel(12, y, 224, H - y - 10, DIM);
         small(&format!("{}, LEVEL {}", h.calling.name(), h.level), 20, y + 7, GOLD);
@@ -606,7 +606,8 @@ pub fn pause_items(s: &Settings) -> Vec<String> {
         format!("MOUSE SPEED < {:.1} >", s.speed),
         format!("MOUSE UP LOOKS {}", if s.upside { "DOWN" } else { "UP" }),
         format!("MUSIC {}", if s.music { "ON" } else { "OFF" }),
-        "START OF THE FLOOR, QUIT".into(),
+        "START THE FLOOR AGAIN".into(),
+        "QUIT. THE FLOOR STARTS OVER".into(),
     ]
 }
 

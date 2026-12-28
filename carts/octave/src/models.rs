@@ -240,8 +240,8 @@ fn guardian(m: &mut Model, f: &Foe, floor: usize, t: f32, wind: f32, struck: f32
             m.blunt(a.cos() * r + sway * 0.3, y + hover, a.sin() * r, 0.98, rgb);
         }
     }
-    m.glow(sway * 0.8, 3.6 + hover, 0.0, 1.2 + wind * 0.5, theme.lamp);
-    m.glow(0.0, 6.0 + hover, 0.0, 1.5 + (t * 2.0).sin() * 0.15 + hurt * 0.5, theme.lamp);
+    m.glow(sway * 0.8, 3.6 + hover, 0.0, 0.9 + wind * 0.4, theme.lamp);
+    m.glow(0.0, 6.0 + hover, 0.0, 1.1 + (t * 2.0).sin() * 0.1 + hurt * 0.3, theme.lamp);
     // Its head, with a crown of as many spikes as the floor is deep.
     m.blunt(0.0, 10.9 + hover, -0.3, 1.45, dark);
     let eyes = if f.act == Act::Dazed { 0x6080A0 } else { 0xFFF0A0 };

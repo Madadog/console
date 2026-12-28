@@ -14,6 +14,7 @@ single file) that builds to a WebAssembly module.
 | [`glean/`](#glean-the-example-roguelike) | An action roguelike about stacking skills and runes |
 | [`dreamlog/`](#dreamlog-the-example-adventure) | An adventure where you write down your nightmares, and change them |
 | [`rubble/`](#rubble-the-falling-sand-dungeon) | A falling-sand world and the dungeons under it, with rigid bodies |
+| [`octave/`](#octave-the-dungeon-in-3d) | A 3D dungeon of seven floors in which every cell can be broken |
 | `c/hello.c` | The same ABI from C, through `sdk/amigo.h` |
 | `wat/bounce.wat` | The raw ABI in WebAssembly text; Amigo loads `.wat` files as they are |
 
@@ -746,3 +747,78 @@ rubble/play.sh start /tmp/seat 11 0          # seed 11, with a sword
 rubble/play.sh /tmp/seat "roam 60" "hold RA 30 w20" "look /tmp/seat/now.ppm"
 rubble/play.sh film /tmp/seat                # a replay of it, to watch in amigo
 ```
+
+## OCTAVE: the dungeon in 3D
+
+`octave/` is a first-person RPG. Something has stolen the seven notes of the scale and locked them
+up in seven floors, one below the other. Go down, win them back, and sing the eighth.
+
+| | |
+|---|---|
+| ![](../docs/octave-cisterns.png) | ![](../docs/octave-unresolved.png) |
+| ![](../docs/octave-sporewood.png) | ![](../docs/octave-callings.png) |
+
+On every floor three chimes hang somewhere, and the marks at the top of the screen point to
+them. Ring all three and the gate to the guardian opens. Beat it, and the stairs down
+open, a note is free, and it teaches you a song. The floors are the Cellars, the
+Buried Court, the Cisterns, the Sporewood, the Foundry, the Glacier and the Belfry,
+laid out anew in every run.
+
+**Everything is octahedra.** The world is a lattice of octahedra with their tips cut off, half
+a metre across. Plain octahedra leave gaps between them; these fit together without any, each
+against fourteen others. Every cell is made of some stuff. Sand and rubble
+pour, water levels out, lava sets where they meet, wood and spores burn, kegs go off.
+Whatever is solid can be broken but the bedrock at the rim and round the guardian's hall, and
+what nothing holds up any more comes loose as a rigid body: it falls, rolls, breaks
+in two, hurts whoever is under it, and settles into the world again. What falls on
+foes hurts them more than most weapons do.
+
+**You** are one of four: the Warden with sword and mail, the Delver with a maul that goes through
+walls, the Hunter with a bow, or the Singer with a tuning fork. A level lets you choose one
+boon of three. Foes, chests and pedlars have weapons, mail and charms, some with up to three
+gifts. The eight songs cost breath:
+
+| | |
+|---|---|
+| Shove | Throws back foes, rocks and shots |
+| Grip | Tears out a piece of wall, or takes hold of a loose one, and throws it |
+| Ember, Frost | Fire that goes off; cold that turns water to ice and lava to stone |
+| Mend | Heals over a few breaths |
+| Rampart, Downfall | Raises a wall; brings the roof down |
+| Octave | All of them at once |
+
+If you die, the floor starts over and a third of your coins is gone. The run is kept at the top of
+each floor. If you have dug a hole that you can't get out of, the pause menu starts the floor again.
+
+| | Keyboard and mouse | Pad |
+|---|---|---|
+| Look, walk | Mouse, `W A S D`; or the arrows | D-pad or stick (it aims up and down by itself) |
+| Strike / sing | Left / right click, or `Z` / `X` | A / X |
+| Jump / dodge | `Space` / `Shift` or `C` | B / tap Y |
+| Step sideways | `A D` | hold Y |
+| Choose a song | Wheel, `1` to `8` | Select |
+| Drink a flask | `F` or `Q` | Y + A |
+| Take, open, pray, buy | `E` | Y + X |
+| Sell what lies there | `G` or `R` | Y + B |
+| Map / pause | `Tab` or `M` / `Esc` or `P` | the small one in the corner / Start |
+
+`B` on the title screen has a bot play, and `1` to `7` there show it at work on that floor.
+
+**How it is built.** `cells.rs` is the world, 96 by 96 by 48 cells, of which only those that move are
+awake. `bodies.rs` has the rigid bodies: their cells touch as balls, and impulses keep them apart.
+`gen.rs` lays out a floor and `themes.rs` says of what. `run.rs` is the game itself, `foes.rs` the
+eight kinds of foe and the seven guardians, and `bot.rs` plays it. None of these call the console.
+`mesh.rs` keeps a list of stamps for each chunk of the world, `scene.rs` draws them with
+`d3_shapes`, and `hud.rs`, `sound.rs` and `game.rs` do the rest. The tune is made up as
+it goes along, of those notes only that you have reached.
+
+```sh
+cargo test -p octave --release --target x86_64-unknown-linux-gnu
+# How a bot fares, for each calling and this many dungeons:
+SEEDS=8 cargo test -p octave --release --target x86_64-unknown-linux-gnu survey -- --ignored --nocapture
+```
+
+The tests cover the lattice, what pours and burns, bodies that stack, break and settle, that every chime,
+chest and gate can be walked to on many floors, that nothing falls apart before
+one gets there, that a run comes back as it was kept, and that a bot of
+each calling finishes the whole dungeon.

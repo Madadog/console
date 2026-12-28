@@ -176,7 +176,7 @@ impl Game {
         mouse_grab(play);
         self.grabbed = false;
         if !play {
-            snd::off(-1);
+            (0..snd::CHANNELS).for_each(snd::off);
         }
     }
 
@@ -474,6 +474,13 @@ impl Game {
                 self.keep();
             }
             4 if yes => {
+                // For whoever has dug a hole and can't get out of it.
+                self.run = self.run.again(self.run.n);
+                self.go(State::Play);
+                self.enter();
+                return self.keep_run();
+            }
+            5 if yes => {
                 self.run = Game::demo(random() as u64);
                 self.go(State::Title);
                 return self.enter();
@@ -597,9 +604,9 @@ impl Game {
                 if self.run.tick < 30 {
                     self.hud.curtain(1.0 - self.run.tick as f32 / 30.0);
                 }
-                if self.state == State::Watch {
+                if self.state == State::Watch && self.age < 240 {
                     self.hud.hint("A BOT IS PLAYING. PRESS SOMETHING TO GO BACK");
-                } else if self.run.n == 0 && self.run.boss.is_none() && self.mouse {
+                } else if self.state == State::Play && self.run.n == 0 && self.run.boss.is_none() && self.mouse {
                     if let Some(h) = HINTS.get(self.hint as usize) {
                         self.hud.hint(h);
                     }

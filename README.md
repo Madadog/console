@@ -27,6 +27,10 @@ both at any time:
 |---|---|
 | ![](docs/texture.png) | ![](docs/rubble.png) |
 
+| 3D shapes with depth, lights and fog | `octave`: a dungeon in which every cell can be broken |
+|---|---|
+| ![](docs/octave-sporewood.png) | ![](docs/octave-cisterns.png) |
+
 ![dodge](docs/dodge.png)
 
 ## Features
@@ -40,6 +44,8 @@ both at any time:
 * **Drawing:** pixels, lines, rects, rounded rects, circles, ellipses,
   triangles, and polygons (outline and filled), gradients, 4x4 fill patterns,
   clip, camera, and two built-in fonts (8x8 and 3x5) with integer scaling.
+* **3D:** triangles and stamped shapes with depth, 16 lights and fog, in the manner of
+  OpenGL but drawn by the console, so that every machine shows the same.
 * **Images:** blit from cart memory at 1/2/4/8 bpp (palette indices) or
   32 bpp (RGBA), with sub-rects, scaling, flip X/Y and 90° rotation. Sprite
   sheets, tilemaps, and direct framebuffer read/write for software renderers.
@@ -94,6 +100,7 @@ target/release/amigo carts/out/loopbox.wasm
 target/release/amigo carts/out/relay.wasm
 target/release/amigo carts/out/glean.wasm
 target/release/amigo carts/out/rubble.wasm
+target/release/amigo carts/out/octave.wasm
 target/release/amigo carts/wat/bounce.wat
 ```
 
@@ -350,6 +357,7 @@ and what their tests cover.
 | [GLEAN](carts/README.md#glean-the-example-roguelike) | An action roguelike about stacking skills and runes |
 | [DREAMLOG](carts/README.md#dreamlog-the-example-adventure) | An adventure about a nightmare diary, in which rewriting the dream changes the place |
 | [RUBBLE](carts/README.md#rubble-the-falling-sand-dungeon) | A falling-sand world of seven lands and the dungeons under them, where anything solid can be broken off and becomes a rigid body |
+| [OCTAVE](carts/README.md#octave-the-dungeon-in-3d) | A 3D dungeon of seven floors, built of octahedra that can all be broken |
 | `c/hello.c`, `wat/bounce.wat` | The same ABI from C and from raw WebAssembly text |
 
 ## In the browser
@@ -508,6 +516,33 @@ the share of light that a step into it leaves: about 0.9 for air, less for
 walls. The light that reaches each cell is added to `ambient` (0xRRGGBB) and
 written to `out` as RGBA pixels, to be stretched over the screen with `blit_xf`,
 `TEX_LINEAR` and multiply blending. RUBBLE lights its dungeon this way.
+
+**3D.** The console draws solid shapes that hide one another. It works the way
+OpenGL does: set a view, a model matrix, lights and fog, then hand over
+triangles. It is not done on the graphics card, so a frame is the same to the bit
+in a window, on a web page, in a replay and in a test, and 3D mixes with every
+other drawing function. All of it starts afresh with every frame.
+
+| Function | |
+|---|---|
+| `d3_view(m)` | Where the eye is and through what lens: a 4x4 matrix, `projection * eye` |
+| `d3_model(m)` | Where the next shapes stand |
+| `d3_light(i, x, y, z, reach, rgb, power)` | Lamp `i` of 16; with a `reach` of 0 it is a sun, and `x y z` points towards it |
+| `d3_ambient(sky, ground)` | The light from above and from below, 0xRRGGBB |
+| `d3_fog(rgb, near, far)` | What the distance fades to |
+| `d3_clear()` | Forgets the depths, so that what comes next is in front |
+| `d3_tris(ptr, bpp, w, h, corners, n, tint, flags)` | Triangles: `x y z u v rgba` for each corner. `ptr` is an image, or 0 for plain colour |
+| `d3_shapes(shape, stamps, n, flags)` | One shape many times over |
+
+Matrices are 16 `f32`s, column by column, as in OpenGL. Space is right-handed, and
+a face is seen from the side on which its corners go round anticlockwise.
+`d3_shapes` is for worlds made of cells: a shape has up to 64 corners and 32
+flat faces, and each stamp is `x y z size faces rgba`, where `faces` has a bit
+for every face that is to be drawn. The SDK's `d3` module has a cube, an
+octahedron and the cell that OCTAVE is built of, and the matrices. The flags are `UNLIT = 32`,
+`NO_FOG = 64`, `TWO_SIDED = 128`, `GHOST = 256` (is hidden, but hides nothing: for
+see-through things, drawn last), `ON_TOP = 512`, and `TEX_LINEAR` and `TEX_REPEAT`.
+In indexed mode colours are matched to the palette with a dither.
 
 How images combine with the two screen modes:
 * Indexed images on an RGBA screen are drawn through the palette.
@@ -699,6 +734,10 @@ What changed:
   Smoothed ones mix the two texel rows once per texel column, and rows blend
   eight pixels at once when they are all opaque or all clear.
 
+* 3D shapes work out each corner once per stamp, leave out faces that look away
+  before anything else, and light a face once, at its middle. A thousand stamps of
+  a cell take about 0.3 ms.
+
 With those rows and `lightmap`, drawing a frame of RUBBLE went from 4.3 ms to
 1.25 ms. `--headless` prints the time a cart spends in `update` and `draw`.
 
@@ -716,6 +755,7 @@ is the wasm interpreter running the game's own code.
 host/     the console
   src/gfx.rs       framebuffer, primitives, blitting, palette, blending
   src/gfx/tex.rs   textured shapes: affine blits, polygons, triangles
+  src/gfx/d3.rs    3D: depth, lights, fog, triangles and stamped shapes
   src/audio.rs     the sound chip (wavetables, noise, BLEP, filters, the mix)
   src/audio/modular.rs   envelopes, LFOs, the sequencer, patch cords
   src/audio/pcm.rs       sample slots and their playback
@@ -735,7 +775,7 @@ host/     the console
   src/shell.rs     switches between the browser and a running cart
   src/bench.rs     `--bench`
 sdk/      amigo-sdk crate (Rust bindings) + amigo.h (C bindings)
-carts/    example carts: showcase, plasma, dodge, sixfold, loopbox, relay, glean, dreamlog, rubble (Rust), wat/, c/
+carts/    example carts: showcase, plasma, dodge, sixfold, loopbox, relay, glean, dreamlog, rubble, octave (Rust), wat/, c/
   README.md              what each cart is and how it plays
   sixfold/src/sim.rs     platformer rules and physics (native-testable)
   sixfold/src/levels.rs  stage maps (ASCII)
@@ -752,6 +792,10 @@ carts/    example carts: showcase, plasma, dodge, sixfold, loopbox, relay, glean
   rubble/src/lands.rs    the open country on top
   rubble/src/ragdoll.rs  bodies gone limp
   rubble/src/save.rs     what is kept of a run, as bytes, with `keep.rs`
+  octave/src/cells.rs    the lattice of octahedra, and what pours in it (native-testable)
+  octave/src/bodies.rs   what has broken off and falls
+  octave/src/run.rs      the rules of the game, with `foes.rs`, `hero.rs`, `items.rs`
+  octave/src/scene.rs    draws it with the 3D functions (wasm only)
 ```
 
 Run the tests with `cargo test`. They cover:

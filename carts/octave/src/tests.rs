@@ -212,7 +212,6 @@ mod play {
     use crate::nav::*;
     use crate::run::*;
     use crate::save::*;
-    use crate::stuff::*;
 
     /// Plays on until the dungeon is done, or for so many minutes.
     fn through(seed: u64, c: Calling, minutes: u32, say: bool) -> Run {
@@ -260,22 +259,6 @@ mod play {
         }
         if say && r.phase != Phase::Done {
             println!("  {c:?} {seed}: gave up on floor {}, at {:?} ({:?}), {} chimes left, won {}", r.n + 1, r.me.p, r.phase, r.chimes_left(), r.won);
-            println!("{:?} foes {:?} way {:?} stuck {}", bot.goal, r.foes.iter().filter(|f| f.act != crate::foes::Act::Sleep).map(|f| (f.kind, f.act, f.hp, f.a.p)).collect::<Vec<_>>(), bot.flow.way(&r.ground, r.me.p), bot.stuck);
-            for _ in 0..90 {
-                let i = bot.play(&r);
-                r.tick(&i);
-                if r.tick % 6 == 0 { println!("{:?} v {:?} g {} s {} b {} want {:.1} {:.1} yaw {:.2} {:.2} jump {} strike {} bodies {:?} faced {:?} cues {:?}", r.me.p.arr(), r.me.v.arr(), r.me.ground, r.me.stuck, r.me.bumped, i.ahead, i.side, i.yaw, i.pitch, i.jump, i.strike, r.bodies.list.iter().filter(|b| (b.pos - r.me.p).len() < b.radius + 8.0).map(|b| (b.pos.arr(), b.radius, b.cells.len())).collect::<Vec<_>>(), r.faced(), r.cues); }
-            }
-            for y in (8..32).rev() { println!("{y:2} {}   {}", (-20..20).map(|x| { let m = r.world.at(v3(r.me.p.x + x as f32, y as f32, r.me.p.z)); if m == AIR { '.' } else { (b'a' + m) as char } }).collect::<String>(), (-20..20).map(|x| { let m = r.world.at(v3(r.me.p.x, y as f32, r.me.p.z + x as f32)); if m == AIR { '.' } else { (b'a' + m) as char } }).collect::<String>()); }
-            let (mx, mz) = (r.me.p.x as i32 / 2, r.me.p.z as i32 / 2);
-            for z in mz - 20..mz + 20 {
-                println!("{:3} {}", z * 2, (mx - 30..mx + 30).map(|x| {
-                    if (x, z) == (mx, mz) { return '@'; }
-                    if !(0..96).contains(&x) || !(0..96).contains(&z) { return ' '; }
-                    let m = r.ground.top[z as usize * 96 + x as usize];
-                    if m < 0 { '#' } else { (b'a' + m as u8 - 4) as char }
-                }).collect::<String>());
-            }
         }
         r
     }
@@ -336,6 +319,19 @@ mod play {
         }
     }
 
+    #[test]
+    fn a_bot_can_finish_it() {
+        std::thread::scope(|s| {
+            for c in CALLINGS {
+                s.spawn(move || {
+                    let r = through(1, c, 40, false);
+                    assert_eq!(r.phase, Phase::Done, "{c:?} is on floor {} with {} chimes left", r.n + 1, r.chimes_left());
+                    assert!(r.hero.level > 10 && r.hero.songs == SONGS.len());
+                });
+            }
+        });
+    }
+
     /// How a bot fares: `SEEDS=2 cargo test ... survey --ignored --nocapture`
     #[test]
     #[ignore]
@@ -350,23 +346,6 @@ mod play {
                 });
             }
         });
-    }
-}
-#[test]
-#[ignore]
-fn trace() {
-    use crate::{bot::*, hero::*, run::*};
-    let mut r = Run::new(1, Hero::new(Calling::Warden), 0);
-    let mut bot = Bot::default();
-    println!("{:?}", r.me.p);
-    for t in 0..5400 {
-        let i = bot.play(&r);
-        r.tick(&i);
-        for c in &r.cues { if !matches!(c, Cue::Step | Cue::Knock(..)) { println!("   {t} {c:?}"); } }
-        if t % 60 == 0 {
-            let near = r.foes.iter().min_by(|a, b| (a.a.p - r.me.p).len().total_cmp(&(b.a.p - r.me.p).len()));
-            println!("{t} {:?} hp {:.0} ground {} stuck {} goal {:?} foe {:?}", r.me.p.arr(), r.hero.hp, r.me.ground, r.me.stuck, bot.goal.map(|g| g.arr()), near.map(|f| (f.kind, f.act, f.hp, (f.a.p - r.me.p).arr())));
-        }
     }
 }
 #[test]

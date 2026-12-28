@@ -138,7 +138,10 @@ impl Actor {
             if !self.blocked(w, b, up, STEP_UP).0 {
                 self.p = up;
             } else if out != V3::ZERO {
-                self.p += out * 0.35;
+                // Upwards only if there is somewhere to come out: not on and on
+                // through the rock to the top of the world.
+                let open = (2..10).any(|k| !self.blocked(w, b, v3(self.p.x, self.p.y + k as f32, self.p.z), STEP_UP).0);
+                self.p += if open { out } else { v3(out.x, out.y.min(0.0), out.z) } * 0.35;
                 self.stuck = w.firm_at(mid);
             } else {
                 self.stuck = true;
