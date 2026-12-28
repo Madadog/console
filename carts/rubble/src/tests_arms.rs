@@ -848,6 +848,26 @@ fn bosses_drop_a_mod_and_a_tool() {
     assert_eq!((r.p.mods.len(), r.p.tools.len()), (1, 1));
 }
 
+/// The mods and tools left by this many elites that die on a floor with a twist.
+fn left_by(n: i32, twist: Twist) -> (usize, usize) {
+    let mut r = lab(Class::Sword);
+    r.route.twist = twist;
+    let m = Mob::new(Foe::Skeleton, Some(Elite::Swift), 2, 290.0, 300.0);
+    (0..n).for_each(|_| r.drop_loot(&m, 290.0, 300.0));
+    let mods = r.loot.iter().filter(|l| matches!(l.0, Loot::Mod(_))).count();
+    (mods, r.loot.len() - mods)
+}
+
+/// Every foe is an elite there: with what elites drop elsewhere, one floor would
+/// fill a weapon with mods.
+#[test]
+fn a_proud_floor_is_no_mine_of_mods() {
+    let (plain, proud) = (left_by(4000, Twist::Plain), left_by(4000, Twist::Proud));
+    println!("mods and tools: {plain:?} elsewhere, {proud:?} on proud floors");
+    assert!(proud.0 > 0 && proud.0 * 6 < plain.0);
+    assert!(proud.1 * 4 < plain.1);
+}
+
 /// Takes boons and mods as a sensible player would, for `floors` floors.
 fn build(class: Class, floors: i32) -> Run {
     let mut r = lab(class);
