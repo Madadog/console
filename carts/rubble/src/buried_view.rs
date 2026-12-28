@@ -7,7 +7,7 @@ use crate::game::*;
 use crate::gen::*;
 use crate::sim::*;
 use core::f32::consts::TAU;
-use lumen_sdk::*;
+use amigo_sdk::*;
 
 /// A loose cell's colour.
 fn grain(c: u16) -> u32 {

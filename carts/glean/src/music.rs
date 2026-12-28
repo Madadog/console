@@ -3,7 +3,7 @@
 //! the beat.
 
 use crate::score::{self, Mood, ARP, BASS, DRUM, HAT, KICK, LEAD, LOOP, PARTS, THEMES};
-use lumen_sdk::snd::{self, waves};
+use amigo_sdk::snd::{self, waves};
 
 /// The first of its channels: one for each part, in the score's order.
 const CH: i32 = 4;

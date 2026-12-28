@@ -7,8 +7,8 @@
 use super::DreamLook;
 use crate::art::*;
 use crate::maps::{self, Prop};
-use lumen_sdk::math::{cos, sin};
-use lumen_sdk::*;
+use amigo_sdk::math::{cos, sin};
+use amigo_sdk::*;
 
 /// Draws a shape as colour or as its edge, whichever pass this is.
 struct Pen {

@@ -7,8 +7,8 @@
 //!
 //! Z (A): switch mode   X (B): switch resolution   mouse: move the glow
 
-use lumen_sdk::math::{cos, sin};
-use lumen_sdk::*;
+use amigo_sdk::math::{cos, sin};
+use amigo_sdk::*;
 
 const SIZES: [(i32, i32); 2] = [(320, 180), (160, 90)];
 

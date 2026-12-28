@@ -23,7 +23,7 @@ use crate::sim::*;
 use crate::street_view::{self, StreetLook};
 use crate::words::*;
 use crate::world::*;
-use lumen_sdk::{self as sdk, *};
+use amigo_sdk::{self as sdk, *};
 use std::collections::VecDeque;
 
 const INK: u32 = sdk::rgb(0x2a, 0x26, 0x30);

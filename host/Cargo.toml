@@ -1,9 +1,13 @@
 [package]
-name = "lumen"
-description = "Lumen fantasy console: runs WASM carts"
+name = "amigo-console"
+description = "Amigo fantasy console: runs WASM carts"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+
+[[bin]]
+name = "amigo"
+path = "src/main.rs"
 
 [dependencies]
 wasmi = "2"
@@ -21,7 +25,7 @@ wasmparser = { version = "0.264", default-features = false, features = ["std", "
 
 [dev-dependencies]
 # Its constants and packers have to agree with the console.
-lumen-sdk = { path = "../sdk" }
+amigo-sdk = { path = "../sdk" }
 
 [features]
 default = ["gl", "audio", "gamepad"]

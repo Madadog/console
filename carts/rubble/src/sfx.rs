@@ -4,7 +4,7 @@
 //! places, see `ambience.rs`.
 
 use crate::beasts::Cry;
-use lumen_sdk::snd::{self, waves};
+use amigo_sdk::snd::{self, waves};
 
 #[derive(Clone, Copy)]
 enum Src {

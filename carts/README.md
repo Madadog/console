@@ -1,6 +1,6 @@
 # Example carts
 
-The carts that come with [Lumen](../README.md). Each is a small crate (or a
+The carts that come with [Amigo](../README.md). Each is a small crate (or a
 single file) that builds to a WebAssembly module.
 
 | Cart | |
@@ -14,16 +14,16 @@ single file) that builds to a WebAssembly module.
 | [`glean/`](#glean-the-example-roguelike) | An action roguelike about stacking skills and runes |
 | [`dreamlog/`](#dreamlog-the-example-adventure) | An adventure where you write down your nightmares, and change them |
 | [`rubble/`](#rubble-the-falling-sand-dungeon) | A falling-sand world and the dungeons under it, with rigid bodies |
-| `c/hello.c` | The same ABI from C, through `sdk/lumen.h` |
-| `wat/bounce.wat` | The raw ABI in WebAssembly text; Lumen loads `.wat` files as they are |
+| `c/hello.c` | The same ABI from C, through `sdk/amigo.h` |
+| `wat/bounce.wat` | The raw ABI in WebAssembly text; Amigo loads `.wat` files as they are |
 
 Build them all into `out/` and run one (from the repository root; the wasm
 target is needed once: `rustup target add wasm32-unknown-unknown`):
 
 ```sh
 carts/build.sh
-target/release/lumen carts/out/glean.wasm
-target/release/lumen carts/wat/bounce.wat
+target/release/amigo carts/out/glean.wasm
+target/release/amigo carts/wat/bounce.wat
 ```
 
 The larger carts keep their rules in a module that makes no console calls,
@@ -742,5 +742,5 @@ orders, for scripts and for anyone else who can't keep up with it live:
 ```sh
 rubble/play.sh start /tmp/seat 11 0          # seed 11, with a sword
 rubble/play.sh /tmp/seat "roam 60" "hold RA 30 w20" "look /tmp/seat/now.ppm"
-rubble/play.sh film /tmp/seat                # a replay of it, to watch in lumen
+rubble/play.sh film /tmp/seat                # a replay of it, to watch in amigo
 ```

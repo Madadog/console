@@ -7,7 +7,7 @@ use crate::gen::{DOWN, LEFT, RIGHT, UP};
 use crate::icons::{rarity_color, Icon, GOLDEN};
 use crate::sim::*;
 use core::fmt::Write;
-use lumen_sdk::*;
+use amigo_sdk::*;
 
 /// Cards: their size, and how high up they start.
 const CW: i32 = 116;

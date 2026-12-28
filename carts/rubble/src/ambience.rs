@@ -4,7 +4,7 @@
 
 use crate::atlas::Land;
 use crate::gen::{hash, Biome};
-use lumen_sdk::snd::{self, waves};
+use amigo_sdk::snd::{self, waves};
 
 /// Where one is, as far as the ear can tell.
 #[derive(Clone, Copy, PartialEq, Debug)]

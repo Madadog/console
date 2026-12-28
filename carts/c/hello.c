@@ -1,7 +1,7 @@
-/* Build: see carts/build.sh, or the clang line at the top of sdk/lumen.h */
-#include "lumen.h"
+/* Build: see carts/build.sh, or the clang line at the top of sdk/amigo.h */
+#include "amigo.h"
 static const char msg[] = "HELLO FROM C";
-void init(void) { set_mode(160, 90, LUMEN_INDEXED); }
+void init(void) { set_mode(160, 90, AMIGO_INDEXED); }
 void update(void) {}
 void draw(void) {
     cls(1);

@@ -4,7 +4,7 @@
 #   rubble/play.sh start DIR [SEED [CLASS]]   sit down (CLASS is 0 to 8)
 #   rubble/play.sh DIR ORDER...               give orders, each one an argument
 #   rubble/play.sh DIR quit
-#   rubble/play.sh film DIR [LUMEN]           make a replay of it, to watch
+#   rubble/play.sh film DIR [AMIGO]           make a replay of it, to watch
 #
 # Orders (places are as seen from the player, down is positive):
 #   roam [SECS [LOW]]     go on and fight until there is something to decide, or
@@ -22,7 +22,7 @@
 #   look FILE.ppm [W H]   a picture: the player is white, foes are red
 #
 # The same orders on the same seed always play out the same way. What was pressed
-# is written to DIR/tape; `film` has the cart play that and lumen record it, with
+# is written to DIR/tape; `film` has the cart play that and amigo record it, with
 # a mark at each new place and boss, as DIR/replays/rubble-N.replay. It takes a
 # minute to build, and then a quarter of the time that the run took or so.
 set -euo pipefail
@@ -44,16 +44,16 @@ fi
 
 if [[ ${1:-} == film && -s ${2:-}/tape ]]; then
   dir=$(cd "$2" && pwd)
-  lumen=${3:-$(dirname "$0")/../../target/release/lumen}
-  [[ -x $lumen ]] || { echo "no $lumen: build it, or say where it is"; exit 1; }
-  lumen=$(cd "$(dirname "$lumen")" && pwd)/$(basename "$lumen")
+  amigo=${3:-$(dirname "$0")/../../target/release/amigo}
+  [[ -x $amigo ]] || { echo "no $amigo: build it, or say where it is"; exit 1; }
+  amigo=$(cd "$(dirname "$amigo")" && pwd)/$(basename "$amigo")
   cd "$(dirname "$0")"
   RUBBLE_TAPE=$dir/tape cargo build --release -p rubble --features tape --target-dir ../target/tape
   cp ../target/tape/wasm32-unknown-unknown/release/rubble.wasm "$dir/"
   cd "$dir"
   # It quits by itself at the end.
-  "$lumen" rubble.wasm --headless --record --mark-traces --frames 1000000
-  "$lumen" --replays .
+  "$amigo" rubble.wasm --headless --record --mark-traces --frames 1000000
+  "$amigo" --replays .
   exit
 fi
 

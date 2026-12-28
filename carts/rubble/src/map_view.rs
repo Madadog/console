@@ -8,7 +8,7 @@ use crate::hud::*;
 use crate::lands::Ground;
 use crate::realm::{Chart, Plot, Spot};
 use crate::sim::*;
-use lumen_sdk::*;
+use amigo_sdk::*;
 use std::fmt::Write;
 
 /// Where the map starts on the screen, and how big a room is on it.

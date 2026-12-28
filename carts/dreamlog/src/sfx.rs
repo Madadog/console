@@ -31,7 +31,7 @@ use crate::samples::{self, BREATH, BREATH_OUT, EMBER, NAMES, NAME_LEN, PIANO, PI
 use crate::score::{self, amp, Loop, Note, TUNE};
 use crate::script::Who;
 use crate::words::Matter;
-use lumen_sdk::snd::{self, waves};
+use amigo_sdk::snd::{self, waves};
 
 pub use crate::score::Where;
 
@@ -375,7 +375,7 @@ pub struct Sfx {
 
 /// Numbers that needn't be the same each time.
 fn some(from: u32, to: u32) -> u32 {
-    from + (lumen_sdk::random() as u32) % (to - from).max(1)
+    from + (amigo_sdk::random() as u32) % (to - from).max(1)
 }
 
 impl Sfx {

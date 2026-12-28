@@ -1,4 +1,4 @@
-//! DREAMLOG: a top-down adventure for the Lumen console, played in two books.
+//! DREAMLOG: a top-down adventure for the Amigo console, played in two books.
 //! By day you write; by night you walk about in what you wrote.
 //!
 //! What the cart is about, and how its parts fit, is in `DESIGN.md`. Every
@@ -51,7 +51,7 @@ mod street_view;
 mod cart {
     use crate::art::{H, W};
     use crate::game::Game;
-    use lumen_sdk::*;
+    use amigo_sdk::*;
 
     struct Dreamlog(Game);
 

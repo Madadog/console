@@ -3,7 +3,7 @@
 
 use crate::save::*;
 use crate::sim::*;
-use lumen_sdk::save;
+use amigo_sdk::save;
 
 /// Frames between one time and the next, and until the first.
 const OFTEN: u32 = 60 * 15;

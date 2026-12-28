@@ -9,8 +9,8 @@ pub use papers::*;
 use crate::art::*;
 use crate::script::{ENTRIES, LAST_LINE, LAST_WRITTEN};
 use crate::words::*;
-use lumen_sdk::math::{cos, sin};
-use lumen_sdk::*;
+use amigo_sdk::math::{cos, sin};
+use amigo_sdk::*;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Hand {

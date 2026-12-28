@@ -8,7 +8,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-lumen-sdk.workspace = true
+amigo-sdk.workspace = true
 
 [features]
 # Keys for looking around while working on it: see `Game::debug`.

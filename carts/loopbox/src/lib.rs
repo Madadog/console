@@ -8,9 +8,9 @@
 //! use the wheel on them). Click a track to edit it, its M box to mute it.
 //! Keys: Space play/stop, 1-4 pick a track, C clear the track.
 
-use lumen_sdk::math::{cos, sin};
-use lumen_sdk::snd::{self, waves};
-use lumen_sdk::*;
+use amigo_sdk::math::{cos, sin};
+use amigo_sdk::snd::{self, waves};
+use amigo_sdk::*;
 
 const W: i32 = 320;
 const H: i32 = 180;
@@ -248,12 +248,12 @@ impl Loopbox {
             }
         }
         buf[i] = (self.tempo * 255.0) as u8;
-        lumen_sdk::save(&buf);
+        amigo_sdk::save(&buf);
     }
 
     fn load(&mut self) {
         let mut buf = [0u8; 4 * (STEPS + 6) + 1];
-        if lumen_sdk::load(&mut buf) != Some(buf.len()) {
+        if amigo_sdk::load(&mut buf) != Some(buf.len()) {
             return;
         }
         let mut i = 0;

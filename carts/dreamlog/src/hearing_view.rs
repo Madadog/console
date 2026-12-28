@@ -4,8 +4,8 @@
 use crate::art::*;
 use crate::hearing::{Hearing, Part};
 use crate::script::{Heard, Who, TAPE};
-use lumen_sdk::math::sin;
-use lumen_sdk::*;
+use amigo_sdk::math::sin;
+use amigo_sdk::*;
 
 const WALL: u32 = hex(0xb9b6a4);
 const FLOOR: u32 = hex(0x8f7f6a);

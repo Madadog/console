@@ -2,8 +2,8 @@
 
 use super::presence::who;
 use crate::art::*;
-use lumen_sdk::math::{cos, sin};
-use lumen_sdk::*;
+use amigo_sdk::math::{cos, sin};
+use amigo_sdk::*;
 
 /// `k` 0 to 1 brings it in. The text box goes over the bottom of it.
 pub fn draw_meeting(place: usize, k: f32, t: u32) {

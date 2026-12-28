@@ -3,7 +3,7 @@
 //! buttons going and listens to its sound calls.
 
 use crate::audio::{modular, modular::src, VOICES};
-use crate::cart::{self, Options, Runtime, SoundCall};
+use crate::cart::{self, is_ours, Options, Runtime, SoundCall};
 use crate::input::{key, Input};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
@@ -196,7 +196,7 @@ fn read_code(bytes: &[u8]) -> Result<Code, wasmparser::BinaryReaderError> {
                 for import in s.into_imports() {
                     let import = import?;
                     let (TypeRef::Func(ty) | TypeRef::FuncExact(ty)) = import.ty else { continue };
-                    if import.module == "lumen" && import.name.starts_with("snd_") {
+                    if is_ours(import.module) && import.name.starts_with("snd_") {
                         code.sound.insert(import.name.to_string());
                         let args = types.sub_type_at(ty).and_then(|t| types.sub_type_arity(t)).map_or(0, |a| a.0);
                         if !NO_CHANNEL.contains(&import.name) {
@@ -610,7 +610,7 @@ mod tests {
     use crate::cart::tests::sound_cart;
 
     fn lint(name: &str, wat: &str) -> Vec<Finding> {
-        let dir = std::env::temp_dir().join(format!("lumen-lint-{}-{name}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("amigo-lint-{}-{name}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("cart.wat");
         std::fs::write(&path, wat).unwrap();
@@ -671,10 +671,10 @@ mod tests {
         let found = lint(
             "imports",
             r#"(module
-                (import "lumen" "snd_theremin" (func (param i32)))
+                (import "amigo" "snd_theremin" (func (param i32)))
                 (import "wasi_snapshot_preview1" "fd_write" (func (param i32 i32 i32 i32) (result i32)))
-                (import "lumen" "snd_on" (func (param f64)))
-                (import "lumen" "snd_off" (func (param i32)))
+                (import "amigo" "snd_on" (func (param f64)))
+                (import "amigo" "snd_off" (func (param i32)))
                 (func (export "update")))"#,
         );
         assert_eq!(found.len(), 3, "{found:?}");

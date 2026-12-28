@@ -3,7 +3,7 @@
 use crate::game::*;
 use crate::sim::*;
 use crate::yard::*;
-use lumen_sdk::*;
+use amigo_sdk::*;
 
 impl Game {
     /// Walls, what hangs on them, and trees far off: whatever is in sight.
