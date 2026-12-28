@@ -54,8 +54,8 @@ export class Card {
   }
 
   empty() {
-    for (const b of this.meshes?.values() ?? []) this.gl.deleteBuffer(b);
-    for (const t of this.images?.values() ?? []) this.gl.deleteTexture(t);
+    for (const b of this.meshes?.values() ?? []) this.gl?.deleteBuffer(b);
+    for (const t of this.images?.values() ?? []) this.gl?.deleteTexture(t);
     this.meshes = new Map();
     this.images = new Map();
     /** The mesh the vertex pointers are set to. */
@@ -65,13 +65,13 @@ export class Card {
   /** Whether there is a card, looking for one the first time. */
   ready() {
     if (this.gl?.isContextLost()) {
-      // Phones do this to pages in the background. The console draws the 3D
-      // itself then, until a cart is started again.
+      // Phones do this to pages in the background. What the console sent is
+      // gone, so it draws this cart's 3D itself from here on. The next gets
+      // a new card, if there is one.
+      const sent = this.meshes.size + this.images.size;
       this.gl = null;
-      this.meshes = new Map();
-      this.images = new Map();
-      this.size = null;
-      return false;
+      this.empty();
+      if (sent) return false;
     }
     if (this.gl) return true;
     try {

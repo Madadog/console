@@ -7,6 +7,7 @@ single file) that builds to a WebAssembly module.
 |---|---|
 | `showcase/` | Every drawing function, in every resolution, in both colour modes |
 | `plasma/` | One effect two ways: per-pixel RGBA with additive glows, and indexed palette cycling |
+| `solids/` | Textured meshes, lamps and fog in GL mode, and the same in software to compare |
 | `dodge/` | A small complete game in indexed 160x144: sprites, a tilemap, fill patterns, a saved high score |
 | [`loopbox/`](#loopbox-the-mouse-and-sound-demo) | A four-track step sequencer played with the mouse |
 | [`sixfold/`](#sixfold-the-example-platformer) | A platformer with six characters and nine stages |

@@ -1431,6 +1431,7 @@ pub(crate) mod tests {
         let corners: String = at.iter().map(|p| p.map(f).concat() + &f(0.0) + &f(0.0) + &w(0x112233FF)).collect();
         let shape = w(3) + &w(1) + &at.map(|p| p.map(f).concat()).concat() + &[3, 0, 1, 2].map(w).concat();
         let stamp = [0.0, 0.0, 0.0, 1.0].map(f).concat() + &w(1) + &w(0x445566FF);
+        let place = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0].map(f).concat() + &w(0xFFFF00FF);
         let cart = |call: &str| {
             format!(
                 r#"(module
@@ -1438,22 +1439,45 @@ pub(crate) mod tests {
                 (import "amigo" "d3_view" (func $view (param i32)))
                 (import "amigo" "d3_tris" (func $tris (param i32 i32 i32 i32 i32 i32 i32 i32)))
                 (import "amigo" "d3_shapes" (func $shapes (param i32 i32 i32 i32)))
+                (import "amigo" "d3_image" (func $image (param i32 i32 i32 i32 i32)))
+                (import "amigo" "d3_mesh" (func $mesh (param i32 i32 i32 i32 i32 i32)))
                 (memory (export "memory") 1)
                 (data (i32.const 0) "{unit}") (data (i32.const 64) "{corners}")
                 (data (i32.const 200) "{shape}") (data (i32.const 300) "{stamp}")
-                (func (export "init") (drop (call $set_mode (i32.const 32) (i32.const 32) (i32.const 1))))
+                (data (i32.const 400) "{place}") (data (i32.const 500) "\ff\80\ff\ff")
+                (func (export "init") (drop (call $set_mode (i32.const 32) (i32.const 32) (i32.const 2))))
                 (func (export "draw") (call $view (i32.const 0)) {call}))"#
             )
         };
         let tris = |n: i32| format!("(call $tris (i32.const 0) (i32.const 0) (i32.const 0) (i32.const 0) (i32.const 64) (i32.const {n}) (i32.const -1) (i32.const 32))");
         let shapes = |s: i32, n: i32| format!("(call $shapes (i32.const {s}) (i32.const 300) (i32.const {n}) (i32.const 32))");
         // Two frames, as the second must not find the first one in its way.
-        for (name, call, c) in [("d3_tris", tris(3), 0x112233FF), ("d3_shapes", shapes(200, 1), 0x445566FF)] {
+        let image = |ptr: i32| format!("(call $image (i32.const {ptr}) (i32.const 32) (i32.const 1) (i32.const 1) (i32.const 1))");
+        let mesh = |n: i32, places: i32, count: i32| format!("(call $mesh (i32.const 64) (i32.const {n}) (i32.const 1) (i32.const {places}) (i32.const {count}) (i32.const 32))");
+        let seen = [
+            ("d3_tris", tris(3), 0x112233FF),
+            ("d3_shapes", shapes(200, 1), 0x445566FF),
+            // As it is, tinted, and cut out of an image too.
+            ("d3_mesh", mesh(3, 0, 0), 0x112233FF),
+            ("d3_mesh2", mesh(3, 400, 1), 0x112200FF),
+            ("d3_mesh3", image(500) + &mesh(3, 0, 0), 0x111133FF),
+            ("d3_mesh4", mesh(3, 400, 0), 0x000000FF),
+        ];
+        for (name, call, c) in seen {
             let rt = run_wat(name, &cart(&call), 2);
             assert!(rt.error.is_none(), "{:?}", rt.error);
             assert_eq!(rt.console().gfx.pget(20, 20), c, "{name}");
+            assert_eq!(rt.console().gfx.mode_number(), 2);
         }
-        for (name, call, why) in [("d3_oob", tris(6000), "out of bounds"), ("d3_oob2", shapes(200, 6000), "out of bounds"), ("d3_bad", shapes(8, 1), "a shape with")] {
+        let wrong = [
+            ("d3_oob", tris(6000), "out of bounds"),
+            ("d3_oob2", shapes(200, 6000), "out of bounds"),
+            ("d3_oob3", mesh(6000, 0, 0), "out of bounds"),
+            ("d3_oob4", mesh(3, 400, 6000), "out of bounds"),
+            ("d3_oob5", image(65534), "outside cart memory"),
+            ("d3_bad", shapes(8, 1), "a shape with"),
+        ];
+        for (name, call, why) in wrong {
             assert!(run_wat(name, &cart(&call), 1).error.unwrap().contains(why), "{name}");
         }
     }

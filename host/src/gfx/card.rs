@@ -12,6 +12,9 @@
 //! none, as in tests, headless runs and on background threads, `d3` draws
 //! instead. Carts can't tell, so replays stay on course either way.
 
+// Builds without the gl window have no card to plug in.
+#![cfg_attr(not(test), allow(dead_code))]
+
 use super::d3::{Corner, Mat4, Mesh, Picture, Place, Shape, Stamp, FACE_CORNERS};
 use super::*;
 use std::cell::RefCell;
@@ -592,3 +595,154 @@ void main() {
     gl_FragColor = c;
 }
 "#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::rc::Rc;
+
+    /// Writes down what it's told, and draws one red pixel a call.
+    #[derive(Default)]
+    struct Paper(Rc<RefCell<Vec<String>>>, Vec<u32>, usize, bool);
+
+    impl Card for Paper {
+        fn show(&mut self, _: i32, _: i32, pixels: &[u32]) -> bool {
+            self.0.borrow_mut().push("show".into());
+            (self.1, self.2) = (pixels.to_vec(), 0);
+            !self.3
+        }
+        fn take(&mut self, _: i32, _: i32, pixels: &mut [u32]) -> bool {
+            self.0.borrow_mut().push("take".into());
+            pixels.copy_from_slice(&self.1);
+            true
+        }
+        fn clear_depth(&mut self) {
+            self.0.borrow_mut().push("clear".into());
+        }
+        fn mesh(&mut self, id: u32, corners: &[Vertex]) {
+            self.0.borrow_mut().push(format!("mesh {id} of {}", corners.len()));
+        }
+        fn image(&mut self, id: u32, w: u32, h: u32, rgba: &[u8]) {
+            assert_eq!(rgba.len() as u32, w * h * 4);
+            self.0.borrow_mut().push(format!("image {id}"));
+        }
+        fn drop_mesh(&mut self, id: u32) {
+            self.0.borrow_mut().push(format!("drop mesh {id}"));
+        }
+        fn drop_image(&mut self, id: u32) {
+            self.0.borrow_mut().push(format!("drop image {id}"));
+        }
+        fn draw(&mut self, d: &Draw) {
+            self.0.borrow_mut().push(format!("draw {} x{} image {}", d.mesh, d.copies.len(), d.image));
+            self.1[self.2] = 0xFF0000FFu32.to_be();
+            self.2 += 1;
+        }
+    }
+
+    fn gl() -> Gfx {
+        let mut g = Gfx::new(16, 16, ColorMode::Rgba);
+        g.set_mode_number(16, 16, MODE_GL).unwrap();
+        g
+    }
+
+    /// A triangle that covers the middle of the screen.
+    fn corners(rgba: u32) -> Vec<u8> {
+        [[-1f32, -1.0], [1.0, -1.0], [0.0, 1.0]]
+            .iter()
+            .flat_map(|p| [p[0].to_bits(), p[1].to_bits(), 0, (p[0] + 1.0).to_bits(), 0, rgba])
+            .flat_map(u32::to_le_bytes)
+            .collect()
+    }
+
+    #[test]
+    fn what_stays_the_same_is_sent_once() {
+        let said = Rc::new(RefCell::new(Vec::new()));
+        plug_in(Box::new(Paper(said.clone(), Vec::new(), 0, false)));
+        let heard = || std::mem::take(&mut *said.borrow_mut());
+        let mut g = gl();
+        let (c, texels) = (corners(!0), [255u8; 16]);
+        let src = Src::new(&texels, 0, 32, 2, 2).unwrap();
+        let tex = Tex { src: &src, x: 0, y: 0, w: 2, h: 2, flags: 0, tint: !0 };
+        let frame = |g: &mut Gfx, version| {
+            g.frame_start();
+            g.cls(0x000000FF);
+            g.d3_image(Some(Picture { ptr: 5, bpp: 32, w: 2, h: 2, version: 1 }));
+            for _ in 0..2 {
+                g.d3_mesh(&Mesh::new(64, 3, version), Some(&tex), &c, &[Place::HERE; 2], 0);
+            }
+            g.settle();
+        };
+        assert!(g.d3_needs(&Mesh::new(64, 3, 1)));
+        frame(&mut g, 1);
+        assert_eq!(heard(), ["show", "clear", "image 1", "mesh 2 of 3", "draw 2 x2 image 1", "draw 2 x2 image 1", "take"]);
+        assert_eq!([g.pget(0, 0), g.pget(1, 0), g.pget(2, 0)], [0xFF0000FF, 0xFF0000FF, 0xFF]);
+        assert!(!g.d3_needs(&Mesh::new(64, 3, 1)) && g.d3_needs(&Mesh::new(64, 3, 2)));
+        frame(&mut g, 1);
+        assert_eq!(heard(), ["show", "clear", "draw 2 x2 image 1", "draw 2 x2 image 1", "take"]);
+        frame(&mut g, 2);
+        assert_eq!(heard()[2..4], ["mesh 2 of 3", "draw 2 x2 image 1"]);
+        // Another cart's are its own, though they are at the same address.
+        assert!(gl().d3_needs(&Mesh::new(64, 3, 2)));
+        // Nothing asks for the screen when all of it is painted over.
+        g.d3_mesh(&Mesh::new(64, 3, 2), None, &c, &[Place::HERE], 0);
+        g.cls(0xFF);
+        g.settle();
+        assert!(!heard().contains(&"take".to_string()));
+        for _ in 0..KEEP + 2 * SWEEP {
+            g.frame_start();
+        }
+        let mut last = heard();
+        last.sort();
+        assert_eq!(last, ["drop image 1", "drop mesh 2"]);
+        // Version 0 is sent every time.
+        assert!(g.d3_needs(&Mesh::new(64, 3, 0)));
+        frame(&mut g, 0);
+        assert_eq!(heard().iter().filter(|s| *s == "mesh 0 of 3").count(), 2);
+    }
+
+    #[test]
+    fn without_a_card_or_when_it_is_gone_the_console_draws() {
+        let c = corners(0x20C040FF);
+        let draw = |g: &mut Gfx| {
+            g.frame_start();
+            g.cls(0xFF);
+            g.d3_mesh(&Mesh::new(64, 3, 1), None, &c, &[Place::HERE], d3::UNLIT);
+            g.settle();
+            (g.pget(8, 8), g.look())
+        };
+        let mut plain = Gfx::new(16, 16, ColorMode::Rgba);
+        let want = draw(&mut plain);
+        assert_eq!(want.0, 0x20C040FF);
+        let mut g = gl();
+        let alone = draw(&mut g);
+        assert_eq!(alone.0, want.0);
+        plug_in(Box::new(Paper(Default::default(), Vec::new(), 0, true)));
+        assert_eq!(draw(&mut g), alone);
+        assert!(!plugged_in());
+        // What replays compare is the same with a card that draws otherwise.
+        plug_in(Box::new(Paper::default()));
+        let other = draw(&mut g);
+        assert!(other.0 != alone.0 && other.1 == alone.1);
+        // And not when something else is drawn, or in another place.
+        g.d3_mesh(&Mesh::new(64, 3, 2), None, &c, &[Place::HERE], d3::UNLIT);
+        assert_ne!(g.look(), alone.1);
+        // Once all is painted over, it's the pixels again.
+        (g.cls(0xFF), plain.cls(0xFF));
+        assert_eq!(g.look(), plain.look());
+    }
+
+    #[test]
+    fn a_state_keeps_the_mode() {
+        let mut g = gl();
+        for drawn in [false, true] {
+            if drawn {
+                g.d3_mesh(&Mesh::new(64, 3, 1), None, &corners(!0), &[Place::HERE], 0);
+            }
+            let mut e = crate::state::Enc::default();
+            g.save_state(&mut e);
+            let mut h = Gfx::new(16, 16, ColorMode::Indexed);
+            h.load_state(&mut crate::state::Dec::new(&e.buf)).unwrap();
+            assert_eq!((h.mode_number(), h.shown_by_card, h.pget(8, 8)), (MODE_GL, drawn, g.pget(8, 8)));
+        }
+    }
+}

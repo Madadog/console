@@ -31,6 +31,10 @@ both at any time:
 |---|---|
 | ![](docs/octave-sporewood.png) | ![](docs/octave-cisterns.png) |
 
+| `solids`: textured meshes on the graphics card, still at 480x270 |
+|---|
+| ![](docs/solids.png) |
+
 ![dodge](docs/dodge.png)
 
 ## Features
@@ -45,7 +49,8 @@ both at any time:
   triangles, and polygons (outline and filled), gradients, 4x4 fill patterns,
   clip, camera, and two built-in fonts (8x8 and 3x5) with integer scaling.
 * **3D:** triangles and stamped shapes with depth, 16 lights and fog, in the manner of
-  OpenGL but drawn by the console, so that every machine shows the same.
+  OpenGL but drawn by the console, so that every machine shows the same. Or, in
+  [GL mode](#gl-mode), drawn by the graphics card, for bigger scenes.
 * **Images:** blit from cart memory at 1/2/4/8 bpp (palette indices) or
   32 bpp (RGBA), with sub-rects, scaling, flip X/Y and 90° rotation. Sprite
   sheets, tilemaps, and direct framebuffer read/write for software renderers.
@@ -101,6 +106,7 @@ target/release/amigo carts/out/relay.wasm
 target/release/amigo carts/out/glean.wasm
 target/release/amigo carts/out/rubble.wasm
 target/release/amigo carts/out/octave.wasm
+target/release/amigo carts/out/solids.wasm
 target/release/amigo carts/wat/bounce.wat
 ```
 
@@ -351,6 +357,7 @@ and what their tests cover.
 | Cart | |
 |---|---|
 | `showcase`, `plasma`, `dodge` | Small demos of drawing, both colour modes, and a first game |
+| `solids` | An island of textured meshes, on the graphics card or in software at the press of a button |
 | [LOOPBOX](carts/README.md#loopbox-the-mouse-and-sound-demo) | A four-track step sequencer played with the mouse |
 | [SIXFOLD](carts/README.md#sixfold-the-example-platformer) | A platformer with six characters and nine stages |
 | [RELAY](carts/README.md#relay-the-example-shooter) | A first-person shooter |
@@ -447,7 +454,7 @@ current blend mode.
 ### System
 | Function | Notes |
 |---|---|
-| `set_mode(w, h, mode) -> i32` | `mode` 0 = indexed, 1 = RGBA. Size from 16x16 to 1280x720. Clears the screen and resets draw state. Returns -1 if rejected. |
+| `set_mode(w, h, mode) -> i32` | `mode` 0 = indexed, 1 = RGBA, 2 = RGBA with [3D on the graphics card](#gl-mode). Size from 16x16 to 1280x720. Clears the screen and resets draw state. Returns -1 if rejected. |
 | `width()`, `height()`, `color_mode()` | |
 | `set_fps(fps)` | 1–240 |
 | `time() -> f64`, `frame() -> i32` | Deterministic game time (advances 1/fps each frame) |
@@ -519,7 +526,7 @@ written to `out` as RGBA pixels, to be stretched over the screen with `blit_xf`,
 
 **3D.** The console draws solid shapes that hide one another. It works the way
 OpenGL does: set a view, a model matrix, lights and fog, then hand over
-triangles. It is not done on the graphics card, so a frame is the same to the bit
+triangles. Unless a cart asks for [GL mode](#gl-mode), it is not done on the graphics card, so a frame is the same to the bit
 in a window, on a web page, in a replay and in a test, and 3D mixes with every
 other drawing function. All of it starts afresh with every frame.
 
@@ -533,6 +540,8 @@ other drawing function. All of it starts afresh with every frame.
 | `d3_clear()` | Forgets the depths, so that what comes next is in front |
 | `d3_tris(ptr, bpp, w, h, corners, n, tint, flags)` | Triangles: `x y z u v rgba` for each corner. `ptr` is an image, or 0 for plain colour |
 | `d3_shapes(shape, stamps, n, flags)` | One shape many times over |
+| `d3_image(ptr, bpp, w, h, version)` | The image that the meshes after it are cut out of; `bpp` 0 is none |
+| `d3_mesh(corners, n, version, places, count, flags)` | Triangles that stay the same for many frames, at `count` places. `places` is 0 for one copy as it is |
 
 Matrices are 16 `f32`s, column by column, as in OpenGL. Space is right-handed, and
 a face is seen from the side on which its corners go round anticlockwise.
@@ -543,6 +552,41 @@ octahedron and the cell that OCTAVE is built of, and the matrices. The flags are
 `NO_FOG = 64`, `TWO_SIDED = 128`, `GHOST = 256` (is hidden, but hides nothing: for
 see-through things, drawn last), `ON_TOP = 512`, and `TEX_LINEAR` and `TEX_REPEAT`.
 In indexed mode colours are matched to the palette with a dither.
+
+A mesh has the corners of `d3_tris`, and each of its places is 12 `f32`s, where the
+three axes and the middle go, and an `rgba` that tints it.
+
+#### GL mode
+`set_mode(w, h, 2)`, `Mode::Gl` in the SDK, is an RGBA screen on which the graphics
+card draws the 3D. The screen is as small as ever, 1280x720 at most, and everything
+else works as in RGBA mode: 2D goes under and over the 3D, and every blend mode,
+`pget` and screenshots see all of it.
+
+What stays the same for many frames is kept on the card. It goes by `version`: when
+the corners of a mesh or the pixels of an image change, or others take their place in
+memory, pass another number (`d3::fresh()` has a new one each time). With 0
+nothing is kept. There is nothing to free, and since all of it is still in the cart's
+memory, save states and replays work as ever.
+
+Taking the screen to the card and back costs a little, so draw all the 3D
+in one go, with 2D before and after it but not in between.
+
+What GL mode can't promise:
+
+* **The same pixels everywhere.** Cards round differently, and light is worked out
+  for each pixel rather than each corner or face, so lamps look smoother than in
+  software. A cart shouldn't decide anything by `pget` or `fb_read` of 3D, or
+  its replays go astray.
+* **That there is a card.** Headless runs (so also `--video` and tests), the
+  previews in the cart browser, the `minifb` window, OpenGL older than 3 and browsers
+  without WebGL 2 draw the same calls in software: the same picture but for
+  those details, and slower for big scenes. Carts aren't told. The overlay (F10)
+  says `GL`, or `GL (IN SOFTWARE)`.
+* **That a replay looked the same to the pixel.** For frames with 3D in this mode, replays
+  compare what the cart asked to have drawn in 3D, not the pixels. They still notice
+  when a game goes another way, but not a change in 2D alone.
+
+RGBA and indexed mode are as they were, to the bit.
 
 How images combine with the two screen modes:
 * Indexed images on an RGBA screen are drawn through the palette.
@@ -755,7 +799,9 @@ is the wasm interpreter running the game's own code.
 host/     the console
   src/gfx.rs       framebuffer, primitives, blitting, palette, blending
   src/gfx/tex.rs   textured shapes: affine blits, polygons, triangles
-  src/gfx/d3.rs    3D: depth, lights, fog, triangles and stamped shapes
+  src/gfx/d3.rs    3D: depth, lights, fog, triangles, stamped shapes and meshes
+  src/gfx/card.rs  the same on a graphics card: what is kept there, and the shaders
+  src/card_gl.rs   the card of the gl window; web/site/card.js is that of a browser
   src/audio.rs     the sound chip (wavetables, noise, BLEP, filters, the mix)
   src/audio/modular.rs   envelopes, LFOs, the sequencer, patch cords
   src/audio/pcm.rs       sample slots and their playback
@@ -775,7 +821,7 @@ host/     the console
   src/shell.rs     switches between the browser and a running cart
   src/bench.rs     `--bench`
 sdk/      amigo-sdk crate (Rust bindings) + amigo.h (C bindings)
-carts/    example carts: showcase, plasma, dodge, sixfold, loopbox, relay, glean, dreamlog, rubble, octave (Rust), wat/, c/
+carts/    example carts: showcase, plasma, dodge, sixfold, loopbox, relay, glean, dreamlog, rubble, octave, solids (Rust), wat/, c/
   README.md              what each cart is and how it plays
   sixfold/src/sim.rs     platformer rules and physics (native-testable)
   sixfold/src/levels.rs  stage maps (ASCII)
@@ -801,6 +847,10 @@ carts/    example carts: showcase, plasma, dodge, sixfold, loopbox, relay, glean
 Run the tests with `cargo test`. They cover:
 * the rasterisation rules, blitting and blending, and pixel-exact output of
   the optimised drawing code;
+* GL mode: what is sent to a card and when, and that the console draws when there is
+  none. A test that compares a real card's pictures with the console's needs a
+  window, so it is asked for by name: `cargo test on_the_card -- --ignored`
+  (on a machine without a screen, put `xvfb-run` in front);
 * runtime failure modes (fuel exhaustion, out-of-bounds pointers, bad modes);
 * save-state round trips, with the whole sound chip going, and states from
   when it had four channels;

@@ -85,7 +85,7 @@ impl Cart for Plasma {
         let (w, h) = (width(), height());
         let t = self.t;
         match self.mode {
-            Mode::Rgba => {
+            Mode::Rgba | Mode::Gl => {
                 for y in 0..h {
                     for x in 0..w {
                         let c = self.ramp[self.field(x, y, w, t) as usize];
