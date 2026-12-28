@@ -455,7 +455,7 @@ impl Scene {
                 self.model.glow(-1.6 + a.cos() * 0.45, -1.75 + up * 1.1 + a.sin() * 0.45, -2.9, 0.1 + up * 0.06, c);
             }
         }
-        d3::model(&Mat4::translate([sway + 0.35, -dip - 0.55, -0.45]));
+        d3::model(&Mat4::scale([0.8; 3]).then_first(&Mat4::translate([sway + 0.55, -dip - 0.6, -0.9])));
         self.show();
     }
 

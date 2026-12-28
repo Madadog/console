@@ -164,7 +164,9 @@ impl Hud {
         pset(W / 2, H / 2, c);
         self.bars(r);
         self.songs(r);
-        self.compass(r);
+        if r.boss.is_none() {
+            self.compass(r);
+        }
         self.chart(r, W - 56, 8, 48, false);
         self.banner();
         self.prompt(r, scene, mouse);
@@ -203,10 +205,10 @@ impl Hud {
             }
         }
         if let Some(f) = r.foes.iter().find(|f| Some(f.id) == r.boss) {
-            big(r.theme().guardian, W / 2, 22, 1, 0xFFD8D0);
-            bar(W / 2 - 100, 34, 200, 5, self.boss, 0x803030);
+            big(r.theme().guardian, W / 2, 8, 1, 0xFFD8D0);
+            bar(W / 2 - 100, 20, 200, 5, self.boss, 0x803030);
             let n = (200.0 * (f.hp / f.most).clamp(0.0, 1.0)) as i32;
-            gradient(W / 2 - 100, 34, n, 5, 0xFF7060FF, 0xA02838FF, true);
+            gradient(W / 2 - 100, 20, n, 5, 0xFF7060FF, 0xA02838FF, true);
         }
     }
 
