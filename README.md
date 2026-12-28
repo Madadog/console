@@ -748,3 +748,8 @@ Run the tests with `cargo test`. They cover:
   through the letterbox, and the pointer grab (motion, Esc, pause);
 * gamepads: which button is which, the stick, playing beside the keyboard, and
   going along a replay. What gilrs reads from a real pad is not covered.
+
+## Licence
+
+Lumen is licensed under either of the [MIT licence](LICENSE-MIT) or the
+[Apache License, Version 2.0](LICENSE-APACHE), at your option.
