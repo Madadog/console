@@ -85,6 +85,10 @@ const MORSEL: f32 = 10.0;
 const MOD_PRICE: [u32; 3] = [50, 70, 95];
 /// Chances in 100 that an elite drops a mod, and a tool; and an ordinary foe a tool.
 const DROPS: (u32, u32, u32) = (16, 34, 3);
+/// On proud floors, where every foe is an elite, one in this many drops what an
+/// elite does, and the rest what ordinary foes do. A cleared floor is then worth
+/// little more than any other, besides its second armory.
+const PROUD: i32 = 8;
 
 impl Run {
     /// What something costs this far down.
@@ -366,7 +370,8 @@ impl Run {
     /// What the dead leave behind, besides coins: bosses a mod and a tool.
     pub(crate) fn drop_loot(&mut self, m: &Mob, x: f32, y: f32) {
         let luck = 6 * self.p.has(Boon::Luck) as u32;
-        let (boss, elite) = (m.kind.is_boss(), m.elite.is_some());
+        let boss = m.kind.is_boss();
+        let elite = m.elite.is_some() && (self.route.twist != Twist::Proud || self.rng.range(1, PROUD) == 1);
         let drop = |run: &mut Run, l: Loot, vx: f32| {
             let mut a = Actor::new(x, y, 8, 8);
             (a.vx, a.vy) = (vx, -120.0);

@@ -645,7 +645,9 @@ broken, and ten kinds of tool (a grapple, planks, a drill, a decoy and so on)
 get you past the rest. Weapons take 20 kinds of mod, up to three of each, from
 shops, armories and elites; levels bring boons. Every layer is one of nine biomes,
 the first of a kind with the land above it, and many have a twist, such as a tide
-that comes and goes, or tremors that bring the roof down.
+that comes and goes, or tremors that bring the roof down. On a proud layer every
+foe is an elite, but few of them carry more than ordinary foes do: the second
+armory is what one goes there for.
 
 What is next door shows. Ice, bone or sandstone from the next layer runs through
 the rock between the two, and water, sand and rubble fall from one into the other.
