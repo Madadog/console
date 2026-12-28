@@ -726,3 +726,8 @@ Run the tests with `cargo test`. They cover:
 
 Gamepads (keyboard only for now). A `gilrs` backend would feed `HostInput` in
 `frontend.rs` like the keyboard does.
+
+## Licence
+
+Lumen is licensed under either of the [MIT licence](LICENSE-MIT) or the
+[Apache License, Version 2.0](LICENSE-APACHE), at your option.
