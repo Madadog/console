@@ -181,13 +181,6 @@ fn get_input(d: &mut Dec, mut i: Input) -> R<Input> {
     Ok(i)
 }
 
-/// A number that tells one screen from another.
-fn look(g: &Gfx) -> u64 {
-    let mut rgb = Vec::new();
-    g.to_rgb(&mut rgb);
-    rgb.iter().fold(g.w as u64, |h, &p| (h ^ p as u64).wrapping_mul(0x100000001b3).rotate_left(23))
-}
-
 /// All that a cart was at some moment, packed: its state, and its save file.
 #[derive(Clone)]
 pub struct Moment(Vec<u8>);
@@ -295,7 +288,7 @@ impl Recorder {
         }
         self.settle();
         self.enc.u8(SCREEN);
-        self.enc.u64(look(g));
+        self.enc.u64(g.look());
         if self.frame >= SHORT || self.file.is_some() {
             self.flush();
         }
@@ -610,7 +603,7 @@ impl Player {
                     }
                 }
                 Event::Screen(h) => {
-                    if self.strayed.is_none() && look(&rt.console().gfx) != *h {
+                    if self.strayed.is_none() && rt.console().gfx.look() != *h {
                         self.strayed = Some(self.frame);
                     }
                 }

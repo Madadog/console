@@ -56,7 +56,7 @@ fn begin(dir: &Path, seed: u64) -> Runtime {
 }
 
 fn screen(rt: &Runtime) -> u64 {
-    look(&rt.console().gfx)
+    rt.console().gfx.look()
 }
 
 /// Runs frames with all sorts of input, still for long whiles in between.

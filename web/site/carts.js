@@ -47,6 +47,12 @@ export const CARTS = [
     keys: [["Arrows", "Move"], ["Z or Enter", "Start"]],
   },
   {
+    id: "solids", title: "SOLIDS", kind: "demo", shot: "solids.png", pad: true, size: [480, 270],
+    line: "An island in the sky, drawn by your graphics card",
+    about: "Textured blocks and ramps, lamps, fog and water, with up to 3200 stones going round. One key changes between the graphics card and the console's own software 3D, which draws the same calls.",
+    keys: [["Left / right", "Turn"], ["Up / down", "More or fewer stones"], ["Z", "Graphics card or software"], ["X", "Smooth or square texels"]],
+  },
+  {
     id: "loopbox", title: "LOOPBOX", kind: "demo", shot: "loopbox.png", pad: false, touch: true, size: [320, 180],
     line: "A four-track step sequencer for the mouse",
     about: "Lead, bass, pad and drums, each on a channel of the sound chip. The pattern is saved as you edit.",

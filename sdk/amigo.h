@@ -13,7 +13,7 @@
 
 #define AMIGO_IMPORT(name) __attribute__((import_module("amigo"), import_name(#name)))
 
-enum { AMIGO_INDEXED = 0, AMIGO_RGBA = 1 };
+enum { AMIGO_INDEXED = 0, AMIGO_RGBA = 1, AMIGO_GL = 2 /* RGBA, with the 3D drawn by the graphics card */ };
 enum { BTN_LEFT, BTN_RIGHT, BTN_UP, BTN_DOWN, BTN_A, BTN_B, BTN_X, BTN_Y, BTN_START, BTN_SELECT };
 enum { FLIP_X = 1, FLIP_Y = 2, ROT_90 = 4 };
 enum { BLEND_REPLACE, BLEND_ALPHA, BLEND_ADD, BLEND_MULTIPLY };
@@ -120,6 +120,13 @@ AMIGO_IMPORT(d3_clear)   void d3_clear(void);                /* what comes next 
 /* triangles, three corners to each; bpp 0 is without a texture */
 AMIGO_IMPORT(d3_tris)    void d3_tris(const void *px, int32_t bpp, int32_t w, int32_t h,
                                       const amigo_corner *corners, int32_t n, uint32_t tint, int32_t flags);
+/* a mesh that stays the same for many frames: it is read again only when `version` changes (0:
+   always). d3_image is what the meshes after it are cut out of, with a version too; bpp 0 is
+   none. `places` is NULL for one copy as it is, or `count` of them. */
+typedef struct { float x_axis[3], y_axis[3], z_axis[3], at[3]; uint32_t rgba; } amigo_place;
+AMIGO_IMPORT(d3_image)   void d3_image(const void *px, int32_t bpp, int32_t w, int32_t h, uint32_t version);
+AMIGO_IMPORT(d3_mesh)    void d3_mesh(const amigo_corner *corners, int32_t n, uint32_t version,
+                                      const amigo_place *places, int32_t count, int32_t flags);
 /* one convex shape at many places. A shape is 32-bit words: how many corners and faces, x y z
    of each corner (floats), then for each face how many corners it has and which. */
 AMIGO_IMPORT(d3_shapes)  void d3_shapes(const void *shape, const amigo_stamp *stamps, int32_t n, int32_t flags);

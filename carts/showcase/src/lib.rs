@@ -38,7 +38,7 @@ impl Showcase {
     fn c(&self, i: u32) -> u32 {
         match self.mode {
             Mode::Indexed => i,
-            Mode::Rgba => hex(palette_get(i)),
+            Mode::Rgba | Mode::Gl => hex(palette_get(i)),
         }
     }
 
@@ -238,7 +238,7 @@ impl Showcase {
         let cx = rx + rw / 2;
         let cy = by + r + r / 2;
         match self.mode {
-            Mode::Rgba => {
+            Mode::Rgba | Mode::Gl => {
                 for (k, (m, name)) in [(Blend::Alpha, "ALPHA"), (Blend::Add, "ADD"), (Blend::Multiply, "MUL")].iter().enumerate() {
                     let bx = rx + rw * (2 * k as i32 + 1) / 6;
                     blend(Blend::Replace);

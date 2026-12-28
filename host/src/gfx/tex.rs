@@ -175,7 +175,7 @@ impl Gfx {
 
     /// Display colour of a palette index drawn as part of an image.
     #[inline(always)]
-    fn lookup(&self, c: u8) -> u32 {
+    pub(super) fn lookup(&self, c: u8) -> u32 {
         if self.transparent[c as usize] {
             0
         } else {
@@ -295,7 +295,7 @@ fn fix(v: f64) -> i64 {
 
 /// Multiplies colours by `tint`.
 #[inline(always)]
-fn tinter(tint: u32) -> impl Fn(u32) -> u32 {
+pub(super) fn tinter(tint: u32) -> impl Fn(u32) -> u32 {
     move |c| {
         if tint == u32::MAX {
             return c;

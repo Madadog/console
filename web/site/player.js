@@ -1,6 +1,8 @@
 // Runs a cart in a canvas. The browser runs the cart itself; the screen,
 // input and sound chip are the console's own, compiled from web/src/lib.rs.
 
+import { Card } from "./card.js";
+
 /** Key codes as carts know them; see `input::key` in host/src/input.rs. */
 const KEYS = {
   Backspace: 8, Tab: 9, Enter: 13, NumpadEnter: 13, Escape: 27, Space: 32,
@@ -86,6 +88,8 @@ export class Player {
   boot(consoleCode) {
     this.log = [];
     this.memory = null;
+    // Pages may only have a few cards, so this one is for every cart.
+    this.card ??= new Card();
     this.con = new WebAssembly.Instance(consoleCode, { page: this.pageImports() }).exports;
     this.con.player_boot(crypto.getRandomValues(new Uint32Array(1))[0]);
     this.sound?.port.postMessage("clear");
@@ -161,6 +165,7 @@ export class Player {
         throw new Halt(this.string(ptr, len));
       },
       log: (ptr, len) => this.note(this.string(ptr, len)),
+      ...this.card.imports(() => this.con.memory.buffer),
     };
   }
 

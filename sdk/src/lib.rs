@@ -116,6 +116,8 @@ pub mod sys {
         pub fn d3_fog(rgb: u32, near: f32, far: f32);
         pub fn d3_clear();
         pub fn d3_tris(ptr: *const u8, bpp: i32, w: i32, h: i32, corners: *const crate::d3::Corner, n: i32, tint: u32, flags: i32);
+        pub fn d3_image(ptr: *const u8, bpp: i32, w: i32, h: i32, version: u32);
+        pub fn d3_mesh(corners: *const crate::d3::Corner, n: i32, version: u32, places: *const crate::d3::Place, count: i32, flags: i32);
         pub fn d3_shapes(shape: *const u32, stamps: *const crate::d3::Stamp, n: i32, flags: i32);
 
         pub fn btn(i: i32) -> i32;
@@ -176,6 +178,9 @@ pub enum Mode {
     Indexed = 0,
     /// 32-bit `0xRRGGBBAA` with blending.
     Rgba = 1,
+    /// As `Rgba`, with the 3D of [`d3`] drawn by the graphics card, where
+    /// there is one. Pixels may then differ a little between machines.
+    Gl = 2,
 }
 
 /// Common resolutions. Any size from 16x16 up to 1280x720 is accepted.
@@ -310,7 +315,11 @@ pub fn set_mode(w: i32, h: i32, mode: Mode) -> bool {
 pub fn width() -> i32 { unsafe { sys::width() } }
 pub fn height() -> i32 { unsafe { sys::height() } }
 pub fn color_mode() -> Mode {
-    if unsafe { sys::color_mode() } == 1 { Mode::Rgba } else { Mode::Indexed }
+    match unsafe { sys::color_mode() } {
+        0 => Mode::Indexed,
+        2 => Mode::Gl,
+        _ => Mode::Rgba,
+    }
 }
 /// Target frame rate (1-240, default 60).
 pub fn set_fps(fps: i32) { unsafe { sys::set_fps(fps) } }
@@ -581,7 +590,7 @@ pub fn map(tiles: &[u8], map_w: i32, mx: i32, my: i32, mw: i32, mh: i32, dx: i32
 /// Bytes needed for a full-screen buffer in the current mode.
 pub fn fb_size() -> usize {
     let n = (width() * height()) as usize;
-    if color_mode() == Mode::Rgba { n * 4 } else { n }
+    if color_mode() == Mode::Indexed { n } else { n * 4 }
 }
 /// Copy a full-screen buffer (indices, or R,G,B,A bytes) to the screen.
 pub fn fb_write(buf: &[u8]) {
