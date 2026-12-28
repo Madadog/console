@@ -86,7 +86,8 @@ OPTIONS:
     --record            headless: record one
     --mark-traces       with that: mark each moment the cart traces something
     --bench [FILTER]    time every drawing primitive in both colour modes; with
-                        a CART or FOLDER, also time whole carts per frame
+                        a CART or FOLDER, also whole carts: the mean frame and
+                        the slowest hundredth of --frames N (default 300)
     --lint              look over a CART, or every cart in FOLDER, for sound the
                         eight-channel chip has changed or could do better: plays
                         20 seconds (or --frames N) with buttons pressed at random
