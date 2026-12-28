@@ -4,7 +4,7 @@ use crate::chains::{Chain, End, LINK};
 use crate::game::*;
 use crate::sim::*;
 use crate::world::Place;
-use lumen_sdk::*;
+use amigo_sdk::*;
 
 /// A link seen from the front, one from the side, the plate a chain hangs
 /// from, and a grappling hook, side by side.

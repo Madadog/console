@@ -3,7 +3,7 @@
 //! menus. Channel 2: noise (landings, dashes, deaths).
 
 use crate::sim::{Event, Power};
-use lumen_sdk::snd::{self, waves};
+use amigo_sdk::snd::{self, waves};
 
 #[derive(Clone, Copy)]
 enum Src {

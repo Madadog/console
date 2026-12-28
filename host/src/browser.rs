@@ -1,4 +1,4 @@
-//! Built-in cart browser, shown when lumen starts without a cart file, and
+//! Built-in cart browser, shown when amigo starts without a cart file, and
 //! as an overlay over a paused cart when Esc is pressed in it.
 //!
 //! Lists every `.wasm` and `.wat` file under a folder and shows a live preview
@@ -612,8 +612,8 @@ impl Browser {
         // Header.
         g.rectfill(0, 0, W, 13, BAR);
         g.set_font(0, 1);
-        g.text("LUMEN", 5, 3, 0x000000ff);
-        g.text("LUMEN", 4, 2, ACCENT);
+        g.text("AMIGO", 5, 3, 0x000000ff);
+        g.text("AMIGO", 4, 2, ACCENT);
         g.set_font(FONT_MICRO as i32, 1);
         for (k, (name, x, w)) in TABS.into_iter().enumerate() {
             let on = k == self.page;
@@ -654,7 +654,7 @@ impl Browser {
             let lines = if films {
                 ["EVERY RUN OF 5 SECONDS OR MORE IS RECORDED,".into(), "TO REPLAYS/ NEXT TO THE CART.".to_string()]
             } else {
-                [format!("LOOKED FOR .WASM AND .WAT FILES UNDER {root}"), "BUILD THE EXAMPLES WITH CARTS/BUILD.SH, OR RUN: LUMEN <FOLDER>".into()]
+                [format!("LOOKED FOR .WASM AND .WAT FILES UNDER {root}"), "BUILD THE EXAMPLES WITH CARTS/BUILD.SH, OR RUN: AMIGO <FOLDER>".into()]
             };
             for (k, line) in lines.iter().enumerate() {
                 g.text(line, W / 2 - g.text_width(line) / 2, 80 + k as i32 * 9, DIM);
@@ -801,7 +801,7 @@ mod tests {
     use super::*;
 
     fn tmp(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("lumen-browser-{name}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("amigo-browser-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
@@ -826,7 +826,7 @@ mod tests {
         let d = tmp("launch");
         std::fs::write(
             d.join("red.wat"),
-            r#"(module (import "lumen" "cls" (func $cls (param i32)))
+            r#"(module (import "amigo" "cls" (func $cls (param i32)))
                 (memory (export "memory") 1)
                 (func (export "draw") (call $cls (i32.const 4))))"#,
         )

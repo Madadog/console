@@ -10,8 +10,8 @@ use crate::maps::{Beat, CURVE_BEATS};
 use crate::script::{Who, CURVE, CURVE_CRASH};
 use crate::words::Word;
 use crate::world::{Ground, Map, Tile};
-use lumen_sdk::math::{cos, sin};
-use lumen_sdk::*;
+use amigo_sdk::math::{cos, sin};
+use amigo_sdk::*;
 
 pub struct CurveLook<'a> {
     pub map: &'a Map,

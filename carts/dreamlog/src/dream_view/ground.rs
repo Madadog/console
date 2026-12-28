@@ -19,8 +19,8 @@ use crate::art::*;
 use crate::maps;
 use crate::words::Matter;
 use crate::world::*;
-use lumen_sdk::math::{cos, sin};
-use lumen_sdk::*;
+use amigo_sdk::math::{cos, sin};
+use amigo_sdk::*;
 
 const FLOOR: u8 = 1;
 const SOFT: u8 = 17;

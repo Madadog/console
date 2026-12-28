@@ -1,4 +1,4 @@
-//! RELAY — a first-person shooter for the Lumen console.
+//! RELAY — a first-person shooter for the Amigo console.
 //!
 //! A raycaster: walls are textured columns, the floor and ceiling are runs
 //! of flat colour per tile, enemies and pickups are billboards clipped
@@ -21,7 +21,7 @@ mod tests;
 #[cfg(target_arch = "wasm32")]
 mod cart {
     use crate::game::{Game, H, W};
-    use lumen_sdk::*;
+    use amigo_sdk::*;
 
     struct Relay(Game);
 

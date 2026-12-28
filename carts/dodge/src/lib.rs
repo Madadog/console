@@ -4,7 +4,7 @@
 //! Demonstrates the sprite sheet, tilemap, palette flashes, fill patterns and
 //! persistent save data (high score).
 
-use lumen_sdk::*;
+use amigo_sdk::*;
 
 const W: i32 = 160;
 const H: i32 = 144;

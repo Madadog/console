@@ -1,6 +1,7 @@
-# Lumen
+# Amigo
 
-A small fantasy console written in Rust. Games ("carts") are WebAssembly
+A small fantasy console written in Rust (`amigo-console` where the short name is
+taken). Games ("carts") are WebAssembly
 modules. The cart chooses its resolution and colour model, and can change
 both at any time:
 
@@ -32,7 +33,7 @@ both at any time:
   write them in any language that targets wasm32: Rust (SDK included), C
   (header included), Zig, AssemblyScript, or hand-written WAT.
 * **Any resolution from 16x16 to 1280x720**, switchable at runtime. Presets
-  are in `lumen_sdk::res`. The window scales with letterboxing, and the mouse
+  are in `amigo_sdk::res`. The window scales with letterboxing, and the mouse
   is mapped back to screen pixels.
 * **Drawing:** pixels, lines, rects, rounded rects, circles, ellipses,
   triangles, and polygons (outline and filled), gradients, 4x4 fill patterns,
@@ -80,18 +81,18 @@ cargo build --release
 carts/build.sh
 
 # Opens the cart browser on the current folder
-target/release/lumen
+target/release/amigo
 
 # Or run a cart directly / browse another folder
-target/release/lumen carts/out/showcase.wasm
-target/release/lumen carts/out/dodge.wasm
-target/release/lumen carts/out/sixfold.wasm
-target/release/lumen carts/out/plasma.wasm
-target/release/lumen carts/out/loopbox.wasm
-target/release/lumen carts/out/relay.wasm
-target/release/lumen carts/out/glean.wasm
-target/release/lumen carts/out/rubble.wasm
-target/release/lumen carts/wat/bounce.wat
+target/release/amigo carts/out/showcase.wasm
+target/release/amigo carts/out/dodge.wasm
+target/release/amigo carts/out/sixfold.wasm
+target/release/amigo carts/out/plasma.wasm
+target/release/amigo carts/out/loopbox.wasm
+target/release/amigo carts/out/relay.wasm
+target/release/amigo carts/out/glean.wasm
+target/release/amigo carts/out/rubble.wasm
+target/release/amigo carts/wat/bounce.wat
 ```
 
 ### Backends and build features
@@ -145,7 +146,7 @@ a web canvas, is one file of about 200 lines.
 
 A save state holds the cart's whole linear memory, every mutable wasm global,
 the screen and draw state, input, the random seed and clock, and the sound
-chip. Lumen reaches globals the cart doesn't export by adding them to the
+chip. Amigo reaches globals the cart doesn't export by adding them to the
 module's export section when it loads the cart. States are files next to the cart
 (`game.state1` … `game.state4`), keyed to a hash of the cart binary, so a
 state from another build of the cart is refused rather than loaded wrong.
@@ -166,7 +167,7 @@ again exactly: to talk about a bug, or to see what a change does to it.
 The message says which one: `RUBBLE-7 MARK 2 AT 3:12.4`. Replays go to
 `replays/rubble-7.replay` next to the cart, with a copy of the cart, so they
 still play after it has been rebuilt. A mark also keeps the state the cart was in
-(a megabyte or two for the bigger ones), so it can be gone to at once. Lumen keeps the last 30 of each cart, and
+(a megabyte or two for the bigger ones), so it can be gone to at once. Amigo keeps the last 30 of each cart, and
 all with marks; delete those by hand. Runs under five seconds are only kept if
 they have marks or the cart halted. `--no-record` turns it off.
 
@@ -189,19 +190,19 @@ next to it are the length and the marks. Z or Enter watches one:
 ![watching a replay](docs/watching.png)
 
 The time line comes up when the mouse moves, and can be clicked and dragged. The
-paler stretch of it is what lumen has looked at already, running ahead in the
+paler stretch of it is what amigo has looked at already, running ahead in the
 background; going there is quick, and further on takes as long as the cart does.
 
 From a shell:
 
 ```sh
-lumen --replays carts                               # what there is, with marks
-lumen --replay carts/out/replays/rubble-7.replay --from mark2      # watch it
-lumen --replay R --headless --from 3:00 --until mark2 --sheet s.png  # 24 moments
-lumen --replay R --headless --until 3:12.4 --screenshot shot.png --wav s.wav
-lumen --replay R --headless new.wasm                # with another build
-lumen --replay R --headless --video run.mp4 --shot-scale 3   # to show it around
-lumen game.wasm --headless --record --mark-traces --frames 9000   # record a bot
+amigo --replays carts                               # what there is, with marks
+amigo --replay carts/out/replays/rubble-7.replay --from mark2      # watch it
+amigo --replay R --headless --from 3:00 --until mark2 --sheet s.png  # 24 moments
+amigo --replay R --headless --until 3:12.4 --screenshot shot.png --wav s.wav
+amigo --replay R --headless new.wasm                # with another build
+amigo --replay R --headless --video run.mp4 --shot-scale 3   # to show it around
+amigo game.wasm --headless --record --mark-traces --frames 9000   # record a bot
 ```
 
 `--video` needs ffmpeg, and makes a chapter of each mark. `--mark-traces` marks
@@ -220,7 +221,7 @@ good for looking into a moment.
 
 ### Cart browser
 
-Started without a cart file, lumen opens a browser that lists every `.wasm`
+Started without a cart file, amigo opens a browser that lists every `.wasm`
 and `.wat` file under the current folder, or under the folder you pass, grouped
 by folder. It looks up to four levels deep, skipping hidden folders, `target`
 and `node_modules`. The highlighted cart shows a live preview, with its
@@ -243,7 +244,7 @@ paused one. While the list is open over a cart, Ctrl+Q quits.
 Headless (no window), for example in CI:
 
 ```sh
-lumen carts/out/showcase.wasm --headless --frames 120 --hold RIGHT \
+amigo carts/out/showcase.wasm --headless --frames 120 --hold RIGHT \
       --screenshot shot.png --shot-scale 3
 ```
 
@@ -256,7 +257,7 @@ each of those frames (what a cart with a grabbed pointer reads), and
 records the sound.
 
 ```sh
-lumen carts/out/sixfold.wasm --headless --frames 200 --at 10:A --at 60:RIGHT \
+amigo carts/out/sixfold.wasm --headless --frames 200 --at 10:A --at 60:RIGHT \
       --screenshot select.png --shot-scale 2
 ```
 
@@ -274,8 +275,8 @@ nothing then, and are heard now. `--lint` looks for that, for mistakes, and
 for work the chip could take over:
 
 ```sh
-lumen --lint carts/out                  # every cart in a folder
-lumen --lint game.wasm --frames 3600 --at 10:START --at 200-900:RIGHT,A
+amigo --lint carts/out                  # every cart in a folder
+amigo --lint game.wasm --frames 3600 --at 10:START --at 200-900:RIGHT,A
 ```
 
 It reads the cart's code for imports the console doesn't have and for channel
@@ -312,7 +313,7 @@ Carts see F1–F4; F5–F12, Pause and ` belong to the host.
 
 #### Gamepads
 
-Plug one in before or while lumen runs. All of them, and the keyboard, play the
+Plug one in before or while amigo runs. All of them, and the keyboard, play the
 same pad, and nothing has to be set up.
 
 | Pad | Gamepad | Watching a replay |
@@ -357,11 +358,11 @@ and what their tests cover.
 crate-type = ["cdylib"]
 
 [dependencies]
-lumen-sdk = { path = "../lumen/sdk" }
+amigo-sdk = { path = "../amigo/sdk" }
 ```
 
 ```rust
-use lumen_sdk::*;
+use amigo_sdk::*;
 
 struct Game { x: i32 }
 
@@ -399,7 +400,7 @@ The SDK also has:
 
 The SDK is `no_std` if you turn off its `std` feature.
 
-Other languages: `sdk/lumen.h` (with `carts/c/hello.c`) and
+Other languages: `sdk/amigo.h` (with `carts/c/hello.c`) and
 `carts/wat/bounce.wat` show the same ABI from C and raw WAT.
 
 ## Cart ABI
@@ -407,7 +408,8 @@ Other languages: `sdk/lumen.h` (with `carts/c/hello.c`) and
 A cart exports `memory`, plus `update` and/or `draw`. Two more exports are
 optional: `init`, which runs once, and `_initialize`, which runs before `init`.
 Every frame the console calls `update()` and then `draw()` at the target FPS
-(default 60). Imports come from module `"lumen"`. All parameters are `i32`
+(default 60). Imports come from module `"amigo"`; carts
+built when the console was called Lumen import from `"lumen"`, which works too. All parameters are `i32`
 unless noted. Pointers are offsets into the cart's memory.
 
 **Colour values** are `u32`. In indexed mode only the low byte counts (a
@@ -498,7 +500,7 @@ pad. Button indices: 0 left, 1 right, 2 up, 3 down, 4 A, 5 B, 6 X, 7 Y,
 8 start, 9 select.
 
 `key(k)` and `keyp(k)` read the keyboard. Letters and digits use uppercase
-ASCII; other keys use the codes in `lumen_sdk::keys`.
+ASCII; other keys use the codes in `amigo_sdk::keys`.
 
 `mouse_x()`, `mouse_y()` (screen pixels), `mouse_buttons()` (1 left,
 2 right, 4 middle), `mouse_pressed()` and `mouse_released()` (buttons that
@@ -625,20 +627,20 @@ console. A pointer outside the cart's memory stops the cart, as everywhere.
 
 | Index | Contents |
 |---|---|
-| 0–15 | Lumen's base palette: black, navy, purple, wine, red, orange, yellow, cream, lime, green, teal, blue, sky, grey, slate, pink |
+| 0–15 | Amigo's base palette: black, navy, purple, wine, red, orange, yellow, cream, lime, green, teal, blue, sky, grey, slate, pink |
 | 16–231 | 6x6x6 colour cube (`col::cube(r, g, b)`) |
 | 232–255 | 24-step grey ramp |
 
 ## Performance
 
-`lumen --bench` times every drawing primitive in both colour modes, and with a
+`amigo --bench` times every drawing primitive in both colour modes, and with a
 cart file or folder also times whole carts per frame:
 
 ```sh
-target/release/lumen --bench              # all primitives
-target/release/lumen --bench spr          # only names containing "spr"
-target/release/lumen --bench carts/out    # primitives, then every cart
-target/release/lumen --bench sound        # a frame of the sound chip
+target/release/amigo --bench              # all primitives
+target/release/amigo --bench spr          # only names containing "spr"
+target/release/amigo --bench carts/out    # primitives, then every cart
+target/release/amigo --bench sound        # a frame of the sound chip
 ```
 
 The drawing code was optimised against this benchmark. A golden-hash test
@@ -712,7 +714,7 @@ host/     the console
   src/browser.rs   cart browser (shown when no cart is given)
   src/shell.rs     switches between the browser and a running cart
   src/bench.rs     `--bench`
-sdk/      lumen-sdk crate (Rust bindings) + lumen.h (C bindings)
+sdk/      amigo-sdk crate (Rust bindings) + amigo.h (C bindings)
 carts/    example carts: showcase, plasma, dodge, sixfold, loopbox, relay, glean, dreamlog, rubble (Rust), wat/, c/
   README.md              what each cart is and how it plays
   sixfold/src/sim.rs     platformer rules and physics (native-testable)
@@ -751,5 +753,5 @@ Run the tests with `cargo test`. They cover:
 
 ## Licence
 
-Lumen is licensed under either of the [MIT licence](LICENSE-MIT) or the
+Amigo is licensed under either of the [MIT licence](LICENSE-MIT) or the
 [Apache License, Version 2.0](LICENSE-APACHE), at your option.

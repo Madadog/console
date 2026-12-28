@@ -34,7 +34,7 @@ impl Cart {
 
 pub struct Shell {
     opts: Options,
-    /// Present when lumen was started on a folder; carts then return to it.
+    /// Present when amigo was started on a folder; carts then return to it.
     pub browser: Option<Browser>,
     pub cart: Option<Cart>,
     /// The browser is open over a paused cart.
@@ -102,8 +102,8 @@ impl Shell {
     /// Window title for what is on screen.
     pub fn title(&self) -> String {
         match &self.cart {
-            Some(c) if !self.overlay => format!("Lumen — {}", c.file().file_stem().unwrap_or_default().to_string_lossy()),
-            _ => "Lumen — carts".into(),
+            Some(c) if !self.overlay => format!("Amigo — {}", c.file().file_stem().unwrap_or_default().to_string_lossy()),
+            _ => "Amigo — carts".into(),
         }
     }
 
@@ -295,7 +295,7 @@ mod tests {
 
     #[test]
     fn overlay_pauses_resumes_and_switches() {
-        let dir = std::env::temp_dir().join(format!("lumen-shell-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("amigo-shell-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let (a, b) = (dir.join("a_one.wat"), dir.join("b_two.wat"));
         std::fs::write(&a, crate::cart::tests::STATEFUL).unwrap();
@@ -349,7 +349,7 @@ mod tests {
     }
     #[test]
     fn replays_are_found_watched_and_left() {
-        let dir = std::env::temp_dir().join(format!("lumen-shell-r-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("amigo-shell-r-{}", std::process::id()));
         std::fs::remove_dir_all(&dir).ok();
         std::fs::create_dir_all(&dir).unwrap();
         let (a, b) = (dir.join("a_one.wat"), dir.join("b_two.wat"));

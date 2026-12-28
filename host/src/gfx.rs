@@ -1,4 +1,4 @@
-//! The Lumen video chip: an indexed (8-bit palette) or RGBA (32-bit) framebuffer
+//! The Amigo video chip: an indexed (8-bit palette) or RGBA (32-bit) framebuffer
 //! at a resolution chosen by the cart, plus the drawing pipeline.
 //!
 //! Colour values passed to drawing functions are interpreted per mode:
@@ -1039,7 +1039,7 @@ impl Gfx {
 }
 
 pub fn default_palette() -> [u32; 256] {
-    // 0-15: Lumen's base palette.
+    // 0-15: Amigo's base palette.
     const BASE: [u32; 16] = [
         0x000000, 0x1a1c2c, 0x3b2d5c, 0x7a2e4a, 0xc6424f, 0xf08a4b, 0xffd166, 0xfff6e0,
         0x9be564, 0x3fa34d, 0x206a5d, 0x2e8bc0, 0x6ecbf5, 0x8a8fa8, 0x4a4e69, 0xf28fb5,

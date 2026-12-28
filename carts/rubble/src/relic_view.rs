@@ -3,7 +3,7 @@
 use crate::game::*;
 use crate::gen::{hash, ROOM_H, ROOM_W};
 use crate::sim::*;
-use lumen_sdk::*;
+use amigo_sdk::*;
 
 /// The colour of everything about trials.
 const TRIAL: u32 = 0xA060FF00;

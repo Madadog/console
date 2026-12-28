@@ -206,7 +206,7 @@ impl Deck {
         let n = self.keys.partition_point(|k| k.frame <= goal);
         if let Some(k) = self.keys[..n].last().filter(|k| goal < film.frame || k.frame > film.frame) {
             if let Err(e) = film.jump(&mut c.rt, k) {
-                eprintln!("lumen: can't go there: {e}");
+                eprintln!("amigo: can't go there: {e}");
                 // Another build of the cart: it has to get there by itself.
                 self.keys.retain(|k| k.frame == 0);
             }

@@ -18,7 +18,7 @@ use std::time::{Duration, Instant, SystemTime};
 pub const FF_SPEED: f64 = 4.0;
 pub const SLOTS: u8 = 4;
 
-/// Raw input from the backend, already translated to Lumen key codes.
+/// Raw input from the backend, already translated to Amigo key codes.
 #[derive(Clone)]
 pub struct HostInput {
     pub keys: [bool; 256],
@@ -119,7 +119,7 @@ fn mtime(p: &Path) -> Option<SystemTime> {
 /// Starts a replay, and runs it up to `--from`.
 fn open_replay(path: &Path, a: &Args, opts: Options) -> Result<Shell, String> {
     let r = Replay::open(path)?;
-    eprintln!("lumen: {}", r.about());
+    eprintln!("amigo: {}", r.about());
     let from = a.from.as_ref().map_or(Ok(0), |f| r.when(f))?.min(r.frames);
     let near = r.keys.iter().rev().find(|k| k.frame <= from).cloned();
     let mut shell = Shell::replaying(a.cart.as_deref(), r, opts);
@@ -166,7 +166,7 @@ impl Frontend {
             match crate::audio_out::AudioOut::new() {
                 Ok(o) => Some(o),
                 Err(e) => {
-                    eprintln!("lumen: {e}; continuing without sound");
+                    eprintln!("amigo: {e}; continuing without sound");
                     None
                 }
             }
@@ -209,7 +209,7 @@ impl Frontend {
 
     fn say(&mut self, msg: impl Into<String>) {
         let msg = msg.into();
-        eprintln!("lumen: {}", msg.to_lowercase());
+        eprintln!("amigo: {}", msg.to_lowercase());
         self.osd = Some((msg, Instant::now()));
     }
 
@@ -346,7 +346,7 @@ impl Frontend {
         if self.deck.as_ref().is_some_and(Deck::seeking) || film.step(&mut c.rt) {
             return true;
         }
-        eprintln!("lumen: it looked {}", film.verdict());
+        eprintln!("amigo: it looked {}", film.verdict());
         self.paused = true;
         if let Some(d) = &mut self.deck {
             d.show();
@@ -566,7 +566,7 @@ impl Frontend {
 
     fn screenshot(&mut self) {
         let ts = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-        let base = self.shell.cart_path().map_or_else(|| PathBuf::from("lumen"), |p| p.to_path_buf());
+        let base = self.shell.cart_path().map_or_else(|| PathBuf::from("amigo"), |p| p.to_path_buf());
         let stem = base.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let path = base.with_file_name(format!("{stem}-{ts}.png"));
         match crate::shot::save_png(self.shell.gfx(), &path, self.shot_scale) {
@@ -735,7 +735,7 @@ mod tests {
 
     #[test]
     fn pause_step_fast_forward_and_states() {
-        let dir = std::env::temp_dir().join(format!("lumen-fe-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("amigo-fe-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let cart = dir.join("counter.wat");
         std::fs::write(&cart, crate::cart::tests::STATEFUL).unwrap();
@@ -802,7 +802,7 @@ mod tests {
 
     #[test]
     fn plays_are_recorded_marked_and_played_back() {
-        let dir = std::env::temp_dir().join(format!("lumen-fe-r-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("amigo-fe-r-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let cart = dir.join("counter.wat");
         std::fs::write(&cart, crate::cart::tests::STATEFUL).unwrap();
@@ -851,7 +851,7 @@ mod tests {
 
     #[test]
     fn a_replay_can_be_gone_along() {
-        let dir = std::env::temp_dir().join(format!("lumen-fe-w-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("amigo-fe-w-{}", std::process::id()));
         std::fs::remove_dir_all(&dir).ok();
         std::fs::create_dir_all(&dir).unwrap();
         let cart = dir.join("counter.wat");
@@ -959,7 +959,7 @@ mod tests {
 
     #[test]
     fn mouse_maps_through_the_letterbox() {
-        let dir = std::env::temp_dir().join(format!("lumen-fe-m-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("amigo-fe-m-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let cart = dir.join("counter.wat");
         std::fs::write(&cart, crate::cart::tests::STATEFUL).unwrap();
@@ -985,7 +985,7 @@ mod tests {
     #[test]
     fn a_gamepad_plays_beside_the_keyboard() {
         use crate::input::{BTN_A, BTN_RIGHT, BTN_START, PAD_MENU};
-        let dir = std::env::temp_dir().join(format!("lumen-fe-p-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("amigo-fe-p-{}", std::process::id()));
         std::fs::remove_dir_all(&dir).ok();
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("counter.wat"), crate::cart::tests::STATEFUL).unwrap();
@@ -1037,7 +1037,7 @@ mod tests {
     #[test]
     fn a_gamepad_goes_along_a_replay() {
         use crate::input::{BTN_A, BTN_B, BTN_RIGHT, BTN_START};
-        let dir = std::env::temp_dir().join(format!("lumen-fe-pw-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("amigo-fe-pw-{}", std::process::id()));
         std::fs::remove_dir_all(&dir).ok();
         std::fs::create_dir_all(&dir).unwrap();
         let cart = dir.join("counter.wat");
@@ -1097,9 +1097,9 @@ mod grab_tests {
     /// Grabs the pointer at start and clears the screen to the colour index
     /// of this frame's horizontal motion.
     const GRABBER: &str = r#"(module
-        (import "lumen" "mouse_grab" (func $grab (param i32)))
-        (import "lumen" "mouse_dx" (func $dx (result f32)))
-        (import "lumen" "cls" (func $cls (param i32)))
+        (import "amigo" "mouse_grab" (func $grab (param i32)))
+        (import "amigo" "mouse_dx" (func $dx (result f32)))
+        (import "amigo" "cls" (func $cls (param i32)))
         (memory (export "memory") 1)
         (func (export "init") (call $grab (i32.const 1)))
         (func (export "update"))
@@ -1107,7 +1107,7 @@ mod grab_tests {
 
     #[test]
     fn grab_reports_motion_and_esc_takes_the_pointer_back() {
-        let dir = std::env::temp_dir().join(format!("lumen-fe-g-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("amigo-fe-g-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let cart = dir.join("grab.wat");
         std::fs::write(&cart, GRABBER).unwrap();

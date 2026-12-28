@@ -33,7 +33,7 @@ pub struct Gamepads {
 
 impl Gamepads {
     pub fn new() -> Gamepads {
-        let gilrs = Gilrs::new().map_err(|e| eprintln!("lumen: {e}; continuing without gamepads")).ok();
+        let gilrs = Gilrs::new().map_err(|e| eprintln!("amigo: {e}; continuing without gamepads")).ok();
         Gamepads { gilrs, sticks: Vec::new() }
     }
 

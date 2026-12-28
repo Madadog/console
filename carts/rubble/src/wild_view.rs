@@ -7,7 +7,7 @@ use crate::game::*;
 use crate::gen::*;
 use crate::sim::*;
 use core::f32::consts::PI;
-use lumen_sdk::*;
+use amigo_sdk::*;
 
 const TONGUE: u32 = 0xD8607AFF;
 const COLD: u32 = 0x60F0E0FF;

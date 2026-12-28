@@ -20,7 +20,7 @@ use crate::sky::*;
 use crate::sky_view::{SkyView, READY};
 use crate::tape::{Move, Tape};
 use crate::world::World;
-use lumen_sdk::*;
+use amigo_sdk::*;
 
 pub const W: i32 = 384;
 pub const H: i32 = 216;
@@ -899,7 +899,7 @@ impl Game {
 }
 
 /// Says where a tape has got to, once for each place and boss, for whoever
-/// wants to find it again (`lumen --record --mark-traces`).
+/// wants to find it again (`amigo --record --mark-traces`).
 fn note(run: &Run, said: &mut Vec<String>) {
     let t = run.tract();
     let place = format!("{}, {}", t.place().name(), depth_name(t.depth).as_str());
@@ -968,10 +968,10 @@ fn first_floor() -> Works {
     }
 }
 
-const LEFT_PAD: u32 = lumen_sdk::LEFT;
-const RIGHT_PAD: u32 = lumen_sdk::RIGHT;
-const UP_PAD: u32 = lumen_sdk::UP;
-const DOWN_PAD: u32 = lumen_sdk::DOWN;
+const LEFT_PAD: u32 = amigo_sdk::LEFT;
+const RIGHT_PAD: u32 = amigo_sdk::RIGHT;
+const UP_PAD: u32 = amigo_sdk::UP;
+const DOWN_PAD: u32 = amigo_sdk::DOWN;
 
 /// Reads the controls: WASD and the mouse, or arrows and J K L, or the pad:
 /// A jumps, B strikes, X is the special and Y dodges; with down held, X uses
@@ -982,7 +982,7 @@ fn read_input(cam: (f32, f32), with_mouse: bool) -> Input {
     let p = |c: u8| keyp(c as u32);
     let left = k(b'A') || btn(LEFT_PAD);
     let right = k(b'D') || btn(RIGHT_PAD);
-    let down = k(b'S') || btn(lumen_sdk::DOWN);
+    let down = k(b'S') || btn(amigo_sdk::DOWN);
     let pad_x = btnp(BTN_X) && !k(b'A');
     let pad_y = btnp(BTN_Y) && !k(b'S');
     let click = |b: u32| mouse_pressed() & b != 0;
@@ -990,13 +990,13 @@ fn read_input(cam: (f32, f32), with_mouse: bool) -> Input {
     Input {
         walk: right as i32 - left as i32,
         down,
-        jump: p(b'W') || btnp(BTN_A) || keyp(keys::SPACE) || btnp(lumen_sdk::UP),
-        jump_held: k(b'W') || btn(BTN_A) || key(keys::SPACE) || btn(lumen_sdk::UP),
+        jump: p(b'W') || btnp(BTN_A) || keyp(keys::SPACE) || btnp(amigo_sdk::UP),
+        jump_held: k(b'W') || btn(BTN_A) || key(keys::SPACE) || btn(amigo_sdk::UP),
         attack: mouse_buttons() & MOUSE_LEFT != 0 || k(b'J') || btn(BTN_B),
         special: click(MOUSE_RIGHT) || p(b'K') || p(b'C') || p(b'Q') || (pad_x && !down),
         dodge: keyp(keys::SHIFT) || p(b'L') || p(b'V') || (pad_y && !down),
         enter: p(b'E') || keyp(keys::ENTER) || btnp(START),
-        up: k(b'W') || btn(lumen_sdk::UP),
+        up: k(b'W') || btn(amigo_sdk::UP),
         tool: p(b'F') || p(b'I') || click(MOUSE_MIDDLE) || (pad_x && down),
         swap: p(b'R') || p(b'O') || (pad_y && down),
         aim: with_mouse.then(|| (cam.0 + mx as f32, cam.1 + my as f32)),

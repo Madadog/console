@@ -8,7 +8,7 @@ use crate::icons::Icon;
 use crate::sfx;
 use crate::sim::*;
 use crate::world::Fx;
-use lumen_sdk::*;
+use amigo_sdk::*;
 use std::collections::VecDeque;
 
 /// Something to tell the player.

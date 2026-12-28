@@ -12,12 +12,15 @@ use crate::audio::modular::{Cord, Env, Stage, CORDS, MAX_STEPS};
 use crate::audio::pcm::SLOTS;
 use crate::audio::{Blep, Chip, FilterMode, Source, Voice, BLEP_TAPS, MAX_WAVE, VOICES};
 
+/// From when the console was called Lumen, like [`GLOBAL_PREFIX`]: with other
+/// letters, states made until then would stop loading.
 pub const MAGIC: &[u8; 8] = b"LUMENST2";
 /// States from when the sound chip had four plain channels. They still load.
 pub const OLD_MAGIC: &[u8; 8] = b"LUMENST1";
 const OLD_VOICES: usize = 4;
 const RING: usize = 64;
-/// Prefix of the exports added by [`export_globals`].
+/// Prefix of the exports added by [`export_globals`]. States name globals by it,
+/// so it can't change either.
 pub const GLOBAL_PREFIX: &str = "__lumen_g";
 
 // ---------------------------------------------------------------- encoding

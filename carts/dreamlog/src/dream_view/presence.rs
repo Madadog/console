@@ -4,8 +4,8 @@
 
 use super::{DreamLook, ItLook};
 use crate::art::*;
-use lumen_sdk::math::{cos, sin};
-use lumen_sdk::*;
+use amigo_sdk::math::{cos, sin};
+use amigo_sdk::*;
 
 pub fn who(place: usize) -> Person {
     match place {

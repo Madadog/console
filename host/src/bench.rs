@@ -1,4 +1,4 @@
-//! `lumen --bench`: timings for every drawing primitive in both colour modes,
+//! `amigo --bench`: timings for every drawing primitive in both colour modes,
 //! and optionally for whole carts.
 
 use crate::audio::modular::{self, dst, src, Cord};
@@ -106,11 +106,11 @@ fn cases() -> Vec<Case> {
         }),
         ("text 8x8, 16 chars", 20_000, |g, _, r| {
             g.set_font(0, 1);
-            g.text("HELLO, LUMEN 123", r.range(-64, W), r.range(-8, H), r.color());
+            g.text("HELLO, AMIGO 123", r.range(-64, W), r.range(-8, H), r.color());
         }),
         ("text micro, 16 chars", 20_000, |g, _, r| {
             g.set_font(1, 1);
-            g.text("HELLO, LUMEN 123", r.range(-32, W), r.range(-6, H), r.color());
+            g.text("HELLO, AMIGO 123", r.range(-32, W), r.range(-6, H), r.color());
             g.set_font(0, 1);
         }),
         ("spr 8x8 8bpp", 200_000, |g, m, r| {
@@ -269,7 +269,7 @@ fn chips() -> Vec<(&'static str, Chip)> {
 
 pub fn run(filter: Option<&str>, carts: Option<&Path>, scale: f64) -> Result<(), String> {
     let mem = memory();
-    println!("Lumen drawing benchmark, {W}x{H}. Times are per call (lower is better).\n");
+    println!("Amigo drawing benchmark, {W}x{H}. Times are per call (lower is better).\n");
     println!("{:<26} {:>12} {:>12}", "primitive", "indexed", "rgba");
     let mut total = [0.0f64; 2];
     for case in cases() {
@@ -428,8 +428,8 @@ mod tests {
         ("trifill ~40px", 0x61472b655ff6e332),
         ("polyfill hexagon r20", 0x15d4da02a3d19a7e),
         ("gradient 64x64", 0xb41668b78d27bc64), // re-recorded when the case gained horizontal gradients; see gfx::tests::fast_paths_match_reference
-        ("text 8x8, 16 chars", 0x395e636ed146ce22),
-        ("text micro, 16 chars", 0x310025f5d8b87911),
+        ("text 8x8, 16 chars", 0x57e4857120dfecf7),
+        ("text micro, 16 chars", 0xe6b58a333c0fce77),
         ("spr 8x8 8bpp", 0x4868caea4d2a8f7b),
         ("spr 16x16 8bpp flip", 0x34dc6df473ac94de),
         ("spr 16x16 4bpp", 0x56d25f7cf1ced486),

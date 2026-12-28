@@ -1,4 +1,4 @@
-//! Lumen — a small fantasy console that runs WebAssembly carts.
+//! Amigo — a small fantasy console that runs WebAssembly carts.
 
 // Drawing calls naturally take many coordinates.
 #![allow(clippy::too_many_arguments)]
@@ -35,12 +35,12 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 const USAGE: &str = "\
-lumen — a fantasy console for WebAssembly carts
+amigo — a fantasy console for WebAssembly carts
 
 USAGE:
-    lumen [OPTIONS] [CART.wasm | CART.wat | FOLDER]
+    amigo [OPTIONS] [CART.wasm | CART.wat | FOLDER]
 
-With no cart, lumen opens a cart browser on the current folder (or on FOLDER),
+With no cart, amigo opens a cart browser on the current folder (or on FOLDER),
 listing every .wasm and .wat file below it. Esc in a cart opens the list over it;
 Esc again resumes the cart.
 
@@ -386,21 +386,21 @@ fn run_headless(a: &Args) -> Result<(), String> {
     }
     if let Some(path) = &a.wav {
         wav::write(path, &sound)?;
-        eprintln!("lumen: wrote {} ({:.2} s of sound)", path.display(), sound.len() as f32 / 2.0 / audio::RATE as f32);
+        eprintln!("amigo: wrote {} ({:.2} s of sound)", path.display(), sound.len() as f32 / 2.0 / audio::RATE as f32);
     }
     let half = (a.frames - a.frames / 2).max(1) as f64 / 1000.0;
     let [update, draw] = std::array::from_fn(|i| (sh.spent()[i] - warm[i]) / half);
     let g = sh.gfx();
     if let Some(path) = &a.screenshot {
         shot::save_png(g, path, a.shot_scale.unwrap_or(1))?;
-        eprintln!("lumen: wrote {}", path.display());
+        eprintln!("amigo: wrote {}", path.display());
     }
     let what = sh.cart_path().map_or("browser".to_string(), |p| p.display().to_string());
-    eprintln!("lumen: {what}, {}x{} {:?}, last callback used {} fuel", g.w, g.h, g.mode, sh.fuel_used());
-    eprintln!("lumen: update {update:.2} ms, draw {draw:.2} ms per frame, over the last half; slowest frame {:.1} ms (number {})", slowest.0 * 1000.0, slowest.1);
+    eprintln!("amigo: {what}, {}x{} {:?}, last callback used {} fuel", g.w, g.h, g.mode, sh.fuel_used());
+    eprintln!("amigo: update {update:.2} ms, draw {draw:.2} ms per frame, over the last half; slowest frame {:.1} ms (number {})", slowest.0 * 1000.0, slowest.1);
     let [(update, at), (draw, on)] = most;
     let mean = sh.burnt().map(|b| b / a.frames.max(1) as u64 / 1000);
-    eprintln!("lumen: fuel per frame: update {}K, at most {}K (number {at}); draw {}K, at most {}K (number {on})", mean[0], update / 1000, mean[1], draw / 1000);
+    eprintln!("amigo: fuel per frame: update {}K, at most {}K (number {at}); draw {}K, at most {}K (number {on})", mean[0], update / 1000, mean[1], draw / 1000);
     match sh.error() {
         Some(e) => Err(e.clone()),
         None => Ok(()),
@@ -501,7 +501,7 @@ fn main() -> ExitCode {
     let args = match parse_args() {
         Ok(a) => a,
         Err(e) => {
-            eprintln!("lumen: {e}\n\n{USAGE}");
+            eprintln!("amigo: {e}\n\n{USAGE}");
             return ExitCode::from(2);
         }
     };
@@ -524,7 +524,7 @@ fn main() -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("lumen: {e}");
+            eprintln!("amigo: {e}");
             ExitCode::FAILURE
         }
     }

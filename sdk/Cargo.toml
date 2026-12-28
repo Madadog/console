@@ -1,6 +1,6 @@
 [package]
-name = "lumen-sdk"
-description = "Cart-side bindings for the Lumen fantasy console"
+name = "amigo-sdk"
+description = "Cart-side bindings for the Amigo fantasy console"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

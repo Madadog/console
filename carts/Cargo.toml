@@ -4,7 +4,7 @@ resolver = "2"
 members = ["showcase", "plasma", "dodge", "sixfold", "loopbox", "relay", "glean", "dreamlog", "rubble"]
 
 [workspace.dependencies]
-lumen-sdk = { path = "../sdk" }
+amigo-sdk = { path = "../sdk" }
 
 [profile.release]
 opt-level = "s"

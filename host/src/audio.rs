@@ -1368,7 +1368,7 @@ mod tests {
     fn four_bit_samples_come_back_close() {
         const N: usize = 4000;
         let tone: Vec<i8> = (0..N).map(|i| ((i as f64 * 0.07).sin() * 90.0 + (i as f64 * 0.31).sin() * 30.0) as i8).collect();
-        let packed = lumen_sdk::snd::pack4::<{ N / 2 }>(&tone);
+        let packed = amigo_sdk::snd::pack4::<{ N / 2 }>(&tone);
         let mut b = Bank::default();
         b.load(0, &packed, pcm::PCM_4BIT).unwrap();
         let back = &b.slots[0].as_ref().unwrap().pcm;
@@ -1557,7 +1557,7 @@ mod tests {
 
     #[test]
     fn the_sdk_and_the_console_agree_on_numbers() {
-        use lumen_sdk::snd;
+        use amigo_sdk::snd;
         assert_eq!(snd::CHANNELS as usize, VOICES);
         let sources = [
             (snd::LFO_A, src::LFO_A),

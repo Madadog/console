@@ -7,7 +7,7 @@ use crate::icons::Icon;
 use crate::sim::*;
 use crate::tools::PULL;
 use core::f32::consts::{FRAC_PI_2, PI, TAU};
-use lumen_sdk::*;
+use amigo_sdk::*;
 
 /// The colour of a class's trail, and of each element and kind of harm.
 const TRAILS: [u32; 9] = [0xA0C8FFD0, 0x90FFC0D0, 0xFFC890E0, 0xFFE8A0E0, 0xD8F0A0C0, 0xC8A0FFC0, 0x90E0F0D0, 0xC8D0E0D0, 0xF0B890C0];

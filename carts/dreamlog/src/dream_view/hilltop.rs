@@ -8,8 +8,8 @@
 use super::DreamLook;
 use crate::art::*;
 use crate::world::*;
-use lumen_sdk::math::sin;
-use lumen_sdk::*;
+use amigo_sdk::math::sin;
+use amigo_sdk::*;
 
 const PW: i32 = 470;
 const PH: i32 = 90;

@@ -8,7 +8,7 @@ use crate::game::*;
 use crate::gen::hash;
 use crate::sky::*;
 use crate::sky_view::*;
-use lumen_sdk::*;
+use amigo_sdk::*;
 
 /// Patterns that are drawn over and over across the screen.
 pub(crate) struct Veils {

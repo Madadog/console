@@ -1,4 +1,4 @@
-//! GLEAN — an action roguelike for the Lumen console.
+//! GLEAN — an action roguelike for the Amigo console.
 //!
 //! Fight down through nine floors, and three more under them. Caches hand
 //! you a skill, a rune to bolt onto one, or a rank; every level a boon. Runes
@@ -29,7 +29,7 @@ mod tests;
 #[cfg(target_arch = "wasm32")]
 mod cart {
     use crate::game::{Game, H, W};
-    use lumen_sdk::*;
+    use amigo_sdk::*;
 
     struct Glean(Game);
 
