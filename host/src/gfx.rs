@@ -22,6 +22,10 @@ pub enum ColorMode {
     Rgba = 1,
 }
 
+/// What `set_mode` is given for an RGBA screen on which the graphics card
+/// draws the 3D, where there is one.
+pub const MODE_GL: i32 = 2;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Blend {
     Replace = 0,
@@ -73,6 +77,8 @@ pub struct Gfx {
     pub w: i32,
     pub h: i32,
     pub mode: ColorMode,
+    /// The cart asked for the graphics card.
+    gl: bool,
     idx: Vec<u8>,
     rgba: Vec<u32>,
     /// Display palette, 0xRRGGBB.
@@ -105,6 +111,7 @@ impl Gfx {
             w: 0,
             h: 0,
             mode,
+            gl: false,
             idx: Vec::new(),
             rgba: Vec::new(),
             palette: default_palette(),
@@ -138,6 +145,7 @@ impl Gfx {
         self.w = w;
         self.h = h;
         self.mode = mode;
+        self.gl = false;
         let n = (w * h) as usize;
         match mode {
             ColorMode::Indexed => {
@@ -151,6 +159,17 @@ impl Gfx {
         }
         self.reset_state();
         Ok(())
+    }
+
+    /// `set_mode` as carts call it, with a number for the mode.
+    pub fn set_mode_number(&mut self, w: i32, h: i32, mode: i32) -> Result<(), String> {
+        self.set_mode(w, h, if mode == 1 || mode == MODE_GL { ColorMode::Rgba } else { ColorMode::Indexed })?;
+        self.gl = mode == MODE_GL;
+        Ok(())
+    }
+
+    pub fn mode_number(&self) -> i32 {
+        if self.gl { MODE_GL } else { self.mode as i32 }
     }
 
     pub fn reset_state(&mut self) {
@@ -226,7 +245,7 @@ impl Gfx {
     pub fn save_state(&self, e: &mut crate::state::Enc) {
         e.i32(self.w);
         e.i32(self.h);
-        e.u8(self.mode as u8);
+        e.u8(self.mode_number() as u8);
         e.sparse(&self.idx);
         let rgba: Vec<u8> = self.rgba.iter().flat_map(|p| p.to_le_bytes()).collect();
         e.sparse(&rgba);
@@ -254,8 +273,7 @@ impl Gfx {
 
     pub fn load_state(&mut self, d: &mut crate::state::Dec) -> crate::state::R<()> {
         let (w, h) = (d.i32()?, d.i32()?);
-        let mode = if d.u8()? == 1 { ColorMode::Rgba } else { ColorMode::Indexed };
-        self.set_mode(w, h, mode)?;
+        self.set_mode_number(w, h, d.u8()? as i32)?;
         let idx = d.sparse()?;
         let rgba = d.sparse()?;
         if idx.len() != self.idx.len() || rgba.len() != self.rgba.len() * 4 {

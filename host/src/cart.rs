@@ -3,7 +3,7 @@
 
 use crate::audio::modular::Cord;
 use crate::audio::{Chip, FilterMode, Source, RATE, VOICES};
-use crate::gfx::d3::{self, Corner, Shape, Stamp};
+use crate::gfx::d3::{self, Corner, Mesh, Picture, Place, Shape, Stamp};
 use crate::gfx::{Affine, ColorMode, Gfx, Sheet, Src, Tex};
 use crate::input::Input;
 use crate::replay::{Marked, Moment, Recorder, Replay, Start};
@@ -643,8 +643,7 @@ macro_rules! snd {
 fn register(l: &mut Linker<Console>) -> Result<(), Error> {
     // -------------------------------------------------------------- system
     con!(l, "set_mode", |c, w: i32, h: i32, mode: i32| {
-        let mode = if mode == 1 { ColorMode::Rgba } else { ColorMode::Indexed };
-        match c.gfx.set_mode(w, h, mode) {
+        match c.gfx.set_mode_number(w, h, mode) {
             Ok(()) => 0,
             Err(e) => {
                 c.push_log(format!("set_mode: {e}"));
@@ -654,7 +653,7 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
     });
     gfx!(l, "width", |g| g.w);
     gfx!(l, "height", |g| g.h);
-    gfx!(l, "color_mode", |g| g.mode as i32);
+    gfx!(l, "color_mode", |g| g.mode_number());
     con!(l, "set_fps", |c, fps: i32| {
         c.fps = fps.clamp(1, 240) as u32;
         c.fps_changed = true;
@@ -991,6 +990,42 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
         c.gfx.d3_shapes(&shape, stamps, flags as u32);
         Ok(())
     })?;
+
+    l.func_wrap(MODULE, "d3_image", |mut caller: C<'_>, ptr: i32, bpp: i32, w: i32, h: i32, version: i32| -> Result<(), Error> {
+        let (mem, c) = split(&mut caller)?;
+        let (w, h) = (w.max(0) as u32, h.max(0) as u32);
+        let p = Picture { ptr: ptr as u32, bpp: bpp as u32, w, h, version: version as u32 };
+        let some = bpp != 0 && w != 0 && h != 0;
+        if some {
+            Src::new(mem, p.ptr, p.bpp, w, h).map_err(host_err)?;
+        }
+        c.gfx.d3_image(some.then_some(p));
+        Ok(())
+    })?;
+    l.func_wrap(
+        MODULE,
+        "d3_mesh",
+        |mut caller: C<'_>, corners: i32, n: i32, version: i32, places: i32, count: i32, flags: i32| -> Result<(), Error> {
+            let (mem, c) = split(&mut caller)?;
+            let mesh = Mesh::new(corners, n, version);
+            let corners = &mem[range(mem.len(), corners, mesh.bytes() as i32)?];
+            let places: Vec<Place> = if places == 0 {
+                vec![Place::HERE]
+            } else {
+                let n = count.clamp(0, d3::MOST_STAMPS);
+                mem[range(mem.len(), places, n * Place::BYTES as i32)?].chunks_exact(Place::BYTES).map(Place::read).collect()
+            };
+            let flags = flags as u32;
+            let Some(p) = c.gfx.d3_picture() else {
+                c.gfx.d3_mesh(None, corners, &places, flags);
+                return Ok(());
+            };
+            let src = Src::new(mem, p.ptr, p.bpp, p.w, p.h).map_err(host_err)?;
+            let tex = Tex { src: &src, x: 0, y: 0, w: p.w, h: p.h, flags, tint: !0 };
+            c.gfx.d3_mesh(Some(&tex), corners, &places, flags);
+            Ok(())
+        },
+    )?;
 
     // --------------------------------------------------------------- input
     con!(l, "btn", |c, i: i32| c.input.btn(i as u32) as i32);

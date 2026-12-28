@@ -183,6 +183,61 @@ pub fn tris_of(image: &Image, corners: &[Corner], tint: u32, flags: u32) {
     image.check();
     unsafe { sys::d3_tris(image.data.as_ptr(), image.bpp, image.w, image.h, corners.as_ptr(), corners.len() as i32, tint, flags as i32) }
 }
+
+/// One copy of a mesh: where its axes and its middle go, and a colour
+/// (`0xRRGGBBAA`) that it is multiplied by.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Place {
+    pub x: [f32; 3],
+    pub y: [f32; 3],
+    pub z: [f32; 3],
+    pub at: [f32; 3],
+    pub rgba: u32,
+}
+
+impl Place {
+    /// `m` only moves, turns, scales or slants: the last row is not looked at.
+    pub const fn new(m: &Mat4, rgba: u32) -> Place {
+        let m = &m.0;
+        Place { x: [m[0], m[1], m[2]], y: [m[4], m[5], m[6]], z: [m[8], m[9], m[10]], at: [m[12], m[13], m[14]], rgba }
+    }
+}
+
+/// A version nobody has had yet, for [`image`] and [`mesh`].
+pub fn fresh() -> u32 {
+    use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
+    static LAST: AtomicU32 = AtomicU32::new(0);
+    LAST.fetch_add(1, Relaxed) + 1
+}
+
+/// The image that every [`mesh`] after this is cut out of, until the end of the
+/// frame. Like the corners of a mesh, its pixels are only read again when
+/// `version` is another than before, or 0.
+pub fn image(image: &Image, version: u32) {
+    image.check();
+    unsafe { sys::d3_image(image.data.as_ptr(), image.bpp, image.w, image.h, version) }
+}
+/// Meshes after this have only the colours of their corners.
+pub fn no_image() { unsafe { sys::d3_image(core::ptr::null(), 0, 0, 0, 0) } }
+
+/// Draws triangles that stay the same for many frames, where [`model`] says.
+///
+/// With [`Mode::Gl`](crate::Mode::Gl) the graphics card keeps them, so that
+/// drawing them again costs next to nothing. It goes by where the corners are
+/// in memory, how many, and `version`: whenever you change any, or put others
+/// in the same place, give a [`fresh`] one. With version 0 nothing is kept.
+/// There is nothing to free: what isn't drawn for a while is forgotten.
+pub fn mesh(corners: &[Corner], version: u32, flags: u32) {
+    unsafe { sys::d3_mesh(corners.as_ptr(), corners.len() as i32, version, core::ptr::null(), 1, flags as i32) }
+}
+/// Draws a mesh many times over, each at its own place within [`model`].
+pub fn meshes(corners: &[Corner], version: u32, places: &[Place], flags: u32) {
+    if !places.is_empty() {
+        unsafe { sys::d3_mesh(corners.as_ptr(), corners.len() as i32, version, places.as_ptr(), places.len() as i32, flags as i32) }
+    }
+}
+
 /// Stamps a convex shape at many places: far quicker than its triangles.
 ///
 /// A shape is a list of numbers: how many corners (to 64) and faces (to 32), the bits of

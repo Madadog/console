@@ -30,7 +30,7 @@ use host::{audio, font, gfx, input, state};
 
 use audio::modular::Cord;
 use audio::{Chip, FilterMode, Source, RATE, VOICES};
-use gfx::d3::{self, Corner, Shape, Stamp};
+use gfx::d3::{self, Corner, Mesh, Picture, Place, Shape, Stamp};
 use gfx::{Affine, ColorMode, Gfx, Sheet, Src, Tex};
 use input::{key, Input};
 use std::cell::UnsafeCell;
@@ -61,6 +61,20 @@ struct Console {
     keys: [u8; 256],
     rgb: Vec<u32>,
     sound: Vec<f32>,
+    /// The last image of `d3_image`, and its bytes.
+    picture: Option<(Picture, Vec<u8>)>,
+}
+
+impl Console {
+    /// The bytes of an image, read again only if they may have changed.
+    fn picture(&mut self, p: Picture) -> &[u8] {
+        if p.version == 0 || self.picture.as_ref().is_none_or(|(q, _)| *q != p) {
+            let bytes = read_image(p.ptr as i32, p.bpp as i32, p.w, p.h);
+            image(&bytes, p.bpp as i32, p.w, p.h);
+            self.picture = Some((p, bytes));
+        }
+        &self.picture.as_ref().unwrap().1
+    }
 }
 
 struct Global(UnsafeCell<Option<Console>>);
@@ -191,6 +205,7 @@ extern "C" fn player_boot(seed: u32) {
         keys: [0; 256],
         rgb: Vec::new(),
         sound: Vec::new(),
+        picture: None,
     };
     // SAFETY: as in `con`.
     unsafe { *CONSOLE.0.get() = Some(console) };
@@ -295,7 +310,7 @@ macro_rules! api {
 // System.
 api! {
     fn set_mode(w: i32, h: i32, mode: i32) -> i32 {
-        match g().set_mode(w, h, if mode == 1 { ColorMode::Rgba } else { ColorMode::Indexed }) {
+        match g().set_mode_number(w, h, mode) {
             Ok(()) => 0,
             Err(e) => {
                 note(&format!("set_mode: {e}"));
@@ -305,7 +320,7 @@ api! {
     }
     fn width() -> i32 { g().w }
     fn height() -> i32 { g().h }
-    fn color_mode() -> i32 { g().mode as i32 }
+    fn color_mode() -> i32 { g().mode_number() }
     fn set_fps(fps: i32) { con().fps = fps.clamp(1, 240) as u32 }
     fn time() -> f64 { con().time }
     fn frame() -> i32 { con().frame as i32 }
@@ -475,6 +490,31 @@ api! {
         let src = image(&texels, bpp, w, h);
         let tex = Tex { src: &src, x: 0, y: 0, w, h, flags: flags as u32, tint: tint as u32 };
         g().d3_tris(Some(&tex), corners, flags as u32);
+    }
+    fn d3_image(ptr: i32, bpp: i32, w: i32, h: i32, version: i32) {
+        let p = Picture { ptr: ptr as u32, bpp: bpp as u32, w: w.max(0) as u32, h: h.max(0) as u32, version: version as u32 };
+        let some = bpp != 0 && p.w != 0 && p.h != 0;
+        if some {
+            con().picture(p);
+        }
+        g().d3_image(some.then_some(p));
+    }
+    fn d3_mesh(corners: i32, n: i32, version: i32, places: i32, count: i32, flags: i32) {
+        let mesh = Mesh::new(corners, n, version);
+        let places: Vec<Place> = if places == 0 {
+            vec![Place::HERE]
+        } else {
+            let bytes = read(places as u32, count.clamp(0, d3::MOST_STAMPS) as usize * Place::BYTES);
+            bytes.chunks_exact(Place::BYTES).map(Place::read).collect()
+        };
+        let flags = flags as u32;
+        let corners = read(mesh.ptr, mesh.bytes());
+        let Some(p) = g().d3_picture() else {
+            return g().d3_mesh(None, &corners, &places, flags);
+        };
+        let src = image(con().picture(p), p.bpp as i32, p.w, p.h);
+        let tex = Tex { src: &src, x: 0, y: 0, w: p.w, h: p.h, flags, tint: !0 };
+        g().d3_mesh(Some(&tex), &corners, &places, flags);
     }
     fn d3_shapes(shape: i32, stamps: i32, n: i32, flags: i32) {
         let shape = or_stop(Shape::load(|words| Ok(read(shape as u32, words * 4)), |e| e));

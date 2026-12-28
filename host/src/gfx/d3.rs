@@ -159,6 +159,8 @@ pub struct D3 {
     sky: V3,
     ground: V3,
     fog: Option<Fog>,
+    /// What `d3_mesh` cuts its triangles out of.
+    picture: Option<Picture>,
     /// How far away what is on each pixel is. Kept only by carts that use it.
     depth: Vec<f32>,
     /// Whether `depth` is as `frame_start` left it, to be cleared on first use.
@@ -178,6 +180,7 @@ impl Default for D3 {
             sky: [1.0; 3],
             ground: [1.0; 3],
             fog: None,
+            picture: None,
             depth: Vec::new(),
             stale: true,
             touched: false,
@@ -332,6 +335,57 @@ impl Corner {
         let w = |i: usize| u32::from_le_bytes([b[i * 4], b[i * 4 + 1], b[i * 4 + 2], b[i * 4 + 3]]);
         let f = |i: usize| f32::from_bits(w(i));
         Corner { at: [f(0), f(1), f(2)], uv: (f(3), f(4)), rgba: w(5) }
+    }
+}
+
+/// An image that `d3_mesh` cuts triangles out of, as the cart gave it.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Picture {
+    pub ptr: u32,
+    pub bpp: u32,
+    pub w: u32,
+    pub h: u32,
+    /// Something else whenever the pixels change. 0: they may at any time.
+    pub version: u32,
+}
+
+/// Where a cart has the corners of a mesh. They only have to be read again
+/// when something here is new.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Mesh {
+    pub ptr: u32,
+    pub n: u32,
+    /// As in [`Picture`].
+    pub version: u32,
+}
+
+impl Mesh {
+    /// Whole triangles, and not more than there may be.
+    pub fn new(ptr: i32, n: i32, version: i32) -> Mesh {
+        let n = n.clamp(0, MOST_CORNERS) as u32;
+        Mesh { ptr: ptr as u32, n: n - n % 3, version: version as u32 }
+    }
+    pub fn bytes(&self) -> usize {
+        self.n as usize * Corner::BYTES
+    }
+}
+
+/// One copy of a mesh: where its axes and its middle go, and a tint.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Place {
+    pub m: [V3; 4],
+    pub rgba: u32,
+}
+
+impl Place {
+    pub const BYTES: usize = 52;
+    pub const HERE: Place = Place { m: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [0.0; 3]], rgba: !0 };
+    pub fn read(b: &[u8]) -> Place {
+        let w = |i: usize| u32::from_le_bytes([b[i * 4], b[i * 4 + 1], b[i * 4 + 2], b[i * 4 + 3]]);
+        Place { m: std::array::from_fn(|c| std::array::from_fn(|r| f32::from_bits(w(c * 3 + r)))), rgba: w(12) }
+    }
+    fn matrix(&self) -> Mat4 {
+        std::array::from_fn(|i| if i % 4 == 3 { (i == 15) as u32 as f32 } else { self.m[i / 4][i % 4] })
     }
 }
 
@@ -645,6 +699,33 @@ impl Gfx {
                 self.fill_tri(tex, &[cut[0], cut[i - 1], cut[i]], flags, (hw, hh));
             }
         }
+    }
+
+    /// The image that the meshes after this are cut out of.
+    pub fn d3_image(&mut self, p: Option<Picture>) {
+        self.d3.touched = true;
+        self.d3.picture = p;
+    }
+
+    pub fn d3_picture(&self) -> Option<Picture> {
+        self.d3.picture
+    }
+
+    /// Draws a mesh, `corners` as bytes, at each of the places.
+    pub fn d3_mesh(&mut self, tex: Option<&Tex>, corners: &[u8], places: &[Place], flags: u32) {
+        let model = self.d3.model;
+        for p in places {
+            if p.rgba & 0xFF == 0 {
+                continue;
+            }
+            self.d3.model = if *p == (Place { rgba: p.rgba, ..Place::HERE }) { model } else { mul(&model, &p.matrix()) };
+            let corners = corners.chunks_exact(Corner::BYTES).map(|b| {
+                let c = Corner::read(b);
+                Corner { rgba: tex::tinter(p.rgba)(c.rgba), ..c }
+            });
+            self.d3_tris(tex, corners, flags);
+        }
+        self.d3.model = model;
     }
 
     fn fill_tri(&mut self, tex: Option<&Tex>, t: &[Fat; 3], flags: u32, (hw, hh): (f32, f32)) {
