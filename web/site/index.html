@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Amigo, a small fantasy console</title>
+<meta name="description" content="A small fantasy console written in Rust. Its games are WebAssembly modules, and all of the example carts play in the browser.">
+<meta property="og:title" content="Amigo, a small fantasy console">
+<meta property="og:description" content="Games are WebAssembly modules. All of the example carts play in the browser.">
+<meta property="og:image" content="https://madadog.github.io/console/docs/rubble-village.png">
+<meta name="theme-color" content="#1a1c2c">
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="index.js"></script>
+</head>
+<body>
+<header class="bar">
+  <a class="logo" href="./">AMIGO</a>
+  <nav>
+    <a href="#carts">Carts</a>
+    <a href="#make">Make one</a>
+    <a href="https://github.com/Madadog/console">GitHub</a>
+  </nav>
+</header>
+
+<main>
+  <section class="hero">
+    <div>
+      <h1>A small fantasy console</h1>
+      <p>Amigo is written in Rust and its games are plain WebAssembly files. Each one picks its own resolution, up to 1280x720, and draws in 256 colours or true colour. An eight-channel chip makes the sound.</p>
+      <p class="actions">
+        <a class="button" href="play.html?cart=rubble">Play RUBBLE</a>
+        <a href="#carts">See all the carts</a>
+      </p>
+    </div>
+    <a class="live" href="play.html?cart=plasma" aria-label="Play PLASMA">
+      <canvas id="live" width="320" height="180"></canvas>
+      <span>plasma.wasm, running now</span>
+    </a>
+  </section>
+
+  <section id="carts">
+    <h2>Games</h2>
+    <ul class="games" id="games"></ul>
+    <h2>Demos</h2>
+    <ul class="demos" id="demos"></ul>
+    <noscript><p>The carts need JavaScript to run here. You can still <a href="https://github.com/Madadog/console/tree/main/carts">read their source</a>.</p></noscript>
+  </section>
+
+  <section id="make" class="make">
+    <div>
+      <h2>Make one</h2>
+      <p>A cart is any <code>.wasm</code> file that exports <code>update</code> or <code>draw</code>. There is an SDK for Rust and a header for C, and other languages that build for wasm32 work too.</p>
+      <p>The desktop console adds hot reload, save states, replays, screen shaders and a cart browser. <a href="https://github.com/Madadog/console#quick-start">Build it from source</a>, then run any cart you download here with <code>amigo cart.wasm</code>.</p>
+      <p><a href="https://github.com/Madadog/console#cart-abi">Every function a cart can call</a></p>
+    </div>
+<pre><code>use amigo_sdk::*;
+
+struct Game { x: i32 }
+
+impl Cart for Game {
+    fn init() -> Self {
+        set_mode(320, 180, Mode::Indexed);
+        Game { x: 160 }
+    }
+    fn update(&amp;mut self) {
+        if btn(LEFT)  { self.x -= 2 }
+        if btn(RIGHT) { self.x += 2 }
+    }
+    fn draw(&amp;mut self) {
+        cls(col::NAVY);
+        circfill(self.x, 90, 12, col::ORANGE);
+    }
+}
+
+cart!(Game);</code></pre>
+  </section>
+</main>
+
+<footer>
+  <p>Free software under the <a href="https://github.com/Madadog/console/blob/main/LICENSE-MIT">MIT</a> or <a href="https://github.com/Madadog/console/blob/main/LICENSE-APACHE">Apache 2.0</a> licence, as you prefer.</p>
+</footer>
+</body>
+</html>

@@ -52,6 +52,14 @@ name = "amigo-sdk"
 version = "0.1.0"
 
 [[package]]
+name = "amigo-web"
+version = "0.1.0"
+dependencies = [
+ "font8x8",
+ "wat",
+]
+
+[[package]]
 name = "autocfg"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

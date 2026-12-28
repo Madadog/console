@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Play a cart on Amigo</title>
+<meta name="description" content="Amigo's example carts, playing in the browser.">
+<meta name="theme-color" content="#1a1c2c">
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="play.js"></script>
+</head>
+<body class="play">
+<header class="bar">
+  <a class="logo" href="./">AMIGO</a>
+  <nav>
+    <a href="./#carts">All carts</a>
+    <a href="https://github.com/Madadog/console">GitHub</a>
+  </nav>
+</header>
+
+<main>
+  <div class="stage" id="stage">
+    <div class="screen" id="screen">
+      <canvas id="canvas" width="320" height="180" aria-label="The cart's screen"></canvas>
+      <p class="hint" id="hint" hidden>Click the screen to use the mouse</p>
+      <div class="cover" id="cover">
+        <button class="button" id="go" disabled>Loading</button>
+        <div id="trouble" hidden>
+          <p id="message"></p>
+          <pre id="log"></pre>
+        </div>
+      </div>
+    </div>
+    <div class="pad" id="pad" hidden>
+      <div class="cross">
+        <button data-pad="UP" aria-label="Up"></button>
+        <button data-pad="LEFT" aria-label="Left"></button>
+        <button data-pad="RIGHT" aria-label="Right"></button>
+        <button data-pad="DOWN" aria-label="Down"></button>
+      </div>
+      <div class="middle">
+        <button data-pad="SELECT">Select</button>
+        <button data-pad="START">Start</button>
+      </div>
+      <div class="face">
+        <button data-pad="Y">Y</button>
+        <button data-pad="X">X</button>
+        <button data-pad="B">B</button>
+        <button data-pad="A">A</button>
+      </div>
+    </div>
+    <div class="tools">
+      <button id="pause" disabled>Pause</button>
+      <button id="restart" disabled>Restart</button>
+      <button id="mute" aria-pressed="false">Mute</button>
+      <button id="full">Full screen</button>
+    </div>
+  </div>
+
+  <article class="about">
+    <div>
+      <h1 id="title"></h1>
+      <p id="about"></p>
+      <p id="needs" hidden>This one needs a keyboard and a mouse.</p>
+      <p class="links"><a id="download" download>Download the cart</a> <a id="source">Read its source</a></p>
+    </div>
+    <div>
+      <table id="keys"></table>
+      <p class="small" id="padnote">A gamepad works too. Your progress is saved in this browser.</p>
+    </div>
+  </article>
+</main>
+</body>
+</html>

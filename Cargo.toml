@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["host", "sdk"]
+members = ["host", "sdk", "web"]
 exclude = ["carts"]
 default-members = ["host"]
 
