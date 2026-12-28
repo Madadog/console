@@ -56,6 +56,10 @@ struct Stage {
     filter: FilterMode,
     rgba: Vec<u8>,
     inp: HostInput,
+    #[cfg(feature = "gamepad")]
+    pads: crate::gamepad::Gamepads,
+    #[cfg(feature = "gamepad")]
+    focused: bool,
     fullscreen: bool,
     cursor: bool,
     /// The pointer is held in the window; motion comes from raw device events.
@@ -111,6 +115,10 @@ impl Stage {
             filter: FilterMode::Nearest,
             rgba: Vec::new(),
             inp: HostInput::default(),
+            #[cfg(feature = "gamepad")]
+            pads: crate::gamepad::Gamepads::new(),
+            #[cfg(feature = "gamepad")]
+            focused: true,
             fullscreen: false,
             cursor: true,
             grabbed: false,
@@ -169,6 +177,10 @@ impl Stage {
 impl EventHandler for Stage {
     fn update(&mut self) {
         self.inp.window = window::screen_size();
+        #[cfg(feature = "gamepad")]
+        {
+            self.inp.pad = self.pads.poll(self.focused);
+        }
         self.fe.tick(&self.inp, Instant::now());
         self.inp.wheel = 0;
         self.inp.motion = (0.0, 0.0);
@@ -265,6 +277,17 @@ impl EventHandler for Stage {
         self.inp.keys = [false; 256];
         self.inp.mouse_buttons = 0;
         self.fe.release_grab();
+        // On macOS this also comes when the window is moved, with nothing to
+        // say that it's back, so there pads are read in the background too.
+        #[cfg(feature = "gamepad")]
+        {
+            self.focused = cfg!(target_os = "macos");
+        }
+    }
+
+    #[cfg(feature = "gamepad")]
+    fn window_restored_event(&mut self) {
+        self.focused = true;
     }
 }
 

@@ -17,6 +17,8 @@ mod browser;
 mod cart;
 mod font;
 mod frontend;
+#[cfg(feature = "gamepad")]
+mod gamepad;
 mod gfx;
 mod input;
 mod lint;

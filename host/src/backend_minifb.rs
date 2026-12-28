@@ -52,6 +52,8 @@ pub fn run(a: &Args) -> Result<(), String> {
     let mut cursor = true;
     let mut out = Vec::new();
     let mut inp = HostInput::default();
+    #[cfg(feature = "gamepad")]
+    let mut pads = crate::gamepad::Gamepads::new();
     let mut last_pos: Option<(f32, f32)> = None;
 
     while window.is_open() && !fe.quit {
@@ -78,6 +80,10 @@ pub fn run(a: &Args) -> Result<(), String> {
             .enumerate()
             .fold(0, |m, (i, b)| m | ((window.get_mouse_down(*b) as u32) << i));
 
+        #[cfg(feature = "gamepad")]
+        {
+            inp.pad = pads.poll(window.is_active());
+        }
         fe.tick(&inp, Instant::now());
         if fe.title() != title {
             title = fe.title();
