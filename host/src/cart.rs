@@ -3,6 +3,7 @@
 
 use crate::audio::modular::Cord;
 use crate::audio::{Chip, FilterMode, Source, RATE, VOICES};
+use crate::gfx::d3::{self, Corner, Shape, Stamp};
 use crate::gfx::{Affine, ColorMode, Gfx, Sheet, Src, Tex};
 use crate::input::Input;
 use crate::replay::{Marked, Moment, Recorder, Replay, Start};
@@ -278,6 +279,7 @@ impl Runtime {
         if let Some(r) = &mut self.rec {
             r.input(&self.store.data().input);
         }
+        self.store.data_mut().gfx.frame_start();
         for (i, (name, f)) in [("update", self.update), ("draw", self.draw)].into_iter().enumerate() {
             if let Some(f) = f {
                 self.store.set_fuel(self.fuel).ok();
@@ -947,6 +949,49 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
         Ok(())
     })?;
 
+    // ------------------------------------------------------------------ 3D
+    l.func_wrap(MODULE, "d3_view", |mut caller: C<'_>, m: i32| -> Result<(), Error> {
+        let (mem, c) = split(&mut caller)?;
+        c.gfx.d3_view(read_floats::<16>(mem, m, 1)?[0]);
+        Ok(())
+    })?;
+    l.func_wrap(MODULE, "d3_model", |mut caller: C<'_>, m: i32| -> Result<(), Error> {
+        let (mem, c) = split(&mut caller)?;
+        c.gfx.d3_model(read_floats::<16>(mem, m, 1)?[0]);
+        Ok(())
+    })?;
+    gfx!(l, "d3_light", |g, i: i32, x: f32, y: f32, z: f32, reach: f32, rgb: i32, power: f32| g
+        .d3_light(i, [x, y, z], reach, rgb as u32, power));
+    gfx!(l, "d3_ambient", |g, sky: i32, ground: i32| g.d3_ambient(sky as u32, ground as u32));
+    gfx!(l, "d3_fog", |g, rgb: i32, near: f32, far: f32| g.d3_fog(rgb as u32, near, far));
+    gfx!(l, "d3_clear", |g| g.d3_clear());
+    l.func_wrap(
+        MODULE,
+        "d3_tris",
+        |mut caller: C<'_>, ptr: i32, bpp: i32, w: i32, h: i32, verts: i32, n: i32, tint: i32, flags: i32| -> Result<(), Error> {
+            let (mem, c) = split(&mut caller)?;
+            let (w, h) = (w.max(0) as u32, h.max(0) as u32);
+            let n = n.clamp(0, d3::MOST_CORNERS);
+            let corners = mem[range(mem.len(), verts, n * Corner::BYTES as i32)?].chunks_exact(Corner::BYTES).map(Corner::read);
+            if bpp == 0 || w == 0 || h == 0 {
+                c.gfx.d3_tris(None, corners, flags as u32);
+                return Ok(());
+            }
+            let src = Src::new(mem, ptr as u32, bpp as u32, w, h).map_err(host_err)?;
+            let tex = Tex { src: &src, x: 0, y: 0, w, h, flags: flags as u32, tint: tint as u32 };
+            c.gfx.d3_tris(Some(&tex), corners, flags as u32);
+            Ok(())
+        },
+    )?;
+    l.func_wrap(MODULE, "d3_shapes", |mut caller: C<'_>, shape: i32, stamps: i32, n: i32, flags: i32| -> Result<(), Error> {
+        let (mem, c) = split(&mut caller)?;
+        let shape = Shape::load(|words| Ok(mem[range(mem.len(), shape, words as i32 * 4)?].to_vec()), host_err)?;
+        let n = n.clamp(0, d3::MOST_STAMPS);
+        let stamps = mem[range(mem.len(), stamps, n * Stamp::BYTES as i32)?].chunks_exact(Stamp::BYTES).map(Stamp::read);
+        c.gfx.d3_shapes(&shape, stamps, flags as u32);
+        Ok(())
+    })?;
+
     // --------------------------------------------------------------- input
     con!(l, "btn", |c, i: i32| c.input.btn(i as u32) as i32);
     con!(l, "btnp", |c, i: i32| c.input.btnp(i as u32) as i32);
@@ -1317,6 +1362,44 @@ pub(crate) mod tests {
         assert_eq!(rt.console().gfx.pget(9, 9), 0x020166FF);
         assert!(run_wat("points_oob", &cart(6000, 3), 1).error.unwrap().contains("out of bounds"));
         assert!(run_wat("light_bad", &cart(1, 5000), 1).error.unwrap().contains("bad size"));
+    }
+
+    #[test]
+    fn solid_shapes_read_cart_memory() {
+        // An identity matrix at 0, a triangle across the screen at 64, a shape
+        // of that one triangle at 200 and a stamp of it at 300.
+        let f = |v: f32| v.to_le_bytes().map(|b| format!("\\{b:02x}")).concat();
+        let w = |v: u32| v.to_le_bytes().map(|b| format!("\\{b:02x}")).concat();
+        let at = [[-1.0, -1.0, 0.0f32], [3.0, -1.0, 0.0], [-1.0, 3.0, 0.0]];
+        let unit: String = (0..16).map(|i| f((i % 5 == 0) as u32 as f32)).collect();
+        let corners: String = at.iter().map(|p| p.map(f).concat() + &f(0.0) + &f(0.0) + &w(0x112233FF)).collect();
+        let shape = w(3) + &w(1) + &at.map(|p| p.map(f).concat()).concat() + &[3, 0, 1, 2].map(w).concat();
+        let stamp = [0.0, 0.0, 0.0, 1.0].map(f).concat() + &w(1) + &w(0x445566FF);
+        let cart = |call: &str| {
+            format!(
+                r#"(module
+                (import "amigo" "set_mode" (func $set_mode (param i32 i32 i32) (result i32)))
+                (import "amigo" "d3_view" (func $view (param i32)))
+                (import "amigo" "d3_tris" (func $tris (param i32 i32 i32 i32 i32 i32 i32 i32)))
+                (import "amigo" "d3_shapes" (func $shapes (param i32 i32 i32 i32)))
+                (memory (export "memory") 1)
+                (data (i32.const 0) "{unit}") (data (i32.const 64) "{corners}")
+                (data (i32.const 200) "{shape}") (data (i32.const 300) "{stamp}")
+                (func (export "init") (drop (call $set_mode (i32.const 32) (i32.const 32) (i32.const 1))))
+                (func (export "draw") (call $view (i32.const 0)) {call}))"#
+            )
+        };
+        let tris = |n: i32| format!("(call $tris (i32.const 0) (i32.const 0) (i32.const 0) (i32.const 0) (i32.const 64) (i32.const {n}) (i32.const -1) (i32.const 32))");
+        let shapes = |s: i32, n: i32| format!("(call $shapes (i32.const {s}) (i32.const 300) (i32.const {n}) (i32.const 32))");
+        // Two frames, as the second must not find the first one in its way.
+        for (name, call, c) in [("d3_tris", tris(3), 0x112233FF), ("d3_shapes", shapes(200, 1), 0x445566FF)] {
+            let rt = run_wat(name, &cart(&call), 2);
+            assert!(rt.error.is_none(), "{:?}", rt.error);
+            assert_eq!(rt.console().gfx.pget(20, 20), c, "{name}");
+        }
+        for (name, call, why) in [("d3_oob", tris(6000), "out of bounds"), ("d3_oob2", shapes(200, 6000), "out of bounds"), ("d3_bad", shapes(8, 1), "a shape with")] {
+            assert!(run_wat(name, &cart(&call), 1).error.unwrap().contains(why), "{name}");
+        }
     }
 
     #[test]

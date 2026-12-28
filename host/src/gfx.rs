@@ -7,6 +7,7 @@
 
 use crate::font;
 
+pub mod d3;
 pub mod light;
 mod tex;
 pub use tex::{Affine, Tex};
@@ -93,6 +94,7 @@ pub struct Gfx {
     scratch_b: Vec<u32>,
     line: Vec<u32>,
     rows: Vec<(i32, i32)>,
+    d3: d3::D3,
 }
 
 const NEAREST_SLOTS: usize = 4096;
@@ -121,6 +123,7 @@ impl Gfx {
             scratch_b: Vec::new(),
             line: Vec::new(),
             rows: Vec::new(),
+            d3: d3::D3::default(),
         };
         g.set_mode(w, h, mode).expect("valid default mode");
         g

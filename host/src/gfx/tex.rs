@@ -86,6 +86,17 @@ impl Tex<'_> {
         }
         ((self.y + v) * self.src.stride + self.x + u) as usize
     }
+
+    /// The colour at (`u`, `v`), in 16.16 fixed point, as `tex_fill` finds it.
+    pub(super) fn texel(&self, g: &Gfx, u: i64, v: i64) -> u32 {
+        let d = self.src.data;
+        let at = |u, v| match self.src.bpp {
+            32 => fetch_rgba(d, self.index(u, v)),
+            bpp => g.lookup(fetch_index(d, bpp, self.index(u, v))),
+        };
+        let c = if self.flags & TEX_LINEAR != 0 { bilinear(u, v, at) } else { at(u >> 16, v >> 16) };
+        tinter(self.tint)(c)
+    }
 }
 
 impl Gfx {

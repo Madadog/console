@@ -11,6 +11,12 @@ export const CARTS = [
     keys: [["A D or arrows", "Walk"], ["Space, W or up", "Jump, and again off a wall"], ["Left / right click, or J / K", "Strike / special"], ["Shift or L", "Dodge"], ["F / R", "Use a tool / take out the next"], ["E", "Talk, shops, waystones"], ["M / P", "Map / pause"], ["B on the title screen", "Watch a bot play"]],
   },
   {
+    id: "octave", title: "OCTAVE", kind: "game", shot: "octave-cisterns.png", pad: true, size: [480, 270],
+    line: "A 3D dungeon of seven floors where every octahedron can be broken",
+    about: "Ring the chimes, open the gate, beat the guardian and win back one note of the scale on each of seven floors. Walls break, roofs come down on whoever is under them, sand pours and lava sets. Four callings, eight songs, and gear to find. Your run is kept at the top of each floor.",
+    keys: [["Mouse, W A S D", "Look and walk"], ["Left / right click, or Z / X", "Strike / sing"], ["Wheel or 1 to 8", "Choose a song"], ["Space / Shift", "Jump / dodge"], ["E / G", "Take, open, pray, buy / sell what lies there"], ["F", "Drink a flask"], ["Tab / Esc", "Map / pause and character sheet"], ["Arrows", "Walk and turn without a mouse"], ["B on the title screen", "Watch a bot play"]],
+  },
+  {
     id: "glean", title: "GLEAN", kind: "game", shot: "glean-boss.png", pad: false, size: [384, 216],
     line: "An action roguelike about stacking skills and runes",
     about: "Fight down through nine floors, and three more under them if you dare. Runes stack without limit, some pairs spell a word that does something new, and bosses guard relics that bend the whole build.",
