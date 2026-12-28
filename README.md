@@ -746,7 +746,13 @@ target/release/amigo --bench              # all primitives
 target/release/amigo --bench spr          # only names containing "spr"
 target/release/amigo --bench carts/out    # primitives, then every cart
 target/release/amigo --bench sound        # a frame of the sound chip
+target/release/amigo --bench cart topple.wasm --frames 1500 --seed 2   # one cart, for longer
 ```
+
+Of a cart it gives the mean frame, the mean of the slowest hundredth, which are the
+hitches one feels, and what `update` and `draw` took. Carts in [GL mode](#gl-mode) get a second
+line, timed with a graphics card that does nothing: what is left for the processor
+when there is a card.
 
 The drawing code was optimised against this benchmark. A golden-hash test
 (`bench::tests`) renders every case under several draw states, and checks that
@@ -787,6 +793,9 @@ What changed:
 * 3D shapes work out each corner once per stamp, leave out faces that look away
   before anything else, and light a face once, at its middle. A thousand stamps of
   a cell take about 0.3 ms.
+* Textured 3D triangles are filled eight pixels at a time, and eight that are all hidden
+  are passed over at once. Those too small to cover the middle of a pixel are left out
+  before they are lit. TOPPLE's 3D takes about half as long in software for it.
 
 With those rows and `lightmap`, drawing a frame of RUBBLE went from 4.3 ms to
 1.25 ms. `--headless` prints the time a cart spends in `update` and `draw`.

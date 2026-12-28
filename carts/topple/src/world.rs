@@ -72,31 +72,45 @@ pub trait Grid {
 
     /// The first thing in the way of a ray.
     fn cast(&self, p: V3, d: V3, far: f32) -> Option<Hit> {
-        let mut c = cell(p);
-        let (pa, da) = (p.arr(), d.arr());
-        let step = da.map(|v| if v > 0.0 { 1 } else { -1 });
-        let inv = da.map(|v| if v.abs() < 1e-9 { f32::MAX } else { 1.0 / v.abs() });
-        let mut next: [f32; 3] = std::array::from_fn(|k| {
-            if inv[k] == f32::MAX { f32::MAX } else { (if da[k] > 0.0 { c[k] as f32 + 1.0 - pa[k] } else { pa[k] - c[k] as f32 }) * inv[k] }
-        });
-        let mut t = 0.0;
-        while t <= far {
-            let (m, s) = self.get(c);
-            if m != AIR {
-                let f = &forms()[s as usize];
-                if let Some((t, i)) = f.ray(p - low(c), d) {
-                    if t <= far {
-                        return Some(Hit { c, t, n: f.faces[i].n, m });
-                    }
-                }
-            }
-            let k = if next[0] < next[1] && next[0] < next[2] { 0 } else if next[1] < next[2] { 1 } else { 2 };
-            t = next[k];
-            next[k] += inv[k];
-            c[k] += step[k];
-        }
-        None
+        first_hit(self, p, d, far)
     }
+}
+
+/// How a ray goes from cell to cell: how far to the next one along each axis,
+/// and how far from one to the next after that.
+fn strides(p: V3, d: V3) -> ([f32; 3], [f32; 3]) {
+    let (c, pa, da) = (cell(p), p.arr(), d.arr());
+    let inv = da.map(|v| if v.abs() < 1e-9 { f32::MAX } else { 1.0 / v.abs() });
+    let next = std::array::from_fn(|k| {
+        if inv[k] == f32::MAX { f32::MAX } else { (if da[k] > 0.0 { c[k] as f32 + 1.0 - pa[k] } else { pa[k] - c[k] as f32 }) * inv[k] }
+    });
+    (next, inv)
+}
+
+fn first_hit<G: Grid + ?Sized>(g: &G, p: V3, d: V3, far: f32) -> Option<Hit> {
+    let mut c = cell(p);
+    let step = d.arr().map(|v| if v > 0.0 { 1 } else { -1 });
+    let (mut next, inv) = strides(p, d);
+    let mut t = 0.0;
+    while t <= far {
+        let (m, s) = g.get(c);
+        if m != AIR {
+            if let Some(h) = meet(c, m, s, p, d, far) {
+                return Some(h);
+            }
+        }
+        let k = if next[0] < next[1] && next[0] < next[2] { 0 } else if next[1] < next[2] { 1 } else { 2 };
+        t = next[k];
+        next[k] += inv[k];
+        c[k] += step[k];
+    }
+    None
+}
+
+/// Where a ray goes into what is in a cell.
+fn meet(c: Cell, m: u8, form: u8, p: V3, d: V3, far: f32) -> Option<Hit> {
+    let f = &forms()[form as usize];
+    f.ray(p - low(c), d).filter(|&(t, _)| t <= far).map(|(t, i)| Hit { c, t, n: f.faces[i].n, m })
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -127,13 +141,25 @@ pub fn place(i: usize) -> Cell {
     [(i % NX) as i32, (i / LAYER) as i32, (i % LAYER / NX) as i32]
 }
 
+/// What has become of a chunk since it was last drawn.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Dirt {
+    Clean,
+    /// Something in it cracked, which can wait.
+    Cracked,
+    /// Something went or came.
+    Changed,
+}
+
 pub struct World {
     pub mat: Vec<u8>,
     pub form: Vec<u8>,
     /// How cracked, 0 to 255.
     pub hurt: Vec<u8>,
-    /// Chunks that look different from when they were last drawn.
-    pub dirty: Vec<bool>,
+    /// Cells that look different from when they were last drawn, and the
+    /// chunks they are in.
+    pub fresh: Vec<bool>,
+    pub dirty: Vec<Dirt>,
     /// Something went or came: supports are to be looked at again.
     pub shaken: bool,
     /// Counts changes, for whoever keeps something worked out from the cells.
@@ -150,6 +176,15 @@ impl Grid for World {
             (AIR, CUBE)
         }
     }
+
+    /// The same as for any grid, but quicker: most of what the game does is
+    /// looking from one place to another.
+    fn cast(&self, p: V3, d: V3, far: f32) -> Option<Hit> {
+        if !inside(cell(p)) {
+            return first_hit(self, p, d, far);
+        }
+        self.walk(p, d, far, |i| meet(place(i), self.mat[i], self.form[i], p, d, far))
+    }
 }
 
 impl World {
@@ -158,11 +193,53 @@ impl World {
             mat: vec![AIR; CELLS],
             form: vec![CUBE; CELLS],
             hurt: vec![0; CELLS],
-            dirty: vec![true; CHUNKS],
+            fresh: vec![true; CELLS],
+            dirty: vec![Dirt::Changed; CHUNKS],
             shaken: true,
             changes: 0,
             rng: Rng::new(seed),
         }
+    }
+
+    /// Goes along a ray that begins inside, until it is out or `stop` has
+    /// something to say about a cell that isn't empty.
+    #[inline(always)]
+    fn walk<R>(&self, p: V3, d: V3, far: f32, stop: impl Fn(usize) -> Option<R>) -> Option<R> {
+        const STEP: [usize; 3] = [1, LAYER, NX];
+        const SIZE: [i32; 3] = [NX as i32, NY as i32, NZ as i32];
+        let (c, da) = (cell(p), d.arr());
+        let (mut next, inv) = strides(p, d);
+        // Backwards is forwards all the way round.
+        let step: [usize; 3] = std::array::from_fn(|k| if da[k] > 0.0 { STEP[k] } else { STEP[k].wrapping_neg() });
+        let mut left: [i32; 3] = std::array::from_fn(|k| if da[k] > 0.0 { SIZE[k] - 1 - c[k] } else { c[k] });
+        let mut i = index(c);
+        let mut t = 0.0;
+        while t <= far {
+            if self.mat[i] != AIR {
+                if let Some(r) = stop(i) {
+                    return Some(r);
+                }
+            }
+            let k = if next[0] < next[1] && next[0] < next[2] { 0 } else if next[1] < next[2] { 1 } else { 2 };
+            if left[k] == 0 {
+                return None;
+            }
+            left[k] -= 1;
+            t = next[k];
+            next[k] += inv[k];
+            i = i.wrapping_add(step[k]);
+        }
+        None
+    }
+
+    /// Whether anything is in the way of a ray, wherever and whatever it is.
+    pub fn blocked(&self, p: V3, d: V3, far: f32) -> bool {
+        if !inside(cell(p)) {
+            return self.cast(p, d, far).is_some();
+        }
+        self.walk(p, d, far, |i| {
+            (self.form[i] == CUBE || meet(place(i), self.mat[i], self.form[i], p, d, far).is_some()).then_some(())
+        }).is_some()
     }
 
     pub fn at(&self, c: Cell) -> u8 {
@@ -183,13 +260,17 @@ impl World {
         self.look(c);
     }
 
-    /// Marks the chunks in which this cell, or a side of it, is seen.
-    pub fn look(&mut self, c: Cell) {
-        for k in 0..7 {
-            let s = if k < 6 { SIDES[k] } else { [0; 3] };
-            let n = [c[0] + s[0], c[1] + s[1], c[2] + s[2]];
-            if inside(n) {
-                self.dirty[chunk_of(n)] = true;
+    /// Marks this cell and all round it, as they darken each other's corners
+    /// and hide each other's sides.
+    fn look(&mut self, c: Cell) {
+        let lo: Cell = c.map(|v| (v - 1).max(0));
+        let hi = [(c[0] + 1).min(NX as i32 - 1), (c[1] + 1).min(NY as i32 - 1), (c[2] + 1).min(NZ as i32 - 1)];
+        for y in lo[1]..=hi[1] {
+            for z in lo[2]..=hi[2] {
+                let row = index([0, y, z]);
+                self.fresh[row + lo[0] as usize..=row + hi[0] as usize].fill(true);
+                self.dirty[chunk_of([lo[0], y, z])] = Dirt::Changed;
+                self.dirty[chunk_of([hi[0], y, z])] = Dirt::Changed;
             }
         }
     }
@@ -207,7 +288,9 @@ impl World {
         let was = self.hurt[i];
         self.hurt[i] = (was as f32 + much * 255.0).clamp(0.0, 255.0) as u8;
         if was / 86 != self.hurt[i] / 86 {
-            self.look(c);
+            self.fresh[i] = true;
+            let d = &mut self.dirty[chunk_of(c)];
+            *d = (*d).max(Dirt::Cracked);
         }
         self.hurt[i] == 255
     }

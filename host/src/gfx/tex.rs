@@ -373,7 +373,7 @@ fn fetch_index(d: &[u8], bpp: u32, i: usize) -> u8 {
 }
 
 #[inline(always)]
-fn fetch_rgba(d: &[u8], i: usize) -> u32 {
+pub(super) fn fetch_rgba(d: &[u8], i: usize) -> u32 {
     let p = &d[i * 4..i * 4 + 4];
     u32::from_be_bytes([p[0], p[1], p[2], p[3]])
 }

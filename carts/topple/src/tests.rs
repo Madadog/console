@@ -190,22 +190,117 @@ fn survey() {
     });
 }
 
+fn light_of(w: &World) -> crate::mesh::Light {
+    let k = |v: f32| v3(v, v, v);
+    crate::mesh::Light { sun: PLANS[5].sun.unit(), shine: k(0.6), sky: k(0.4), gloom: k(0.2), lamps: (0..CELLS).filter(|&i| w.mat[i] == LAMP).map(place).collect() }
+}
+
+/// Triangles in no particular order.
+fn heap(c: &[amigo_sdk::d3::Corner]) -> Vec<[[u32; 6]; 3]> {
+    let bits = |c: &amigo_sdk::d3::Corner| [c.at[0].to_bits(), c.at[1].to_bits(), c.at[2].to_bits(), c.u.to_bits(), c.v.to_bits(), c.rgba];
+    let mut all: Vec<_> = c.chunks_exact(3).map(|t| [bits(&t[0]), bits(&t[1]), bits(&t[2])]).collect();
+    all.sort();
+    all
+}
+
+#[test]
+fn a_skin_that_is_mended_is_as_good_as_new() {
+    use crate::mesh::*;
+    let (mut s, _) = site(2, 1);
+    let light = light_of(&s.world);
+    let mut skins: Vec<Skin> = (0..CHUNKS).map(|_| Skin::default()).collect();
+    let mut r = Rng::new(7);
+    for round in 0..12 {
+        for (k, skin) in skins.iter_mut().enumerate() {
+            if std::mem::replace(&mut s.world.dirty[k], Dirt::Clean) != Dirt::Clean {
+                // Not enough to light them all at once.
+                skin.renew(&mut s.world, k, &light, &mut 40);
+            }
+        }
+        assert!(!s.world.fresh.contains(&true));
+        let a = r.between(0.0, 6.28);
+        let p = v3(32.0 + a.cos() * 12.0, r.between(33.0, 50.0), 32.0 + a.sin() * 12.0);
+        s.strike(p, 2.4, if round % 3 == 0 { 12.0 } else { 80.0 }, V3::ZERO);
+        s.world.set(cell(p), BRICK, RAMP);
+    }
+    s.world.fresh.fill(true);
+    for (k, skin) in skins.iter_mut().enumerate() {
+        let mut new = Skin::default();
+        let mut w = World { mat: s.world.mat.clone(), form: s.world.form.clone(), hurt: s.world.hurt.clone(), fresh: s.world.fresh.clone(), ..World::new(0) };
+        new.renew(&mut w, k, &light, &mut usize::MAX.clone());
+        if s.world.dirty[k] != Dirt::Clean {
+            skin.renew(&mut s.world, k, &light, &mut 0);
+        }
+        skin.relight();
+        while skin.unlit() {
+            skin.light(&s.world, k, &light, &mut 100);
+        }
+        let (a, b) = (heap(&skin.corners), heap(&new.corners));
+        assert_eq!(a.len(), b.len(), "chunk {k}");
+        // Light that is off by less than can be seen is left as it is.
+        for (a, b) in a.iter().flatten().zip(b.iter().flatten()) {
+            assert_eq!(a[..5], b[..5], "chunk {k}");
+            assert!((0..4).all(|i| (a[5] >> (i * 8) & 255).abs_diff(b[5] >> (i * 8) & 255) < 4), "chunk {k}: {:x} {:x}", a[5], b[5]);
+        }
+    }
+}
+
+/// What a piece looks like may not depend on how often it has been broken:
+/// each side keeps the colours it had in the tower.
+#[test]
+fn pieces_keep_their_light() {
+    use crate::mesh::*;
+    let (mut s, _) = site(2, 1);
+    let light = light_of(&s.world);
+    let skins: Vec<Skin> = (0..CHUNKS).map(|k| {
+        let mut skin = Skin::default();
+        skin.renew(&mut s.world, k, &light, &mut usize::MAX.clone());
+        skin
+    }).collect();
+    // Where a triangle is, without its picture; and the whole of it.
+    let spot = |t: &[[u32; 6]; 3]| t.map(|c| [c[0], c[1], c[2]]);
+    let was: std::collections::HashMap<_, _> = skins.iter().flat_map(|s| heap(&s.corners)).map(|t| (spot(&t), t)).collect();
+    let piece: Vec<Cell> = (0..CELLS).filter(|&i| s.world.mat[i] != AIR).map(place).filter(|c| c[1] > 40 && c[1] < 47 && c[0] > 36).collect();
+    let id = s.let_go(&piece).unwrap();
+    let root = s.bodies.get(id).unwrap().root;
+    let peel = Peel::new(s.bodies.list.iter().flat_map(|b| &b.cells), &skins);
+    let mut rng = Rng::new(3);
+    for _ in 0..4 {
+        let (mut old, mut all) = (0, 0);
+        for b in &s.bodies.list {
+            assert_eq!(b.root, root);
+            for t in heap(&peel.cover(b, &light)) {
+                all += 1;
+                if let Some(before) = was.get(&spot(&t)) {
+                    assert_eq!(t, *before);
+                    old += 1;
+                }
+            }
+        }
+        println!("{} bodies: {old} of {all} triangles as they were", s.bodies.list.len());
+        assert!(old * 4 > all);
+        let big = s.bodies.list.iter().max_by_key(|b| b.cells.len()).unwrap();
+        let (id, at) = (big.id, big.pos);
+        s.bodies.shatter(id, 5, at, &mut rng);
+    }
+}
+
 #[test]
 #[ignore]
 fn meshes_take_so_long() {
     use crate::mesh::*;
-    let l = build(5, 1);
-    let light = Light { sun: PLANS[5].sun.unit(), shine: v3(0.6, 0.6, 0.6), sky: v3(0.4, 0.4, 0.4), gloom: v3(0.2, 0.2, 0.2),
-        lamps: (0..CELLS).filter(|&i| l.world.mat[i] == LAMP).map(place).collect() };
-    let mut out = Vec::new();
+    let mut l = build(5, 1);
+    let light = light_of(&l.world);
     let mut all = 0;
     let at = std::time::Instant::now();
     let mut most = (0.0f32, 0);
     for k in 0..CHUNKS {
         let t = std::time::Instant::now();
-        chunk(&l.world, k, &light, &mut out);
-        most = if t.elapsed().as_secs_f32() > most.0 { (t.elapsed().as_secs_f32(), out.len()) } else { most };
-        all += out.len();
+        let mut skin = Skin::default();
+        skin.renew(&mut l.world, k, &light, &mut usize::MAX.clone());
+        let n = skin.corners.len();
+        most = if t.elapsed().as_secs_f32() > most.0 { (t.elapsed().as_secs_f32(), n) } else { most };
+        all += n;
     }
     println!("{all} corners in {:?}, at most {:.2} ms for {}", at.elapsed(), most.0 * 1e3, most.1);
 }

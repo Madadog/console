@@ -50,6 +50,37 @@ pub struct Loads {
     /// Ticks for which a layer has been past saving.
     doomed: Vec<u8>,
     marks: Vec<u8>,
+    /// What each layer stands on. It stays as it is for as long as `cost` does.
+    stands: Vec<Stand>,
+    gathered: bool,
+    /// `World::changes` when support was last spread.
+    seen: u32,
+}
+
+/// A layer, and what lies on it.
+#[derive(Clone, Default)]
+struct Stand {
+    /// Of all from the top down to here, and that times where it is.
+    weight: f32,
+    sum: V3,
+    /// The cells that have something under them: where, what they bear, which.
+    on: Vec<(f32, f32, f32, usize)>,
+}
+
+/// Calls `f` for every cell of some that isn't empty. Most are, and those are
+/// passed over eight at a time.
+#[inline(always)]
+fn solid(mat: &[u8], from: usize, mut f: impl FnMut(usize)) {
+    for (k, eight) in mat.chunks(8).enumerate() {
+        if eight.try_into().is_ok_and(|e| u64::from_ne_bytes(e) == 0) {
+            continue;
+        }
+        for (j, &m) in eight.iter().enumerate() {
+            if m != AIR {
+                f(from + k * 8 + j);
+            }
+        }
+    }
 }
 
 /// The strain on the worst layer of a tower nobody has touched.
@@ -80,6 +111,9 @@ impl Loads {
             scale: 1.0,
             doomed: vec![0; NY],
             marks: vec![0; CELLS],
+            stands: vec![Stand::default(); NY],
+            gathered: false,
+            seen: 0,
         }
     }
 
@@ -116,50 +150,48 @@ impl Loads {
 
     /// Support, from the ground up.
     fn spread(&mut self, w: &World) {
+        self.gathered = false;
+        self.seen = w.changes;
         let from = self.base as usize * LAYER;
         self.cost[from..].fill(LOOSE);
-        for i in from..from + LAYER {
-            if w.mat[i] != AIR {
-                self.cost[i] = 0;
-                self.buckets[0].push(i as u32);
-            }
-        }
-        let f = forms();
+        let (cost, buckets) = (&mut self.cost, &mut self.buckets);
+        solid(&w.mat[from..from + LAYER], from, |i| {
+            cost[i] = 0;
+            buckets[0].push(i as u32);
+        });
+        // Which sides of a form hold on to a neighbour, a bit for each.
+        let holds: [u8; FORMS] = std::array::from_fn(|f| (0..6).fold(0, |b, k| b | ((forms()[f].cover[k] != 0) as u8) << k));
+        let step: [usize; KINDS] = std::array::from_fn(|m| (LIMIT as f32 / of(m as u8).reach) as usize);
+        let lowest = from + LAYER;
         for b in 0..=MOST {
             let mut k = 0;
-            while k < self.buckets[b].len() {
-                let i = self.buckets[b][k] as usize;
+            while k < buckets[b].len() {
+                let i = buckets[b][k] as usize;
                 k += 1;
-                if self.cost[i] as usize != b {
+                if cost[i] as usize != b {
                     continue;
                 }
-                let c = place(i);
-                let cover = &f[w.form[i] as usize].cover;
-                for (side, s) in SIDES.iter().enumerate() {
-                    if cover[side] == 0 {
+                let (x, z) = (i % NX, i / NX % NZ);
+                let mine = holds[w.form[i] as usize];
+                // To the neighbours in the order of `SIDES`, if they are inside
+                // and above what always holds.
+                let sides = [(x + 1 < NX, i + 1), (x > 0, i.wrapping_sub(1)), (i + LAYER < CELLS, i + LAYER), (i >= lowest + LAYER, i.wrapping_sub(LAYER)), (z + 1 < NZ, i + NX), (z > 0, i.wrapping_sub(NX))];
+                for (side, (there, j)) in sides.into_iter().enumerate() {
+                    if mine >> side & 1 == 0 || !there || j < lowest {
                         continue;
                     }
-                    let n = [c[0] + s[0], c[1] + s[1], c[2] + s[2]];
-                    if !inside(n) || n[1] <= self.base {
-                        continue;
-                    }
-                    let j = index(n);
                     let m = w.mat[j];
-                    if m == AIR || f[w.form[j] as usize].cover[side ^ 1] == 0 {
+                    if m == AIR || holds[w.form[j] as usize] >> (side ^ 1) & 1 == 0 {
                         continue;
                     }
-                    let step = (LIMIT as f32 / of(m).reach) as usize;
-                    let to = b + match side {
-                        2 => 0,
-                        _ => step,
-                    };
-                    if to <= MOST && (to as u16) < self.cost[j] {
-                        self.cost[j] = to as u16;
-                        self.buckets[to].push(j as u32);
+                    let to = if side == 2 { b } else { b + step[m as usize] };
+                    if to <= MOST && (to as u16) < cost[j] {
+                        cost[j] = to as u16;
+                        buckets[to].push(j as u32);
                     }
                 }
             }
-            self.buckets[b].clear();
+            buckets[b].clear();
         }
     }
 
@@ -169,7 +201,10 @@ impl Loads {
         let mut out = Failing::default();
         if w.shaken {
             w.shaken = false;
-            self.spread(w);
+            // It is also shaken while something cracks, which changes nothing.
+            if self.seen != w.changes || !self.gathered {
+                self.spread(w);
+            }
             self.reached_out(w, &mut out);
         }
         self.weigh(w, sway, Some(&mut out));
@@ -179,8 +214,14 @@ impl Loads {
     fn reached_out(&mut self, w: &mut World, out: &mut Failing) {
         let from = (self.base as usize + 1) * LAYER;
         let mut tired = false;
-        for i in from..CELLS {
-            if w.mat[i] == AIR || self.cost[i] <= LIMIT || self.marks[i] != 0 {
+        let mut far = Vec::new();
+        solid(&w.mat[from..], from, |i| {
+            if self.cost[i] > LIMIT {
+                far.push(i);
+            }
+        });
+        for i in far {
+            if self.marks[i] != 0 {
                 continue;
             }
             if self.cost[i] != LOOSE {
@@ -232,24 +273,22 @@ impl Loads {
         piece
     }
 
-    /// How hard each layer is pressed. With `out`, what is pressed too hard
-    /// suffers for it.
-    fn weigh(&mut self, w: &World, sway: V3, mut out: Option<&mut Failing>) {
+    /// Finds what each layer stands on, and what lies on it.
+    fn gather_stands(&mut self, w: &World) {
         let f = forms();
         let (mut weight, mut sum) = (0.0f32, V3::ZERO);
-        let mut stand: Vec<(f32, f32, f32, usize)> = Vec::new();
         let lo = (MID - WIDE) as usize;
         let hi = (MID + WIDE) as usize + 1;
         for y in (self.base as usize + 1..NY).rev() {
-            stand.clear();
+            let mut on = std::mem::take(&mut self.stands[y].on);
+            on.clear();
             for z in lo..hi {
                 let row = y * LAYER + z * NX;
-                for x in lo..hi {
-                    let i = row + x;
-                    let m = w.mat[i];
-                    if m == AIR || self.cost[i] > LIMIT {
-                        continue;
+                solid(&w.mat[row + lo..row + hi], row + lo, |i| {
+                    if self.cost[i] > LIMIT {
+                        return;
                     }
+                    let (m, x) = (w.mat[i], i - row);
                     let form = &f[w.form[i] as usize];
                     let k = of(m).weight * form.bulk;
                     weight += k;
@@ -258,10 +297,23 @@ impl Loads {
                     if form.cover[3] != 0 && w.mat[below] != AIR && self.cost_at(below) <= LIMIT && f[w.form[below] as usize].cover[2] != 0 {
                         let part = if form.cover[3] == 1 { 1.0 } else { 0.5 };
                         let bears = of(m).bears.min(of(w.mat[below]).bears) * part;
-                        stand.push((x as f32 + 0.5, z as f32 + 0.5, bears, i));
+                        on.push((x as f32 + 0.5, z as f32 + 0.5, bears, i));
                     }
-                }
+                });
             }
+            self.stands[y] = Stand { weight, sum, on };
+        }
+        self.gathered = true;
+    }
+
+    /// How hard each layer is pressed. With `out`, what is pressed too hard
+    /// suffers for it.
+    fn weigh(&mut self, w: &World, sway: V3, mut out: Option<&mut Failing>) {
+        if !self.gathered {
+            self.gather_stands(w);
+        }
+        for y in (self.base as usize + 1..NY).rev() {
+            let Stand { weight, sum, on: ref stand } = self.stands[y];
             let s = &mut self.sections[y];
             if weight < 1.0 || stand.is_empty() {
                 (s.strain, s.left) = (0.0, 0.0);
@@ -271,7 +323,7 @@ impl Loads {
             let com = sum * (1.0 / weight);
             // Shaking pushes the weight to one side, the more the higher it is.
             let at = com + sway * (com.y - y as f32).max(0.0);
-            let load = section(&stand, at, weight);
+            let load = section(stand, at, weight);
             let left: f32 = stand.iter().map(|c| c.2).sum();
             s.left = if s.built > 0.0 { left / s.built } else { left };
             s.lean = load.lean;
@@ -284,7 +336,7 @@ impl Loads {
                 out.gave.push((y as i32, load.lean));
                 out.severed.extend(stand.iter().map(|c| place(c.3)));
             } else if s.strain > 1.0 {
-                for c in &stand {
+                for c in stand {
                     let much = load.press(c.0, c.1) * self.scale;
                     if much > 1.0 {
                         out.crushed.push((place(c.3), much - 1.0));
@@ -323,6 +375,10 @@ fn section(cells: &[(f32, f32, f32, usize)], at: V3, weight: f32) -> Load {
     let mut l = Load { worst: 0.0, bearing: 1.0, lean: V3::ZERO, mid: (0.0, 0.0), flat: 0.0, slope: (0.0, 0.0) };
     for round in 0..5 {
         let on = |c: &(f32, f32, f32, usize)| round == 0 || l.press(c.0, c.1) > 0.0;
+        // Mostly all of it is pressed, and then it comes out the same again.
+        if round == 1 && cells.iter().all(on) {
+            break;
+        }
         let (mut a, mut mx, mut mz) = (0.0, 0.0, 0.0);
         for c in cells.iter().filter(|c| on(c)) {
             a += c.2;

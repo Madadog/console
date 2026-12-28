@@ -4,6 +4,7 @@
 use crate::audio::modular::{self, dst, src, Cord};
 use crate::audio::{pcm, Chip, FilterMode, RATE, VOICES};
 use crate::cart::{Options, Runtime};
+use crate::gfx::card::{Card, Draw, Vertex};
 use crate::gfx::d3::{Corner, Shape, Stamp};
 use crate::gfx::{Affine, ColorMode, Gfx, Sheet, Src, Tex};
 use std::hint::black_box;
@@ -215,6 +216,26 @@ fn cases() -> Vec<Case> {
             }
             g.d3_tris(Some(&tex), corners.into_iter(), 128);
         }),
+        // Large and small ones, in all the ways there are.
+        ("d3_tris 100 rgba", 20, |g, m, r| {
+            field(g, r);
+            let src = Src::new(m, 0x8000, 32, 32, 32).unwrap();
+            for round in 0..10 {
+                let flags = [0, 0, 32, 256, 512, 64, 16, 8, 1, 2][round] | 128;
+                let tex = Tex { src: &src, x: 0, y: 0, w: 32, h: 32, flags, tint: if round == 1 { 0xFFC080E0 } else { !0 } };
+                let mut corners = Vec::new();
+                for _ in 0..10 {
+                    let mid = [0, 0, 0].map(|_| r.range(-20, 20) as f32 + if round == 5 { 20.0 } else { 0.0 });
+                    let size = r.range(1, 12);
+                    corners.extend((0..3).map(|_| Corner {
+                        at: mid.map(|v| v + r.range(-size, size + 1) as f32 * 0.7),
+                        uv: (r.range(-9, 41) as f32 * 0.9, r.range(-9, 41) as f32 * 0.9),
+                        rgba: if round % 2 == 0 { r.color() | 0xFF } else { r.color() },
+                    }));
+                }
+                g.d3_tris((round != 4).then_some(&tex), corners.into_iter(), flags);
+            }
+        }),
     ]
 }
 
@@ -316,7 +337,8 @@ fn chips() -> Vec<(&'static str, Chip)> {
     ]
 }
 
-pub fn run(filter: Option<&str>, carts: Option<&Path>, scale: f64) -> Result<(), String> {
+/// `frames` and `seed` are for the carts.
+pub fn run(filter: Option<&str>, carts: Option<&Path>, scale: f64, frames: u32, seed: u64) -> Result<(), String> {
     let mem = memory();
     println!("Amigo drawing benchmark, {W}x{H}. Times are per call (lower is better).\n");
     println!("{:<26} {:>12} {:>12}", "primitive", "indexed", "rgba");
@@ -366,26 +388,95 @@ pub fn run(filter: Option<&str>, carts: Option<&Path>, scale: f64) -> Result<(),
     } else {
         vec![target.to_path_buf()]
     };
-    println!("\n{:<26} {:>12} {:>12}", "cart (300 frames)", "per frame", "fuel/frame");
+    println!("\n{:<26} {:>10} {:>10} {:>10} {:>10} {:>11}", format!("cart ({frames} frames)"), "per frame", "slowest 1%", "update", "draw", "fuel/frame");
     for path in list {
-        let mut rt = Runtime::load(&path, &Options { fuel: 500_000_000, seed: 1, persist: false, record: false });
-        for _ in 0..30 {
-            rt.frame();
-        }
-        let (mut fuel, t) = (0, Instant::now());
-        for _ in 0..300 {
-            rt.frame();
-            fuel += rt.fuel_used();
-            rt.console_mut().audio.take();
-        }
-        let per = t.elapsed().as_secs_f64() * 1e9 / 300.0;
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        match &rt.error {
-            Some(e) => println!("{name:<26} error: {e}"),
-            None => println!("{name:<26} {:>12} {:>11}K", fmt_ns(per), fuel / 300 / 1000),
+        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        // 3D for a graphics card is timed with one that costs nothing too.
+        for card in [false, true] {
+            let t = match play(&path, frames, seed, card) {
+                Ok(t) => t,
+                Err(e) => {
+                    println!("{name:<26} error: {e}");
+                    break;
+                }
+            };
+            if card && !t.gl {
+                break;
+            }
+            let name = if card { "  without drawing its 3D" } else { &name };
+            println!(
+                "{name:<26} {:>10} {:>10} {:>10} {:>10} {:>10}K",
+                fmt_ns(t.mean), fmt_ns(t.slowest), fmt_ns(t.parts[0]), fmt_ns(t.parts[1]), t.fuel / 1000
+            );
         }
     }
     Ok(())
+}
+
+/// How long the frames of a cart took, in nanoseconds.
+struct Took {
+    mean: f64,
+    /// The mean of the slowest hundredth: what is felt as a hitch.
+    slowest: f64,
+    /// In `update` and in `draw`.
+    parts: [f64; 2],
+    fuel: u64,
+    /// It asked for the graphics card.
+    gl: bool,
+}
+
+fn play(path: &Path, frames: u32, seed: u64, card: bool) -> Result<Took, String> {
+    if card {
+        crate::gfx::card::plug_in(Box::new(Idle));
+    }
+    let mut rt = Runtime::load(path, &Options { fuel: 500_000_000, seed, persist: false, record: false });
+    for _ in 0..30 {
+        rt.frame();
+    }
+    let (spent, burnt) = (rt.spent, rt.burnt);
+    let mut took: Vec<f64> = (0..frames)
+        .map(|_| {
+            let t = Instant::now();
+            rt.frame();
+            rt.console_mut().audio.take();
+            t.elapsed().as_secs_f64() * 1e9
+        })
+        .collect();
+    if card {
+        crate::gfx::card::unplug();
+    }
+    if let Some(e) = &rt.error {
+        return Err(e.clone());
+    }
+    let n = frames as f64;
+    let mean = took.iter().sum::<f64>() / n;
+    took.sort_by(|a, b| b.total_cmp(a));
+    let worst = took.len().div_ceil(100);
+    Ok(Took {
+        mean,
+        slowest: took[..worst].iter().sum::<f64>() / worst as f64,
+        parts: std::array::from_fn(|i| (rt.spent[i] - spent[i]) * 1e9 / n),
+        fuel: (0..2).map(|i| rt.burnt[i] - burnt[i]).sum::<u64>() / frames as u64,
+        gl: rt.console().gfx.mode_number() == crate::gfx::MODE_GL,
+    })
+}
+
+/// A graphics card that draws nothing, and takes no time over it.
+struct Idle;
+
+impl Card for Idle {
+    fn show(&mut self, _: i32, _: i32, _: &[u32]) -> bool {
+        true
+    }
+    fn take(&mut self, _: i32, _: i32, _: &mut [u32]) -> bool {
+        true
+    }
+    fn clear_depth(&mut self) {}
+    fn mesh(&mut self, _: u32, _: &[Vertex]) {}
+    fn image(&mut self, _: u32, _: u32, _: u32, _: &[u8]) {}
+    fn drop_mesh(&mut self, _: u32) {}
+    fn drop_image(&mut self, _: u32) {}
+    fn draw(&mut self, _: &Draw) {}
 }
 
 fn fmt_ns(ns: f64) -> String {
@@ -492,5 +583,6 @@ mod tests {
         ("tex_poly hexagon 8bpp", 0xe6bc36875a2b842e),
         ("d3_shapes 1000 stamps", 0x5857b0f35d62f5f9), // these two: checked against each other in gfx::d3::tests
         ("d3_tris 100 textured", 0x774a687ec481c84e),
+        ("d3_tris 100 rgba", 0x2e06c77dc1fe455b), // recorded before triangles were filled eight pixels at a time
     ];
 }

@@ -882,7 +882,8 @@ finds what still reaches the ground and how hard each layer is pressed, `bodies.
 `site.rs` runs the two together with fire and blasts. `gen.rs` builds island and tower.
 `actor.rs` and `legs.rs` are how one moves, `foes.rs` who one meets, `run.rs` the rules, and `bot.rs`
 plays. None of these call the console. `mesh.rs` turns chunks of cells into triangles with sun, sky and lamps
-worked out once and painted on, `art.rs` paints the textures, and `scene.rs` draws it all in GL mode, on the
+worked out once and painted on. When something breaks, only what is round it is made again, and the light on the
+rest follows a few sides at a time; what broke off keeps the light it had, into however many pieces it goes. `art.rs` paints the textures, and `scene.rs` draws it all in GL mode, on the
 graphics card if there is one.
 
 ```sh
@@ -892,5 +893,5 @@ SEEDS=8 cargo test -p topple --release --target x86_64-unknown-linux-gnu survey 
 ```
 
 The tests cover that all forms are closed and fit together, that new towers stand and can be walked down,
-that one cut on one side falls to that side and one eaten away comes down, each way of moving, riding
+that a mesh mended bit by bit is the same as a new one, that pieces keep their light, that one cut on one side falls to that side and one eaten away comes down, each way of moving, riding
 on what falls, what is saved, and that a bot gets out of the first tower.

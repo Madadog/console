@@ -22,6 +22,9 @@ pub type Bit = ([i16; 3], u8, u8);
 
 pub struct Body {
     pub id: u32,
+    /// The first body it was part of. All that came of that have their cells
+    /// in the same grid.
+    pub root: u32,
     /// Where each cell is in the body's own grid, what it is, and its form.
     pub cells: Vec<Bit>,
     lo: Cell,
@@ -72,6 +75,7 @@ impl Body {
     pub fn new(cells: Vec<Bit>) -> Body {
         let mut b = Body {
             id: 0,
+            root: 0,
             cells,
             lo: [0; 3],
             size: [0; 3],
@@ -174,8 +178,10 @@ impl Body {
     }
 
     fn slot(&self, c: Cell) -> Option<usize> {
-        let d: Cell = std::array::from_fn(|k| c[k] - self.lo[k]);
-        ((0..3).all(|k| d[k] >= 0 && d[k] < self.size[k])).then(|| ((d[1] * self.size[2] + d[2]) * self.size[0] + d[0]) as usize)
+        let (x, y, z) = (c[0] - self.lo[0], c[1] - self.lo[1], c[2] - self.lo[2]);
+        // What is below 0 is far too large without its sign.
+        let fits = |v: i32, k: usize| (v as u32) < self.size[k] as u32;
+        (fits(x, 0) && fits(y, 1) && fits(z, 2)).then(|| ((y * self.size[2] + z) * self.size[0] + x) as usize)
     }
 
     /// A place in the world, in the body's own grid.
@@ -252,6 +258,9 @@ impl Bodies {
     pub fn add(&mut self, mut b: Body) -> u32 {
         self.next += 1;
         b.id = self.next;
+        if b.root == 0 {
+            b.root = b.id;
+        }
         self.list.push(b);
         self.next
     }
@@ -471,6 +480,7 @@ impl Bodies {
             n.pos = b.outward(n.com);
             n.vel = b.moving(n.pos) + (n.pos - b.pos).unit() * apart;
             n.spin = b.spin;
+            n.root = b.root;
             (n.mine, n.spent) = (b.mine, b.spent);
             self.add(n);
         }
