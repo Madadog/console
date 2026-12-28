@@ -21,6 +21,8 @@ pub const W: i32 = 480;
 pub const H: i32 = 270;
 /// How much of the height is seen at a distance of 1.
 const LENS: f32 = 0.82;
+/// Corners after which no more chunks are begun in a tick.
+const BEGIN: usize = 6000;
 
 struct Kept {
     corners: Vec<Corner>,
@@ -38,15 +40,7 @@ impl Kept {
     }
 }
 
-/// A body's mesh. A large one is made in a hurry at first, and then again with
-/// care, some cells at a time.
-struct Piece {
-    now: Kept,
-    better: Vec<Corner>,
-    done: usize,
-}
-
-struct Bit {
+struct Chip {
     p: V3,
     v: V3,
     size: f32,
@@ -77,12 +71,16 @@ struct Flash {
 pub struct Scene {
     atlas: Vec<u8>,
     atlas_version: u32,
-    chunks: Vec<Kept>,
-    bodies: HashMap<u32, Piece>,
+    skins: Vec<Skin>,
+    /// Of each skin.
+    versions: Vec<u32>,
+    bodies: HashMap<u32, Kept>,
+    /// What bodies are covered with, by their roots.
+    peels: HashMap<u32, Peel>,
     dome: Kept,
     far: Kept,
     light: Light,
-    bits: Vec<Bit>,
+    bits: Vec<Chip>,
     puffs: Vec<Puff>,
     flashes: Vec<Flash>,
     corners: Vec<Corner>,
@@ -99,10 +97,6 @@ pub struct Scene {
     low: f32,
     lens: f32,
     rng: Rng,
-    at: usize,
-    /// All chunks are to be looked at again, a few at a time: the sun gets
-    /// to places it didn't before.
-    stale: usize,
     /// When each chunk was last made.
     made: Vec<u32>,
 }
@@ -120,8 +114,10 @@ impl Scene {
         Scene {
             atlas: art::atlas(),
             atlas_version: d3::fresh(),
-            chunks: Vec::new(),
+            skins: Vec::new(),
+            versions: Vec::new(),
             bodies: HashMap::new(),
+            peels: HashMap::new(),
             dome: Kept::new(Vec::new()),
             far: Kept::new(Vec::new()),
             light: Light { sun: V3::UP, shine: white(0.6), sky: white(0.4), gloom: white(0.2), lamps: Vec::new() },
@@ -142,8 +138,6 @@ impl Scene {
             low: 0.0,
             lens: LENS,
             rng: Rng::new(11),
-            at: 0,
-            stale: 0,
             made: Vec::new(),
         }
     }
@@ -159,88 +153,84 @@ impl Scene {
             gloom: (horizon * 0.5 + white(0.5)) * if dark { 0.2 } else { 0.24 },
             lamps: (0..CELLS).filter(|&i| r.site.world.mat[i] == LAMP).map(crate::world::place).collect(),
         };
-        self.chunks = (0..CHUNKS).map(|_| Kept::new(Vec::new())).collect();
+        self.skins = (0..CHUNKS).map(|_| Skin::default()).collect();
+        self.versions = (0..CHUNKS).map(|_| d3::fresh()).collect();
         self.bodies.clear();
+        self.peels.clear();
         self.bits.clear();
         self.puffs.clear();
         self.flashes.clear();
         self.dome = Kept::new(dome(&PLANS[r.n], r.seed));
         self.far = Kept::new(islands(r.seed, &self.light));
-        self.stale = 0;
         self.made = vec![0; CHUNKS];
         self.lens = LENS;
     }
 
-    /// Makes the meshes of chunks that have changed, the nearest first.
+    /// Makes the meshes of what has changed, and looks at the light on up to
+    /// `most` sides, the nearest first.
     pub fn refresh(&mut self, r: &mut Run, most: usize) {
+        // Those that broke off first, while the skins are still as they were.
+        let list = &r.site.bodies.list;
+        self.bodies.retain(|id, _| list.iter().any(|b| b.id == *id));
+        self.peels.retain(|id, _| list.iter().any(|b| b.root == *id));
+        for b in list.iter().filter(|b| !self.bodies.contains_key(&b.id)).collect::<Vec<_>>() {
+            let skins = &self.skins;
+            let peel = self.peels.entry(b.root).or_insert_with(|| {
+                Peel::new(list.iter().filter(|o| o.root == b.root).flat_map(|o| &o.cells), skins)
+            });
+            self.bodies.insert(b.id, Kept::new(peel.cover(b, &self.light)));
+        }
         let w = &mut r.site.world;
         // A lamp that went out leaves its light on what was round it.
-        let mut out = Vec::new();
+        let skins = &mut self.skins;
         self.light.lamps.retain(|&c| {
             let on = w.at(c) == LAMP;
-            if !on {
-                out.push(c);
+            for k in 0..if on { 0 } else { 27 } {
+                let q = [c[0] + (k % 3 - 1) * 8, c[1] + (k / 3 % 3 - 1) * 8, c[2] + (k / 9 - 1) * 8];
+                if inside(q) {
+                    skins[chunk_of(q)].relight();
+                }
             }
             on
         });
-        for c in out {
-            for k in 0..27 {
-                let q = [c[0] + (k % 3 - 1) * 8, c[1] + (k / 3 % 3 - 1) * 8, c[2] + (k / 9 - 1) * 8];
-                if inside(q) {
-                    w.dirty[chunk_of(q)] = true;
-                }
-            }
-        }
-        if self.stale > 0 && self.tick % 3 == 0 {
-            self.stale -= 1;
-            self.at = (self.at + 1) % CHUNKS;
-            if !self.chunks[self.at].corners.is_empty() {
-                w.dirty[self.at] = true;
-            }
-        }
         let eye = cell(self.eye);
         let far = |k: usize| {
             let (x, z, y) = ((k % CX * 16 + 8) as i32, (k / CX % CZ * 16 + 8) as i32, (k / CX / CZ * 16 + 8) as i32);
             (x - eye[0]).pow(2) + (y - eye[1]).pow(2) + (z - eye[2]).pow(2)
         };
-        // What changes all the time but is far away can wait a little.
+        // Cracks that are far away can wait a little. What went or came can't,
+        // or it would be seen twice, or not at all.
         let (now, made) = (self.tick, &self.made);
-        let due = |k: usize| made[k] == 0 || now > made[k] + (far(k) as f32).sqrt() as u32 * 2;
-        let mut todo: Vec<usize> = (0..CHUNKS).filter(|&k| w.dirty[k] && due(k)).collect();
+        let due = |k: usize| w.dirty[k] == Dirt::Changed || w.dirty[k] == Dirt::Cracked && now > made[k] + (far(k) as f32).sqrt() as u32 * 2;
+        let mut todo: Vec<usize> = (0..CHUNKS).filter(|&k| due(k)).collect();
         todo.sort_by_key(|&k| far(k));
-        // So many corners at a time, for a frame has only so long.
-        let mut left = most as i32;
+        let mut left = most;
+        let mut begun = 0;
         for k in todo {
-            if left <= 0 {
+            if self.made[k] == 0 {
+                // At the start there are many, and a frame has only so long.
+                if begun > BEGIN {
+                    continue;
+                }
+                begun += 1 + self.skins[k].corners.len();
+            }
+            let cracked = std::mem::replace(&mut w.dirty[k], Dirt::Clean) == Dirt::Cracked;
+            self.made[k] = self.tick.max(1);
+            self.skins[k].renew(w, k, &self.light, &mut left);
+            begun += self.skins[k].corners.len();
+            self.versions[k] = d3::fresh();
+            if !cracked {
+                self.skins[k].relight();
+            }
+        }
+        let mut dim: Vec<usize> = (0..CHUNKS).filter(|&k| self.skins[k].unlit()).collect();
+        dim.sort_by_key(|&k| far(k));
+        for k in dim {
+            if left == 0 {
                 break;
             }
-            w.dirty[k] = false;
-            self.made[k] = self.tick;
-            chunk(w, k, &self.light, &mut self.chunks[k].corners);
-            self.chunks[k].version = d3::fresh();
-            left -= 300 + self.chunks[k].corners.len() as i32;
-        }
-        let list = &r.site.bodies.list;
-        self.bodies.retain(|id, _| list.iter().any(|b| b.id == *id));
-        for b in list {
-            let light = &self.light;
-            let n = b.cells.len();
-            let piece = self.bodies.entry(b.id).or_insert_with(|| {
-                let quick = n > 150;
-                left -= n as i32 * 2;
-                let mut c = Vec::new();
-                body(b, 0..n, &about(w, b, light), quick, &mut c);
-                Piece { now: Kept::new(c), better: Vec::new(), done: if quick { 0 } else { n } }
-            });
-            if piece.done < n && left > 0 {
-                let to = (piece.done + 400).min(n);
-                let was = piece.better.len();
-                body(b, piece.done..to, &about(w, b, light), false, &mut piece.better);
-                left -= (piece.better.len() - was) as i32 + 300;
-                piece.done = to;
-                if to == n {
-                    piece.now = Kept::new(std::mem::take(&mut piece.better));
-                }
+            if self.skins[k].light(w, k, &self.light, &mut left) {
+                self.versions[k] = d3::fresh();
             }
         }
     }
@@ -256,7 +246,7 @@ impl Scene {
                 let size = self.rng.between(0.09, 0.2);
                 let k = self.rng.between(0.6, 1.05);
                 let p = p + self.rng.ball() * 0.4;
-                self.bits.push(Bit { p, v, size, rgb: shade(of(m).rgb, k, 255) >> 8, life: 1.6, fall: GRAVITY });
+                self.bits.push(Chip { p, v, size, rgb: shade(of(m).rgb, k, 255) >> 8, life: 1.6, fall: GRAVITY });
             }
             if self.rng.chance(0.3) {
                 self.puff(p, v * 0.2, 0.9, 1.6, blend(of(m).rgb, 0xD8D0C8, 0.5), 0.9, 3);
@@ -330,7 +320,7 @@ impl Scene {
         for _ in 0..n {
             let v = self.rng.ball() * speed + V3::UP * speed * 0.3;
             let size = size * self.rng.between(0.6, 1.2);
-            self.bits.push(Bit { p, v, size, rgb, life: self.rng.between(0.4, 0.9), fall: GRAVITY * 0.6 });
+            self.bits.push(Chip { p, v, size, rgb, life: self.rng.between(0.4, 0.9), fall: GRAVITY * 0.6 });
         }
     }
 
@@ -356,7 +346,8 @@ impl Scene {
             }
             Cue::Stir(Stir::Loose(p, n)) => {
                 if n > 100 {
-                    self.stale = CHUNKS;
+                    // The sun gets to places it didn't before.
+                    self.skins.iter_mut().for_each(Skin::relight);
                 }
                 for _ in 0..(n / 12).clamp(1, 14) {
                     let d = self.rng.ball() * (n as f32).cbrt() * 0.6;
@@ -436,28 +427,36 @@ impl Scene {
         d3::fog(plan.sky[1], 60.0, 420.0);
         d3::model(&Mat4::IDENTITY);
         self.lights(r);
-        self.far.draw(0);
         let ahead = V3::looking(yaw, pitch);
-        for (k, c) in self.chunks.iter().enumerate() {
-            let mid = v3((k % CX * 16) as f32 + 8.0, (k / CX / CZ * 16) as f32 + 8.0, (k / CX % CZ * 16) as f32 + 8.0);
+        // The four sides of what is seen, each facing in.
+        let row = |i: usize| v3(self.view.0[i], self.view.0[4 + i], self.view.0[8 + i]);
+        let edges = [row(3) + row(0), row(3) - row(0), row(3) + row(1), row(3) - row(1)].map(V3::unit);
+        let seen = |mid: V3, r: f32| {
             let to = mid - self.eye;
-            // Wholly behind the eye, or beside what it sees.
-            if to.dot(ahead) < -14.0 || to.len() > 22.0 && to.unit().dot(ahead) < 0.3 {
-                continue;
-            }
-            c.draw(0);
+            to.dot(ahead) > -r && edges.iter().all(|e| to.dot(*e) > -r)
+        };
+        // The nearest first, as they hide much of the others.
+        let mut near: Vec<(f32, usize)> = (0..CHUNKS)
+            .filter(|&k| !self.skins[k].corners.is_empty())
+            .map(|k| (v3((k % CX * 16) as f32 + 8.0, (k / CX / CZ * 16) as f32 + 8.0, (k / CX % CZ * 16) as f32 + 8.0), k))
+            .filter(|&(mid, _)| seen(mid, 13.9))
+            .map(|(mid, k)| ((mid - self.eye).len2(), k))
+            .collect();
+        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (_, k) in near {
+            d3::mesh(&self.skins[k].corners, self.versions[k], 0);
         }
         for b in &r.site.bodies.list {
             let Some(m) = self.bodies.get(&b.id) else { continue };
-            let to = b.pos - self.eye;
-            if to.dot(ahead) < -b.radius {
+            if !seen(b.pos, b.radius) {
                 continue;
             }
             let c = b.rot.0;
             d3::model(&Mat4::basis(v(c[0]), v(c[1]), v(c[2]), v(b.pos - b.rot.apply(b.com))));
-            m.now.draw(0);
+            m.draw(0);
         }
         d3::model(&Mat4::IDENTITY);
+        self.far.draw(0);
         self.folk(r);
         self.little(r);
         self.see_through(r);
@@ -499,9 +498,11 @@ impl Scene {
         out.extend([q[0], q[1], q[2], q[0], q[2], q[3]]);
     }
 
-    fn show(atlas: &[u8], corners: &[Corner], flags: u32) {
+    fn show(corners: &[Corner], flags: u32) {
+        // Out of the atlas, which is the image of this frame. It has a version,
+        // so that nobody has to look whether it is still the same.
         if !corners.is_empty() {
-            d3::tris_of(&Image::new(atlas, 32, art::SIDE as i32, art::SIDE as i32), corners, !0, flags);
+            d3::mesh(corners, 0, flags);
         }
     }
 
@@ -530,7 +531,7 @@ impl Scene {
             let c = shade(blend(plan.sky[1], 0xFFFFFF, if night { 0.12 } else { 0.7 }), 1.0, 200);
             Scene::card(&mut self.soft, d * 280.0, -r * k, u * (k * 0.42), art::soft(0), 64.0, c);
         }
-        Scene::show(&self.atlas, &self.soft, d3::UNLIT | d3::NO_FOG | d3::GHOST);
+        Scene::show(&self.soft, d3::UNLIT | d3::NO_FOG | d3::GHOST);
     }
 
     fn folk(&mut self, r: &Run) {
@@ -574,7 +575,7 @@ impl Scene {
             let st = Stand::facing(p, self.tick as f32 * 0.1).joint(V3::ZERO, self.tick as f32 * 0.13);
             boxed(&mut o, &st, white(-0.8), white(0.8), art::HOT, art::HOT, white(1.5));
         }
-        Scene::show(&self.atlas, &o, 0);
+        Scene::show(&o, 0);
         self.corners = o;
     }
 
@@ -639,7 +640,7 @@ impl Scene {
             let s = p.size.max(0.05);
             Scene::card(&mut o, p.p, right * s, up * s, art::soft(p.kind), 64.0, shade(p.rgb, 1.0, a));
         }
-        Scene::show(&self.atlas, &o, d3::UNLIT | d3::GHOST | d3::TWO_SIDED);
+        Scene::show(&o, d3::UNLIT | d3::GHOST | d3::TWO_SIDED);
         self.soft = o;
     }
 
@@ -684,7 +685,7 @@ impl Scene {
         }
         d3::model(&Mat4::IDENTITY);
         d3::ambient(0xFFFFFF, 0xFFFFFF);
-        Scene::show(&self.atlas, &o, d3::NO_FOG);
+        Scene::show(&o, d3::NO_FOG);
         self.corners = o;
     }
 }

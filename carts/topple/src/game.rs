@@ -271,7 +271,8 @@ impl Game {
         }
         self.scene.tick(&mut self.run);
         self.hud.tick(&self.run);
-        let most = if self.run.tick < 30 { 12_000 } else { 5000 };
+        // It begins behind a curtain, with time to get the light right.
+        let most = if self.run.tick < 30 { 1500 } else { 160 };
         self.scene.refresh(&mut self.run, most);
     }
 
