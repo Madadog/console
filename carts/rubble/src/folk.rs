@@ -3,6 +3,7 @@
 
 use crate::atlas::*;
 use crate::beasts::Cry;
+use crate::cells::LAVA;
 use crate::lands::doorsteps;
 use crate::sim::*;
 use crate::town::*;
@@ -170,9 +171,27 @@ impl Run {
         v.walk_t += v.a.vx.abs() * DT;
         // Down a hole, under rubble or at the foot of a wall: home by the
         // back way.
-        if v.stuck > 120 || v.a.y > v.door.1 as f32 + 40.0 {
+        let fell = v.a.y > v.door.1 as f32 + 40.0;
+        if v.stuck > 120 || fell {
             (v.stuck, v.inside) = (0, true);
         }
+        if fell {
+            v.door = self.doorstep(v.door).unwrap_or(v.door);
+        }
+    }
+
+    /// Where someone can stand whose doorstep may be a hole by now: there, or
+    /// else at the nearest place that is about as high.
+    fn doorstep(&self, (x, y): (i32, i32)) -> Option<(i32, i32)> {
+        let g = &self.world.grid;
+        let clear = |x: i32| self.sites.iter().all(|s| (s.x - x).abs() > 24);
+        let stand = |x: i32| {
+            let t = self.turf(x as f32, y as f32 - 34.0, 0, 64)?;
+            // Room for a few steps either way, too.
+            let level = (-20..=20).step_by(4).all(|d| self.turf((x + d) as f32, t as f32 - 16.0, 0, 20).is_some());
+            (level && clear(x) && g.mat(x, t - 1) != LAVA).then_some((x, t))
+        };
+        (0..60).flat_map(|k| [x + k * 4, x - k * 4]).filter(|&x| g.holds(x, y, x, y, 40)).find_map(stand)
     }
 
     // ------------------------------------------------------------------ talking
