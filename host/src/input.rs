@@ -11,6 +11,11 @@ pub const BTN_Y: u32 = 7;
 pub const BTN_START: u32 = 8;
 pub const BTN_SELECT: u32 = 9;
 
+/// A gamepad's menu button. The host reads it as Esc; carts never see the bit.
+pub const PAD_MENU: u32 = 10;
+/// The buttons that carts do see.
+pub const PAD_MASK: u32 = (1 << BUTTON_NAMES.len()) - 1;
+
 pub const BUTTON_NAMES: [&str; 10] = ["LEFT", "RIGHT", "UP", "DOWN", "A", "B", "X", "Y", "START", "SELECT"];
 
 /// Key codes exposed to carts: printable keys use their uppercase ASCII code.

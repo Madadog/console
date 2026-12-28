@@ -52,7 +52,7 @@ both at any time:
   other channels (FM, ring modulation, ducking) to pitch, phase, wave shape,
   level, pan, filter, overload and bit-crush. A worn tape echo that blurs
   into a room, for any channel to be sent to.
-* **Input:** a 10-button virtual pad, raw keyboard, and mouse (position,
+* **Input:** a 10-button virtual pad (keyboard or gamepad), raw keyboard, and mouse (position,
   buttons, presses and releases, wheel, a hideable pointer, and a pointer grab
   with raw motion for mouse-look).
 * **Emulator comforts:** pause and frame step, fast forward, four save-state
@@ -71,7 +71,8 @@ both at any time:
 ## Quick start
 
 ```sh
-# Host. Sound needs the ALSA headers on Linux (libasound2-dev / alsa-lib-devel).
+# Host. On Linux, sound needs the ALSA headers (libasound2-dev / alsa-lib-devel)
+# and gamepads need the udev ones (libudev-dev / systemd-devel).
 # The window needs X11 or Wayland and OpenGL 2.1+ at runtime.
 cargo build --release
 
@@ -100,19 +101,20 @@ target/release/lumen carts/wat/bounce.wat
 | `gl` | yes | OpenGL window via miniquad. The screen is a texture on one quad, scaled on the GPU, with GLSL shaders and fullscreen (F11). |
 | `minifb` | no | Software window via minifb. Scaling happens on the CPU; shaders run on the CPU at an integer scale of 3–4. |
 | `audio` | yes | Sound output via cpal. |
+| `gamepad` | yes | Gamepads via gilrs, in either window. |
 
 Build any combination. With more than one window backend, `--backend gl` or
 `--backend minifb` picks one (the default is the first in the table). For
 example:
 
 ```sh
-cargo build --release --no-default-features --features minifb        # software only, silent
-cargo build --release --features minifb                              # both windows, with sound
+cargo build --release --no-default-features --features minifb        # software only, silent, no gamepads
+cargo build --release --features minifb                              # both windows, with everything
 cargo build --release --no-default-features                          # headless only
 ```
 
 The console core does not know which backend runs it. A backend only turns
-key, mouse and window events into a `HostInput`, and shows the screen that
+key, mouse, gamepad and window events into a `HostInput`, and shows the screen that
 `Frontend` hands back (`host/src/frontend.rs`). A new backend, such as SDL or
 a web canvas, is one file of about 200 lines.
 
@@ -307,6 +309,28 @@ do". Exit status is non-zero only for errors.
 | | | | Quit | Ctrl+Q |
 
 Carts see F1–F4; F5–F12, Pause and ` belong to the host.
+
+#### Gamepads
+
+Plug one in before or while lumen runs. All of them, and the keyboard, play the
+same pad, and nothing has to be set up.
+
+| Pad | Gamepad | Watching a replay |
+|---|---|---|
+| D-pad | D-pad or left stick | 5 seconds back or on, faster, slower |
+| A / B | bottom / right button | Pause / back to the list |
+| X / Y | left / top button | |
+| Start / Select | Start / Select (Menu / View, Options / Create) | Play on from here (Start) |
+| Esc | Guide (Xbox, PS, Home), or Start and Select together | Back to the list (Guide) |
+
+The buttons go by place, so on a Nintendo pad A is the one marked B. In the
+list, Select turns to the replays. As with Esc, Guide there quits when no cart is
+running.
+
+A cart gets a gamepad through `btn`, `btnp` and `buttons`, the same as the arrow
+keys and Z, X, A, S. Carts that read the keyboard or the mouse themselves need
+those as well: of the examples, LOOPBOX, RELAY and GLEAN.
+The other host keys (save states, pause, shaders) are on the keyboard only.
 
 ## Example carts
 
@@ -680,6 +704,7 @@ host/     the console
   src/watch.rs     the time line of a replay in the window
   src/video.rs     `--video`
   src/state.rs     save-state encoding and the wasm global-export patcher
+  src/gamepad.rs   gamepads (gilrs) as the virtual pad
   src/frontend.rs  backend-independent window logic: pacing, hotkeys, states, OSD
   src/backend_gl.rs, src/backend_minifb.rs   window backends
   src/post.rs      shaders (GLSL and CPU versions)
@@ -720,9 +745,6 @@ Run the tests with `cargo test`. They cover:
 * replays: that they run as the game did, cut short or not, from the start or from
   any place one goes to, and which are kept;
 * the frontend: pause, step, fast forward, save slots, mouse mapping
-  through the letterbox, and the pointer grab (motion, Esc, pause).
-
-## Not included (yet)
-
-Gamepads (keyboard only for now). A `gilrs` backend would feed `HostInput` in
-`frontend.rs` like the keyboard does.
+  through the letterbox, and the pointer grab (motion, Esc, pause);
+* gamepads: which button is which, the stick, playing beside the keyboard, and
+  going along a replay. What gilrs reads from a real pad is not covered.
