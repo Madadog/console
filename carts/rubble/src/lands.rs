@@ -179,6 +179,13 @@ pub(crate) fn lots(lay: &Lay) -> Vec<Lot> {
     v
 }
 
+/// From where to where something may lie about in a land: not up the cliffs at
+/// the world's ends.
+pub(crate) fn wilds_of(t: Tract) -> (i32, i32) {
+    let (x0, _, w, _) = t.bounds();
+    (x0 + if t.land == 0 { CLIFFS } else { 60 }, x0 + w - if t.land == LANDS - 1 { CLIFFS } else { 60 })
+}
+
 /// Where villagers may stand: in the world's cells, at foot height.
 pub(crate) fn doorsteps(lay: &Lay) -> Vec<(i32, i32)> {
     lots(lay).iter().find(|l| l.what == Mark::Village).map_or(Vec::new(), |l| crate::village::doorsteps(l, lay.world))

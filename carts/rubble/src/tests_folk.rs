@@ -1,13 +1,16 @@
 //! Tests of the village: its people, what they say, the jobs and the smith.
 
 use crate::atlas::*;
+use crate::cells::*;
 use crate::folk::*;
 use crate::gen::*;
-use crate::lands::{lots, Mark};
+use crate::lands::{lots, wilds_of, Ground, Mark};
 use crate::realm::Chart;
 use crate::sim::*;
-use crate::town::*;
 use crate::sky::is_night;
+use crate::town::*;
+use crate::wilds::is_wild;
+use crate::world::World;
 
 const NIGHT: u32 = 18_000;
 
@@ -281,6 +284,154 @@ fn what_was_lost_can_be_found_and_brought_back() {
     assert!(r.town.jobs[1].unwrap().is_done() && lies(&r).is_empty());
     wait(&mut r, 60);
     assert!(lies(&r).is_empty(), "there is another one");
+}
+
+/// Somewhere in a land, with one job and nobody else about.
+fn out_at(seed: u32, land: i32, x: i32, task: Task) -> Run {
+    let mut r = Run::start(World::open(seed, Tract { land, depth: 0 }), Class::Sword);
+    let top = Ground::of(&r.world.floor.lay).top(x);
+    r.p.a = Actor::new(x as f32, top as f32 - 2.0, 8, 14);
+    r.land();
+    let need = if matches!(task, Task::Cull(..)) { 2 } else { 1 };
+    r.town.jobs[0] = Some(Job { task, done: 0, need, gold: 40, extra: Extra::Nothing });
+    r
+}
+
+/// Ticks by with nobody about.
+fn alone(r: &mut Run, n: u32) {
+    for _ in 0..n {
+        r.mobs.clear();
+        wait(r, 1);
+    }
+}
+
+fn keepsakes(r: &Run) -> Vec<Actor> {
+    r.loot.iter().filter(|l| l.0 == Loot::Keepsake).map(|l| l.1).collect()
+}
+
+fn refill(r: &mut Run, x: i32, y: i32, w: i32, h: i32, m: Mat) {
+    for (x, y) in (0..w * h).map(|i| (x + i % w, y + i / w)) {
+        r.world.grid.set(x, y, if m == EMPTY { 0 } else { cell(m, 5) });
+    }
+}
+
+/// Not on a mill's roof, nor in a cave, nor up the cliffs at the world's ends.
+#[test]
+fn what_was_lost_lies_on_open_ground_in_every_land() {
+    std::thread::scope(|s| {
+        for land in 0..LANDS {
+            s.spawn(move || {
+                for seed in 0..4 {
+                    let lay = Lay::of(seed, Tract { land, depth: 0 });
+                    let (lots, ground, (from, to)) = (lots(&lay), Ground::of(&lay), wilds_of(lay.tract));
+                    let (x0, _, w, _) = lay.tract.bounds();
+                    let mut rng = Rng::new(seed * 7 + land as u32 + 1);
+                    // An older run may have a job up a cliff.
+                    for x in (0..7).map(|_| x0 + rng.range(60, w - 60)).filter(|&x| is_wild(&lots, x)) {
+                        let mut r = out_at(seed, land, if x < x0 + w / 2 { x.max(from) + 60 } else { x.min(to) - 60 }, Task::Fetch(land, x));
+                        let mut t = 0;
+                        while keepsakes(&r).is_empty() && !r.town.jobs[0].unwrap().is_done() {
+                            alone(&mut r, 1);
+                            t += 1;
+                            assert!(t < 60, "{lay:?} has nothing at {x}");
+                        }
+                        // It may land right at the player's feet.
+                        let Some(a) = keepsakes(&r).first().copied() else { continue };
+                        let off = a.y as i32 + a.h - ground.top(a.mid().0 as i32);
+                        assert!(off.abs() < 24, "in {land} of {seed} for {x}: {off} off the ground at {:?}", a.mid());
+                    }
+                }
+            });
+        }
+    });
+}
+
+#[test]
+fn what_was_lost_turns_up_again_if_it_falls_out_of_reach() {
+    let lay = Lay::of(4, Tract::START);
+    let (from, to) = wilds_of(lay.tract);
+    let ls = lots(&lay);
+    let x = (from + 200..to - 200).step_by(5).find(|x| (-120..=120).step_by(20).all(|d| is_wild(&ls, x + d))).unwrap();
+    let lost = || {
+        let mut r = out_at(4, HOME, x - 90, Task::Fetch(HOME, x));
+        alone(&mut r, 60);
+        let a = keepsakes(&r)[0];
+        (r, a)
+    };
+    let (mut r, a) = lost();
+    let (ax, ay) = (a.mid().0 as i32, a.y as i32 + a.h);
+    refill(&mut r, ax - 10, ay - 2, 20, 110, EMPTY);
+    let mut deepest = ay;
+    for _ in 0..200 {
+        alone(&mut r, 1);
+        deepest = deepest.max(keepsakes(&r)[0].y as i32);
+    }
+    let b = keepsakes(&r);
+    assert!(deepest > ay + 40 && b.len() == 1 && (b[0].y as i32) < ay + 30, "{b:?} from {ay}, down to {deepest}");
+    // Nor does it stay in lava.
+    let (mut r, a) = lost();
+    let (ax, ay) = (a.mid().0 as i32, a.y as i32 + a.h);
+    refill(&mut r, ax - 12, ay, 24, 24, EMPTY);
+    refill(&mut r, ax - 12, ay + 6, 24, 18, LAVA);
+    alone(&mut r, 240);
+    let b = keepsakes(&r);
+    let (bx, by) = b[0].mid();
+    assert!(b.len() == 1 && r.world.grid.mat(bx as i32, by as i32) != LAVA && (by as i32) < ay + 4, "{b:?}");
+    // Once it is brought back, there is none left.
+    r.town.jobs[0].as_mut().unwrap().done = 1;
+    alone(&mut r, 21);
+    assert!(keepsakes(&r).is_empty());
+}
+
+/// Even where others have taken their place, and nobody makes room.
+#[test]
+fn whoever_is_hunted_for_a_job_goes_on_coming() {
+    std::thread::scope(|s| {
+        for (land, who, other) in [(0, Foe::Troll, Foe::Wolf), (1, Foe::Crow, Foe::Wight), (2, Foe::Boar, Foe::Wolf), (3, Foe::Crow, Foe::Boar), (4, Foe::Lurker, Foe::Slime), (5, Foe::Skate, Foe::Crow), (6, Foe::Wisp, Foe::Imp)] {
+            s.spawn(move || {
+                let lay = Lay::of(2, Tract { land, depth: 0 });
+                let (ls, (from, to)) = (lots(&lay), wilds_of(lay.tract));
+                let x = (from + 240..to - 240).step_by(5).max_by_key(|x| [-228, 228].iter().filter(|d| is_wild(&ls, x + *d)).count()).unwrap();
+                let come = |job: bool| {
+                    let mut r = out_at(2, land, x, Task::Cull(who, land));
+                    if !job {
+                        r.town.jobs[0] = None;
+                    }
+                    r.mobs.clear();
+                    let y = r.p.a.y;
+                    r.mobs.extend((0..40).map(|_| Mob::new(other, None, 1, x as f32, y)));
+                    let mut n = 0;
+                    for k in 1..=60 {
+                        r.ticks = 1800 * k;
+                        r.wander();
+                        n = n.max(r.mobs.iter().filter(|m| m.kind == who).count());
+                    }
+                    n
+                };
+                assert_eq!(come(false), 0);
+                let n = come(true);
+                assert!((1..=9).contains(&n), "{n} of {who:?} in {land}");
+            });
+        }
+    });
+}
+
+#[test]
+fn hester_can_be_talked_to_when_her_doorstep_is_a_pit() {
+    let mut r = village(4);
+    let (x, y) = r.folk.there[HESTER].door;
+    refill(&mut r, x - 34, y - 2, 68, 120, EMPTY);
+    alone(&mut r, 240);
+    let mut out = 0;
+    for _ in 0..600 {
+        alone(&mut r, 1);
+        let v = r.folk.there[HESTER];
+        out += (!v.inside && v.a.ground && (v.a.mid().1 - y as f32).abs() < 40.0) as i32;
+    }
+    assert!(out > 500, "out for {out} ticks of 600");
+    r.town.jobs[0] = Some(Job { task: Task::Reach(1), done: 1, need: 1, gold: 50, extra: Extra::Nothing });
+    let thanks = talk_to(&mut r, HESTER);
+    assert!(thanks.contains("50 GOLD"), "{thanks}");
 }
 
 #[test]

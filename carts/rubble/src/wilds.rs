@@ -211,7 +211,8 @@ pub(crate) fn settle(f: &mut Floor, i: usize) {
 impl Run {
     /// Once in a while someone else comes into the land the player is in, out
     /// of sight. There are never more of them than there were at first, and a
-    /// few more hunters by night.
+    /// few more hunters by night. But whoever is wanted for a job comes along
+    /// however many others there are.
     pub(crate) fn wander(&mut self) {
         let lay = self.world.floor.lay;
         if !self.ticks.is_multiple_of(WHILE) || lay.tract.depth > 0 || self.rng.chance(35) {
@@ -226,7 +227,9 @@ impl Run {
         let (game, foes) = (game.len() < tame.max(3), foes.len() < at_first.len() - tame + if night { 3 } else { 0 });
         let land = lay.tract.place();
         const PACK: &[Band] = &[band(Foe::Wolf, 2, 3, 1)];
+        let quarry = self.wanted();
         let from = match (night, game, foes) {
+            _ if quarry.is_some() => hunters(land),
             // Packs go where it is neither too wet, too dry nor too hot.
             (true, _, true) if matches!(land, Land::Peaks | Land::Barrows | Land::Wood | Land::Vale) => PACK,
             (_, _, true) if !game || self.rng.chance(50) => hunters(land),
@@ -234,7 +237,7 @@ impl Run {
             _ => return,
         };
         // A wight comes with its mound, or not at all.
-        let Some((who, n)) = draw(from, &mut self.rng, |f| f != Foe::Wight).map(|b| (b.who, b.n)) else { return };
+        let Some((who, n)) = draw(from, &mut self.rng, |f| quarry.map_or(f != Foe::Wight, |q| f == q)).map(|b| (b.who, b.n)) else { return };
         let side = if self.rng.chance(50) { 1 } else { -1 };
         let (px, py) = self.p.a.mid();
         let x = px as i32 + side * self.rng.range(OFFSTAGE.0, OFFSTAGE.1);
@@ -246,9 +249,10 @@ impl Run {
             let g = &self.world.grid;
             let Some(y) = self.turf(x, py - 130.0, 0, 260).filter(|&y| y > y0 + 40 && y < y0 + h && g.holds(x as i32 - 10, y - 30, x as i32 + 10, y, 8)) else { continue };
             let mut m = Mob::new(who, None, strength(lay.tract), x, y as f32);
-            if self.world.grid.mat(x as i32, y) == BEDROCK || m.a.hits(&self.world.grid, m.a.x as i32, m.a.y as i32 - 1, m.a.w, m.a.h) {
-                continue;
-            }
+            // On a slope, the wide ones stand a little higher.
+            let up = (1..8).find(|up| !m.a.hits(&self.world.grid, m.a.x as i32, m.a.y as i32 - up, m.a.w, m.a.h));
+            let Some(up) = up.filter(|_| self.world.grid.mat(x as i32, y) != BEDROCK) else { continue };
+            m.a.y -= (up - 1) as f32;
             // By night they come because someone is out there.
             m.awake = night && !who.tame();
             m.a.face = -side as f32;

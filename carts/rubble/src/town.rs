@@ -3,8 +3,9 @@
 
 use crate::atlas::*;
 use crate::beasts::Cry;
+use crate::cells::{Kind, LAVA};
 use crate::gen::*;
-use crate::lands::lots;
+use crate::lands::{lots, wilds_of, Ground};
 use crate::sim::*;
 use crate::wilds::{hunters, is_wild};
 
@@ -14,6 +15,15 @@ pub const JOBS: usize = 3;
 /// costs.
 const KEENER: f32 = 0.06;
 pub const HONING: [u32; 5] = [60, 110, 180, 270, 380];
+/// How far from its place something lost may lie, if there is no open ground
+/// nearer; how much sky that takes, and how uneven it may be.
+const ASTRAY: i32 = 160;
+const OPEN: i32 = 100;
+const LEVEL: i32 = 14;
+/// How deep it may sink from there before it turns up again on top.
+const SUNK: i32 = 60;
+/// How near someone who is wanted counts as being about.
+const SIGHT: f32 = 300.0;
 
 /// What there is to do.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -281,9 +291,9 @@ impl Run {
             }
             85..=99 => {
                 let lay = Lay::of(self.seed, place);
-                let (x0, _, w, _) = place.bounds();
+                let (from, to) = wilds_of(place);
                 let lots = lots(&lay);
-                let x = (0..12).map(|_| x0 + r.range(60, w - 60)).find(|&x| is_wild(&lots, x))?;
+                let x = (0..12).map(|_| r.range(from, to)).find(|&x| is_wild(&lots, x))?;
                 (Task::Fetch(l, x), 1, 34 + 14 * far, Extra::Nothing)
             }
             _ => return None,
@@ -297,6 +307,21 @@ impl Run {
         let (x, y) = m.a.mid();
         let Some(t) = Tract::at(x as i32, y as i32).filter(|t| t.depth == 0 && !self.world.floor.lay.lone) else { return };
         self.advance(|task| task == Task::Cull(m.kind, t.land));
+    }
+
+    /// Whoever is wanted in this land for a job, of whom there is nobody near:
+    /// others may have taken their place, or they are where nobody gets to.
+    pub(crate) fn wanted(&self) -> Option<Foe> {
+        let t = self.tract();
+        let x = self.p.a.mid().0;
+        self.town.jobs.iter().flatten().filter(|j| !j.is_done()).find_map(|j| {
+            let Task::Cull(f, l) = j.task else { return None };
+            if t != (Tract { land: l, depth: 0 }) {
+                return None;
+            }
+            let there: Vec<f32> = self.mobs.iter().filter(|m| m.kind == f).map(|m| m.a.mid()).filter(|a| Tract::at(a.0 as i32, a.1 as i32) == Some(t)).map(|a| (a.0 - x).abs()).collect();
+            (there.len() < 2 * j.need as usize + 2 && there.iter().all(|d| *d > SIGHT)).then_some(f)
+        })
     }
 
     /// One step on with whichever open jobs it counts for.
@@ -335,15 +360,45 @@ impl Run {
                 self.advance(|t| t == j.task);
             }
         }
+        // Nobody misses it any more.
+        if !self.town.jobs.iter().flatten().any(|j| !j.is_done() && matches!(j.task, Task::Fetch(..))) {
+            self.loot.retain(|l| l.0 != Loot::Keepsake);
+        }
     }
 
-    /// Puts what was lost where it lies, once that part of the land is there.
+    /// Puts what was lost where it lies, once that part of the land is there:
+    /// on open ground, and not on a roof or in a cave. If it has got to where
+    /// nobody could get it back, it turns up again.
     fn lose(&mut self, x: i32) {
-        let near = (self.p.a.mid().0 - x as f32).abs() < 200.0;
-        if !near || self.loot.iter().any(|l| l.0 == Loot::Keepsake) {
+        let lay = self.world.floor.lay;
+        let (from, to) = wilds_of(lay.tract);
+        let x = x.clamp(from, to);
+        if (self.p.a.mid().0 - x as f32).abs() >= 200.0 {
             return;
         }
-        let Some(y) = self.turf(x as f32, self.p.a.y - 150.0, 0, 300) else { return };
+        let ground = Ground::of(&lay);
+        let g = &self.world.grid;
+        let held = |x: i32| g.holds(x, ground.top(x) - OPEN, x, ground.top(x) + SUNK, 12);
+        if !held(x) {
+            return;
+        }
+        let sound = |a: &Actor| {
+            let ((mx, my), (x0, y0)) = (a.mid(), a.cell());
+            let deep = y0 + a.h - ground.top(mx as i32);
+            (mx as i32 - x).abs() < ASTRAY + 40 && deep < SUNK && g.mat(mx as i32, my as i32) != LAVA && !a.hits(g, x0, y0, a.w, a.h)
+        };
+        let lies = self.loot.iter().filter(|l| l.0 == Loot::Keepsake).map(|l| sound(&l.1)).max();
+        if lies == Some(true) {
+            return;
+        }
+        let columns = || (0..=ASTRAY / 4).flat_map(|k| [x + k * 4, x - k * 4]).filter(|&x| (from..=to).contains(&x) && held(x));
+        let dry = |x: i32, y: i32| (1..9).all(|k| g.kind(x, y - k) != Kind::Liquid);
+        let open = |x: i32| self.turf(x as f32, (ground.top(x) - OPEN) as f32, 0, OPEN + LEVEL).filter(|&y| y > ground.top(x) - LEVEL && dry(x, y));
+        // Where all of it was dug up, or is under water, anywhere will do.
+        let any = |x: i32| self.turf(x as f32, (ground.top(x) - OPEN) as f32, 0, OPEN + SUNK).filter(|&y| g.mat(x, y - 1) != LAVA);
+        let find = |fits: &dyn Fn(i32) -> Option<i32>| columns().find_map(|x| fits(x).map(|y| (x, y)));
+        let Some((x, y)) = find(&open).or_else(|| find(&any).filter(|_| lies.is_none())) else { return };
+        self.loot.retain(|l| l.0 != Loot::Keepsake);
         self.loot.push((Loot::Keepsake, Actor::new(x as f32, y as f32, 9, 8)));
     }
 
