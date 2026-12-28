@@ -5,7 +5,7 @@
 
 use crate::cart::Options;
 use crate::font;
-use crate::input::key;
+use crate::input::{self, key};
 use crate::post::{self, Shader};
 use crate::replay::{clock, Replay};
 use crate::shell::Shell;
@@ -22,6 +22,8 @@ pub const SLOTS: u8 = 4;
 #[derive(Clone)]
 pub struct HostInput {
     pub keys: [bool; 256],
+    /// Buttons held on gamepads: `1 << BTN_...`, and `1 << PAD_MENU`.
+    pub pad: u32,
     /// Pointer position in window pixels, if it is over the window.
     pub mouse: Option<(f32, f32)>,
     pub mouse_buttons: u32,
@@ -36,7 +38,7 @@ pub struct HostInput {
 
 impl Default for HostInput {
     fn default() -> Self {
-        HostInput { keys: [false; 256], mouse: None, mouse_buttons: 0, wheel: 0, window: (1.0, 1.0), motion: (0.0, 0.0) }
+        HostInput { keys: [false; 256], pad: 0, mouse: None, mouse_buttons: 0, wheel: 0, window: (1.0, 1.0), motion: (0.0, 0.0) }
     }
 }
 
@@ -51,6 +53,24 @@ pub struct Caps {
 /// Keys the host keeps for itself; carts never see them.
 fn host_key(k: usize) -> bool {
     (key::f(5) as usize..=key::f(12) as usize).contains(&k) || k == key::PAUSE as usize || k == key::BACKQUOTE as usize
+}
+
+/// The keys while a replay is watched, with a gamepad's buttons among them.
+fn deck_keys(keys: &[bool; 256], pad: u32) -> [bool; 256] {
+    let mut keys = *keys;
+    for (bit, k) in [
+        (input::BTN_LEFT, key::LEFT),
+        (input::BTN_RIGHT, key::RIGHT),
+        (input::BTN_UP, key::UP),
+        (input::BTN_DOWN, key::DOWN),
+        (input::BTN_A, key::SPACE),
+        (input::BTN_B, key::ESCAPE),
+        (input::BTN_START, key::ENTER),
+        (input::PAD_MENU, key::ESCAPE),
+    ] {
+        keys[k as usize] |= pad & 1 << bit != 0;
+    }
+    keys
 }
 
 pub struct Frontend {
@@ -73,6 +93,7 @@ pub struct Frontend {
     osd: Option<(String, Instant)>,
     perf: bool,
     prev_keys: [bool; 256],
+    prev_pad: u32,
     /// Console frames owed to real time.
     due: f64,
     last: Option<Instant>,
@@ -168,6 +189,7 @@ impl Frontend {
             osd,
             perf: false,
             prev_keys: [false; 256],
+            prev_pad: 0,
             due: 0.0,
             last: None,
             watched: None,
@@ -246,7 +268,7 @@ impl Frontend {
     /// Advance real time to `now`: handle hotkeys, run the console frames
     /// that are due, and rebuild [`Frontend::screen`].
     pub fn tick(&mut self, inp: &HostInput, now: Instant) {
-        let before = self.prev_keys;
+        let before = deck_keys(&self.prev_keys, self.prev_pad);
         self.hotkeys(inp);
         self.watch_replay(inp, &before);
         if self.quit || self.shell.quit {
@@ -358,7 +380,7 @@ impl Frontend {
         let over = film.over();
         #[cfg(feature = "audio")]
         let sought = deck.seeking();
-        let wish = deck.keys(film, &inp.keys, before, size, mouse, [click, clicked]);
+        let wish = deck.keys(film, &deck_keys(&inp.keys, inp.pad), before, size, mouse, [click, clicked]);
         match wish {
             // From the end, it goes on from wherever one goes back to.
             Wish::None if over && deck.seeking() => self.paused = false,
@@ -393,6 +415,7 @@ impl Frontend {
             *to = from && !host_key(k);
         }
         i.map_buttons();
+        i.buttons |= self.prev_pad & input::PAD_MASK;
         i.grab = false;
         (i.prev_keys, i.prev_buttons, i.prev_mouse_buttons) = (i.keys, i.buttons, i.mouse_buttons);
         self.say("FROM HERE ON, IT IS YOU WHO PLAYS");
@@ -446,6 +469,7 @@ impl Frontend {
         }
         self.fast = inp.keys[key::BACKQUOTE as usize] && !self.paused;
         self.prev_keys = inp.keys;
+        self.prev_pad = inp.pad;
         for a in actions {
             self.action(a);
         }
@@ -584,7 +608,9 @@ impl Frontend {
         if i.keys[key::CTRL as usize] {
             i.keys[b'B' as usize] = false;
         }
+        i.keys[key::ESCAPE as usize] |= inp.pad & 1 << input::PAD_MENU != 0;
         i.map_buttons();
+        i.buttons |= inp.pad & input::PAD_MASK;
         i.mouse_buttons = inp.mouse_buttons;
         i.wheel = if first { inp.wheel } else { 0 };
         i.motion = if first { inp.motion } else { (0.0, 0.0) };
@@ -953,6 +979,113 @@ mod tests {
         let i = &f.shell.cart.as_ref().unwrap().rt.console().input;
         assert!(!i.mouse_inside);
         assert_eq!(i.mouse_pressed(), 0);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_gamepad_plays_beside_the_keyboard() {
+        use crate::input::{BTN_A, BTN_RIGHT, BTN_START, PAD_MENU};
+        let dir = std::env::temp_dir().join(format!("lumen-fe-p-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("counter.wat"), crate::cart::tests::STATEFUL).unwrap();
+        let mut f = Frontend::new(&args(&dir), caps()).unwrap();
+        f.shell.browser.as_mut().unwrap().wait_for_previews();
+        let mut inp = HostInput { window: (640.0, 360.0), ..Default::default() };
+        let mut t = Instant::now();
+        let mut tick = |f: &mut Frontend, inp: &HostInput| {
+            t += Duration::from_nanos(16_666_667);
+            f.tick(inp, t);
+        };
+        let input = |f: &Frontend| f.shell.cart.as_ref().unwrap().rt.console().input.clone();
+
+        // A in the list starts the cart, and isn't a fresh press there.
+        inp.pad = 1 << BTN_A;
+        tick(&mut f, &inp);
+        assert!(!f.shell.browsing());
+        tick(&mut f, &inp);
+        assert!(input(&f).btn(BTN_A) && !input(&f).btnp(BTN_A));
+
+        // Both at once, and each let go by itself.
+        inp.pad = 1 << BTN_RIGHT;
+        inp.keys[b'Z' as usize] = true;
+        tick(&mut f, &inp);
+        assert_eq!(input(&f).buttons, 1 << BTN_RIGHT | 1 << BTN_A);
+        assert!(!input(&f).key(key::RIGHT as u32), "a pad is no keyboard");
+        inp.keys[b'Z' as usize] = false;
+        tick(&mut f, &inp);
+        assert_eq!(input(&f).buttons, 1 << BTN_RIGHT);
+        inp.pad = 0;
+        tick(&mut f, &inp);
+        assert_eq!(input(&f).buttons, 0);
+        inp.pad = 1 << BTN_START;
+        tick(&mut f, &inp);
+        assert!(input(&f).btnp(BTN_START));
+
+        // The menu button opens the list and closes it, once for each press.
+        for open in [true, false] {
+            inp.pad = 1 << PAD_MENU;
+            (0..5).for_each(|_| tick(&mut f, &inp));
+            assert_eq!(f.shell.overlay, open);
+            assert_eq!(input(&f).buttons, 0, "carts don't get the bit");
+            inp.pad = 0;
+            tick(&mut f, &inp);
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_gamepad_goes_along_a_replay() {
+        use crate::input::{BTN_A, BTN_B, BTN_RIGHT, BTN_START};
+        let dir = std::env::temp_dir().join(format!("lumen-fe-pw-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).unwrap();
+        let cart = dir.join("counter.wat");
+        std::fs::write(&cart, crate::cart::tests::STATEFUL).unwrap();
+        {
+            let mut rt = crate::cart::Runtime::load(&cart, &Options { fuel: 10_000_000, seed: 3, persist: false, record: true });
+            (0..1200).for_each(|_| rt.frame());
+        }
+        let mut f = Frontend::new(&args(&dir), caps()).unwrap();
+        f.shell.browser.as_mut().unwrap().wait_for_previews();
+        let mut inp = HostInput { window: (640.0, 360.0), ..Default::default() };
+        let mut t = Instant::now();
+        let mut hold = |f: &mut Frontend, pad: u32, n: u32| {
+            inp.pad = pad;
+            for _ in 0..n {
+                t += Duration::from_nanos(16_666_667);
+                f.tick(&inp, t);
+            }
+        };
+        // Select turns to the replays and A starts one. Still held, it doesn't pause it.
+        hold(&mut f, 1 << input::BTN_SELECT, 1);
+        hold(&mut f, 0, 1);
+        hold(&mut f, 1 << BTN_A, 5);
+        assert!(f.shell.film().is_some() && !f.paused);
+        hold(&mut f, 0, 1);
+        hold(&mut f, 1 << BTN_A, 1);
+        assert!(f.paused);
+        hold(&mut f, 0, 1);
+        let at = f.shell.film().unwrap().frame;
+        hold(&mut f, 1 << BTN_RIGHT, 1);
+        for _ in 0..2000 {
+            hold(&mut f, 0, 1);
+            if !f.deck.as_ref().unwrap().seeking() {
+                break;
+            }
+        }
+        assert_eq!(f.shell.film().unwrap().frame, at + 300, "five seconds on");
+
+        // B goes back to the list, and Start plays on without pressing Start.
+        hold(&mut f, 1 << BTN_B, 2);
+        assert!(f.shell.overlay);
+        hold(&mut f, 0, 1);
+        hold(&mut f, 1 << BTN_A, 1);
+        hold(&mut f, 0, 1);
+        hold(&mut f, 1 << BTN_START, 1);
+        assert!(f.shell.film().is_none() && !f.shell.overlay);
+        let i = &f.shell.cart.as_ref().unwrap().rt.console().input;
+        assert!(i.btn(BTN_START) && !i.btnp(BTN_START));
         std::fs::remove_dir_all(&dir).ok();
     }
 }
