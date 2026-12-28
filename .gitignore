@@ -3,3 +3,4 @@ carts/target/
 carts/out/
 *.sav
 replays/
+web/dist/

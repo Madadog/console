@@ -2,7 +2,9 @@
 
 A small fantasy console written in Rust (`amigo-console` where the short name is
 taken). Games ("carts") are WebAssembly
-modules. The cart chooses its resolution and colour model, and can change
+modules. **[Play the example carts in your browser](https://madadog.github.io/console/).**
+
+The cart chooses its resolution and colour model, and can change
 both at any time:
 
 * **Indexed**: 8 bits per pixel through an editable 256-colour palette, with
@@ -349,6 +351,24 @@ and what their tests cover.
 | [DREAMLOG](carts/README.md#dreamlog-the-example-adventure) | An adventure about a nightmare diary, in which rewriting the dream changes the place |
 | [RUBBLE](carts/README.md#rubble-the-falling-sand-dungeon) | A falling-sand world of seven lands and the dungeons under them, where anything solid can be broken off and becomes a rigid body |
 | `c/hello.c`, `wat/bounce.wat` | The same ABI from C and from raw WebAssembly text |
+
+## In the browser
+
+`web/` is the site at [madadog.github.io/console](https://madadog.github.io/console/),
+with every example cart to play. There the browser runs the cart itself instead
+of wasmi. The screen, input and sound chip are the ones in `host/src`, compiled to
+WebAssembly, so carts look and sound the same.
+
+```sh
+web/build.sh                              # builds carts too; needs clang and Node
+python3 -m http.server -d web/dist        # then open http://localhost:8000
+```
+
+Saves are kept in the browser. Save states, replays, shaders and the instruction
+budget are only in the desktop console. A function added to `host/src/cart.rs`
+has to be added to `web/src/lib.rs` as well, and a new cart to
+`web/site/carts.js`; the build fails if either is missing. Whatever lands on
+`main` is published by `.github/workflows/pages.yml`.
 
 ## Writing a cart in Rust
 

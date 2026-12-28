@@ -1,0 +1,20 @@
+[package]
+name = "amigo-web"
+description = "Amigo in a web page: the console's screen, input and sound for carts the browser runs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "amigo_web"
+crate-type = ["cdylib"]
+# There is nothing in it except when it's built for the web.
+test = false
+doctest = false
+
+[dependencies]
+font8x8 = "0.3"
+
+# For the `wat2wasm` tool, which web/build.sh runs on this machine.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+wat = "1"

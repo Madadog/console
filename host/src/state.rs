@@ -135,7 +135,7 @@ impl<'a> Dec<'a> {
     }
     pub fn sparse(&mut self) -> R<Vec<u8>> {
         let n = self.u32()? as usize;
-        if n > 1 << 32 {
+        if n as u64 > 1 << 32 {
             return Err("save state is corrupt".into());
         }
         let mut out = Vec::with_capacity(n);

@@ -1,0 +1,77 @@
+// What the pages say about each cart in carts/.
+// `pad`: plays with the ten-button pad alone, so buttons on a touch screen do.
+
+const REPO = "https://github.com/Madadog/console";
+
+export const CARTS = [
+  {
+    id: "rubble", title: "RUBBLE", kind: "game", shot: "rubble-village.png", pad: true, size: [384, 216],
+    line: "A falling-sand world where every pixel is a material",
+    about: "Seven lands side by side, with a dungeon under each. Sand pours, water levels out, fire spreads along beams, and anything solid can be broken off and becomes a rigid body. Pick one of nine classes and dig. Runs are kept as you play.",
+    keys: [["A D or arrows", "Walk"], ["Space, W or up", "Jump, and again off a wall"], ["Left / right click, or J / K", "Strike / special"], ["Shift or L", "Dodge"], ["F / R", "Use a tool / take out the next"], ["E", "Talk, shops, waystones"], ["M / P", "Map / pause"], ["B on the title screen", "Watch a bot play"]],
+  },
+  {
+    id: "glean", title: "GLEAN", kind: "game", shot: "glean-boss.png", pad: false, size: [384, 216],
+    line: "An action roguelike about stacking skills and runes",
+    about: "Fight down through nine floors, and three more under them if you dare. Runes stack without limit, some pairs spell a word that does something new, and bosses guard relics that bend the whole build.",
+    keys: [["WASD or arrows", "Move"], ["Left / right mouse, Q, E", "Cast skills 1 to 4 at the pointer"], ["Z X C V", "The same four, at the nearest foe"], ["Space or Shift", "Your ability, a roll to begin with"], ["F", "Auto-cast everything"], ["Tab / M", "Build sheet / map"], ["N", "Music on or off"], ["B on the main menu", "Watch a bot play"]],
+  },
+  {
+    id: "dreamlog", title: "DREAMLOG", kind: "game", shot: "dreamlog-allotment.png", pad: true, size: [320, 180],
+    line: "An adventure in which rewriting the dream changes the place",
+    about: "Ellis Marr drove the last tram, and has not been past the front door for a long time. Write the nightmare down, change a word, and dream it again. It is about a fatal accident, guilt and being unable to leave home.",
+    keys: [["Arrows", "Walk"], ["Z", "Look, take, talk, write"], ["X, held", "Hold still, and hold your breath"], ["A, held", "Hurry"], ["Enter", "The log"]],
+  },
+  {
+    id: "sixfold", title: "SIXFOLD", kind: "game", shot: "sixfold-zenith.png", pad: true, size: [320, 180],
+    line: "A platformer with six characters and nine stages",
+    about: "A double jumper, a glider, a wall climber, a dasher, a gravity flipper and a grappler. Each can finish every stage. Collecting all 45 gems takes several of them.",
+    keys: [["Arrows", "Run"], ["Z", "Jump"], ["X", "Your runner's move"], ["Down + Z", "Drop through a platform"], ["Enter", "Pause"]],
+  },
+  {
+    id: "relay", title: "RELAY", kind: "game", shot: "shots/relay.png", pad: false, size: [320, 180],
+    line: "A first-person shooter on a silent space station",
+    about: "Clear three decks, from the docking ring down to the core, and take the lift at the end of each. The whole thing is a raycaster built from the console's own drawing calls.",
+    keys: [["Mouse", "Look (Esc lets go of it and pauses)"], ["WASD, Shift", "Move, run"], ["Left click or Space", "Fire"], ["1 2 3, wheel, Q", "Pick a weapon"], ["Tab", "Map"], ["Arrows", "Turn without a mouse"]],
+  },
+  {
+    id: "dodge", title: "DODGE", kind: "game", shot: "shots/dodge.png", pad: true, size: [160, 144],
+    line: "Avoid the rocks, catch the stars",
+    about: "A small complete game, and a good first one to read: sprites, a tilemap, fill patterns and a saved high score.",
+    keys: [["Arrows", "Move"], ["Z or Enter", "Start"]],
+  },
+  {
+    id: "loopbox", title: "LOOPBOX", kind: "demo", shot: "loopbox.png", pad: false, touch: true, size: [320, 180],
+    line: "A four-track step sequencer for the mouse",
+    about: "Lead, bass, pad and drums, each on a channel of the sound chip. The pattern is saved as you edit.",
+    keys: [["Click or drag in the grid", "Place notes"], ["Right-drag", "Erase"], ["Drag a knob, or wheel over it", "Cutoff, resonance, volume, tempo"], ["Space", "Play and stop"], ["1 to 4", "Pick a track"], ["C", "Clear it"]],
+  },
+  {
+    id: "showcase", title: "SHOWCASE", kind: "demo", shot: "shapes.png", pad: true, size: [320, 180],
+    line: "Every drawing function, in every resolution",
+    about: "Four pages of shapes, images, textures and colour, in both colour modes.",
+    keys: [["Left / right", "Page"], ["Z", "Next resolution"], ["X", "Indexed or RGBA"]],
+  },
+  {
+    id: "plasma", title: "PLASMA", kind: "demo", shot: "plasma.png", pad: true, size: [320, 180],
+    line: "One effect, two ways",
+    about: "Per-pixel RGBA with additive glows, and indexed colour with a cycling palette.",
+    keys: [["Z", "Indexed or RGBA"], ["X", "Next resolution"]],
+  },
+  {
+    id: "bounce", title: "BOUNCE", kind: "demo", shot: "shots/bounce.png", pad: true, size: [128, 128], source: "carts/wat/bounce.wat",
+    line: "A cart in WebAssembly text, by hand",
+    about: "The raw interface between a cart and the console, with no SDK in between.",
+    keys: [["Z, held", "Go faster"]],
+  },
+  {
+    id: "hello_c", title: "HELLO C", kind: "demo", shot: "shots/hello_c.png", pad: true, size: [160, 90], source: "carts/c/hello.c",
+    line: "The smallest cart in C",
+    about: "One header, three functions and no standard library.",
+    keys: [],
+  },
+];
+
+export const sourceOf = (cart) => `${REPO}/${cart.source ? "blob" : "tree"}/main/${cart.source ?? `carts/${cart.id}`}`;
+/** Screenshots are the ones in docs/, or in shots/ where docs/ has none. */
+export const shotOf = (cart) => (cart.shot.includes("/") ? cart.shot : `docs/${cart.shot}`);
