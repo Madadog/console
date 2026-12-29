@@ -121,6 +121,11 @@ pub fn kit(f: Foe) -> Kit {
         Foe::Deer => (15, 14, 20.0, 150.0, 0.0, 1.0),
         Foe::Hare => (7, 5, 5.0, 128.0, 0.0, 1.0),
         Foe::Bird => (5, 4, 3.0, 80.0, 0.0, 1.0),
+        Foe::Reaver => (10, 19, 105.0, 62.0, 0.0, 0.35),
+        Foe::Gazer => (15, 14, 60.0, 62.0, 0.0, 0.5),
+        Foe::Gravecaller => (9, 16, 62.0, 46.0, 0.0, 0.7),
+        Foe::Juggernaut => (22, 24, 200.0, 32.0, 0.0, 0.08),
+        Foe::Stalker => (9, 15, 50.0, 92.0, 0.0, 0.8),
     };
     Kit { w, h, hp, speed, touch, sway }
 }
@@ -168,6 +173,11 @@ impl Foe {
             Foe::Deer => "DEER",
             Foe::Hare => "HARE",
             Foe::Bird => "BIRD",
+            Foe::Reaver => "REAVER",
+            Foe::Gazer => "GAZER",
+            Foe::Gravecaller => "GRAVECALLER",
+            Foe::Juggernaut => "JUGGERNAUT",
+            Foe::Stalker => "STALKER",
         }
     }
 }
@@ -288,6 +298,8 @@ pub enum Gleam {
     Mend,
     /// A ring of cold, growing to this size.
     Ring(f32),
+    /// A gazer's stare.
+    Stare,
 }
 
 /// What foes share: the way to the player, and things they have set going.
@@ -373,7 +385,7 @@ impl Mob {
 
     /// Whether it is too heavy to be carried off by a spear.
     pub fn heavy(&self) -> bool {
-        self.kind.is_boss() || self.great || matches!(self.kind, Foe::Brute | Foe::Golem)
+        self.kind.is_boss() || self.great || matches!(self.kind, Foe::Brute | Foe::Golem | Foe::Reaver | Foe::Juggernaut)
     }
 
     /// Less than half there: a wraith that isn't striking.
@@ -393,6 +405,8 @@ impl Mob {
             Foe::Spider | Foe::Queen if matches!(self.act, Act::Hide | Act::Back) || self.act == Act::Wind && self.pick >= 8 => 0.0,
             Foe::Sentry if self.hung() => 0.0,
             Foe::Crow | Foe::Bird | Foe::Wisp => self.wing(),
+            // It comes down when it is spent, and only then.
+            Foe::Gazer => if self.act == Act::Stagger || self.stun > 0 || self.status.frozen > 0 { 0.35 } else { 0.0 },
             Foe::Warden if self.act == Act::Charge && self.pick == 3 => 0.75,
             _ => 1.0,
         }
@@ -650,7 +664,11 @@ impl Run {
                     m.a.vy = 0.0;
                 }
             }
-            Foe::Skeleton | Foe::Archer | Foe::Guard | Foe::Imp | Foe::Bomber | Foe::Sporeling | Foe::Husk | Foe::Dervish => {
+            Foe::Gazer => {
+                m.a.vx *= 0.9;
+                m.a.vy = (self.ticks as f32 * 0.04 + (m.pick & 31) as f32).sin() * 5.0;
+            }
+            Foe::Reaver | Foe::Stalker | Foe::Gravecaller | Foe::Skeleton | Foe::Archer | Foe::Guard | Foe::Imp | Foe::Bomber | Foe::Sporeling | Foe::Husk | Foe::Dervish => {
                 m.act = Act::Roam;
                 let beat = (self.ticks + (m.pick & 255)) % 420;
                 let dir = if beat < 90 { 1.0 } else if (210..300).contains(&beat) { -1.0 } else { 0.0 };
@@ -895,11 +913,15 @@ impl Run {
             }
             return;
         }
+        if m.kind == Foe::Juggernaut && how == Blow::Blade && vx * m.a.face < 0.0 && m.act != Act::Stagger && m.status.frozen == 0 {
+            self.cues.push(Cue::Block(x + m.a.face * 10.0, y));
+        }
         dmg *= match m.kind {
             Foe::Golem if blunt => 1.8,
             Foe::Golem if !heavy => 0.3,
             Foe::Mimic if m.act == Act::Hide => 1.5,
             Foe::Wraith if m.faint() && !blunt => 0.25,
+            Foe::Juggernaut => m.plating(vx, blunt),
             _ if m.act == Act::Stagger => 2.0,
             Foe::Dervish => m.padding(),
             // Its shell turns blades, unless it is on its way or on its heels.
@@ -950,6 +972,10 @@ impl Run {
         }
         if m.kind == Foe::Mimic && m.act == Act::Hide {
             (m.act, m.t) = (Act::Roam, 0);
+        }
+        if m.kind == Foe::Gazer && matches!(m.act, Act::Wind | Act::Hurl) && how != Blow::Spark && dmg > m.max_hp * 0.12 {
+            // Right in the eye.
+            (m.act, m.t) = (Act::Stagger, 0);
         }
         if m.kind.is_boss() && blunt && dmg > m.max_hp * if m.agape() { 0.01 } else { 0.04 } && m.act != Act::Stagger && m.flinch == 0 && m.a.ground {
             // Rubble on the head: a moment's opening.
@@ -1043,6 +1069,7 @@ impl Run {
             Foe::Mimic => self.world.spray(x, y, COIN, 26, 130.0),
             Foe::Dervish => self.spill(m),
             Foe::Crow => self.let_go(m),
+            Foe::Gravecaller => self.lay_to_rest(),
             Foe::Bomber if m.act != Act::Charge => self.lit_keg(x, y - 4.0, 0.0, -90.0, 70),
             Foe::Glutton => self.burst_glutton(m),
             Foe::Engine => self.burst_engine(m),
@@ -1166,7 +1193,7 @@ pub(crate) const EGG: (i32, i32) = (9, 11);
 fn gore(f: Foe) -> Mat {
     match f {
         Foe::Slime | Foe::Spider | Foe::Queen | Foe::Glutton => ACID,
-        Foe::Skeleton | Foe::Archer | Foe::Guard | Foe::Wraith | Foe::King | Foe::Wisp | Foe::Wight => ASH,
+        Foe::Skeleton | Foe::Archer | Foe::Guard | Foe::Wraith | Foe::King | Foe::Wisp | Foe::Wight | Foe::Gravecaller => ASH,
         Foe::Golem | Foe::Smelter | Foe::Sentry | Foe::Hound | Foe::Coil | Foe::Engine => GRAVEL,
         Foe::Husk | Foe::Dervish => SAND,
         Foe::Mimic => SPLINT,

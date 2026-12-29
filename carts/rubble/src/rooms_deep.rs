@@ -472,7 +472,7 @@ impl Draft<'_> {
     }
 
     /// A church built of whoever was buried there.
-    pub(crate) fn nave(&mut self, k: i32, halves: &[Span], tops: &[Span]) {
+    pub(crate) fn cathedral(&mut self, k: i32, halves: &[Span], tops: &[Span]) {
         let y0 = self.floor;
         let ledges = self.storeys(STONE, BEAM);
         self.stock(&ledges, &[Prop::Statue, Prop::Coffin, Prop::Urn, Prop::Statue]);

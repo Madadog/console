@@ -13,7 +13,7 @@ const AGAIN: u32 = 3;
 impl Run {
     pub(crate) fn think(&mut self, m: &mut Mob, l: &Look) {
         m.t += 1;
-        let turns = !matches!(m.kind, Foe::Guard | Foe::Bat | Foe::Crow) && !m.kind.is_boss() && !m.kind.tame();
+        let turns = !matches!(m.kind, Foe::Guard | Foe::Bat | Foe::Crow | Foe::Juggernaut) && !m.kind.is_boss() && !m.kind.tame();
         if m.act == Act::Roam && turns && (l.sees || l.d < 40.0) {
             m.a.face = l.toward;
         }
@@ -56,6 +56,11 @@ impl Run {
             Foe::Troll => self.troll(m, l),
             Foe::Wight => self.wight(m, l),
             Foe::Deer | Foe::Hare | Foe::Bird => self.shy(m, l),
+            Foe::Reaver => self.reaver(m, l),
+            Foe::Gazer => self.gazer(m, l),
+            Foe::Gravecaller => self.gravecaller(m, l),
+            Foe::Juggernaut => self.juggernaut(m, l),
+            Foe::Stalker => self.stalker(m, l),
         }
     }
 

@@ -159,7 +159,7 @@ impl<'a> Draft<'a> {
             Theme::Rare => crate::rares::RARES[self.style as usize].is_cave(),
             Theme::Dunes => self.biome() != Biome::Keep || self.r.chance(50),
             Theme::Flooded => self.biome() != Biome::Keep && self.r.chance(50),
-            Theme::Chasm => !matches!(self.biome(), Biome::Keep | Biome::Foundry | Biome::Clockworks),
+            Theme::Chasm | Theme::Vast => !matches!(self.biome(), Biome::Keep | Biome::Foundry | Biome::Clockworks),
             Theme::Arena | Theme::Exit | Theme::Start => false,
             _ => false,
         }
@@ -503,7 +503,7 @@ impl<'a> Draft<'a> {
             Theme::Silo => self.silo(k, &halves, &tops),
             Theme::Caldera => self.caldera(k, &halves, &tops),
             Theme::Niches => self.niches(k, &halves, &tops),
-            Theme::Nave => self.nave(k, &halves, &tops),
+            Theme::Nave => self.cathedral(k, &halves, &tops),
             Theme::Crevasse => self.crevasse(k, &halves, &tops),
             Theme::Court => self.court(k, &halves, &tops),
             Theme::Roots => self.roots(k, &halves, &tops),
@@ -514,6 +514,7 @@ impl<'a> Draft<'a> {
             Theme::Street => self.street(k, &halves, &tops),
             Theme::Rare => self.rare(),
             Theme::Trial => self.trial(k, &halves),
+            Theme::Vast => self.vast(),
             // Nothing here is built.
             Theme::Open => {}
         }

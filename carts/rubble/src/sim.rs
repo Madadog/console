@@ -343,6 +343,11 @@ impl Run {
                 continue;
             }
             let (x, y) = m.a.mid();
+            if m.raised() {
+                self.cues.push(Cue::Kill(x, y));
+                self.lay_out(&m);
+                continue;
+            }
             self.kills += 1;
             self.cues.push(Cue::Kill(x, y));
             self.lay_out(&m);

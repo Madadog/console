@@ -72,7 +72,9 @@ pub fn rows(depth: i32) -> i32 {
     match depth {
         0 => SKY,
         1..=3 => 3,
-        _ => 4,
+        4..=LAST_FLOOR => 4,
+        // Room for great halls: see `vast.rs`.
+        _ => 5,
     }
 }
 
@@ -81,7 +83,8 @@ pub fn top(depth: i32) -> i32 {
     match depth {
         0 => 0,
         1..=4 => SKY + 3 * (depth - 1),
-        _ => SKY + 9 + 4 * (depth - 4),
+        5..=8 => SKY + 9 + 4 * (depth - 4),
+        _ => SKY + 25 + 5 * (depth - 8),
     }
 }
 
@@ -99,7 +102,8 @@ impl Tract {
         let depth = match row - SKY {
             r if r < 0 => 0,
             r if r < 9 => 1 + r / 3,
-            r => 4 + (r - 9) / 4,
+            r if r < 25 => 4 + (r - 9) / 4,
+            r => 8 + (r - 25) / 5,
         };
         Tract::new(land, depth).filter(|_| row >= 0)
     }

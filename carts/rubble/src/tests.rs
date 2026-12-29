@@ -335,7 +335,7 @@ fn hack(class: Class) -> (usize, bool) {
     let place = Place::at(r.p.a.x + 26.0, r.p.a.y + 14.0 - h as f32 / 2.0);
     let slot = r.world.bring_back(Dormant { place, w, h, cells, prop: Some(Prop::Crate), reach: w.max(h), plank: false, origin: None }).unwrap();
     let (x0, y0) = (r.p.a.x as i32 - 30, r.p.a.y as i32);
-    let rock = |r: &Run| (0..100 * 40).filter(|i| matches!(r.world.grid.mat(x0 + i % 100, y0 + i / 100), ROCK | BRICK | STONE)).count();
+    let rock = |r: &Run| (0..160 * 40).filter(|i| matches!(r.world.grid.mat(x0 + i % 160, y0 + i / 160), ROCK | BRICK | STONE)).count();
     let n = rock(&r);
     let mut apart = false;
     for i in 0..240 {
@@ -603,8 +603,13 @@ fn trace() {
 #[ignore]
 fn toll() {
     let seeds: u32 = std::env::var("SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(4);
-    const F: usize = LAST_FLOOR as usize + 1;
+    // How far down: below the King, too, if it is asked for, and then only the sharp.
+    let last: i32 = std::env::var("DEEP").ok().and_then(|s| s.parse().ok()).unwrap_or(LAST_FLOOR);
+    const F: usize = LAST_FLOOR as usize * 2 + 1;
     for sharp in [false, true] {
+        if last > LAST_FLOOR && !sharp {
+            continue;
+        }
         let mut all = [[0.0f32; 8]; F];
         std::thread::scope(|s| {
             let runs: Vec<_> = CLASSES
@@ -614,9 +619,10 @@ fn toll() {
                         for seed in 0..seeds {
                             let mut r = Run::new(seed * 2 + 1, class);
                             let mut bot = crate::bot::Bot::new(sharp);
+                            bot.deeper = last > LAST_FLOOR;
                             let mut on_floor = 0;
                             let mut depth = 1;
-                            while on_floor < 60 * 200 && r.state != State::Won && r.depth <= LAST_FLOOR {
+                            while on_floor < 60 * 200 && r.state != State::Won && r.depth <= last {
                                 let d = r.depth as usize;
                                 let boss = r.boss().is_some_and(|m| m.awake);
                                 bot.play(&mut r);
@@ -647,7 +653,7 @@ fn toll() {
             }
         });
         println!("{}", if sharp { "sharp" } else { "careless" });
-        for (d, a) in all.iter().enumerate().skip(1) {
+        for (d, a) in all.iter().enumerate().skip(1).take(last as usize) {
             let n = a[3].max(1.0);
             println!("  floor {d}: {:.2} bars, boss {:.2} bars in {:.0}s, trial {:.2} bars; level {:.1}, {:.1} upgrades ({} runs, {} trials)", a[0] / n, a[1] / n, a[2] / n, a[6] / a[7].max(1.0), a[4] / n, a[5] / n, a[3], a[7]);
         }

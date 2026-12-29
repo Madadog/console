@@ -603,6 +603,14 @@ the Engine the fifth. The Hollow King sits on the seventh, under the Vale. From
 there one can leave, or go on down for as long as it lasts. `B` on the title
 screen has a bot play instead.
 
+Below the King it gets a good deal harder. Those layers are bigger, with halls as
+large as six rooms, and have foes that live nowhere else. A reaver cuts three
+times and is then out of breath. A gazer's stare burns through rock, and a good
+blow while it takes aim breaks it. A gravecaller keeps behind the dead it raises,
+which fall when it does. A juggernaut is plated in front, bare behind, and goes
+through walls until one holds. A stalker can hardly be seen until it strikes, but
+water and wounds show it.
+
 A run is kept all the time, along with what was dug, broken, killed and left
 lying. `C` on the title screen goes on with it from the very same spot, until it
 ends for good.
@@ -764,8 +772,8 @@ cargo test -p rubble --lib --release --target x86_64-unknown-linux-gnu
 
 For balancing there are ignored tests, which measure and print. `survey` tells
 how far the bot gets, played carelessly and played well, `toll` what each layer
-costs one that cannot die, `duels` how it fares against bosses,
-`bouts` against each foe and its larger kin, and `ledger` where
+costs one that cannot die (with `DEEP=10`, down to the tenth), `duels` how it
+fares against bosses, `bouts` against each foe and its larger kin, and `ledger` where
 health is lost and healed on each layer. `SEEDS` sets how many runs of each class
 they make:
 
