@@ -6,6 +6,7 @@ use crate::art_folk::*;
 use crate::folk::*;
 use crate::game::*;
 use crate::hud::{shaded, wrap};
+use crate::mend::STROKE;
 use crate::sim::*;
 use crate::town::*;
 use crate::sky::is_night;
@@ -37,6 +38,27 @@ fn lamp(run: &Run, v: &Villager) -> Option<(f32, f32)> {
     (late(v.who) && !v.inside && is_night(run.ticks)).then(|| (v.a.mid().0 + v.a.face * 6.0, v.a.y + 8.0))
 }
 
+/// A ladder that stands at a place, so high.
+fn ladder(x: i32, foot: i32, high: i32) {
+    for k in 0..high / 5 {
+        rectfill(x - 3, foot - 4 - k * 5, 7, 1, 0x8A5C38FF);
+    }
+    for x in [x - 4, x + 4] {
+        rectfill(x, foot - high, 1, high, 0x5E3E26FF);
+    }
+}
+
+/// A hammer in someone's hand, `t` ticks into a stroke: slowly up, and down
+/// at once.
+fn hammer(x: f32, y: f32, face: f32, t: i32) {
+    let k = ((STROKE - t) as f32 / 5.0).min((t - 3).max(0) as f32 / 12.0).min(1.0);
+    let a = 0.4 - 1.9 * k;
+    let (c, s) = (math::cos(a) * face, math::sin(a));
+    let (tx, ty) = (x + c * 6.0, y + s * 6.0);
+    line(x as i32, y as i32, tx as i32, ty as i32, 0x8A5C38FF);
+    line((tx + s * 1.6 * face) as i32, (ty - c * 1.6 * face) as i32, (tx - s * 1.6 * face) as i32, (ty + c * 1.6 * face) as i32, 0xA3A6B0FF);
+}
+
 /// What gives light in the open country.
 pub(crate) fn lit_country(run: &Run, add: &mut dyn FnMut(f32, f32, [f32; 3])) {
     for m in run.mobs.iter() {
@@ -56,11 +78,17 @@ impl Game {
             let walking = v.a.vx.abs() > 5.0;
             let p = &pics[if walking { 1 + (v.walk_t / 7.0) as usize % 2 } else { 0 }];
             let (fx, fy) = (v.a.mid().0, v.a.y + v.a.h as f32);
+            if v.up > 0.0 {
+                ladder(fx as i32, (fy + v.up) as i32, v.ladder as i32 + 8);
+            }
             // They breathe, and shake with fear.
             let up = 1.0 + math::sin(self.t as f32 * 0.06 + v.who as f32 * 1.7) * 0.02;
             let shiver = if v.scared > 0 { math::sin(self.t as f32 * 1.4) * 0.7 } else { 0.0 };
             let m = Xform::translate(-p.w as f32 / 2.0, -p.h as f32).scale(v.a.face, up).rotate(v.a.vx * 0.0012).then_translate(fx + shiver, fy);
             image(p).draw_xf(&m, WHITE_TINT, 0);
+            if let Some(c) = v.chore.filter(|c| c.t > 0) {
+                hammer(fx + v.a.face * 4.0, v.a.y + 8.0, v.a.face, c.t % STROKE);
+            }
             if let Some((x, y)) = lamp(run, v) {
                 let (x, y) = (x as i32, y as i32);
                 rectfill(x - 1, y - 1, 3, 1, 0x3E3A48FF);
