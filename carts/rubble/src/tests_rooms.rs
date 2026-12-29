@@ -118,10 +118,11 @@ fn sheet() {
 
 // ------------------------------------------------------------------- the plans
 
-/// Every biome, twist and depth turns up among these.
+/// Every biome, twist and depth turns up among these, and then some that are
+/// past the way out.
 fn floors(n: u32) -> impl Iterator<Item = Floor> {
-    (0..n).map(|i| {
-        let depth = 1 + (i % LAST_FLOOR as u32) as i32;
+    (0..n + n / 3).map(move |i| {
+        let depth = if i < n { 1 + (i % LAST_FLOOR as u32) as i32 } else { LAST_FLOOR + 1 + (i % 7) as i32 };
         let route = Route { biome: BIOMES[(i / 7) as usize % BIOMES.len()], twist: TWISTS[(i + i / 7) as usize % TWISTS.len()] };
         Floor::new(i.wrapping_mul(7919) ^ 0xA5, depth, if depth == 1 && i % 2 == 0 { FIRST } else { route })
     })
@@ -393,7 +394,9 @@ fn chains_hang_from_something_and_leave_head_room() {
 fn every_layout_settles() {
     let mut done = std::collections::HashSet::new();
     for f in floors(400) {
-        let new: Vec<usize> = (0..f.rooms.len()).filter(|&i| done.insert((f.rooms[i].theme, f.rooms[i].style, f.route.biome, if f.rooms[i].theme == Theme::Arena { f.depth } else { 0 }))).collect();
+        // Bosses' halls past the way out are the same as before it.
+        let old = |i: usize| f.rooms[i].theme == Theme::Arena && f.depth > LAST_FLOOR;
+        let new: Vec<usize> = (0..f.rooms.len()).filter(|&i| !old(i) && done.insert((f.rooms[i].theme, f.rooms[i].style, f.route.biome, if f.rooms[i].theme == Theme::Arena { f.depth } else { 0 }))).collect();
         if new.is_empty() {
             continue;
         }

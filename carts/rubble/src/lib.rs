@@ -93,6 +93,7 @@ pub mod wits;
 pub mod tools;
 pub mod trial;
 mod twists;
+mod vast;
 mod village;
 pub mod volley;
 pub mod world;

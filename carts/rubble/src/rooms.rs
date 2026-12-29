@@ -143,7 +143,7 @@ impl<'a> Draft<'a> {
             Theme::Cave | Theme::Mine | Theme::Nest | Theme::Fungus | Theme::Glacier | Theme::Quarry | Theme::Bog | Theme::Sinkhole => true,
             Theme::Dunes => self.biome() != Biome::Keep || self.r.chance(50),
             Theme::Flooded => self.biome() != Biome::Keep && self.r.chance(50),
-            Theme::Chasm => !matches!(self.biome(), Biome::Keep | Biome::Foundry | Biome::Clockworks),
+            Theme::Chasm | Theme::Vast => !matches!(self.biome(), Biome::Keep | Biome::Foundry | Biome::Clockworks),
             Theme::Arena | Theme::Exit | Theme::Start => false,
             _ => false,
         }
@@ -479,6 +479,7 @@ impl<'a> Draft<'a> {
             Theme::Sinkhole => self.sinkhole(k, &halves, &tops),
             Theme::Colonnade => self.colonnade(k, &halves, &tops),
             Theme::Trial => self.trial(k, &halves),
+            Theme::Vast => self.vast(),
             // Nothing here is built.
             Theme::Open => {}
         }

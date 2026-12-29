@@ -45,7 +45,7 @@ impl Draft<'_> {
     }
 
     /// A post with a dart trap in it, low enough to jump, facing `way`.
-    fn dart_post(&mut self, x: i32, way: i32) {
+    pub(crate) fn dart_post(&mut self, x: i32, way: i32) {
         let y = self.floor;
         self.rect(x - 5, y - 15, 10, 15, BRASS);
         self.rect(x - 6, y - 17, 12, 3, IRON);
