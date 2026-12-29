@@ -9,9 +9,10 @@ use crate::input::Input;
 use crate::replay::{Marked, Moment, Recorder, Replay, Start};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use crate::state::{self, Dec, Enc};
-use wasmtime::{Caller, Config, Engine, Error, Extern, ExternType, Instance, Linker, Memory, Module, Store, Trap, TypedFunc, Val};
+use wasmtime::{Cache, CacheConfig, Caller, Config, Engine, Error, Extern, ExternType, Instance, Linker, Memory, Module, Store, Trap, TypedFunc, Val};
 
 /// What carts import the console's functions from.
 const MODULE: &str = "amigo";
@@ -529,6 +530,10 @@ fn describe(e: &Error, during: &str) -> String {
     }
 }
 
+/// Whether compiled carts are kept on disk (`--store-compiled`), so that they
+/// start at once the next time. Counts from the first cart compiled.
+pub static STORE_COMPILED: AtomicBool = AtomicBool::new(false);
+
 /// The compiler of carts, set up once for all of them.
 fn engine() -> &'static Engine {
     static ENGINE: OnceLock<Engine> = OnceLock::new();
@@ -539,6 +544,17 @@ fn engine() -> &'static Engine {
         // machine makes them: settling their bits would halve the speed of
         // carts that do much with floats.
         config.relaxed_simd_deterministic(true);
+        if STORE_COMPILED.load(Ordering::Relaxed) {
+            // In wasmtime's own folder, which it keeps from growing too big.
+            // A cart is found by a hash of all of its code, the settings here
+            // and the version of wasmtime.
+            match Cache::new(CacheConfig::new()) {
+                Ok(cache) => {
+                    config.cache(Some(cache));
+                }
+                Err(e) => eprintln!("amigo: compiled carts can't be stored: {e}"),
+            }
+        }
         Engine::new(&config).expect("this machine can run compiled carts")
     })
 }

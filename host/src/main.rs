@@ -55,6 +55,8 @@ OPTIONS:
     --fuel N            instruction budget per callback (default 500000000)
     --seed N            random seed (default: time-based; 1 in headless mode)
     --no-watch          don't reload the cart when the file changes
+    --store-compiled    keep carts on disk as they were compiled, so that big ones
+                        start faster the next time
     --headless          run without a window
     --frames N          frames to run in headless mode (default 60)
     --screenshot FILE   headless: save a PNG of the final frame
@@ -169,6 +171,7 @@ pub struct Args {
     pub sheet: Option<PathBuf>,
     pub replays: bool,
     pub no_record: bool,
+    pub store_compiled: bool,
     pub record: bool,
     pub mark_traces: bool,
 }
@@ -211,6 +214,7 @@ fn parse_args() -> Result<Args, String> {
             "--until" => a.until = Some(it.next().ok_or("--until needs a frame, time or mark")?),
             "--sheet" => a.sheet = Some(it.next().ok_or("--sheet needs a path")?.into()),
             "--replays" => a.replays = true,
+            "--store-compiled" => a.store_compiled = true,
             "--no-record" => a.no_record = true,
             "--record" => a.record = true,
             "--mark-traces" => a.mark_traces = true,
@@ -508,6 +512,7 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    cart::STORE_COMPILED.store(args.store_compiled, std::sync::atomic::Ordering::Relaxed);
     let result = if args.replays {
         replay::list(args.cart.as_deref().unwrap_or(std::path::Path::new(".")))
     } else if let (Some(r), true) = (&args.replay, args.headless) {
