@@ -216,6 +216,8 @@ pub struct Mob {
     pub crushed: i32,
     pub status: Status,
     pub elite: Option<Elite>,
+    /// A larger one, with a trick of its own: see `great.rs`.
+    pub great: bool,
     /// Which of its attacks it is at, or a bit of chance.
     pub pick: u32,
     /// How big it is drawn, and was born: large slimes are 1.5.
@@ -363,9 +365,9 @@ impl Mob {
 
     /// One that was there before: how big it is, where its feet are, and what
     /// is left of its health.
-    pub(crate) fn again(kind: Foe, elite: Option<Elite>, size: f32, (x, feet): (f32, f32), (hp, max_hp): (f32, f32)) -> Mob {
-        let k = kit(kind);
-        let mut m = Mob { kind, elite, hp, max_hp, size, ..blank() };
+    pub(crate) fn again(kind: Foe, elite: Option<Elite>, great: bool, size: f32, (x, feet): (f32, f32), (hp, max_hp): (f32, f32)) -> Mob {
+        let mut m = Mob { kind, elite, great, hp, max_hp, size, ..blank() };
+        let k = m.kit();
         m.a = Actor::new(x, feet, (k.w as f32 * size) as i32, (k.h as f32 * size) as i32);
         m.pick = hash(x as i32, feet as i32, 5) >> 4;
         m
@@ -379,6 +381,11 @@ impl Mob {
     /// Goes through walls.
     pub fn ghost(&self) -> bool {
         matches!(self.kind, Foe::Wraith | Foe::Worm) || self.hidden() || self.sunk() || (self.kind == Foe::Burrower && (self.act == Act::Wind && self.pick == 9 || self.act == Act::Back))
+    }
+
+    /// Whether it is too heavy to be carried off by a spear.
+    pub fn heavy(&self) -> bool {
+        self.kind.is_boss() || self.great || matches!(self.kind, Foe::Brute | Foe::Golem | Foe::Reaver | Foe::Juggernaut)
     }
 
     /// Less than half there: a wraith that isn't striking.
@@ -429,6 +436,7 @@ fn blank() -> Mob {
         crushed: 0,
         status: Status::default(),
         elite: None,
+        great: false,
         pick: 0,
         size: 1.0,
         lost: 0,
@@ -453,7 +461,7 @@ impl Run {
 
     pub(crate) fn foes(&mut self) {
         let (px, py) = self.quarry();
-        let big = self.mobs.iter().any(|m| m.awake && m.a.h > 16);
+        let big = self.mobs.iter().filter(|m| m.awake && m.a.h > 16).map(|m| m.if_great(m.a.h, 0)).max();
         self.hunt.nav.tick(&self.world.grid, px, py + 7.0, big);
         self.hunt.winding = self.mobs.iter().filter(|m| m.act == Act::Wind).count() as i32;
         self.portents();
@@ -606,10 +614,13 @@ impl Run {
             }
         }
         m.walk_t += m.a.vx.abs() * DT;
-        let touch = kit(m.kind).touch;
+        let touch = m.kit().touch;
         let burns = matches!(m.elite, Some(Elite::Molten | Elite::Frosted));
         if (touch > 0.0 || burns) && m.stun == 0 && m.awake && m.status.frozen == 0 && !m.ghost() && m.a.overlaps(&self.p.a, -1.0) {
-            self.maul(m, touch.max(4.0), look.toward * 130.0, -90.0);
+            let bit = self.maul(m, touch.max(4.0), look.toward * 130.0, -90.0);
+            if bit && m.great && m.kind == Foe::Bat {
+                m.hp = (m.hp + m.max_hp * 0.25).min(m.max_hp);
+            }
         }
     }
 
@@ -663,7 +674,7 @@ impl Run {
                 let dir = if beat < 90 { 1.0 } else if (210..300).contains(&beat) { -1.0 } else { 0.0 };
                 if dir != 0.0 && m.a.ground && m.a.wall == 0 && self.hunt.nav.safe(&m.a, dir, 10.0, 12.0) {
                     m.a.face = dir;
-                    m.a.vx += (dir * kit(m.kind).speed * 0.4 - m.a.vx) * 0.2;
+                    m.a.vx += (dir * m.kit().speed * 0.4 - m.a.vx) * 0.2;
                 } else {
                     m.a.vx *= 0.8;
                 }
@@ -710,7 +721,7 @@ impl Run {
     /// elite adds. Returns whether it got through.
     pub(crate) fn maul(&mut self, m: &mut Mob, dmg: f32, vx: f32, vy: f32) -> bool {
         let was = self.p.hp;
-        self.hurt(dmg * self.sting(), vx, vy);
+        self.hurt(dmg * m.bite() * self.sting(), vx, vy);
         let hit = self.p.hp < was;
         if hit {
             match m.elite {
@@ -727,12 +738,13 @@ impl Run {
     /// and how far up or down.
     pub(crate) fn in_front(&self, m: &Mob, reach: f32, tall: f32) -> bool {
         let ((x, y), (px, py)) = (m.a.mid(), self.p.a.mid());
-        let d = (px - x) * m.a.face;
+        let (d, reach, tall) = ((px - x) * m.a.face, reach * m.reach(), tall * m.reach());
         d > -6.0 && d < reach + m.a.w as f32 / 2.0 && (py - y).abs() < tall
     }
 
     /// Two fists on the ground in front of a heavy foe.
     pub(crate) fn slam(&mut self, m: &mut Mob, reach: f32, r: f32, dmg: f32) {
+        let (reach, r) = (reach * m.reach(), r * m.if_great(1.2, 1.0));
         let (x, y) = (m.a.mid().0 + m.a.face * reach, m.a.y + m.a.h as f32);
         self.world.shatter(x, y + 2.0, r, 2, m.a.face * 60.0, -110.0);
         self.fx.push(Fx::Thud(x, y, 420.0));
@@ -865,7 +877,7 @@ impl Run {
     /// Strikes at what is in the way: crates, planks, and for the strong, walls.
     pub(crate) fn bash(&mut self, m: &mut Mob) {
         let (x, y) = m.a.mid();
-        let strong = kit(m.kind).sway < 0.5;
+        let strong = m.kit().sway < 0.5 && m.a.h > 9;
         let (bx, r) = (x + m.a.face * (m.a.w as f32 / 2.0 + 5.0), if strong { 15.0 } else { 9.0 });
         if self.world.shatter(bx, y, r, if strong { 3 } else { 2 }, m.a.face * 60.0, -60.0) == 0 {
             // Then maybe it is something overhead.
@@ -895,7 +907,7 @@ impl Run {
             m.poise += dmg + if heavy { 22.0 * scale } else { 0.0 };
             m.a.vx += vx * 0.25;
             self.cues.push(Cue::Block(x + m.a.face * 6.0, y));
-            if m.poise > 34.0 * scale {
+            if m.poise > m.if_great(64.0, 34.0) * scale {
                 m.poise = 0.0;
                 (m.act, m.t) = (Act::Stagger, 0);
             }
@@ -912,6 +924,8 @@ impl Run {
             Foe::Juggernaut => m.plating(vx, blunt),
             _ if m.act == Act::Stagger => 2.0,
             Foe::Dervish => m.padding(),
+            // Its shell turns blades, unless it is on its way or on its heels.
+            Foe::Scarab if m.great && !heavy && matches!(m.act, Act::Roam | Act::Wind) => 0.5,
             _ => 1.0,
         };
         if m.kind == Foe::Smelter {
@@ -944,7 +958,7 @@ impl Run {
         }
         m.hp -= dmg;
         m.flash = 6;
-        let sway = kit(m.kind).sway / m.size;
+        let sway = m.kit().sway / m.size;
         m.a.vx += vx * sway;
         m.a.vy = (m.a.vy + vy * sway).min(m.a.vy.max(0.0) + vy.abs());
         // Quick blows stop it short now and then, big ones always.
@@ -1031,7 +1045,7 @@ impl Run {
             for side in [-1.0, 1.0] {
                 let mut o = Mob::new(m.kind, None, self.depth, x + side * 4.0, feet);
                 o.size = 1.0;
-                o.a = Actor::new(x + side * 4.0, feet, kit(m.kind).w, kit(m.kind).h);
+                o.a = Actor::new(x + side * 4.0, feet, m.kit().w, m.kit().h);
                 o.max_hp = m.max_hp * 0.4;
                 (o.hp, o.awake, o.act) = (o.max_hp, true, Act::Roam);
                 (o.a.vx, o.a.vy, o.stun, o.flinch) = (side * 90.0, -120.0, 14, 40);
@@ -1060,6 +1074,9 @@ impl Run {
             Foe::Glutton => self.burst_glutton(m),
             Foe::Engine => self.burst_engine(m),
             _ => {}
+        }
+        if m.great {
+            self.great_passing(m);
         }
         if m.kind.is_boss() {
             self.hunt.omens.clear();

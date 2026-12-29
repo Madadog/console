@@ -6,7 +6,7 @@ use crate::cells::color;
 use crate::gen::{prop_cells, Foe, Prop};
 
 /// More colours than the player's; whatever isn't here is in `art::ink`.
-fn hue(ch: u8) -> Option<u32> {
+pub(crate) fn hue(ch: u8) -> Option<u32> {
     Some(match ch {
         // Ghost, stone, ice, mushroom, old wood, furnace and royal cloth.
         b't' => 0x6FC4BE,

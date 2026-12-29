@@ -179,7 +179,7 @@ fn every_floor_has_its_sites_and_its_boss() {
         let (sx, sy) = f.start_pos();
         for r in &f.rooms {
             for &(t, x, y) in &r.things {
-                if matches!(t, Thing::Foe(_) | Thing::Elite(..)) {
+                if matches!(t, Thing::Foe(_) | Thing::Elite(..) | Thing::Great(_)) {
                     assert!(r.theme != Theme::Start && ((x - sx).abs() > 120 || (y - sy).abs() > 60), "{}: {t:?} by the start", tag(&f));
                 }
             }
@@ -427,7 +427,7 @@ fn crowds() {
             let f = Floor::new(seed, depth, Route { biome: if depth == 1 { Biome::Keep } else { BIOMES[seed as usize % BIOMES.len()] }, twist: Twist::Plain });
             rooms += f.rooms.len();
             for (t, ..) in f.rooms.iter().flat_map(|r| &r.things) {
-                let (k, e) = match t { Thing::Foe(k) => (*k, false), Thing::Elite(k, _) => (*k, true), _ => continue };
+                let (k, e) = match t { Thing::Foe(k) => (*k, false), Thing::Elite(k, _) | Thing::Great(k) => (*k, true), _ => continue };
                 let cost = crate::people::CAST.iter().find(|c| c.foe == k).map_or(0, |c| c.cost);
                 pts += if e { cost * 2 } else { cost };
                 n += 1;

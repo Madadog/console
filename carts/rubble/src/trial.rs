@@ -29,6 +29,7 @@ pub struct Trial {
 pub struct Arrival {
     foe: Foe,
     elite: Option<Elite>,
+    great: bool,
     pub x: f32,
     pub y: f32,
     /// Ticks to go.
@@ -226,14 +227,18 @@ impl Run {
             }) else {
                 break;
             };
+            // The last wave has someone to look out for.
+            let first = n == WAVES && all.is_empty();
+            let great = first && self.depth > 1 && crate::great::of(c.foe).is_some() && self.rng.chance(50);
+            let k = if great { crate::great::of(c.foe).map_or((0, 0), |g| (g.w, g.h)) } else { (kit(c.foe).w, kit(c.foe).h) };
             let taken = |x: f32| all.iter().any(|a| (a.x - x).abs() < 16.0);
-            let Some((ax, ay)) = (0..30).find_map(|_| self.landing(x, y, c.foe).filter(|p| !taken(p.0))) else { break };
-            let elite = (n == WAVES && all.is_empty()).then(|| ELITES[self.rng.range(0, ELITES.len() as i32 - 1) as usize]);
+            let Some((ax, ay)) = (0..30).find_map(|_| self.landing(x, y, k).filter(|p| !taken(p.0))) else { break };
+            let elite = (first && !great).then(|| ELITES[self.rng.range(0, ELITES.len() as i32 - 1) as usize]);
             left -= c.cost;
             // Scarabs come by the handful here too.
             for k in 0..if c.foe == Foe::Scarab { 3 } else { 1 } {
                 let elite = elite.filter(|_| k == 0);
-                all.push(Arrival { foe: c.foe, elite, x: ax + [0.0, 7.0, -7.0][k], y: ay, t: HERALD + all.len() as i32 * 9 });
+                all.push(Arrival { foe: c.foe, elite, great: great && k == 0, x: ax + [0.0, 7.0, -7.0][k], y: ay, t: HERALD + all.len() as i32 * 9 });
             }
         }
         for a in &all {
@@ -243,8 +248,7 @@ impl Run {
     }
 
     /// Somewhere in the room with firm ground, a little way off the player.
-    fn landing(&mut self, x: i32, y: i32, f: Foe) -> Option<(f32, f32)> {
-        let k = kit(f);
+    fn landing(&mut self, x: i32, y: i32, (w, h): (i32, i32)) -> Option<(f32, f32)> {
         let at = (x + self.rng.range(26, ROOM_W - 26)) as f32;
         if (at - self.p.a.mid().0).abs() < 36.0 {
             return None;
@@ -252,14 +256,14 @@ impl Run {
         let (g, top) = (&self.world.grid, y + 44);
         // The lowest there is: up on a hanging block nobody could get at them.
         (top..y + FLOOR + 1).rev().find_map(|feet| {
-            let a = Actor::new(at, feet as f32, k.w, k.h);
+            let a = Actor::new(at, feet as f32, w, h);
             let (x0, y0) = a.cell();
             (y0 > y + CEIL && !a.hits(g, x0, y0, a.w, a.h) && a.footing(g, x0, y0 + a.h - 1, false)).then_some((at, feet as f32))
         })
     }
 
     fn arrival(&mut self, a: &Arrival) {
-        let mut m = Mob::new(a.foe, a.elite, self.depth, a.x, a.y);
+        let mut m = if a.great { Mob::great(a.foe, self.depth, a.x, a.y) } else { Mob::new(a.foe, a.elite, self.depth, a.x, a.y) };
         (m.awake, m.wait) = (true, 30);
         m.a.face = (self.p.a.mid().0 - a.x).signum();
         self.world.spray(a.x, a.y - 8.0, SMOKE, 14, 60.0);

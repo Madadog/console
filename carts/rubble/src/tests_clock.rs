@@ -718,7 +718,7 @@ fn nobody_is_put_under_a_press_or_over_a_vent() {
     for seed in 0..40 {
         for r in &Floor::new(seed, 4, HERE).rooms {
             let gadgets: Vec<i32> = r.things.iter().filter(|t| matches!(t.0, Thing::Gadget(_))).map(|t| t.1).collect();
-            for (t, x, _) in r.things.iter().filter(|t| matches!(t.0, Thing::Foe(k) | Thing::Elite(k, _) if !matches!(k, Foe::Bat | Foe::Spider | Foe::Sentry))) {
+            for (t, x, _) in r.things.iter().filter(|t| matches!(t.0, Thing::Foe(k) | Thing::Elite(k, _) | Thing::Great(k) if !matches!(k, Foe::Bat | Foe::Spider | Foe::Sentry))) {
                 assert!(gadgets.iter().all(|g| (g - x).abs() > 14), "seed {seed}: {t:?} in {:?} {}", r.theme, r.style);
             }
         }

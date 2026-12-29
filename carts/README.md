@@ -591,6 +591,8 @@ burned in turn. [Rapier](https://rapier.rs) moves the bodies, inside the cart.
 | ![](../docs/rubble-forge.png) | ![](../docs/rubble-boss.png) |
 | ![](../docs/rubble-clockworks.png) | ![](../docs/rubble-buried.png) |
 
+![](../docs/rubble-great.png)
+
 The world is one piece, without loading screens or stairs. On top are seven lands
 side by side, from the Pale Peaks to the Cinders, and under each of them lies a
 dungeon, layer below layer. Pick a class and set out from the village in the
@@ -660,6 +662,14 @@ that comes and goes, or tremors that bring the roof down. On a proud layer every
 foe is an elite, but few of them carry more than ordinary foes do: the second
 armory is what one goes there for.
 
+From the second layer on there are larger foes about, one of each of the 30 kinds
+that hunt, and more of them further down. Each has two or three times the health
+of its lesser kin, hits harder, isn't stopped short by a blow, and has a trick of
+its own: a fiend throws three fires at once, a bone champion swings again, a
+grave ooze comes apart twice, and a barrow king gets up with company. They leave
+more gold and experience than the others, but no mods. They are out in the wilder
+lands too, above all by night.
+
 What is next door shows. Ice, bone or sandstone from the next layer runs through
 the rock between the two, and water, sand and rubble fall from one into the other.
 Besides the shafts there are fissures, holes where a floor has fallen in, and
@@ -717,6 +727,8 @@ How it works:
 * **Foes** (`nav.rs`) find their way over a coarse map of where one can stand,
   with walks, jumps and drops between, platforms included. The bot
   (`bot.rs`) uses the same map.
+* **The larger ones** (`great.rs`) are the same foes with other numbers, their own
+  pictures (`art_great.rs`) and a branch here and there in how they think.
 * **Ragdolls** (`ragdoll.rs`): sprites are cut at the joints into limbs
   (`figures.rs`), which are bodies like any other, held by hinges that turn only
   so far and give when they are cut, pulled or knocked too hard.
@@ -746,7 +758,8 @@ cargo test -p rubble --lib --release --target x86_64-unknown-linux-gnu
 
 For balancing there are ignored tests, which measure and print. `survey` tells
 how far the bot gets, played carelessly and played well, `toll` what each layer
-costs one that cannot die (with `DEEP=10`, down to the tenth), `duels` how it fares against bosses, and `ledger` where
+costs one that cannot die (with `DEEP=10`, down to the tenth), `duels` how it
+fares against bosses, `bouts` against each foe and its larger kin, and `ledger` where
 health is lost and healed on each layer. `SEEDS` sets how many runs of each class
 they make:
 

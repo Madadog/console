@@ -456,7 +456,7 @@ impl Run {
         for i in 0..self.mobs.len() {
             let a = &self.mobs[i].a;
             let Some(v) = speed(a.y + a.h as f32).filter(|_| inside(a) && !self.mobs[i].ghost()) else { continue };
-            let k = if heavy(self.mobs[i].kind) { 0.4 } else { 1.0 };
+            let k = if self.mobs[i].heavy() { 0.4 } else { 1.0 };
             let a = &mut self.mobs[i].a;
             if a.vy > -v * k {
                 a.vy = (a.vy - 34.0 * k).max(-v * k);

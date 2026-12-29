@@ -403,7 +403,7 @@ impl Bot {
         }
         let (mx, my) = m.a.mid();
         let crowd = r.mobs.iter().filter(|o| o.awake && (o.a.mid().0 - mx).hypot(o.a.mid().1 - my) < 34.0).count();
-        let worth = crowd >= 3 || m.kind.is_boss() || m.elite.is_some() || r.p.hp < r.p.max_hp * 0.35;
+        let worth = crowd >= 3 || m.kind.is_boss() || m.elite.is_some() || m.great || r.p.hp < r.p.max_hp * 0.35;
         i.tool = worth && (48.0..115.0).contains(&d) && self.t.is_multiple_of(12);
     }
 

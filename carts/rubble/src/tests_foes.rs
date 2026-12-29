@@ -12,10 +12,10 @@ use crate::world::*;
 #[test]
 #[ignore]
 fn line_up() {
-    let (w, h) = (400usize, 480usize);
+    let (w, h) = (400usize, 960usize);
     let mut out = vec![[58u8, 52, 70]; w * h];
     let (mut x, mut y, mut tall) = (4, 4, 0);
-    let pics = FOES.iter().flat_map(|&f| art::foe(f)).chain(crate::art_foes::gear());
+    let pics = FOES.iter().flat_map(|&f| art::foe(f)).chain(crate::art_foes::gear()).chain(FOES.iter().flat_map(|&f| crate::art_great::foe(f)));
     for p in pics {
         if x + p.w as usize + 4 > w {
             (x, y, tall) = (4, y + tall + 5, 0);

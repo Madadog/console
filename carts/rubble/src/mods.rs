@@ -104,7 +104,7 @@ impl Run {
         if m.status.shock > 0 {
             dmg *= 1.2;
         }
-        if m.kind.is_boss() || m.elite.is_some() || heavy(m.kind) {
+        if m.elite.is_some() || m.heavy() {
             dmg *= 1.0 + worth::GIANT * p.has(Boon::Giant) as f32;
         }
         if m.hp >= m.max_hp {
@@ -461,7 +461,7 @@ impl Run {
     /// Experience for a kill.
     pub fn worth(&self, m: &Mob) -> f32 {
         let g = &GROWTH;
-        kit(m.kind).hp.min(g.cap) * g.worth
+        m.kit().hp.min(g.cap) * g.worth
             * (1.0 + g.depth * (self.depth - 1) as f32)
             * if m.elite.is_some() { g.elite } else { 1.0 }
             * (1.0 + worth::SCHOLAR * self.p.has(Boon::Scholar) as f32)

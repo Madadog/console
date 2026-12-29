@@ -300,7 +300,7 @@ impl Run {
                 let (dx, dy) = (r.x - x, r.y - y);
                 let d = dx.hypot(dy).max(1.0);
                 if d < 110.0 {
-                    let k = if heavy(m.kind) { 0.25 } else { 1.0 };
+                    let k = if m.heavy() { 0.25 } else { 1.0 };
                     m.a.vx += (dx / d * 150.0 - m.a.vx) * 0.2 * k;
                     m.a.vy += (dy / d * 150.0 - m.a.vy) * 0.2 * k;
                     if k == 1.0 {

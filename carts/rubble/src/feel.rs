@@ -354,8 +354,12 @@ impl Game {
                 rectfill(x - 8, y - 7, 16, 4, 0x140E1CC0);
                 rectfill(x - 7, y - 6, (m.hp / m.max_hp * 14.0).ceil() as i32, 2, BLOOD_RED);
             }
-            if let Some(e) = m.elite.filter(|_| m.awake) {
-                let half = text_width(e.name()) / 2;
+            let tag = match m.elite {
+                Some(e) => Some((e.name(), crate::foe_view::aura(e))),
+                None => m.great.then(|| (m.name(), 0xF0D8A0FF)),
+            };
+            if let Some((name, c)) = tag.filter(|_| m.awake) {
+                let half = text_width(name) / 2;
                 let mut ty = y - 14;
                 while taken[..n].iter().any(|t| (t.0 - x).abs() < t.2 + half + 2 && (t.1 - ty).abs() < 7) {
                     ty -= 7;
@@ -364,7 +368,7 @@ impl Game {
                     taken[n] = (x, ty, half);
                     n += 1;
                 }
-                shaded(e.name(), x - half, ty, crate::foe_view::aura(e));
+                shaded(name, x - half, ty, c);
             }
         }
     }

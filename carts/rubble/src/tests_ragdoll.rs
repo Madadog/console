@@ -11,7 +11,7 @@ use rapier2d::prelude::Vector;
 
 /// The foes that have a figure.
 fn limbed() -> impl Iterator<Item = Foe> {
-    FOES.into_iter().filter(|&f| figures::of(f).is_some())
+    FOES.into_iter().filter(|&f| figures::of(f, false).is_some())
 }
 
 /// A hall with the player out of the way.
@@ -52,7 +52,8 @@ fn limbs(r: &Run) -> usize {
 
 #[test]
 fn every_limb_of_every_figure_hangs_on_the_trunk() {
-    for (what, f, pic) in limbed().map(|k| (k.name(), figures::of(k).unwrap(), art::foe(k))).chain(CLASSES.map(|c| ("PLAYER", &figures::PLAYER, art::player(c)))) {
+    let great = FOES.into_iter().filter_map(|k| Some((crate::great::of(k)?.name, figures::of(k, true)?, art::mob(k, true))));
+    for (what, f, pic) in limbed().map(|k| (k.name(), figures::of(k, false).unwrap(), art::foe(k))).chain(great).chain(CLASSES.map(|c| ("PLAYER", &figures::PLAYER, art::player(c)))) {
         let pic = &pic[f.frame];
         for face in [1.0, -1.0] {
             let (cuts, knots) = f.cut(pic, face, 1.0, &|_, _, light| (cell(FLESH, light), true));
@@ -159,7 +160,7 @@ fn blasts_tear_bodies_apart_and_clockwork_flies_to_pieces() {
                 r.world.grid.rand();
             }
             slain(&mut r, kind, 256.0, blow);
-            let all = figures::of(kind).unwrap().cut(&art::foe(kind)[figures::of(kind).unwrap().frame], 1.0, 1.0, &|_, _, _| (cell(FLESH, 0), true)).1.len();
+            let all = figures::of(kind, false).unwrap().cut(&art::foe(kind)[figures::of(kind, false).unwrap().frame], 1.0, 1.0, &|_, _, _| (cell(FLESH, 0), true)).1.len();
             run(&mut r, 2);
             let left = r.world.dolls().2;
             run(&mut r, 100);

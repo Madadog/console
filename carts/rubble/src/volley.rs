@@ -383,12 +383,12 @@ impl Run {
             self.mobs[i].note_hit(s.id);
             self.strike(i, s.dmg, c * 200.0, -20.0, true);
             self.mark(s.x, s.y, c, si);
-            if heavy(self.mobs[i].kind) && self.mobs[i].hp > 0.0 {
+            if self.mobs[i].heavy() && self.mobs[i].hp > 0.0 {
                 return back(self);
             }
         }
         // Whoever was hit goes along.
-        for m in self.mobs.iter_mut().filter(|m| m.was_hit(s.id) && !heavy(m.kind)) {
+        for m in self.mobs.iter_mut().filter(|m| m.was_hit(s.id) && !m.heavy()) {
             (m.a.vx, m.a.vy) = (s.vx * 0.9, s.vy * 0.9);
             m.stun = m.stun.max(6);
         }
@@ -447,7 +447,7 @@ impl Run {
         let Some(l) = &mut self.tricks.lance else { return };
         l.t += 1;
         if l.t < PINNED {
-            for m in self.mobs.iter_mut().filter(|m| m.was_hit(l.id) && !heavy(m.kind)) {
+            for m in self.mobs.iter_mut().filter(|m| m.was_hit(l.id) && !m.heavy()) {
                 let (mx, my) = m.a.mid();
                 if (mx - l.x).hypot(my - l.y) < 26.0 {
                     m.stun = m.stun.max(4);
