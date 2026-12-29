@@ -507,7 +507,7 @@ impl Run {
         let s = self.p.class.stats();
         let power = self.p.power();
         let reach = self.p.reach();
-        let shove = s.shove * (1.0 + 0.3 * self.p.has(Boon::Breaker) as f32 + 0.35 * self.p.fit(Mod::Heavy) as f32) * if sw.combo == 2 { 1.3 } else { 1.0 };
+        let shove = s.shove * (1.0 + worth::BREAKER * self.p.has(Boon::Breaker) as f32 + 0.35 * self.p.fit(Mod::Heavy) as f32) * if sw.combo == 2 { 1.3 } else { 1.0 };
         let (x, y) = self.p.a.mid();
         let (c, si) = (sw.angle.cos(), sw.angle.sin());
         self.attract(x + c * reach, y + si * reach);

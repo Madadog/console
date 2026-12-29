@@ -106,7 +106,7 @@ impl Run {
     /// Fire, lava, acid, spores and cold.
     pub(crate) fn hazards(&mut self) {
         // A staff's own stuff is easier on whoever carries one.
-        let ward = 0.4f32.powi(self.p.has(Boon::Ward)) * if self.p.class == Class::Staff { 0.35 } else { 1.0 };
+        let ward = worth::WARD.powi(self.p.has(Boon::Ward)) * if self.p.class == Class::Staff { 0.35 } else { 1.0 };
         let (burning, sour) = (self.p.blight(Mod::Flaming), self.p.blight(Mod::Caustic));
         let p = &self.p;
         if p.a.hot > 0 && p.dodge == 0 && p.step == 0 {
@@ -121,13 +121,13 @@ impl Run {
         if p.owns(Relic::Salamander) {
             p.status.burn = 0;
             if p.a.hot > 0 && p.has(Boon::FireHeart) > 0 {
-                p.heal(5.0 * DT);
+                p.heal(worth::HEART * DT);
             }
         }
         if p.status.burn > 0 {
             // A heart of fire feeds on flames, but not on lava.
             if p.a.hot <= 12 && p.has(Boon::FireHeart) > 0 {
-                p.heal(5.0 * DT);
+                p.heal(worth::HEART * DT);
             } else {
                 p.hp -= if p.a.hot > 12 { 26.0 } else { 7.0 } * ward * DT;
             }

@@ -129,7 +129,7 @@ impl Run {
         if m.status.frozen > 0 && k >= 0.5 {
             m.status.frozen = 0;
             let heft = p.fit(Mod::Heavy);
-            dmg *= 2.0 + 0.5 * heft as f32;
+            dmg *= fitted::thaw(heft);
             let (x, y) = m.a.mid();
             self.world.spray(x, y, SNOW, 10, 130.0);
             if heft > 0 {
@@ -146,41 +146,43 @@ impl Run {
         }
         let dose = self.p.class.stats().dose;
         let (x, y) = self.mobs[i].a.mid();
-        for (m, e, base, more) in [
-            (Mod::Flaming, Effect::Burn, 60.0, 50.0),
-            (Mod::Frost, Effect::Chill, 45.0, 35.0),
-            (Mod::Venom, Effect::Poison, 80.0, 70.0),
-            (Mod::Serrated, Effect::Bleed, 70.0, 50.0),
-            (Mod::Storm, Effect::Shock, 60.0, 30.0),
+        for (m, e) in [
+            (Mod::Flaming, Effect::Burn),
+            (Mod::Frost, Effect::Chill),
+            (Mod::Venom, Effect::Poison),
+            (Mod::Serrated, Effect::Bleed),
+            (Mod::Storm, Effect::Shock),
         ] {
-            let n = self.p.fit(m) as f32;
-            if n > 0.0 {
-                self.afflict(i, e, ((base + more * n) * dose) as i32);
+            let n = self.p.fit(m);
+            if n > 0 {
+                self.afflict(i, e, (fitted::lasts(m, n) * dose) as i32);
             }
         }
         let n = self.p.fit(Mod::Storm);
         if n > 0 {
-            self.arc(i, n + 1, 0.25 + 0.1 * n as f32);
+            let (jumps, k) = fitted::spark(n);
+            self.arc(i, jumps, k);
         }
         let n = self.p.fit(Mod::Caustic);
         if n > 0 {
             self.world.spray(x, y, ACID, (3.0 * n as f32 * dose).ceil() as u32, 80.0);
             self.cues.push(Cue::As(Harm::Acid));
-            self.wound(i, dealt * 0.12 * n as f32, 0.0, 0.0);
+            self.wound(i, dealt * fitted::caustic(n), 0.0, 0.0);
         }
         let n = self.p.fit(Mod::Drinker);
         if n > 0 && self.p.hp > 0.0 {
-            self.p.heal((dealt * 0.015 * n as f32).min(2.0 + n as f32));
+            let (k, most) = fitted::drinker(n);
+            self.p.heal((dealt * k).min(most));
         }
         let n = self.p.fit(Mod::Gilded);
-        if n > 0 && self.rng.chance((22.0 * n as f32 * dose) as u32) {
+        if n > 0 && self.rng.chance(fitted::gilded(n, dose)) {
             self.world.spray(x, y, COIN, 1 + self.depth as u32 / 3, 100.0);
         }
         let n = self.p.fit(Mod::Reaper);
         let m = &mut self.mobs[i];
         if n > 0 && m.hp > 0.0 {
             let sick = m.status.poison > 0;
-            let k = (0.06 + 0.06 * n as f32) * if m.kind.is_boss() { 0.5 } else { 1.0 } * if sick { 1.6 } else { 1.0 };
+            let k = fitted::reaper(n) * if m.kind.is_boss() { fitted::REAPER.1 } else { 1.0 } * if sick { fitted::REAPER.0 } else { 1.0 };
             if m.hp < m.max_hp * k {
                 self.cues.push(Cue::As(Harm::Crit));
                 self.cues.push(Cue::Hit(x, y - 4.0, m.hp));
@@ -249,11 +251,13 @@ impl Run {
         }
         let n = self.p.fit(Mod::Delving);
         if n > 0 {
-            self.bore(x + c * 2.0, y + si * 2.0, 2.5 + 1.8 * n as f32, if n > 2 { 4 } else { 3 });
+            let (r, power) = fitted::delving(n);
+            self.bore(x + c * 2.0, y + si * 2.0, r, power);
         }
         let n = self.p.fit(Mod::Blasting);
         if n > 0 && self.p.count.is_multiple_of(3) {
-            self.burst(x, y, (15.0 + 5.0 * n as f32) * self.p.sapper(), 0.5 + 0.25 * n as f32, Harm::Fire, None);
+            let (r, k) = fitted::blasting(n);
+            self.burst(x, y, r * self.p.sapper(), k, Harm::Fire, None);
         }
     }
 
@@ -359,7 +363,7 @@ impl Run {
             return;
         }
         let (px, py) = self.p.a.mid();
-        let r = 22 + 12 * n;
+        let r = fitted::magnet(n).0;
         for y in py as i32 - r..py as i32 + r {
             for x in px as i32 - r..px as i32 + r {
                 if self.world.grid.mat(x, y) == COIN {
@@ -392,7 +396,7 @@ impl Run {
 
     /// How hard ghosts of blows land.
     pub(crate) fn ghostly(&self) -> f32 {
-        0.2 + 0.15 * self.p.fit(Mod::Echo) as f32
+        fitted::echo(self.p.fit(Mod::Echo))
     }
 
     /// What a blow by a foe costs the player, once armour and curses are
@@ -500,7 +504,8 @@ impl Run {
         let n = p.fit(Mod::Shatter);
         if n > 0 {
             self.world.spray(x, y, art_stuff_dust(m.kind), 6 + 4 * n as u32, 190.0);
-            self.burst(x, y, 24.0 + 8.0 * n as f32, 0.45 + 0.25 * n as f32, Harm::Bleed, None);
+            let (r, k) = fitted::shatter(n);
+            self.burst(x, y, r, k, Harm::Bleed, None);
         }
         self.drop_loot(m, x, y);
         self.kindle(x, y);

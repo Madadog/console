@@ -4,16 +4,16 @@ use crate::atlas::Tract;
 use crate::game::*;
 use crate::gen::*;
 use crate::gen::{DOWN, LEFT, RIGHT, UP};
+use crate::ladder::{listed, CW, LIST, READ_Y, STEP};
 use crate::icons::{rarity_color, Icon, GOLDEN};
 use crate::sim::*;
 use crate::specials::*;
 use core::fmt::Write;
 use amigo_sdk::*;
 
-/// Cards: their size, and how high up they start.
-const CW: i32 = 116;
-const CH: i32 = 98;
-const CY: i32 = 52;
+/// Cards: their height, and how high up they start.
+const CH: i32 = 115;
+const CY: i32 = 33;
 /// The title's row of classes.
 const TILE: (i32, i32, i32) = (40, 44, 100);
 /// The title's offer to go on with a run: how high up, and half how wide.
@@ -281,16 +281,24 @@ impl Game {
             Some(l) => centered!(W / 2, 35, SKY, "{}. {} AT LEVEL {}", special, NUMERALS[p.tier() + 1], l),
             None => _ = text_centered(special, W / 2, 35, SKY),
         }
-        self.draw_list(p, 44);
+        self.draw_list(p, READ_Y, self.read);
         self.draw_jobs(run, 151);
-        self.draw_controls(176, DIM);
+        match self.read.and_then(|k| p.carried().get(k).copied()) {
+            Some(c) => self.draw_carried(p, c, 175),
+            None => self.draw_controls(176, DIM),
+        }
         let (on, up, later) = if self.pad { ("START", "B", "Y") } else { ("P", "G", "L") };
+        let read = match (p.carried().is_empty(), self.pad) {
+            (true, _) => "",
+            (_, true) => "    PAD: READ WHAT YOU HAVE",
+            _ => "    MOUSE OR W A S D: READ WHAT YOU HAVE",
+        };
         if self.sure {
             centered!(W / 2, 204, BLOOD_RED, "{up} AGAIN: GIVE THIS RUN UP    {on}: GO ON");
         } else if self.can_wait(run) {
-            centered!(W / 2, 204, PAPER, "{on}: GO ON    {later}: LEAVE, AND GO ON LATER    {up}: GIVE UP");
+            centered!(W / 2, 204, PAPER, "{on}: GO ON    {later}: LEAVE, AND GO ON LATER    {up}: GIVE UP{read}");
         } else {
-            centered!(W / 2, 204, PAPER, "{on}: GO ON    {up}: GIVE UP");
+            centered!(W / 2, 204, PAPER, "{on}: GO ON    {up}: GIVE UP{read}");
         }
     }
 
@@ -333,26 +341,47 @@ impl Game {
         y + n.div_ceil(cols) as i32 * 11
     }
 
-    /// The build by name, in columns: for the pause and the end.
-    fn draw_list(&self, p: &Player, y0: i32) {
-        let mods = MODS.iter().filter(|m| p.fit(**m) > 0).map(|m| (Icon::Mod(*m), m.text().0, p.fit(*m)));
-        let boons = BOONS.iter().filter(|b| p.has(**b) > 0).map(|b| (Icon::Boon(*b), b.text().0, p.has(*b)));
-        let relics = p.relics.iter().map(|r| (Icon::Relic(*r), r.text().0, 1));
-        let n = mods.clone().count() + boons.clone().count() + relics.clone().count();
-        let rows = n.div_ceil(4).max(10) as i32;
-        let cols = n.div_ceil(rows as usize).max(1) as i32;
-        let x0 = W / 2 - cols * 43;
-        for (k, (i, name, times)) in relics.chain(mods).chain(boons).enumerate() {
-            let (x, y) = (x0 + k as i32 / rows * 86, y0 + k as i32 % rows * 11);
-            self.icon(i, x, y, 1.0, WHITE_TINT);
-            if times > 1 {
-                text!(x + 10, y + 1, PAPER, "{} X{}", name, times);
+    /// The build by name, in columns: for the pause and the end. One of them may
+    /// be picked out.
+    fn draw_list(&self, p: &Player, y0: i32, read: Option<usize>) {
+        let all = p.carried();
+        for (k, c) in all.iter().enumerate() {
+            let (dx, y) = listed(k, all.len(), y0);
+            let x = W / 2 + dx;
+            let tint = if read == Some(k) {
+                rectfill(x - 2, y - 2, LIST.0 - 2, LIST.1, 0x3A2C4CFF);
+                GOLD
             } else {
-                text(name, x + 10, y + 1, PAPER);
+                PAPER
+            };
+            let (icon, (name, _), times) = c.card(p);
+            self.icon(icon, x, y, 1.0, WHITE_TINT);
+            if times > 1 {
+                text!(x + 10, y + 1, tint, "{} X{}", name, times);
+            } else {
+                text(name, x + 10, y + 1, tint);
             }
         }
-        if n == 0 {
+        if all.is_empty() {
             text_centered("NOTHING BUT A WEAPON", W / 2, y0, DIM);
+        }
+    }
+
+    /// What one thing that is carried does, and would do with more of it.
+    fn draw_carried(&self, p: &Player, c: Carried, y: i32) {
+        let (_, (name, what), times) = c.card(p);
+        let rungs = c.ladder(p.class);
+        match rungs.first().map_or(0, |r| r.at.len()) {
+            0 => _ = text_centered(name, W / 2, y, GOLD),
+            top => centered!(W / 2, y, GOLD, "{}, LEVEL {} OF {}", name, times, top),
+        }
+        text_centered(&what.replace('\n', " "), W / 2, y + 9, PALE);
+        let gap = 14;
+        let wide = rungs.iter().map(|r| r.width() + gap).sum::<i32>() - gap;
+        let mut x = (W - wide) / 2;
+        for r in &rungs {
+            draw_rung(r, times as usize - 1, x, y + 18);
+            x += r.width() + gap;
         }
     }
 
@@ -376,7 +405,7 @@ impl Game {
             centered!(W / 2, 42, PAPER, "{}, LEVEL {}, IN {}", p.class.stats().name, p.level, at.place().name());
         }
         centered!(W / 2, 51, DIM, "{} KILLS   {} GOLD   {}:{:02}", run.kills, p.gold, secs / 60, secs % 60);
-        self.draw_list(p, 68);
+        self.draw_list(p, 68, None);
         if self.over > 70 {
             let c = if self.t / 20 % 3 > 0 { PAPER } else { DIM };
             if let Some(Hand::Bot(_)) = self.demo {
@@ -402,12 +431,12 @@ impl Game {
             _ => ("A BOON", "YOU HAVE GROWN STRONGER"),
         };
         font(FONT_8X8, 1);
-        text_centered(head, W / 2, 26, PAPER);
+        text_centered(head, W / 2, 14, PAPER);
         font(FONT_MICRO, 1);
         if pick.why == Why::Boon && run.p.picks > 1 {
-            centered!(W / 2, 39, GOLD, "{} TO CHOOSE", run.p.picks);
+            centered!(W / 2, 25, GOLD, "{} TO CHOOSE", run.p.picks);
         } else {
-            text_centered(sub, W / 2, 39, DIM);
+            text_centered(sub, W / 2, 25, DIM);
         }
         for (i, c) in pick.cards.iter().enumerate().take(slots(pick) as usize) {
             let (x, y) = card(i, slots(pick));
@@ -427,7 +456,7 @@ impl Game {
             }
         }
         // What there is already, to choose by.
-        let y = CY + CH + 7;
+        let y = CY + CH + 4;
         self.draw_row(&run.p, y);
         let p = &run.p;
         centered!(W / 2, 188, PALE, "{} GOLD    {}/{} HEALTH    LEVEL {}", p.gold, p.hp.ceil() as i32, p.max_hp as i32, p.level);
@@ -491,7 +520,16 @@ impl Game {
         };
         text_centered(s.as_str(), mid, y + 49, edge);
         for (k, l) in what.split('\n').enumerate() {
-            text_centered(l, mid, y + 62 + k as i32 * 8, PALE);
+            text_centered(l, mid, y + 60 + k as i32 * 8, PALE);
+        }
+        // What it comes to at every level, and which one this would be.
+        let (rungs, now) = match c {
+            Card::Boon(b) => (b.ladder(p.class), p.has(*b)),
+            Card::Mod(m) => (m.ladder(p.class), p.fit(*m)),
+            _ => return,
+        };
+        for (k, r) in rungs.iter().enumerate() {
+            draw_rung(r, now as usize, mid - r.width() / 2, y + 80 + k as i32 * 8);
         }
     }
 
@@ -613,6 +651,36 @@ pub fn card_at((x, y): (i32, i32), n: i32) -> Option<usize> {
         let (cx, cy) = card(i, n);
         x >= cx && y >= cy && x < cx + CW && y < cy + CH
     })
+}
+
+impl Carried {
+    /// Its picture, its name and what it does, and how many there are.
+    fn card(self, p: &Player) -> (Icon, (&'static str, &'static str), i32) {
+        match self {
+            Carried::Relic(r) => (Icon::Relic(r), r.text(), 1),
+            Carried::Mod(m) => (Icon::Mod(m), m.text(), p.fit(m)),
+            Carried::Boon(b) => (Icon::Boon(b), b.text(), p.has(b)),
+        }
+    }
+
+    fn ladder(self, class: Class) -> Vec<Rung> {
+        match self {
+            Carried::Relic(_) => Vec::new(),
+            Carried::Mod(m) => m.ladder(class),
+            Carried::Boon(b) => b.ladder(class),
+        }
+    }
+}
+
+/// What something comes to at every level, with level `now` (from 0) standing out
+/// and those yet to come dimmed.
+fn draw_rung(r: &Rung, now: usize, mut x: i32, y: i32) {
+    text(r.what, x, y, PALE);
+    x += text_width(r.what) + STEP;
+    for (k, s) in r.row().enumerate() {
+        text(s, x, y, if k == now { GOLD } else if k < now { PALE } else { 0x82789CFF });
+        x += text_width(s) + STEP;
+    }
 }
 
 /// Top-left corner of a class on the title screen.

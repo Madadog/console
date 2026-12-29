@@ -10,6 +10,7 @@ use crate::feel::Feel;
 use crate::gen::{Floor, Prop, Route, SiteKind, Theme, Works, BIOMES, FOES, ROOM_H, ROOM_W, TWISTS};
 use crate::sfx::{self, Sfx};
 use crate::hud::*;
+use crate::ladder::{listed_at, read_on};
 use crate::map_view::Sheet;
 use crate::land_art::LandArt;
 use crate::room_art::RoomArt;
@@ -118,6 +119,8 @@ pub struct Game {
     /// Whether the mouse has been used to aim lately.
     pub mouse: bool,
     pub paused: bool,
+    /// Which thing in the build is being read about, while paused.
+    pub read: Option<usize>,
     pub best: Best,
     /// The run to go on with, as it was not long ago, and whether it is the one
     /// about to start.
@@ -245,6 +248,7 @@ impl Game {
             map: false,
             sheet: Sheet::default(),
             paused: false,
+            read: None,
             best,
             kept,
             going: None,
@@ -388,7 +392,7 @@ impl Game {
                 let idle = run.near_site().is_none() && !(run.at_exit() && run.is_last());
                 let start = self.pad && btnp(START) && (idle || self.paused);
                 if (keyp(b'P' as u32) || start) && run.state == State::Play {
-                    (self.paused, self.sure, self.shake) = (!self.paused, false, 0.0);
+                    (self.paused, self.sure, self.shake, self.read) = (!self.paused, false, 0.0, None);
                     self.sfx.play(2, sfx::MOVE);
                     if start {
                         return;
@@ -529,6 +533,19 @@ impl Game {
                     }
                     State::Play if self.map => return,
                     State::Play if self.paused => {
+                        let n = run.p.carried().len();
+                        let up = btnp(UP_PAD) || keyp(b'W' as u32);
+                        let down = btnp(DOWN_PAD) || keyp(b'S' as u32);
+                        let old = self.read;
+                        for (_, d) in [(left, (-1, 0)), (right, (1, 0)), (up, (0, -1)), (down, (0, 1))].iter().filter(|w| w.0) {
+                            self.read = read_on(self.read, n, *d);
+                        }
+                        if mouse_delta() != (0.0, 0.0) || click {
+                            self.read = listed_at((mouse().0 - W / 2, mouse().1), n);
+                        }
+                        if old != self.read && self.read.is_some() {
+                            self.sfx.play(2, sfx::MOVE);
+                        }
                         let later = keyp(b'L' as u32) || (self.pad && btnp(BTN_Y));
                         if later && !self.sure && waits(&self.kept, run) && self.demo.is_none() {
                             self.leaving = true;

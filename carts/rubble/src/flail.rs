@@ -460,7 +460,7 @@ impl Run {
 
     /// Throws a body along, `k` times as hard as the weapon does.
     fn ball_shoves(&mut self, slot: u8, (x, y): (f32, f32), (c, s): (f32, f32), k: f32) {
-        let v = k * self.p.class.stats().shove * (1.0 + 0.3 * self.p.has(Boon::Breaker) as f32 + 0.35 * self.p.fit(Mod::Heavy) as f32);
+        let v = k * self.p.class.stats().shove * (1.0 + worth::BREAKER * self.p.has(Boon::Breaker) as f32 + 0.35 * self.p.fit(Mod::Heavy) as f32);
         self.world.shove(slot as usize, x, y, c * v, s * v - v * 0.2);
         if let Some(b) = &mut self.world.bodies[slot as usize] {
             b.thrown = 90;

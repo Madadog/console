@@ -68,7 +68,7 @@ impl Run {
 
     /// Shoots with a bow or a staff, drawn by `draw` out of 1.
     pub(crate) fn fire(&mut self, mut angle: f32, draw: f32, k: f32) {
-        let long = 1.0 + 0.18 * self.p.fit(Mod::Long) as f32;
+        let long = 1.0 + fitted::LONG * self.p.fit(Mod::Long) as f32;
         let (kind, speed, life) = match self.p.class {
             Class::Bow => (if self.p.fit(Mod::Flaming) > 0 { ShotKind::FireArrow } else { ShotKind::Arrow }, (170.0 + 230.0 * draw) * long, 150),
             _ => {
@@ -163,7 +163,7 @@ impl Run {
             self.mark(s.x, s.y, c, si);
             // Long ones go on through, with less behind them.
             if self.p.fit(Mod::Long) > 0 && s.dmg > 0.3 {
-                s.dmg *= 0.45 + 0.1 * self.p.fit(Mod::Long) as f32;
+                s.dmg *= fitted::through(self.p.fit(Mod::Long));
                 return false;
             }
             return true;
