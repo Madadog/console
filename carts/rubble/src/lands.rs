@@ -313,7 +313,7 @@ pub(crate) fn begin(lay: Lay, seed: u32, route: Route) -> Works {
     let backs = yard.deal(&mut rooms);
     let start = at(stone.x, stone.y - 8);
     let arrive = (stone.x + if stone.x < mouth.x { -26 } else { 26 }, stone.y);
-    let mut f = Floor { route, depth: 0, seed, lay, w: lay.w, h: lay.h, rooms, start, exit, arrive, well: None, cracks: Vec::new(), secrets: Vec::new(), gaps: gaps(&lay), sealed: false, backs };
+    let mut f = Floor { route, den: &DENS[route.biome as usize][0], depth: 0, seed, lay, w: lay.w, h: lay.h, rooms, start, exit, arrive, well: None, cracks: Vec::new(), secrets: Vec::new(), gaps: gaps(&lay), sealed: false, backs };
     f.cut_gate();
     f.seep();
     Works::new(f, Rng::new(seed), None)

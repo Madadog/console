@@ -48,12 +48,12 @@ impl Game {
             let wall = image(&self.rooms.walls[biome as usize]);
             let (x0, y0, x1, y1) = (x as f32, y as f32, (x + ROOM_W) as f32, (y + ROOM_H) as f32);
             let tint = match r.theme {
-                Theme::Dunes => 0xFFE4B8FF,
-                Theme::Flooded | Theme::Cistern => 0xA8C8F0FF,
-                Theme::Forge | Theme::Magazine => 0xFFBCA0FF,
-                Theme::Crypt | Theme::Shrine => 0xD0BCE8FF,
-                Theme::Vault | Theme::Armory => 0xFFE8B8FF,
-                Theme::Nest | Theme::Bog => 0xC8D8B0FF,
+                Theme::Dunes | Theme::Street => 0xFFE4B8FF,
+                Theme::Flooded | Theme::Cistern | Theme::Aqueduct | Theme::Sanctum | Theme::Court => 0xA8C8F0FF,
+                Theme::Forge | Theme::Magazine | Theme::Caldera | Theme::Silo => 0xFFBCA0FF,
+                Theme::Crypt | Theme::Shrine | Theme::Nave | Theme::Geode => 0xD0BCE8FF,
+                Theme::Vault | Theme::Armory | Theme::Comb | Theme::Pyramid => 0xFFE8B8FF,
+                Theme::Nest | Theme::Bog | Theme::Roots => 0xC8D8B0FF,
                 Theme::Arena | Theme::Exit => 0xE8D0E0FF,
                 _ => mood(biome).0,
             };

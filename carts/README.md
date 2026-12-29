@@ -666,6 +666,20 @@ everyone who touches it. In the Buried City quicksand swallows the slow, a cut
 pillar brings down the sand it carries, and husks get up again unless they are
 burned or broken up.
 
+There are three kinds of dungeon to a biome, 27 in all, and the banner and the
+map say which one you are in. One is the plain mix. The others hang together
+differently and have rooms of their own: the Gaol is long halls of cells, the
+High Towers are shafts as high as the layer, the Drowned Temple has a great
+chamber in the middle, and the Catacombs are small rooms with ways between
+nearly all of them. The first
+layer is always the plain one; the Caldera waits for the third, and the Powder
+Mills for the fourth.
+
+Now and then a layer has one of 16 rare rooms, and says something when you walk
+in: a ship that has no business down there, a glass tank full of water, a chess
+game left unfinished, a dragon dead on its gold. Fewer than half the layers have
+one, and few repeat within a dungeon.
+
 The open country has its own days, nights and weather. Rain leaves puddles and
 puts out fires, snow and ash pile up, and lightning strikes whatever stands
 tallest. Trees can be felled and woods burn down. Wolves hunt in packs and by
@@ -690,7 +704,8 @@ How it works:
   costs nothing.
 * **Chunks** (`world.rs`): only the 8x8 chunks around the screen are loaded.
   They are painted from the plan of that part of the world when they come near:
-  `gen.rs` for dungeon layers, `lands.rs` for the country on top. `atlas.rs` says
+  `gen.rs` for dungeon layers (`dens.rs` has the kinds of dungeon, `rares.rs` the
+  rare rooms), `lands.rs` for the country on top. `atlas.rs` says
   where everything is, and `streams.rs` gets the parts nearby ready, a couple of
   rooms per frame, so one can walk or fall from any part into any other.
   Chunks that were changed are kept run-length encoded when they leave, and

@@ -393,7 +393,7 @@ impl Game {
                         crate::gen::Twist::Plain => write!(s, "LAYER {}", t.depth),
                         w => write!(s, "LAYER {}, {}", t.depth, w.text().0),
                     };
-                    (if t.depth == 0 { t.place().name() } else { run.route.biome.text().0 }, PAPER)
+                    (if t.depth == 0 { t.place().name() } else { run.world.floor.den.name }, PAPER)
                 }
             };
             let y = 38;

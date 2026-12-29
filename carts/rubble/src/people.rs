@@ -297,6 +297,21 @@ fn at_home(t: Theme) -> Option<Foe> {
         Theme::Tomb => Foe::Husk,
         Theme::Sinkhole => Foe::Scarab,
         Theme::Colonnade => Foe::Dervish,
+        Theme::Gaol => Foe::Guard,
+        Theme::Tower => Foe::Archer,
+        Theme::Seam => Foe::Burrower,
+        Theme::Geode => Foe::Golem,
+        Theme::Aqueduct | Theme::Sanctum => Foe::Slime,
+        Theme::Silo => Foe::Bomber,
+        Theme::Caldera => Foe::Imp,
+        Theme::Niches => Foe::Skeleton,
+        Theme::Nave => Foe::Wraith,
+        Theme::Crevasse | Theme::Court => Foe::Frost,
+        Theme::Roots => Foe::Sporeling,
+        Theme::Comb => Foe::Spider,
+        Theme::Clock => Foe::Sentry,
+        Theme::Assembly => Foe::Hound,
+        Theme::Pyramid | Theme::Street => Foe::Husk,
         _ => return None,
     })
 }
@@ -307,7 +322,11 @@ pub fn budget(room: &Room, route: Route, depth: i32) -> i32 {
     let share = match room.theme {
         Theme::Start | Theme::Shop | Theme::Shrine | Theme::Arena | Theme::Trial | Theme::Open => return 0,
         Theme::Vault | Theme::Armory => 1.2,
+        Theme::Rare => crate::rares::RARES[room.style as usize].foes(),
         Theme::Barracks | Theme::Nest => 1.25,
+        // There is more to climb and to fall into in these, so fewer foes will do
+        // until the player has some gear.
+        t if depth < 4 && (Theme::Gaol as u8..=Theme::Street as u8).contains(&(t as u8)) => if room.open != 0 { 0.55 } else { 0.7 },
         // The two halves of a big room are filled one by one.
         _ if room.open != 0 => 0.8,
         _ => 1.0,
@@ -360,6 +379,9 @@ pub(crate) fn people(r: &mut Rng, room: &mut Room, s: &mut Scout, route: Route, 
     }
     let mut left = budget(room, route, depth);
     let (sx, sy) = s.start;
+    // Nobody waits in a coffin or a cell right by the start.
+    let (x0, y0) = (s.x + sx, s.y + sy);
+    room.things.retain(|t| !matches!(t.0, Thing::Foe(k) if k != Foe::Mimic && !k.is_boss()) || (t.1 - x0).abs() > 130 || (t.2 - y0).abs() > 90);
     if left == 0 {
         return;
     }
@@ -367,7 +389,7 @@ pub(crate) fn people(r: &mut Rng, room: &mut Room, s: &mut Scout, route: Route, 
         if r.chance(elites(route, depth)) { Thing::Elite(f, ELITES[r.range(0, ELITES.len() as i32 - 1) as usize]) } else { Thing::Foe(f) }
     };
     // Some chests have teeth.
-    if depth > 1 {
+    if depth > 1 && room.theme != Theme::Rare {
         for t in &mut room.things {
             let by_start = (t.1 - s.x - sx).abs() < 200 && (t.2 - s.y - sy).abs() < 90;
             if matches!(t.0, Thing::Prop(Prop::Chest)) && !by_start && r.chance(if room.theme == Theme::Vault { 15 } else { 30 }) {
@@ -376,9 +398,6 @@ pub(crate) fn people(r: &mut Rng, room: &mut Room, s: &mut Scout, route: Route, 
             }
         }
     }
-    // Nobody waits in a coffin right by the start.
-    let (x0, y0) = (s.x + sx, s.y + sy);
-    room.things.retain(|t| !matches!(t.0, Thing::Foe(Foe::Husk)) || (t.1 - x0).abs() > 130 || (t.2 - y0).abs() > 90);
     if room.theme == Theme::Exit {
         // Someone minds the stairs.
         let f = if depth < 3 { Foe::Brute } else { Foe::Guard };

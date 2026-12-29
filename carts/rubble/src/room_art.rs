@@ -411,11 +411,13 @@ impl RoomArt {
         std::array::from_fn(|k| {
             let r = hash(at.0 * 5 + k as i32, at.1, 31);
             let own = match t {
+                // What is there needs nothing behind it.
+                Theme::Rare => return None,
                 Theme::Library => Some(BIOMES.len() * 2),
-                Theme::Armory | Theme::Barracks if k != 1 => Some(BIOMES.len() * 2 + 1),
+                Theme::Armory | Theme::Barracks | Theme::Gaol if k != 1 => Some(BIOMES.len() * 2 + 1),
                 Theme::Magazine | Theme::Forge => Some(6 + (r >> 9 & 1) as usize),
                 Theme::Crypt | Theme::Shrine if k == 1 => Some(8),
-                Theme::Mine => Some(2),
+                Theme::Mine | Theme::Seam => Some(2),
                 _ => None,
             };
             let i = own.unwrap_or(b as usize * 2 + (r >> 6 & 1) as usize);
