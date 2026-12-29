@@ -131,14 +131,14 @@ impl Run {
             Act::Wind if self.beat(m, 40) => self.begin(m, Act::Strike),
             Act::Wind => {}
             Act::Strike => {
-                let n = if m.hung() { 3 } else { 2 };
+                let n = if m.hung() { 3 } else { 2 } + m.if_great(2, 0);
                 if m.t % 8 == 1 && m.t < 8 * n {
                     let spread = if m.hung() { 0.05 } else { 0.24 };
                     let a = m.aim.0 + ((self.rng.next() >> 4) % 100) as f32 / 100.0 * spread - spread / 2.0;
                     let (c, s) = (a.cos(), a.sin());
                     self.shoot(m, ShotKind::Dart, x + c * 8.0, y + s * 8.0, c * DART, s * DART, 220, 8.0);
                 }
-                if self.beat(m, 30) {
+                if self.beat(m, m.if_great(48, 30)) {
                     self.begin(m, Act::Roam);
                 }
             }
@@ -160,11 +160,12 @@ impl Run {
     /// itself up. A shock winds it too far, `aim.1`, until it bursts.
     pub(crate) fn hound(&mut self, m: &mut Mob, l: &Look) {
         let (x, y) = m.a.mid();
+        let spring = SPRING * m.if_great(1.7, 1.0);
         if m.phase == 0 {
-            (m.phase, m.aim) = (1, (SPRING, 0.0));
+            (m.phase, m.aim) = (1, (spring, 0.0));
         }
         if m.status.shock > 0 {
-            (m.haste, m.aim.0) = (m.haste.max(8), SPRING);
+            (m.haste, m.aim.0) = (m.haste.max(8), spring);
             m.aim.1 += 1.0;
             if self.ticks.is_multiple_of(6) {
                 self.world.live.push((x as i32, m.a.y as i32, 5));
@@ -178,7 +179,7 @@ impl Run {
         } else {
             m.aim.1 = (m.aim.1 - 0.3).max(0.0);
         }
-        let speed = kit(m.kind).speed;
+        let speed = m.kit().speed;
         match m.act {
             Act::Wind => {
                 // Its hind legs scrabble before it is off.
@@ -221,10 +222,10 @@ impl Run {
                         self.cues.push(Cue::Click(x, y));
                     }
                     if self.beat(m, WINDING) {
-                        m.aim.0 = SPRING;
+                        m.aim.0 = spring;
                         self.begin(m, Act::Roam);
                     }
-                } else if m.t > 60 {
+                } else if m.t > m.if_great(34, 60) {
                     self.begin(m, Act::Roam);
                 }
             }
@@ -249,7 +250,7 @@ impl Run {
     /// Head first into a wall, which cracks; so does whatever is not a wall.
     fn ram(&mut self, m: &mut Mob) {
         let (x, y) = (m.a.mid().0 + m.a.face * 11.0, m.a.mid().1);
-        self.world.shatter(x, y - 2.0, 10.0, 3, m.a.face * 50.0, -60.0);
+        self.world.shatter(x, y - 2.0, m.if_great(15.0, 10.0), 3, m.a.face * 50.0, -60.0);
         self.fx.push(Fx::Thud(x, y, 330.0));
         if let Some(b) = m.a.push {
             self.world.shove(b as usize, x, y, m.a.face * 260.0, -120.0);
@@ -265,7 +266,7 @@ impl Run {
     /// metal or water it touches. Water shorts it out.
     pub(crate) fn coil(&mut self, m: &mut Mob, l: &Look) {
         let ((x, y), feet) = (m.a.mid(), m.a.y + m.a.h as f32);
-        let speed = kit(m.kind).speed;
+        let speed = m.kit().speed;
         if m.a.wet > 8 && m.act != Act::Stagger && m.flinch == 0 {
             let charged = m.act == Act::Wind;
             m.flinch = 260;
@@ -301,7 +302,7 @@ impl Run {
                 }
             }
             _ => {
-                let near = l.d < 74.0 || l.d < 170.0 && self.wired(m);
+                let near = l.d < 74.0 * m.reach() || l.d < 170.0 && self.wired(m);
                 if near && l.sees && m.t > 40 && self.may_strike() {
                     self.begin(m, Act::Wind);
                 } else {
@@ -332,19 +333,19 @@ impl Run {
 
     /// And to everyone near, through the air.
     fn arcs(&mut self, m: &mut Mob) {
-        let (x, y) = (m.a.mid().0, m.a.y + 3.0);
+        let (x, y, arc) = (m.a.mid().0, m.a.y + 3.0, ARC * m.reach());
         self.cues.push(Cue::Burst(x, y, 16.0, Harm::Shock));
-        self.hunt.gleams.push((Gleam::Ring(ARC), (x, y), (x, y), 10));
+        self.hunt.gleams.push((Gleam::Ring(arc), (x, y), (x, y), 10));
         for i in 0..self.mobs.len() {
             let (ox, oy) = self.mobs[i].a.mid();
-            if self.mobs[i].hp > 0.0 && !self.mobs[i].ghost() && (ox - x).hypot(oy - y) < ARC && self.clear_line(x, y, ox, oy) {
+            if self.mobs[i].hp > 0.0 && !self.mobs[i].ghost() && (ox - x).hypot(oy - y) < arc && self.clear_line(x, y, ox, oy) {
                 self.hunt.gleams.push((Gleam::Spark, (x, y), (ox, oy), 10));
                 self.wound_by(i, 18.0 * ruin(self.depth), (ox - x).signum() * 60.0, -40.0, Blow::Spark);
                 self.afflict(i, Effect::Shock, 90);
             }
         }
         let (px, py) = self.p.a.mid();
-        if (px - x).hypot(py - y) < ARC && self.clear_line(x, y, px, py) {
+        if (px - x).hypot(py - y) < arc && self.clear_line(x, y, px, py) {
             self.hunt.gleams.push((Gleam::Spark, (x, y), (px, py), 10));
             if self.maul(m, 12.0, (px - x).signum() * 150.0, -90.0) {
                 self.afflict_player(Effect::Shock, 60);

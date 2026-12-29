@@ -343,7 +343,7 @@ impl Folk {
             let (size, at) = (i.byte()? as f32 / 16.0, place(i)?);
             let max_hp = i.short()? as f32;
             let hp = if flags & 4 != 0 { i.short()? as f32 } else { max_hp };
-            let mut m = Mob::again(kind, elite, size.clamp(0.5, 3.0), at, (hp.max(1.0), max_hp.max(1.0)));
+            let mut m = Mob::again(kind, elite, flags & 8 != 0, size.clamp(0.5, 3.0), at, (hp.max(1.0), max_hp.max(1.0)));
             if flags & 2 != 0 {
                 m.act = Act::Hide;
             }
@@ -407,7 +407,7 @@ impl Run {
         o.short(mobs.len());
         for m in mobs {
             o.at(&FOES, &m.kind);
-            o.0.push(m.elite.is_some() as u8 | ((m.act == Act::Hide) as u8) << 1 | ((m.hp < m.max_hp) as u8) << 2);
+            o.0.push(m.elite.is_some() as u8 | ((m.act == Act::Hide) as u8) << 1 | ((m.hp < m.max_hp) as u8) << 2 | (m.great as u8) << 3);
             if let Some(e) = &m.elite {
                 o.at(&ELITES, e);
             }

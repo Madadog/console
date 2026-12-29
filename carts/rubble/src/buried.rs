@@ -70,7 +70,7 @@ fn loose(m: Mat) -> bool {
 
 /// Shuts the husks that lie where a coffin stands up in it.
 pub(crate) fn entomb<'a>(mobs: &mut [Mob], things: impl Iterator<Item = &'a (Thing, i32, i32)> + Clone) {
-    for m in mobs.iter_mut().filter(|m| m.kind == Foe::Husk) {
+    for m in mobs.iter_mut().filter(|m| m.kind == Foe::Husk && !m.great) {
         let (x, feet) = (m.a.mid().0, m.a.y + m.a.h as f32);
         let near = |t: &(Thing, i32, i32)| matches!(t.0, Thing::Prop(Prop::Sarcophagus)) && (t.1 as f32 - x).abs() < 4.0 && (t.2 as f32 - feet).abs() < 12.0;
         if things.clone().any(near) {
@@ -85,7 +85,7 @@ impl Run {
 
     /// Rears up, leaps, bites and is gone; where there is sand it digs in.
     pub(crate) fn scarab(&mut self, m: &mut Mob, l: &Look) {
-        let speed = kit(m.kind).speed;
+        let speed = m.kit().speed;
         let (x, y) = m.a.mid();
         match m.act {
             Act::Hide => {
@@ -179,7 +179,7 @@ impl Run {
     pub(crate) fn pelted(&mut self, m: &mut Mob) {
         let (x0, y0) = m.a.cell();
         let n = (0..m.a.w * m.a.h).filter(|i| loose(self.world.grid.mat(x0 + i % m.a.w, y0 + i / m.a.w))).count();
-        if n > 7 && m.act != Act::Hide {
+        if n > m.if_great(40, 7) && m.act != Act::Hide {
             m.hp -= n as f32 * 0.25 * ruin(self.depth);
             (m.flash, m.stun) = (4, m.stun.max(8));
         }
@@ -193,7 +193,7 @@ impl Run {
         if m.act == Act::Hide {
             return self.coffin(m, l);
         }
-        let speed = kit(m.kind).speed * if m.status.burn > 0 { 1.7 } else { 1.0 };
+        let speed = m.kit().speed * if m.status.burn > 0 { 1.7 } else { 1.0 };
         if m.status.burn > 0 && m.a.wet == 0 {
             // Dry linen: once it is alight it burns to the end, and runs.
             m.status.burn = m.status.burn.max(30);
@@ -385,7 +385,10 @@ impl Run {
         }
         self.world.spray(h.x, h.y - 6.0, SAND, 10, 80.0);
         m.a = Actor { face: m.a.face, ..a };
-        (m.hp, m.phase, m.awake) = (m.max_hp * 0.6, 1, true);
+        // A pharaoh gets up twice: `poise` says whether it has once.
+        m.phase = if m.great && m.poise == 0.0 { 0 } else { 1 };
+        m.poise = 1.0;
+        (m.hp, m.awake) = (m.max_hp * 0.6, true);
         (m.flash, m.stun, m.leap, m.lost) = (0, 0, None, 0);
         m.status = Status::default();
         self.begin(&mut m, Act::Back);
@@ -398,7 +401,7 @@ impl Run {
     /// Takes up whatever lies loose, and flings it: in a spray at those near
     /// by, as a lump at those further off. With nothing to hold it is only wind.
     pub(crate) fn dervish(&mut self, m: &mut Mob, l: &Look) {
-        let speed = kit(m.kind).speed;
+        let speed = m.kit().speed;
         let (x, y) = m.a.mid();
         if m.a.wet - m.a.mire > 5 && m.act != Act::Stagger {
             self.drench(m);
@@ -432,7 +435,7 @@ impl Run {
                 }
             }
             Act::Hurl if m.pick == 1 => {
-                if m.t == 1 {
+                if m.t == 1 || m.great && m.t == 14 && m.load.len() >= LUMP {
                     self.cast_lump(m);
                 }
                 m.wait = 90;

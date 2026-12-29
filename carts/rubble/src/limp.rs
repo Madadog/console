@@ -79,7 +79,7 @@ impl Mob {
     /// nothing better to do in the air.
     fn topples(&self) -> bool {
         let steady = matches!(self.kind, Foe::Bat | Foe::Burrower | Foe::Scarab | Foe::Crow | Foe::Bird | Foe::Skate) || self.kind.is_boss();
-        !steady && kit(self.kind).sway / self.size >= 0.6 && !self.hidden() && !self.ghost() && self.status.frozen == 0 && figures::of(self.kind).is_some()
+        !steady && self.kit().sway / self.size >= 0.6 && !self.hidden() && !self.ghost() && self.status.frozen == 0 && figures::of(self.kind, self.great).is_some()
     }
 }
 
@@ -171,9 +171,9 @@ impl Run {
 
     fn doll_of(&mut self, i: usize, v: (f32, f32)) -> Option<u32> {
         let m = &self.mobs[i];
-        let (kind, a, size) = (m.kind, m.a, m.size);
-        let f = figures::of(kind)?;
-        self.cast(f, &art::foe(kind)[f.frame], &a, size, art::stuff(kind), v, true)
+        let (kind, great, a, size) = (m.kind, m.great, m.a, m.size);
+        let f = figures::of(kind, great)?;
+        self.cast(f, &art::mob(kind, great)[f.frame], &a, size, art::stuff(kind), v, true)
     }
 
     /// A doll of a picture, standing where its box is, on its way at `v`.
@@ -209,13 +209,13 @@ impl Run {
         // How much more it got than it could take.
         let over = (-m.hp / m.max_hp).max(0.0);
         let burst = over > 1.6 && struck.is_some_and(|s| s.how != Blow::Blade || blunt(self.p.class));
-        let figure = figures::of(m.kind).filter(|_| !frozen && !burst);
+        let figure = figures::of(m.kind, m.great).filter(|_| !frozen && !burst);
         if figure.is_none() || m.dust() {
             if let Some(id) = m.limp.doll {
                 self.world.drop_doll(id);
             }
             if !m.dust() {
-                self.remains(&art::foe(m.kind).swap_remove(0), stuff, m.a, m.a.face, m.size, m.a.vx, m.a.vy);
+                self.remains(&art::mob(m.kind, m.great).swap_remove(0), stuff, m.a, m.a.face, m.size, m.a.vx, m.a.vy);
             }
             return;
         }
@@ -231,7 +231,7 @@ impl Run {
                 id
             }
             None => {
-                let Some(id) = self.cast(f, &art::foe(m.kind)[f.frame], &m.a, m.size, stuff, v, false) else { return };
+                let Some(id) = self.cast(f, &art::mob(m.kind, m.great)[f.frame], &m.a, m.size, stuff, v, false) else { return };
                 id
             }
         };
@@ -278,18 +278,20 @@ impl Run {
     /// Whatever a foe had in its hands falls next to it.
     fn drop_gear(&mut self, m: &Mob, v: (f32, f32)) {
         let gear = |i: usize| art_foes::gear().into_iter().nth(i).unwrap();
+        let k = m.reach();
         let (pic, scale) = match m.kind {
-            Foe::Skeleton => (art::weapon(Class::Sword), 1.0),
-            Foe::Brute => (art::weapon(Class::Hammer), 1.0),
+            Foe::Skeleton => (art::weapon(Class::Sword), k),
+            Foe::Brute => (art::weapon(Class::Hammer), k),
             Foe::Warden => (art::weapon(Class::Hammer), 1.6),
-            Foe::Archer => (gear(0), 1.0),
-            Foe::Guard => (gear(1), 1.0),
-            Foe::Shaman => (gear(2), 1.0),
-            Foe::Frost => (gear(3), 1.0),
+            Foe::Archer => (gear(0), k),
+            Foe::Guard => (gear(1), k),
+            Foe::Shaman => (gear(2), k),
+            Foe::Wight if m.great => (art::weapon(Class::Sword), k),
+            Foe::Frost => (gear(3), k),
             Foe::King => (gear(4), 1.0),
             _ => return,
         };
-        let metal = matches!(m.kind, Foe::Skeleton | Foe::Warden | Foe::Brute | Foe::King);
+        let metal = matches!(m.kind, Foe::Skeleton | Foe::Wight | Foe::Warden | Foe::Brute | Foe::King);
         self.let_fall(&pic, &m.a, scale, if metal { IRON } else { WOOD }, v);
     }
 

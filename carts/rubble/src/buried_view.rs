@@ -51,7 +51,7 @@ impl Game {
             Foe::Husk => {
                 // A loose end of linen trails behind.
                 let f = m.a.face;
-                let (mut x, mut y) = (fx - f * 3.0, fy - 9.0);
+                let (mut x, mut y) = (fx - f * 3.0 * m.reach(), fy - 9.0 * m.reach());
                 for i in 1..7 {
                     let (nx, ny) = (x - f * 0.9 - m.a.vx * 0.012, y + 0.5 + math::sin(t as f32 * 0.13 - i as f32 * 0.8) * 0.9);
                     line(x as i32, y as i32, nx as i32, ny as i32, if i % 3 == 0 { 0xA79F88FF } else { 0xD8CEB0FF });
@@ -65,8 +65,9 @@ impl Game {
                 for i in 0..n {
                     let up = (i * 7 % 19) as f32 / 19.0;
                     let a = t as f32 * if m.act == Act::Wind { 0.5 } else { 0.28 } + i as f32 * 2.4;
-                    let r = (3.0 + up * 9.0) * m.size * tight;
-                    let (x, y) = (fx + math::cos(a) * r, fy - 1.0 - up * 18.0 * m.size + math::sin(a) * 1.5);
+                    let size = m.size * m.reach();
+                    let r = (3.0 + up * 9.0) * size * tight;
+                    let (x, y) = (fx + math::cos(a) * r, fy - 1.0 - up * 18.0 * size + math::sin(a) * 1.5);
                     pset(x as i32, y as i32, with_alpha(grain(m.load[i * 2 % m.load.len()]), if math::sin(a) > 0.0 { 255 } else { 110 }));
                 }
                 if m.act == Act::Wind && m.pick == 1 {
@@ -94,7 +95,7 @@ impl Game {
             Foe::Husk => {
                 let up = if m.act == Act::Back && m.t < 24 { 4.0 } else { 0.0 };
                 blend(Blend::Add);
-                self.halo(x + f * 1.5, m.a.y + 2.5 + up, 4.0, 0xFFC04070);
+                self.halo(x + f * 1.5, m.a.y + m.if_great(4.5, 2.5) + up, m.if_great(6.0, 4.0), 0xFFC04070);
                 blend(Blend::Alpha);
                 if m.act == Act::Hurl {
                     // Its wrappings around whoever it holds.
