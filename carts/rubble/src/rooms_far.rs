@@ -194,7 +194,7 @@ impl Draft<'_> {
     pub(crate) fn clock(&mut self, k: i32, halves: &[Span], tops: &[Span]) {
         let y0 = self.floor;
         let ledges = self.storeys(BRASS, GRATE);
-        self.stock(&ledges, &[Prop::Gear, Prop::Crate, Prop::Gear, Prop::Chest]);
+        self.stock(&ledges, &[Prop::Urn, Prop::Crate, Prop::Urn, Prop::Chest]);
         if self.size.1 > 1 {
             // Pendulums, as long as the case lets them be.
             for (n, x) in [73, 183].into_iter().enumerate() {
@@ -223,6 +223,10 @@ impl Draft<'_> {
                 }
                 self.prop(Prop::Gear, m - 14, y0);
                 self.prop(Prop::Crate, m + 12, y0);
+            } else if self.at(if left { 0 } else { self.size.0 - 1 }, self.size.1 - 1).ways & if left { LEFT } else { RIGHT } != 0 {
+                // Nothing that could roll into the doorway and stay there.
+                self.heap(m, 18, 8, COPPER);
+                self.prop(Prop::Crate, m, y0 - 9);
             } else {
                 // A wheel at the top of a ramp, and one that is stuck.
                 self.ops.push(Op::Slope(if left { h.0 + 4 } else { h.1 - 48 }, y0, 44, if left { -22 } else { 22 }, BRASS));
