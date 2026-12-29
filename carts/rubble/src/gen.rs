@@ -475,6 +475,8 @@ pub enum Thing {
     Torch,
     Potion,
     Elite(Foe, Elite),
+    /// A larger one: see `great.rs`.
+    Great(Foe),
     Site(SiteKind),
     /// A tool lying about.
     Tool(crate::arms::Tool),

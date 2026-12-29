@@ -163,7 +163,7 @@ impl Run {
         let dir = if beat < 110 { 1.0 } else if (260..370).contains(&beat) { -1.0 } else { 0.0 };
         if dir != 0.0 && m.a.ground && m.a.wall == 0 && self.hunt.nav.safe(&m.a, dir, 12.0, 16.0) {
             m.a.face = dir;
-            m.a.vx += (dir * kit(m.kind).speed * k - m.a.vx) * 0.12;
+            m.a.vx += (dir * m.kit().speed * k - m.a.vx) * 0.12;
         } else {
             m.a.vx *= 0.8;
         }
@@ -185,7 +185,7 @@ impl Run {
     /// on the other. By night it is quicker. It won't go near a fire.
     pub(crate) fn wolf(&mut self, m: &mut Mob, l: &Look) {
         let dark = self.dark();
-        let speed = kit(m.kind).speed * if dark { 1.15 } else { 1.0 };
+        let speed = m.kit().speed * if dark { 1.15 } else { 1.0 };
         let (px, _) = self.quarry();
         let x = m.a.mid().0;
         if m.phase == 0 {
@@ -280,6 +280,7 @@ impl Run {
             let (ox, oy) = o.a.mid();
             if (ox - x).abs() < 220.0 && (oy - y).abs() < 100.0 {
                 (o.awake, o.phase) = (true, 1);
+                o.haste = m.if_great(260, o.haste);
             }
         }
     }
@@ -307,7 +308,7 @@ impl Run {
                 if dx.abs() < 44.0 && self.hunt.nav.safe(&m.a, m.a.face, dx.abs(), 40.0) {
                     (m.a.vx, m.a.vy, m.a.ground) = (dx.signum() * 190.0, -90.0, false);
                 } else {
-                    self.stroll(m, dx.signum(), kit(m.kind).speed);
+                    self.stroll(m, dx.signum(), m.kit().speed);
                 }
             }
             None => self.amble(m, 0.4),
@@ -370,13 +371,13 @@ impl Run {
             }
             // Skids to a halt, and looks round for them.
             Act::Strike => self.rest(m, 34),
-            Act::Stagger => self.rest(m, 120),
+            Act::Stagger => self.rest(m, m.if_great(65, 120)),
             _ => {
                 let clear = l.dy.abs() < 30.0 && l.sees && m.a.ground && m.t > 40;
                 if clear && l.d < 190.0 && self.hunt.nav.safe(&m.a, l.toward, 30.0, 60.0) && self.may_strike() {
                     self.begin(m, Act::Wind);
                 } else {
-                    self.chase(m, l, kit(m.kind).speed);
+                    self.chase(m, l, m.kit().speed);
                 }
             }
         }
@@ -401,7 +402,7 @@ impl Run {
     /// coins that lie about are as good as those in a pocket.
     pub(crate) fn crow(&mut self, m: &mut Mob, l: &Look) {
         let laden = !m.load.is_empty();
-        let speed = kit(m.kind).speed * self.pace(m);
+        let speed = m.kit().speed * self.pace(m);
         let (x, y) = m.a.mid();
         m.a.face = if m.a.vx < 0.0 { -1.0 } else { 1.0 };
         match m.act {
@@ -496,14 +497,15 @@ impl Run {
 
     /// Takes coins out of the player's pocket.
     fn rob(&mut self, m: &mut Mob) {
-        let n = (4 + 2 * self.depth as u32).min(PURSE).min(self.p.gold);
+        let k = m.if_great(2, 1);
+        let n = (k * (4 + 2 * self.depth as u32).min(PURSE)).min(self.p.gold);
         self.p.gold -= n;
         for _ in 0..n {
             m.load.push(cell(COIN, (self.rng.next() >> 7) as u8 & 15));
         }
         if n > 0 {
             self.cues.push(Cue::Coin);
-            self.cues.push(Cue::Say("THE CROW HAS YOUR GOLD"));
+            self.cues.push(Cue::Say(m.if_great("THE VULTURE HAS YOUR GOLD", "THE CROW HAS YOUR GOLD")));
         }
     }
 
@@ -565,7 +567,7 @@ impl Run {
     /// near and draws them in, unless they dodge, hit it, or get behind
     /// something solid.
     pub(crate) fn lurker(&mut self, m: &mut Mob, l: &Look) {
-        let (x, _) = m.a.mid();
+        let ((x, _), tongue) = (m.a.mid(), TONGUE * m.reach());
         if m.phase == 1 {
             (m.a.vx, m.a.vy) = (m.a.vx * 0.8, 0.0);
             let Some(level) = self.mudline(x, m.a.y + 4.0) else {
@@ -579,7 +581,7 @@ impl Run {
         } else {
             m.a.vx *= if m.act == Act::Roam { 1.0 } else { 0.8 };
         }
-        let mouth = (m.a.mid().0 + m.a.face * 5.0, m.a.y + 3.0);
+        let mouth = (m.a.mid().0 + m.a.face * m.if_great(9.0, 5.0), m.a.y + m.if_great(5.0, 3.0));
         let (px, py) = self.p.a.mid();
         let (dx, dy) = (px - mouth.0, py - mouth.1);
         match m.act {
@@ -590,9 +592,9 @@ impl Run {
                 }
                 let level = m.a.y as i32 + 3;
                 if l.dx.abs() > 30.0 && muddy(self.world.grid.mat((x + l.toward * 12.0) as i32, level)) {
-                    m.a.vx = l.toward * kit(m.kind).speed;
+                    m.a.vx = l.toward * m.kit().speed;
                 }
-                if m.wait == 0 && l.d < TONGUE - 8.0 && l.dy.abs() < 60.0 && self.may_strike() {
+                if m.wait == 0 && l.d < tongue - 8.0 && l.dy.abs() < 60.0 && self.may_strike() {
                     self.begin(m, Act::Wind);
                     self.cry(Cry::Croak, x);
                 }
@@ -616,7 +618,7 @@ impl Run {
                         let caught = self.lure.is_none() && self.maul(m, 5.0, -c * 60.0, -40.0);
                         return self.begin(m, if caught { Act::Hurl } else { Act::Back });
                     }
-                    if m.aim.1 > TONGUE || matches!(self.world.grid.kind(tip.0 as i32, tip.1 as i32), Kind::Solid | Kind::Powder | Kind::Body) && m.aim.1 > 7.0 {
+                    if m.aim.1 > tongue || matches!(self.world.grid.kind(tip.0 as i32, tip.1 as i32), Kind::Solid | Kind::Powder | Kind::Body) && m.aim.1 > 7.0 {
                         return self.begin(m, Act::Back);
                     }
                 }
@@ -625,7 +627,7 @@ impl Run {
             Act::Hurl => {
                 m.a.face = l.toward;
                 m.aim = (dy.atan2(dx), dx.hypot(dy));
-                let free = self.p.dodge > 0 || m.aim.1 > TONGUE + 24.0 || !self.clear_line(mouth.0, mouth.1, px, py) || self.lure.is_some() || m.t > 260;
+                let free = self.p.dodge > 0 || m.aim.1 > tongue + 24.0 || !self.clear_line(mouth.0, mouth.1, px, py) || self.lure.is_some() || m.t > 260;
                 if free {
                     return self.begin(m, Act::Back);
                 }
@@ -663,10 +665,10 @@ impl Run {
                 if m.a.ground && m.t > 90 && m.t % 30 == 0 && self.wallow(m) {
                     return;
                 }
-                if m.wait == 0 && m.t > 30 && l.d < TONGUE - 8.0 && l.sees && m.a.ground {
+                if m.wait == 0 && m.t > 30 && l.d < tongue - 8.0 && l.sees && m.a.ground {
                     self.begin(m, Act::Wind);
                 } else {
-                    self.chase(m, l, kit(m.kind).speed);
+                    self.chase(m, l, m.kit().speed);
                 }
             }
         }
@@ -708,7 +710,7 @@ impl Run {
     /// Stands stock still while someone is in sight, and bolts when they come
     /// nearer.
     pub(crate) fn shy(&mut self, m: &mut Mob, l: &Look) {
-        let speed = kit(m.kind).speed;
+        let speed = m.kit().speed;
         if m.act != Act::Back {
             m.a.vx *= if m.a.ground { 0.8 } else { 1.0 };
             m.a.face = if m.awake { l.toward } else { m.a.face };

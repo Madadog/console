@@ -24,6 +24,8 @@ const ALL: usize = COLS * DEEP;
 const PERIOD: u32 = 20;
 /// Columns looked over per tick.
 const SLICE: usize = 8;
+/// How much room tall foes need at the least.
+const TALL: i32 = 21;
 /// Highest ledge a foe jumps to, and the widest gap, in columns.
 pub const LEAP: i32 = 44;
 const GAP: i32 = 6;
@@ -161,7 +163,7 @@ impl Default for Nav {
             at: [i32::MIN; COLS],
             count: [0; COLS],
             spots: boxed(Spot::default()),
-            fields: [field(14), field(21)],
+            fields: [field(14), field(TALL)],
             clock: 0,
             corner: (i32::MIN, 0),
             heap: BinaryHeap::with_capacity(ALL),
@@ -171,8 +173,9 @@ impl Default for Nav {
 
 impl Nav {
     /// Looks over a few columns, and now and then finds the ways to a player
-    /// with feet at (`x`, `y`). `big`: whether anyone needs the way for tall foes.
-    pub fn tick(&mut self, g: &Grid, x: f32, y: f32, big: bool) {
+    /// with feet at (`x`, `y`). `big`: how
+    /// tall the tallest is of those who need the way for tall foes, if anyone does.
+    pub fn tick(&mut self, g: &Grid, x: f32, y: f32, big: Option<i32>) {
         let first = COLS / SLICE;
         if self.corner != (g.x0, g.y0) {
             // The window slid: start over at once.
@@ -188,7 +191,8 @@ impl Nav {
         }
         if self.clock == first as u32 {
             self.search(0, x, y);
-        } else if self.clock == first as u32 + 1 && big {
+        } else if let Some(tall) = big.filter(|_| self.clock == first as u32 + 1) {
+            self.fields[1].tall = tall.max(TALL);
             self.search(1, x, y);
         }
         self.clock = (self.clock + 1) % PERIOD;

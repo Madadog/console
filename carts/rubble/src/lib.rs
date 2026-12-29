@@ -29,6 +29,7 @@ pub mod art_foes;
 mod art_bosses;
 mod art_buried;
 mod art_clock;
+mod art_great;
 mod art_wild;
 pub mod bosses;
 pub mod bot;
@@ -48,6 +49,7 @@ pub mod foe_shots;
 pub mod foes;
 pub mod gen;
 mod glutton;
+pub mod great;
 mod halls;
 mod haunts;
 pub mod hang;
@@ -171,6 +173,8 @@ mod tests_clock;
 mod tests_foes;
 #[cfg(test)]
 mod tests_folk;
+#[cfg(test)]
+mod tests_great;
 #[cfg(test)]
 mod tests_keep;
 #[cfg(test)]

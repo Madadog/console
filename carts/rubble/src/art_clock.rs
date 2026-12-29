@@ -5,7 +5,7 @@ use crate::art::{ink, Pic};
 use crate::gen::Foe;
 
 /// Brass from bright to dark, and copper.
-fn metal(ch: u8) -> Option<u32> {
+pub(crate) fn metal(ch: u8) -> Option<u32> {
     Some(match ch {
         b'1' => 0xF6DC8E,
         b'2' => 0xCFA24C,

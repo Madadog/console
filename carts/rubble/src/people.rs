@@ -4,6 +4,7 @@
 use crate::cells::*;
 use crate::foes::kit;
 use crate::gen::*;
+use crate::great;
 use crate::ops::*;
 
 /// A finished room as painted, for finding places in it.
@@ -393,16 +394,19 @@ pub(crate) fn people(r: &mut Rng, room: &mut Room, s: &mut Scout, route: Route, 
         for t in &mut room.things {
             let by_start = (t.1 - s.x - sx).abs() < 200 && (t.2 - s.y - sy).abs() < 90;
             if matches!(t.0, Thing::Prop(Prop::Chest)) && !by_start && r.chance(if room.theme == Theme::Vault { 15 } else { 30 }) {
-                t.0 = Thing::Foe(Foe::Mimic);
-                left -= 3;
+                let (x, y) = (t.1 - s.x, t.2 - s.y);
+                let large = r.chance(great::odds(twist, depth)) && s.clear(x - 12, y - 20, 24, 19);
+                (t.0, left) = if large { (Thing::Great(Foe::Mimic), left - 6) } else { (Thing::Foe(Foe::Mimic), left - 3) };
             }
         }
     }
     if room.theme == Theme::Exit {
         // Someone minds the stairs.
         let f = if depth < 3 { Foe::Brute } else { Foe::Guard };
-        room.put(elite(r, f), if s.gate < 128 { 80 } else { 176 }, FLOOR);
-        left -= 5;
+        let (x, g) = (if s.gate < 128 { 80 } else { 176 }, great::of(f).unwrap());
+        let large = r.chance(2 * great::odds(twist, depth)) && s.clear(x - g.w / 2 - 1, FLOOR - g.h - 1, g.w + 2, g.h - 4);
+        room.put(if large { Thing::Great(f) } else { elite(r, f) }, x, FLOOR);
+        left -= if large { 9 } else { 5 };
     }
     let big = s.spots(room, 18, 28);
     let roof = s.ceilings(room);
@@ -435,6 +439,8 @@ pub(crate) fn people(r: &mut Rng, room: &mut Room, s: &mut Scout, route: Route, 
         });
         let Some(c) = c else { break };
         let k = kit(c.foe);
+        // Now and then a larger one, for as much as two of the others.
+        let large = great::of(c.foe).filter(|_| c.cost * 2 <= left + 2 && r.chance(great::odds(twist, depth)));
         // Everyone where they are at their best.
         let far = |p: &Spot| ((p.x - sx).abs() > 130 || (p.y - sy).abs() > 90) && taken.iter().all(|t| (t.x - p.x).abs() > 14 || (t.y - p.y).abs() > 30);
         let pick = |r: &mut Rng, v: &[Spot]| {
@@ -442,6 +448,17 @@ pub(crate) fn people(r: &mut Rng, room: &mut Room, s: &mut Scout, route: Route, 
             any(r, &v)
         };
         let at = match c.foe {
+            _ if let Some(g) = &large => match c.foe {
+                Foe::Bat | Foe::Wraith => {
+                    let p = Spot { x: r.range(44, 212), y: r.range(60, 104) };
+                    (s.is_open(p.x, p.y) && s.clear(p.x - 13, p.y - g.h - 3, 26, g.h + 8) && far(&p)).then_some(p)
+                }
+                Foe::Spider | Foe::Sentry => pick(r, &roof).map(|p| Spot { x: p.x, y: p.y + g.h + 1 }).filter(|p| s.clear(p.x - g.w / 2 - 1, p.y - g.h + 3, g.w + 2, g.h)),
+                _ => {
+                    let v: Vec<Spot> = s.spots(room, g.w + 5, g.h + 3).into_iter().filter(|p| p.y > 78).collect();
+                    pick(r, &v)
+                }
+            },
             Foe::Bat | Foe::Wraith => {
                 let p = Spot { x: r.range(40, 216), y: r.range(56, 100) };
                 (s.is_open(p.x, p.y) && s.clear(p.x - 8, p.y - 16, 16, 20) && far(&p)).then_some(p)
@@ -464,8 +481,8 @@ pub(crate) fn people(r: &mut Rng, room: &mut Room, s: &mut Scout, route: Route, 
         // Scarabs come by the handful: where the rest of them could go.
         let near: Vec<Spot> = small.iter().copied().filter(|q| c.foe == Foe::Scarab && q.x != p.x && (q.x - p.x).abs() < 44 && (q.y - p.y).abs() < 24 && far(q)).collect();
         taken.push(p);
-        let t = elite(r, c.foe);
-        left -= if matches!(t, Thing::Elite(..)) && twist != Twist::Proud { c.cost * 2 } else { c.cost };
+        let t = if large.is_some() { Thing::Great(c.foe) } else { elite(r, c.foe) };
+        left -= if matches!(t, Thing::Elite(..) | Thing::Great(_)) && twist != Twist::Proud { c.cost * 2 } else { c.cost };
         room.put(t, p.x, p.y);
         if c.foe == Foe::Scarab {
             for i in 0..r.range(2, 4) {

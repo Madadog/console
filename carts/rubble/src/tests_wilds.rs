@@ -382,7 +382,7 @@ fn the_same_seed_has_the_same_creatures_in_the_same_places() {
         assert_ne!(a, dwellers(&Lay::of(12, t)));
         // What the rooms were given is what was to live there.
         let f = Floor::of(11, t).finish();
-        let given = f.rooms.iter().flat_map(|r| &r.things).filter(|(k, ..)| matches!(k, Thing::Foe(_) | Thing::Elite(..))).count();
+        let given = f.rooms.iter().flat_map(|r| &r.things).filter(|(k, ..)| matches!(k, Thing::Foe(_) | Thing::Elite(..) | Thing::Great(_))).count();
         assert_eq!(given, a.len(), "{t:?}");
     }
 }

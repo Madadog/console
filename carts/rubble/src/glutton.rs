@@ -425,7 +425,7 @@ impl Run {
     /// Makes it as big as it is now, on the spot where it stands.
     fn reshape(&mut self, m: &mut Mob) {
         m.size = SIZES[m.phase.min(2) as usize] * (1.0 + 0.13 * self.hunt.belly.wet);
-        let k = kit(m.kind);
+        let k = m.kit();
         let (w, h) = ((k.w as f32 * m.size) as i32, (k.h as f32 * m.size) as i32);
         m.a.x += (m.a.w - w) as f32 / 2.0;
         m.a.y += (m.a.h - h) as f32;
