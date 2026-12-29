@@ -145,6 +145,12 @@ impl Bot {
         if self.step.is_none() && self.stuck > 30 && self.ahead.abs() > 6.0 {
             i.walk = self.ahead.signum() as i32;
         }
+        // Or down, if that is where it goes: debris hides a grating from the map.
+        let below = self.bound.is_some_and(|(n, _)| f.rooms[n].y > f.rooms[here].y);
+        if self.step.is_none_or(|s| s.how == How::Walk && (s.x - x).abs() < 6.0) && below && self.stuck > 12 && r.p.a.over_platform(&r.world.grid) {
+            (i.walk, i.down) = (0, true);
+            return;
+        }
         // Something is in the way: jump at it, hack at it, then try elsewhere.
         if self.stuck > 70 {
             i.jump |= r.p.a.ground && self.t.is_multiple_of(26);
