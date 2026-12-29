@@ -12,7 +12,8 @@
 //! and streams chunks, and `sim.rs` has the player, the foes and the rules;
 //! `realm.rs` moves foes in and out as the player gets about. `nav.rs` finds the
 //! foes' way, and `wits.rs` and `bosses.rs` say what they do. `clockwork.rs` and
-//! `buried.rs` have the foes of those biomes, `beasts.rs` and `haunts.rs` those
+//! `buried.rs` have the foes of those biomes, `fiends.rs` those who live below the
+//! last boss, where `vast.rs` builds the halls, `beasts.rs` and `haunts.rs` those
 //! of the open country, `glutton.rs`, `worm.rs` and `engine.rs` a boss each, and
 //! `flail.rs` and `mason.rs` a class each. `folk.rs`, `town.rs` and `mend.rs` are the
 //! village, and `sky.rs` and `showers.rs` the weather. `limp.rs` and `ragdoll.rs`
@@ -29,6 +30,8 @@ pub mod art_foes;
 mod art_bosses;
 mod art_buried;
 mod art_clock;
+mod art_fiends;
+mod art_great;
 mod art_wild;
 pub mod bosses;
 pub mod bot;
@@ -38,7 +41,9 @@ pub mod cells;
 pub mod chains;
 mod clockwork;
 mod delves;
+pub mod dens;
 mod engine;
+mod fiends;
 mod figures;
 mod felling;
 mod flail;
@@ -47,6 +52,7 @@ pub mod foe_shots;
 pub mod foes;
 pub mod gen;
 mod glutton;
+pub mod great;
 mod halls;
 mod haunts;
 pub mod hang;
@@ -71,11 +77,14 @@ mod plants;
 pub mod player;
 pub mod props;
 pub(crate) mod ragdoll;
+pub mod rares;
 pub mod realm;
 pub mod relics;
 mod rooms;
 mod rooms_buried;
 mod rooms_clock;
+mod rooms_deep;
+mod rooms_far;
 pub mod save;
 mod settle;
 pub mod shots;
@@ -95,6 +104,7 @@ pub mod wits;
 pub mod tools;
 pub mod trial;
 mod twists;
+mod vast;
 mod village;
 pub mod volley;
 pub mod world;
@@ -121,6 +131,8 @@ mod diary;
 mod map_view;
 #[cfg(target_arch = "wasm32")]
 mod feel;
+#[cfg(target_arch = "wasm32")]
+mod fiend_view;
 #[cfg(target_arch = "wasm32")]
 mod foe_view;
 #[cfg(target_arch = "wasm32")]
@@ -165,9 +177,13 @@ mod tests_classes;
 #[cfg(test)]
 mod tests_clock;
 #[cfg(test)]
+mod tests_fiends;
+#[cfg(test)]
 mod tests_foes;
 #[cfg(test)]
 mod tests_folk;
+#[cfg(test)]
+mod tests_great;
 #[cfg(test)]
 mod tests_keep;
 #[cfg(test)]

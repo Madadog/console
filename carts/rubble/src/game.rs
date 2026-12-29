@@ -90,6 +90,7 @@ pub struct Game {
     pub players: Vec<Vec<Pic>>,
     pub weapons: Vec<Pic>,
     pub foes: Vec<Vec<Pic>>,
+    pub greats: Vec<Vec<Pic>>,
     /// What foes hold, and throw.
     pub gear: [Pic; crate::art_foes::GEAR],
     pub keg: Pic,
@@ -226,6 +227,7 @@ impl Game {
             players: CLASSES.iter().map(|&c| art::player(c)).collect(),
             weapons: CLASSES.iter().map(|&c| art::weapon(c)).collect(),
             foes: FOES.iter().map(|&f| art::foe(f)).collect(),
+            greats: FOES.iter().map(|&f| art::mob(f, true)).collect(),
             gear: crate::art_foes::gear(),
             keg: crate::art_foes::prop(Prop::Keg),
             potion: art::pic(&art::POTION, (0, 0)),
@@ -309,8 +311,9 @@ impl Game {
                 }
                 if let Some(&k) = trying().get(4) {
                     let (x, y) = run.world.floor.start_pos();
-                    if let Some(&kind) = FOES.get(k as usize) {
-                        run.mobs.push(Mob::new(kind, None, run.depth, x as f32 + 90.0, y as f32));
+                    if let Some(&kind) = FOES.get(k as usize % 100) {
+                        let make = if k < 100 { |k, d, x, y| Mob::new(k, None, d, x, y) } else { Mob::great };
+                        run.mobs.push(make(kind, run.depth, x as f32 + 90.0, y as f32));
                     } else if let Some(s) = run.sites.iter().find(|s| s.kind == SiteKind::Trial) {
                         run.p.a = Actor::new(s.x as f32, s.y as f32, 8, 14);
                     }
@@ -938,8 +941,9 @@ fn finish(best: &mut Best, kept: &mut Option<Filed>, run: &Run) {
 
 /// For trying things out: built with `RUBBLE_AT=seed:land:depth`, every run
 /// starts in that part of the world. With `RUBBLE_AT=seed:depth:biome:twist` it
-/// is a floor by itself; with one more number, next to that foe, or at the
-/// trial if there is no such foe, and any after it are relics to have. The numbers are places in `BIOMES`, `TWISTS`,
+/// is a floor by itself; with one more number, next to that foe, or its
+/// larger kin with 100 more, or at the trial if there is no such foe, and any
+/// after it are relics to have. The numbers are places in `BIOMES`, `TWISTS`,
 /// `FOES` and `RELICS`.
 fn trying() -> Vec<u32> {
     option_env!("RUBBLE_AT").map_or(Vec::new(), |s| s.split(':').filter_map(|n| n.parse().ok()).collect())

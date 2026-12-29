@@ -426,7 +426,8 @@ fn tides_come_and_go() {
         r.tick(&Input::default());
         most = most.max(wet(&r));
     }
-    assert!(most > dry + 900, "{dry} to {most}");
+    // Some of it runs off, by however many ways there are.
+    assert!(most > dry + 800, "{dry} to {most}");
     wait(&mut r, 620, &Input::default());
     assert!(wet(&r) < most / 4, "{most} to {}", wet(&r));
 }

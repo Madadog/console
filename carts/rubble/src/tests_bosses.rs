@@ -441,6 +441,15 @@ fn an_arm_of_the_engine_strikes_its_lane_and_jams_on_a_boulder() {
     assert!(r.hunt.plant.arms.iter().any(|a| matches!(a.act, Press::Jam(_))) && r.mobs[i].gapes());
 }
 
+/// Puts out the loose flames around a grate.
+fn douse(r: &mut Run, x: i32, floor: i32) {
+    for (x, y) in (x - 90..x + 90).flat_map(|x| (floor - 120..floor + 8).map(move |y| (x, y))) {
+        if r.world.grid.mat(x, y) == FIRE {
+            r.world.grid.set_mat(x, y, EMPTY);
+        }
+    }
+}
+
 #[test]
 fn the_engine_lets_flames_up_and_shocks_a_wet_floor() {
     let (mut r, i) = works();
@@ -456,6 +465,8 @@ fn the_engine_lets_flames_up_and_shocks_a_wet_floor() {
         assert!(until(&mut r, 36, |r| r.p.hp < hp).is_none(), "it warns first");
         assert_eq!(until(&mut r, 60, |r| r.p.hp < hp - 10.0).is_some(), hit, "{off} from the grate");
         until(&mut r, 120, |r| r.hunt.plant.jets.iter().all(|j| j.1 == 0));
+        // A flame that is still licking about would singe who stands there next.
+        douse(&mut r, jet as i32, floor as i32);
     }
     // The pipes wet the floor, but not what is under a ledge.
     for (off, hit) in [(18.0, true), (54.0, false)] {

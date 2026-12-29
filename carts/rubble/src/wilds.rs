@@ -96,6 +96,7 @@ pub(crate) fn is_wild(lots: &[Lot], x: i32) -> bool {
 pub(crate) struct Dweller {
     pub who: Foe,
     pub elite: Option<Elite>,
+    pub great: bool,
     pub x: i32,
 }
 
@@ -123,8 +124,10 @@ pub(crate) fn dwellers(lay: &Lay) -> Vec<Dweller> {
             let x = (x + (i + 1) / 2 * if i % 2 == 0 { 17 } else { -17 }).clamp(x0 + 20, x0 + w - 20);
             let grand = i == 0 && strong > 1 && matches!(b.who, Foe::Wolf | Foe::Boar | Foe::Troll) && r.chance(16);
             let elite = grand.then(|| [Elite::Swift, Elite::Armored, Elite::Vampiric][r.range(0, 2) as usize]);
+            // Or a larger one, of whatever kind.
+            let great = i == 0 && elite.is_none() && strong > 1 && crate::great::of(b.who).is_some() && r.chance(10 + 2 * strong as u32);
             if i == 0 || lots.iter().all(|l| l.what.dry() || (l.x - x).abs() > l.half + 8) {
-                all.push(Dweller { who: b.who, elite, x });
+                all.push(Dweller { who: b.who, elite, great, x });
             }
         }
     };
@@ -167,7 +170,7 @@ pub(crate) fn dwellers(lay: &Lay) -> Vec<Dweller> {
     let calm = |x: i32| lots.iter().all(|l| !matches!(l.what, Mark::Stone | Mark::Village) || (l.x - x).abs() > CLEAR);
     for l in lots.iter().filter(|l| t.place() == Land::Mire && matches!(l.what, Mark::Pool | Mark::Boards)) {
         if calm(l.x) && (l.what == Mark::Boards || r.chance(45)) {
-            all.push(Dweller { who: Foe::Lurker, elite: None, x: l.x + r.range(-l.half / 3, l.half / 3) });
+            all.push(Dweller { who: Foe::Lurker, elite: None, great: strong > 1 && r.chance(18), x: l.x + r.range(-l.half / 3, l.half / 3) });
         }
     }
     all
@@ -203,7 +206,8 @@ pub(crate) fn settle(f: &mut Floor, i: usize) {
         }
         // In the room its head is in.
         if (0..ROOM_W).contains(&x) && (HEAD..ROOM_H + HEAD).contains(&y) {
-            room.put(d.elite.map_or(Thing::Foe(d.who), |e| Thing::Elite(d.who, e)), x.clamp(6, ROOM_W - 6), y);
+            let what = if d.great { Thing::Great(d.who) } else { d.elite.map_or(Thing::Foe(d.who), |e| Thing::Elite(d.who, e)) };
+            room.put(what, x.clamp(6, ROOM_W - 6), y);
         }
     }
 }
@@ -248,7 +252,9 @@ impl Run {
             let x = x as f32 - (side * i * 14) as f32;
             let g = &self.world.grid;
             let Some(y) = self.turf(x, py - 130.0, 0, 260).filter(|&y| y > y0 + 40 && y < y0 + h && g.holds(x as i32 - 10, y - 30, x as i32 + 10, y, 8)) else { continue };
-            let mut m = Mob::new(who, None, strength(lay.tract), x, y as f32);
+            let large = i == 0 && self.grand_guest(strength(lay.tract));
+            let make = if large { Mob::great } else { |k, d, x, y| Mob::new(k, None, d, x, y) };
+            let mut m = make(who, strength(lay.tract), x, y as f32);
             // On a slope, the wide ones stand a little higher.
             let up = (1..8).find(|up| !m.a.hits(&self.world.grid, m.a.x as i32, m.a.y as i32 - up, m.a.w, m.a.h));
             let Some(up) = up.filter(|_| self.world.grid.mat(x as i32, y) != BEDROCK) else { continue };

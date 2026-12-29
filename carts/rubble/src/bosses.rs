@@ -152,7 +152,7 @@ impl Run {
                     };
                     self.plan(m, n);
                 } else {
-                    self.chase(m, l, kit(m.kind).speed);
+                    self.chase(m, l, m.kit().speed);
                 }
             }
             Act::Wind => {
@@ -286,7 +286,7 @@ impl Run {
                     }
                     self.plan(m, n);
                 } else {
-                    self.chase(m, l, kit(m.kind).speed);
+                    self.chase(m, l, m.kit().speed);
                 }
             }
             Act::Wind if m.pick >= LURK => {
@@ -419,7 +419,7 @@ impl Run {
                     };
                     self.plan(m, n);
                 } else {
-                    self.chase(m, l, kit(m.kind).speed);
+                    self.chase(m, l, m.kit().speed);
                 }
             }
             Act::Wind => {
@@ -523,7 +523,7 @@ impl Run {
                     };
                     self.plan(m, n);
                 } else {
-                    self.chase(m, l, kit(m.kind).speed);
+                    self.chase(m, l, m.kit().speed);
                 }
             }
             Act::Wind => {

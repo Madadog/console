@@ -58,7 +58,7 @@ const TAG: &[u8; 4] = b"RBL2";
 const OLD: &[u8; 4] = b"RBL1";
 /// Goes up when things move in the lists that runs refer to: a run from
 /// before that can't be read.
-const RUN: u32 = 2;
+const RUN: u32 = 4;
 
 impl Best {
     /// Counts in what a finished run got to.

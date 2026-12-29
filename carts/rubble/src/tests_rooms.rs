@@ -116,12 +116,87 @@ fn sheet() {
     }
 }
 
+/// Draws rooms that belong to one kind of dungeon, and the rare ones: every
+/// layout, by itself and at its biggest, on a sheet for each theme. Run with
+/// `SHEET=folder cargo test signature -- --ignored`, and `ONLY=Geode` for one.
+#[test]
+#[ignore]
+fn signature_sheets() {
+    let dir = std::env::var("SHEET").unwrap();
+    let only = std::env::var("ONLY").unwrap_or_default();
+    let mut best = std::collections::BTreeMap::<String, (u32, i32, Route, Vec<usize>)>::new();
+    for i in 0..2400u32 {
+        let (depth, biome) = (2 + (i % 6) as i32, BIOMES[(i / 6) as usize % BIOMES.len()]);
+        let route = Route { biome, twist: Twist::Plain };
+        let f = Floor::new(i, depth, route);
+        for (k, r) in f.rooms.iter().enumerate() {
+            let own = r.theme == Theme::Rare || f.den.own.iter().any(|o| o.0 == r.theme && o.0 as usize > Theme::Colonnade as usize);
+            if !own || r.open & (LEFT | UP) != 0 || !format!("{:?}", r.theme).contains(&only) {
+                continue;
+            }
+            let mut cells = vec![k];
+            let (mut w, mut h) = (1, 1);
+            while f.rooms[k + w - 1].open & RIGHT != 0 {
+                w += 1;
+            }
+            while f.rooms[k + (h - 1) * f.w as usize].open & DOWN != 0 {
+                h += 1;
+            }
+            for c in 1..w * h {
+                cells.push(k + c / w * f.w as usize + c % w);
+            }
+            let name = format!("{:?}_{:02}_{}", r.theme, r.style, if w * h > 1 { format!("{w}x{h}") } else { String::new() });
+            best.entry(name).or_insert((i, depth, route, cells));
+        }
+    }
+    let list: Vec<_> = best.into_iter().collect();
+    std::thread::scope(|s| {
+        for part in 0..4 {
+            let (list, dir) = (&list, &dir);
+            s.spawn(move || {
+                for (name, (seed, depth, route, cells)) in list.iter().skip(part).step_by(4) {
+                    let mut run = on_floor(*seed, Class::Sword);
+                    (run.depth, run.route) = (*depth, *route);
+                    run.world = World::new(Floor::new(*seed, *depth, *route));
+                    run.arrive();
+                    let (a, b) = { let r = &run.world.floor.rooms; (&r[cells[0]], &r[*cells.last().unwrap()]) };
+                    let (x0, y0, w, h) = (a.x * ROOM_W, a.y * ROOM_H, (b.x - a.x + 1) * ROOM_W, (b.y - a.y + 1) * ROOM_H);
+                    let mut px = vec![[60u8, 56, 74]; (w * h) as usize];
+                    for &c in cells {
+                        let (x, y) = { let r = &run.world.floor.rooms[c]; (r.x * ROOM_W, r.y * ROOM_H) };
+                        run.world.focus((x + 128) as f32, (y + 96) as f32);
+                        for _ in 0..120 {
+                            run.world.step();
+                        }
+                        shoot(&run.world, x, y, ROOM_W, ROOM_H, |xx, yy, p| px[((y - y0 + yy) * w + x - x0 + xx) as usize] = p);
+                    }
+                    let mut dot = |a: Actor, c: [u8; 3]| {
+                        for i in 0..a.w * a.h {
+                            let (x, y) = (a.x as i32 - x0 + i % a.w, a.y as i32 - y0 + i / a.w);
+                            if (0..w).contains(&x) && (0..h).contains(&y) {
+                                px[(y * w + x) as usize] = c;
+                            }
+                        }
+                    };
+                    run.mobs.iter().for_each(|m| dot(m.a, [230, 60, 60]));
+                    run.sites.iter().for_each(|s| dot(Actor::new(s.x as f32, s.y as f32, 12, 12), [255, 0, 255]));
+                    run.loot.iter().for_each(|l| dot(l.1, [0, 255, 200]));
+                    let mut out = format!("P6 {w} {h} 255\n").into_bytes();
+                    out.extend(px.iter().flatten());
+                    std::fs::write(format!("{dir}/{name}.ppm"), out).unwrap();
+                }
+            });
+        }
+    });
+}
+
 // ------------------------------------------------------------------- the plans
 
-/// Every biome, twist and depth turns up among these.
+/// Every biome, twist and depth turns up among these, and then some that are
+/// past the way out.
 fn floors(n: u32) -> impl Iterator<Item = Floor> {
-    (0..n).map(|i| {
-        let depth = 1 + (i % LAST_FLOOR as u32) as i32;
+    (0..n + n / 3).map(move |i| {
+        let depth = if i < n { 1 + (i % LAST_FLOOR as u32) as i32 } else { LAST_FLOOR + 1 + (i % 7) as i32 };
         let route = Route { biome: BIOMES[(i / 7) as usize % BIOMES.len()], twist: TWISTS[(i + i / 7) as usize % TWISTS.len()] };
         Floor::new(i.wrapping_mul(7919) ^ 0xA5, depth, if depth == 1 && i % 2 == 0 { FIRST } else { route })
     })
@@ -154,10 +229,41 @@ fn doors_and_open_walls_meet() {
 }
 
 #[test]
+fn every_biome_has_its_dungeons_and_every_rare_room_turns_up() {
+    let (mut dens, mut rares, mut hubs, mut long, mut high) = (std::collections::HashMap::new(), std::collections::HashMap::new(), 0, 0, 0);
+    let (mut n, mut with) = (0, 0);
+    for f in floors(1960) {
+        *dens.entry(f.den.name).or_insert(0) += 1;
+        n += 1;
+        let v: Vec<&Room> = f.rooms.iter().filter(|r| r.theme == Theme::Rare).collect();
+        assert!(v.len() < 2, "{}", tag(&f));
+        for r in &v {
+            with += 1;
+            *rares.entry(r.style).or_insert(0) += 1;
+            // Nobody arrives there by a shaft.
+            assert!(r.doors & (UP | DOWN) == 0 && r.open == 0, "{}", tag(&f));
+        }
+        let hub = f.rooms.iter().any(|r| r.open & (RIGHT | DOWN) == RIGHT | DOWN && r.theme != Theme::Arena);
+        hubs += (hub && f.den.shape == Shape::Hub) as i32;
+        long += f.rooms.iter().any(|r| r.open == LEFT | RIGHT) as i32;
+        high += f.rooms.iter().any(|r| r.open == UP | DOWN) as i32;
+        for r in &f.rooms {
+            assert!(!f.den.own.iter().any(|o| o.0 == r.theme) || r.open == 0 || crate::rooms::is_wide(r.theme) || crate::rooms::is_tall(r.theme), "{}: {:?}", tag(&f), r.theme);
+        }
+    }
+    println!("{dens:?}\n{rares:?}\n{with} rare rooms on {n} floors, {hubs} hubs, {long} with a long hall, {high} with a high shaft");
+    assert_eq!(dens.len(), 27);
+    assert_eq!(rares.len(), crate::rares::RARES.len());
+    assert!(with * 100 > n * 20 && with * 100 < n * 50);
+    assert!(hubs > 100 && long > 100 && high > 60);
+}
+
+#[test]
 fn every_floor_has_its_sites_and_its_boss() {
     let (mut wells, mut tools, mut aside, mut n) = (0, 0, 0, 0);
     for f in floors(980) {
-        let site = |k: SiteKind| count_of(&f, |t| matches!(t, Thing::Site(s) if *s == k));
+        // What a rare room has is on top of that.
+        let site = |k: SiteKind| f.rooms.iter().filter(|r| r.theme != Theme::Rare).flat_map(|r| &r.things).filter(|t| matches!(t.0, Thing::Site(s) if s == k)).count();
         let proud = (f.route.twist == Twist::Proud) as usize;
         assert_eq!(site(SiteKind::Armory), 1 + proud, "{}", tag(&f));
         assert_eq!(site(SiteKind::Shop), (f.depth > 1) as usize, "{}", tag(&f));
@@ -178,7 +284,7 @@ fn every_floor_has_its_sites_and_its_boss() {
         let (sx, sy) = f.start_pos();
         for r in &f.rooms {
             for &(t, x, y) in &r.things {
-                if matches!(t, Thing::Foe(_) | Thing::Elite(..)) {
+                if matches!(t, Thing::Foe(_) | Thing::Elite(..) | Thing::Great(_)) {
                     assert!(r.theme != Theme::Start && ((x - sx).abs() > 120 || (y - sy).abs() > 60), "{}: {t:?} by the start", tag(&f));
                 }
             }
@@ -393,7 +499,9 @@ fn chains_hang_from_something_and_leave_head_room() {
 fn every_layout_settles() {
     let mut done = std::collections::HashSet::new();
     for f in floors(400) {
-        let new: Vec<usize> = (0..f.rooms.len()).filter(|&i| done.insert((f.rooms[i].theme, f.rooms[i].style, f.route.biome, if f.rooms[i].theme == Theme::Arena { f.depth } else { 0 }))).collect();
+        // Bosses' halls past the way out are the same as before it.
+        let old = |i: usize| f.rooms[i].theme == Theme::Arena && f.depth > LAST_FLOOR;
+        let new: Vec<usize> = (0..f.rooms.len()).filter(|&i| !old(i) && done.insert((f.rooms[i].theme, f.rooms[i].style, f.route.biome, if f.rooms[i].theme == Theme::Arena { f.depth } else { 0 }))).collect();
         if new.is_empty() {
             continue;
         }
@@ -417,14 +525,14 @@ fn every_layout_settles() {
 #[test]
 #[ignore]
 fn crowds() {
-    for depth in 1..=LAST_FLOOR {
+    for depth in 1..=LAST_FLOOR + 4 {
         let (mut pts, mut n, mut elites, mut rooms) = (0, 0, 0, 0);
         let mut kinds = std::collections::BTreeMap::new();
         for seed in 0..60 {
             let f = Floor::new(seed, depth, Route { biome: if depth == 1 { Biome::Keep } else { BIOMES[seed as usize % BIOMES.len()] }, twist: Twist::Plain });
             rooms += f.rooms.len();
             for (t, ..) in f.rooms.iter().flat_map(|r| &r.things) {
-                let (k, e) = match t { Thing::Foe(k) => (*k, false), Thing::Elite(k, _) => (*k, true), _ => continue };
+                let (k, e) = match t { Thing::Foe(k) => (*k, false), Thing::Elite(k, _) | Thing::Great(k) => (*k, true), _ => continue };
                 let cost = crate::people::CAST.iter().find(|c| c.foe == k).map_or(0, |c| c.cost);
                 pts += if e { cost * 2 } else { cost };
                 n += 1;
@@ -477,10 +585,40 @@ fn walks() {
     });
 }
 
+/// The same on floors below the King, one at a time.
+#[test]
+#[ignore]
+fn deep_walks() {
+    std::thread::scope(|s| {
+        for part in 0..4 {
+            s.spawn(move || {
+                for seed in (part..36).step_by(4) {
+                    let mut r = Run::on(Floor::new(seed, 8 + seed as i32 % 2 * 2, Route { biome: BIOMES[seed as usize % BIOMES.len()], twist: Twist::Plain }), CLASSES[seed as usize / 4 % CLASSES.len()]);
+                    // As strong as they would be by then, and no mortal.
+                    (r.p.max_hp, r.p.hp, r.p.level) = (1e5, 1e5, 16);
+                    r.p.boons = vec![Boon::Edge; 8];
+                    let mut bot = crate::bot::Bot::new(true);
+                    let mut t = 0;
+                    while t < 60 * 500 && !r.at_exit() && r.state != State::Won {
+                        bot.play(&mut r);
+                        r.p.hp = r.p.max_hp;
+                        t += 1;
+                    }
+                    let (x, y) = r.p.a.mid();
+                    let at = r.room().map(|r| (r.theme, r.style, x - (r.x * ROOM_W) as f32, y - (r.y * ROOM_H) as f32));
+                    println!("{seed} {:?} {:?}: {}s {}{at:?}", r.p.class, r.route.biome, t / 60, if t < 60 * 500 { "" } else { "LOST " });
+                    let Ok(dir) = std::env::var("SHEET") else { continue };
+                    snap(&r, &format!("{dir}/walk{seed}.ppm"), 400, 260);
+                }
+            });
+        }
+    });
+}
+
 #[test]
 #[ignore]
 fn how_long() {
-    for depth in [1, 4, 7] {
+    for depth in [1, 4, 7, 10] {
         let t = std::time::Instant::now();
         for seed in 0..50 {
             std::hint::black_box(Floor::new(seed, depth, Route { biome: BIOMES[seed as usize % BIOMES.len()], twist: Twist::Plain }));

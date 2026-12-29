@@ -2,7 +2,7 @@
 //! for what happened, and whether hands are on the keys or on a pad.
 
 use crate::game::*;
-use crate::gen::Foe;
+use crate::gen::{Foe, LAST_FLOOR};
 use crate::hud::shaded;
 use crate::icons::Icon;
 use crate::sfx;
@@ -346,7 +346,7 @@ impl Game {
         let mut n = 0;
         for m in &run.mobs {
             let (x, y) = ((m.a.x + m.a.w as f32 / 2.0) as i32, m.a.y as i32);
-            let secret = m.hidden() || m.kind == Foe::Mimic && m.act == Act::Hide;
+            let secret = m.hidden() || m.veiled() || m.kind == Foe::Mimic && m.act == Act::Hide;
             if secret || m.kind.is_boss() || x < cx - 20 || x > cx + W + 20 || y < cy - 10 || y > cy + H + 30 {
                 continue;
             }
@@ -354,8 +354,12 @@ impl Game {
                 rectfill(x - 8, y - 7, 16, 4, 0x140E1CC0);
                 rectfill(x - 7, y - 6, (m.hp / m.max_hp * 14.0).ceil() as i32, 2, BLOOD_RED);
             }
-            if let Some(e) = m.elite.filter(|_| m.awake) {
-                let half = text_width(e.name()) / 2;
+            let tag = match m.elite {
+                Some(e) => Some((e.name(), crate::foe_view::aura(e))),
+                None => m.great.then(|| (m.name(), 0xF0D8A0FF)),
+            };
+            if let Some((name, c)) = tag.filter(|_| m.awake) {
+                let half = text_width(name) / 2;
                 let mut ty = y - 14;
                 while taken[..n].iter().any(|t| (t.0 - x).abs() < t.2 + half + 2 && (t.1 - ty).abs() < 7) {
                     ty -= 7;
@@ -364,7 +368,7 @@ impl Game {
                     taken[n] = (x, ty, half);
                     n += 1;
                 }
-                shaded(e.name(), x - half, ty, crate::foe_view::aura(e));
+                shaded(name, x - half, ty, c);
             }
         }
     }
@@ -390,10 +394,11 @@ impl Game {
                     let t = run.tract();
                     let _ = match run.route.twist {
                         _ if t.depth == 0 => write!(s, "UNDER THE SKY"),
+                        crate::gen::Twist::Plain if t.depth > LAST_FLOOR => write!(s, "LAYER {}, BELOW THE KING", t.depth),
                         crate::gen::Twist::Plain => write!(s, "LAYER {}", t.depth),
                         w => write!(s, "LAYER {}, {}", t.depth, w.text().0),
                     };
-                    (if t.depth == 0 { t.place().name() } else { run.route.biome.text().0 }, PAPER)
+                    (if t.depth == 0 { t.place().name() } else { run.world.floor.den.name }, PAPER)
                 }
             };
             let y = 38;

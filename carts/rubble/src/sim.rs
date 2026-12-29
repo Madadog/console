@@ -343,6 +343,11 @@ impl Run {
                 continue;
             }
             let (x, y) = m.a.mid();
+            if m.raised() {
+                self.cues.push(Cue::Kill(x, y));
+                self.lay_out(&m);
+                continue;
+            }
             self.kills += 1;
             self.cues.push(Cue::Kill(x, y));
             self.lay_out(&m);
@@ -351,7 +356,7 @@ impl Run {
             self.passing(&m);
             // Of those that come by the handful, one has little on it.
             let tiny = m.kind == Foe::Scarab;
-            let coins = if m.kind.is_boss() { 120 } else if tiny { 1 } else { 2 + (kit(m.kind).hp / 12.0) as u32 + self.rng.range(0, 3) as u32 } * if m.elite.is_some() { 2 } else { 1 };
+            let coins = if m.kind.is_boss() { 120 } else if tiny { 1 } else { 2 + (m.kit().hp / 12.0) as u32 + self.rng.range(0, 3) as u32 } * if m.elite.is_some() { 2 } else { 1 };
             self.world.spray(x, y, COIN, coins, 110.0);
             let heal = worth::LEECH * self.p.has(Boon::Leech) as f32;
             if heal > 0.0 && self.p.hp > 0.0 {

@@ -566,10 +566,10 @@ impl Run {
             self.strike(i, heft(v), c * k, s * k * 0.5 - 60.0, true);
             self.mark_ball(b, true);
             // It goes on through the light ones, more so on a long chain.
-            let kind = self.mobs[i].kind;
-            let keep = if heavy(kind) { 0.35 } else { (0.82 + 0.06 * self.p.fit(Mod::Long) as f32).min(1.0) };
+            let heavy = self.mobs[i].heavy();
+            let keep = if heavy { 0.35 } else { (0.82 + 0.06 * self.p.fit(Mod::Long) as f32).min(1.0) };
             (b.vx, b.vy) = (b.vx * keep, b.vy * keep);
-            if heavy(kind) && self.mobs[i].hp > 0.0 {
+            if heavy && self.mobs[i].hp > 0.0 {
                 (b.vx, b.vy) = (-b.vx, -b.vy - 60.0);
                 self.send_home(b);
                 return true;
@@ -672,7 +672,7 @@ impl Run {
         if let Some(i) = self.ball_touches(b) {
             self.mobs[i].note_hit(b.id);
             let m = &self.mobs[i];
-            let light = !heavy(m.kind) && m.a.w * m.a.h < 200;
+            let light = !m.heavy() && m.a.w * m.a.h < 200;
             self.strike(i, HAUL[self.p.tier()].1, 0.0, 0.0, true);
             self.mark_ball(b, true);
             b.go(Way::Bite(Hold::Foe(light)));

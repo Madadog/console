@@ -9,10 +9,13 @@
 
 use crate::atlas::*;
 use crate::cells::*;
+pub use crate::dens::{Den, Shape, DENS};
 use crate::ops::*;
 use crate::people::*;
 pub use crate::props::{prop_cells, prop_size};
+use crate::rares::Rare;
 use crate::rooms::*;
+use crate::vast::{hardcore, join};
 
 pub const ROOM_W: i32 = 256;
 pub const ROOM_H: i32 = 192;
@@ -104,12 +107,54 @@ pub enum Theme {
     Sinkhole,
     /// Sandstone pillars that hold up more of it.
     Colonnade,
+    // Rooms that one kind of dungeon has to itself: see `dens.rs`.
+    /// Cells with bars, and pits with gratings.
+    Gaol,
+    /// A stair tower. Like the others marked so, it can be several cells high.
+    Tower,
+    /// Ore, rails and props.
+    Seam,
+    /// Crystal, in any direction. Tall.
+    Geode,
+    /// Water in stone troughs up high.
+    Aqueduct,
+    /// Idols and pools. Tall.
+    Sanctum,
+    /// Bins of powder on legs.
+    Silo,
+    /// Lava between columns of basalt. Tall.
+    Caldera,
+    /// Rows of the dead in the walls.
+    Niches,
+    /// A church of bones. Tall.
+    Nave,
+    /// Ice, and bridges of snow. Tall.
+    Crevasse,
+    /// A palace of ice.
+    Court,
+    /// Roots to climb. Tall.
+    Roots,
+    /// Honeycomb, not all of it empty.
+    Comb,
+    /// Weights and wheels. Tall.
+    Clock,
+    /// Belts above belts.
+    Assembly,
+    /// Traps, and a chamber. Tall.
+    Pyramid,
+    /// Houses under the sand.
+    Street,
+    /// Something that is met once in a while: see `rares.rs`. Its style says
+    /// which.
+    Rare,
     /// Sealed until every wave is beaten: then one relic of three.
     Trial,
     /// The rest of a boss's hall; its exit is in an `Exit`.
     Arena,
     /// Under the sky, or in the ground right under it.
     Open,
+    /// A great hall, past the last floor: see `vast.rs`.
+    Vast,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -216,13 +261,25 @@ pub enum Foe {
     Deer,
     Hare,
     Bird,
+    // Those below the King.
+    /// Cuts three times over, and leaps.
+    Reaver,
+    /// An eye whose stare burns through rock.
+    Gazer,
+    /// Raises the dead and keeps behind them.
+    Gravecaller,
+    /// Plated in front. Charges through walls.
+    Juggernaut,
+    /// Not to be seen until it strikes.
+    Stalker,
 }
 
-pub const FOES: [Foe; 40] = [
+pub const FOES: [Foe; 45] = [
     Foe::Slime, Foe::Skeleton, Foe::Bat, Foe::Imp, Foe::Brute, Foe::Archer, Foe::Spider, Foe::Bomber, Foe::Wraith, Foe::Golem,
     Foe::Burrower, Foe::Mimic, Foe::Guard, Foe::Shaman, Foe::Frost, Foe::Sporeling, Foe::Sentry, Foe::Hound, Foe::Coil, Foe::Scarab, Foe::Husk,
     Foe::Dervish, Foe::Warden, Foe::Queen, Foe::Smelter, Foe::King, Foe::Glutton, Foe::Worm, Foe::Engine,
     Foe::Wolf, Foe::Boar, Foe::Crow, Foe::Lurker, Foe::Skate, Foe::Wisp, Foe::Troll, Foe::Wight, Foe::Deer, Foe::Hare, Foe::Bird,
+    Foe::Reaver, Foe::Gazer, Foe::Gravecaller, Foe::Juggernaut, Foe::Stalker,
 ];
 
 impl Foe {
@@ -433,6 +490,8 @@ pub enum Thing {
     Torch,
     Potion,
     Elite(Foe, Elite),
+    /// A larger one: see `great.rs`.
+    Great(Foe),
     Site(SiteKind),
     /// A tool lying about.
     Tool(crate::arms::Tool),
@@ -498,6 +557,8 @@ pub struct Secret {
 
 pub struct Floor {
     pub route: Route,
+    /// What kind of dungeon it is.
+    pub den: &'static Den,
     pub depth: i32,
     pub seed: u32,
     /// Where it lies in the world, and what it joins.
@@ -542,18 +603,20 @@ fn back(d: u8) -> u8 {
 
 /// How the cells of a floor hang together, before anything is in them.
 pub(crate) struct Plan {
-    w: i32,
-    h: i32,
+    pub(crate) w: i32,
+    pub(crate) h: i32,
     doors: Vec<u8>,
     open: Vec<u8>,
     dist: Vec<i32>,
     path: Vec<bool>,
     /// Sides with a way out of the floor altogether.
     out: Vec<u8>,
-    start: usize,
-    exit: usize,
+    pub(crate) start: usize,
+    pub(crate) exit: usize,
     /// The cells of the boss's hall, the top left one first.
-    arena: Vec<usize>,
+    pub(crate) arena: Vec<usize>,
+    /// Those of the great chamber in the middle, if there is one.
+    hub: Vec<usize>,
 }
 
 impl Plan {
@@ -575,19 +638,19 @@ impl Plan {
     }
 
     /// Takes out the wall between two cells.
-    fn merge(&mut self, i: usize, d: u8) {
+    pub(crate) fn merge(&mut self, i: usize, d: u8) {
         self.join(i, d);
         let to = self.step(i, d).unwrap();
         self.open[i] |= d;
         self.open[to] |= back(d);
     }
 
-    fn new(r: &mut Rng, lay: &Lay) -> Plan {
+    fn new(r: &mut Rng, lay: &Lay, shape: Shape) -> Plan {
         let (w, h) = (lay.w, lay.h);
         let n = (w * h) as usize;
         let start = lay.from.col as usize;
         let exit = ((h - 1) * w + lay.gate.col) as usize;
-        let mut p = Plan { w, h, doors: vec![0; n], open: vec![0; n], dist: vec![i32::MAX; n], path: vec![false; n], out: vec![0; n], start, exit, arena: Vec::new() };
+        let mut p = Plan { w, h, doors: vec![0; n], open: vec![0; n], dist: vec![i32::MAX; n], path: vec![false; n], out: vec![0; n], start, exit, arena: Vec::new(), hub: Vec::new() };
         for (row, x, d) in [(lay.left, 0, LEFT), (lay.right, w - 1, RIGHT)] {
             if let Some(row) = row {
                 p.out[(row * w + x) as usize] |= d;
@@ -610,6 +673,10 @@ impl Plan {
             p.arena.extend([low, low + 1]);
             entry = Some(if right { (low, LEFT) } else { (low + 1, RIGHT) });
         }
+        // Great halls of another kind are further down.
+        if shape == Shape::Hub && lay.depth <= LAST_FLOOR {
+            p.set_hub(r, lay);
+        }
         // A maze by random depth-first search, then a few loops.
         let mut seen = vec![false; n];
         seen[p.start] = true;
@@ -618,20 +685,26 @@ impl Plan {
         }
         let mut path = vec![p.start];
         while let Some(&at) = path.last() {
-            let open: Vec<(u8, usize)> = [LEFT, RIGHT, LEFT, RIGHT, UP, DOWN].into_iter().filter_map(|d| p.step(at, d).filter(|&n| !seen[n]).map(|n| (d, n))).collect();
+            let open: Vec<(u8, usize)> = shape.leanings().iter().filter_map(|&d| p.step(at, d).filter(|&n| !seen[n]).map(|n| (d, n))).collect();
             if open.is_empty() {
                 path.pop();
                 continue;
             }
             let (d, to) = open[r.range(0, open.len() as i32 - 1) as usize];
             p.join(at, d);
+            if p.hub.contains(&to) {
+                // All of it is one room.
+                p.hub.iter().for_each(|&i| seen[i] = true);
+                path.extend(&p.hub);
+            }
             seen[to] = true;
             path.push(to);
         }
+        let loops = shape.loops();
         for i in 0..n {
             for d in [RIGHT, DOWN] {
                 if let Some(to) = p.step(i, d) {
-                    if r.chance(if d == RIGHT { 28 } else { 14 }) && !p.arena.contains(&i) && !p.arena.contains(&to) {
+                    if r.chance(if d == RIGHT { loops.0 } else { loops.1 }) && !p.arena.contains(&i) && !p.arena.contains(&to) {
                         p.join(i, d);
                     }
                 }
@@ -640,7 +713,15 @@ impl Plan {
         if let Some((i, d)) = entry {
             p.join(i, d);
         }
-        // Distances from the start.
+        p.measure();
+        p
+    }
+
+    /// Works out how far each cell is from the start, and the way to the exit.
+    pub(crate) fn measure(&mut self) {
+        let p = self;
+        p.dist.fill(i32::MAX);
+        p.path.fill(false);
         p.dist[p.start] = 0;
         let mut queue = vec![p.start];
         let mut i = 0;
@@ -663,12 +744,38 @@ impl Plan {
             at = DIRS.into_iter().filter(|d| p.doors[at] & d != 0).filter_map(|d| p.step(at, d)).find(|&n| p.dist[n] == p.dist[at] - 1).unwrap();
         }
         p.path[p.start] = true;
-        p
+    }
+
+    /// Merges a square of four cells, clear of everything that has to be where
+    /// it is, if there is room for one.
+    fn set_hub(&mut self, r: &mut Rng, lay: &Lay) {
+        let mut fits = Vec::new();
+        for y in 0..self.h - 1 {
+            // Never at a side: closets and fissures are there.
+            for x in 1..self.w - 2 {
+                let at = (y * self.w + x) as usize;
+                let cells = [at, at + 1, at + self.w as usize, at + self.w as usize + 1];
+                let over = |s: Option<Shaft>, row: i32| s.is_some_and(|s| row >= y && row <= y + 1 && (x..x + 2).contains(&s.col));
+                let free = |i: &usize| *i != self.start && *i != self.exit && !self.arena.contains(i);
+                if cells.iter().all(free) && !over(lay.sink, self.h - 1) && !over(lay.cave_in, 0) {
+                    fits.push(cells);
+                }
+            }
+        }
+        if fits.is_empty() {
+            return;
+        }
+        let c = fits[r.range(0, fits.len() as i32 - 1) as usize];
+        self.merge(c[0], RIGHT);
+        self.merge(c[2], RIGHT);
+        self.merge(c[0], DOWN);
+        self.merge(c[1], DOWN);
+        self.hub.extend(c);
     }
 
     /// Cells off the way to the exit, dead ends first.
     fn aside(&self) -> Vec<usize> {
-        let mut v: Vec<usize> = (0..self.doors.len()).filter(|&i| !self.path[i] && !self.arena.contains(&i)).collect();
+        let mut v: Vec<usize> = (0..self.doors.len()).filter(|&i| !self.path[i] && !self.arena.contains(&i) && !self.hub.contains(&i)).collect();
         v.sort_by_key(|&i| ((self.doors[i] | self.out[i]).count_ones(), -self.dist[i]));
         v
     }
@@ -739,10 +846,14 @@ impl Floor {
     fn begin(lay: Lay, seed: u32, route: Route) -> Works {
         let depth = lay.depth;
         let mut r = Rng::new(seed ^ (depth as u32).wrapping_mul(0x1357_9BDF));
-        let mut p = (0..5).map(|_| Plan::new(&mut r, &lay)).max_by_key(|p| p.score()).unwrap();
+        let den = Den::of(seed, route.biome, depth);
+        let mut p = (0..5).map(|_| Plan::new(&mut r, &lay, den.shape)).max_by_key(|p| p.score()).unwrap();
         let (w, h) = (p.w, p.h);
         let n = (w * h) as usize;
         let Route { biome, twist } = route;
+        // Where there is a hole in the floor or the roof.
+        let holes = [lay.rift.map(|c| (h - 1) * w + c), lay.crack, lay.sink.map(|s| (h - 1) * w + s.col), lay.cave_in.map(|s| s.col)];
+        let halls = if hardcore(depth) { join(&mut r, &mut p, &holes.iter().flatten().map(|i| *i as usize).collect::<Vec<_>>()) } else { Vec::new() };
 
         // Places to use go in dead ends off the way, where there are any.
         let mut themes: Vec<Option<Theme>> = vec![None; n];
@@ -751,11 +862,18 @@ impl Floor {
             themes[i] = Some(Theme::Arena);
         }
         themes[p.exit] = Some(Theme::Exit);
+        for &i in &p.hub {
+            themes[i] = den.tall();
+        }
+        for hall in &halls {
+            // Now and then a long one is a longer one of the usual kind.
+            let theme = if hall.len() == 3 && r.chance(40) { common(&mut r, biome, depth, true) } else { Theme::Vast };
+            hall.iter().for_each(|&i| themes[i] = Some(theme));
+        }
         let mut free = p.aside();
         free.extend((0..n).filter(|&i| p.path[i] && themes[i].is_none() && p.dist[i] > 1));
         // Nobody drops in on them, or has a hole in the floor.
-        let holes = [lay.rift.map(|c| (h - 1) * w + c), lay.crack, lay.sink.map(|s| (h - 1) * w + s.col), lay.cave_in.map(|s| s.col)];
-        free.retain(|&i| !holes.contains(&Some(i as i32)));
+        free.retain(|&i| themes[i].is_none() && !holes.contains(&Some(i as i32)));
         let mut wanted = vec![Theme::Armory];
         // Where no boss is in the way, something else tests the player.
         if depth > 1 && p.arena.is_empty() {
@@ -780,17 +898,41 @@ impl Floor {
         for i in (1..n).rev() {
             order.swap(i, r.range(0, i as i32) as usize);
         }
-        let (mut big, mut quota) = (vec![], 2 + (depth > 1) as i32 + (depth > 4) as i32);
-        for i in order {
-            for d in if r.chance(35) { [DOWN, RIGHT] } else { [RIGHT, DOWN] } {
+        let (more, down) = den.shape.merges();
+        // The great halls past the last floor are in place of more of these.
+        let more = if depth > LAST_FLOOR { 0 } else { more };
+        let (mut big, mut quota) = (halls, 2 + (depth > 1) as i32 + (depth > 4) as i32 + more);
+        for &i in &order {
+            for d in if r.chance(down) { [DOWN, RIGHT] } else { [RIGHT, DOWN] } {
+                if down == 0 && d == DOWN {
+                    continue;
+                }
                 let Some(to) = p.step(i, d) else { continue };
                 if quota > 0 && p.doors[i] & d != 0 && themes[i].is_none() && themes[to].is_none() {
                     p.merge(i, d);
-                    let theme = if d == DOWN { Theme::Chasm } else { common(&mut r, biome, depth, true) };
-                    (themes[i], themes[to]) = (Some(theme), Some(theme));
-                    big.push(vec![i, to]);
+                    let mut cells = vec![i, to];
+                    let theme = if d == RIGHT { den.room(&mut r, biome, depth, true) } else { den.tall().filter(|_| r.chance(75)).unwrap_or(Theme::Chasm) };
+                    // Halls and towers go on for a third.
+                    let long = if d == RIGHT { den.shape == Shape::Halls } else { den.shape == Shape::Towers && theme != Theme::Chasm };
+                    if let Some(end) = p.step(to, d).filter(|&e| long && p.doors[to] & d != 0 && themes[e].is_none() && r.chance(65)) {
+                        p.merge(to, d);
+                        cells.push(end);
+                    }
+                    for &i in &cells {
+                        themes[i] = Some(theme);
+                    }
+                    big.push(cells);
                     quota -= 1;
                 }
+            }
+        }
+        // Once in a while there is something else: off the way, if it can be, and
+        // never where a shaft would go through the middle of it.
+        let mut style = 0;
+        if let Some(what) = Rare::of(&mut r, &lay, biome) {
+            let fits = |i: &&usize| themes[**i].is_none() && p.dist[**i] > 1 && p.doors[**i] & (UP | DOWN) == 0 && !holes.contains(&Some(**i as i32));
+            if let Some(&i) = order.iter().filter(fits).min_by_key(|i| p.path[**i]) {
+                (themes[i], style) = (Some(Theme::Rare), what as i32);
             }
         }
         let mut last = Theme::Start;
@@ -798,8 +940,8 @@ impl Floor {
             .map(|i| {
                 let theme = themes[i].unwrap_or_else(|| {
                     // Not the same twice running.
-                    let t = common(&mut r, biome, depth, false);
-                    if t == last { common(&mut r, biome, depth, false) } else { t }
+                    let t = den.room(&mut r, biome, depth, false);
+                    if t == last { den.room(&mut r, biome, depth, false) } else { t }
                 });
                 last = theme;
                 Room {
@@ -808,7 +950,7 @@ impl Floor {
                     doors: p.doors[i] | p.out[i],
                     open: p.open[i],
                     theme,
-                    style: 0,
+                    style: if theme == Theme::Rare { style } else { 0 },
                     dist: p.dist[i],
                     on_path: p.path[i],
                     pits: false,
@@ -823,6 +965,9 @@ impl Floor {
             .collect();
         if !p.arena.is_empty() {
             big.push(p.arena.clone());
+        }
+        if !p.hub.is_empty() {
+            big.push(p.hub.clone());
         }
         for i in 0..n {
             if !big.iter().any(|b| b.contains(&i)) {
@@ -839,7 +984,7 @@ impl Floor {
         }
         let sealed = lay.keeper.is_some();
         let arrive = (rooms[p.start].x * ROOM_W + lay.from.x, rooms[p.start].y * ROOM_H + FLOOR);
-        let mut f = Floor { route, depth, seed, lay, w, h, rooms, start: p.start, exit: p.exit, arrive, well: None, cracks: Vec::new(), secrets: Vec::new(), gaps: Vec::new(), sealed, backs: Vec::new() };
+        let mut f = Floor { route, den, depth, seed, lay, w, h, rooms, start: p.start, exit: p.exit, arrive, well: None, cracks: Vec::new(), secrets: Vec::new(), gaps: Vec::new(), sealed, backs: Vec::new() };
         links.dig(&mut r, &p, &mut f.rooms, biome);
         links.carve(&mut r, &mut f);
         f.open_up();
@@ -1114,7 +1259,7 @@ struct Links {
 
 /// Rooms that hold a place to use, and are left as they are.
 fn is_quiet(t: Theme) -> bool {
-    matches!(t, Theme::Start | Theme::Exit | Theme::Arena | Theme::Shop | Theme::Armory | Theme::Shrine | Theme::Trial)
+    matches!(t, Theme::Start | Theme::Exit | Theme::Arena | Theme::Shop | Theme::Armory | Theme::Shrine | Theme::Trial | Theme::Rare)
 }
 
 impl Links {
@@ -1144,7 +1289,7 @@ impl Links {
         }
         // The fissure is behind the outermost wall.
         l.closets.extend(lay.rift.map(|c| (((p.h - 1) * p.w + c) as usize, if c == 0 { LEFT } else { RIGHT })));
-        let fits = |i: usize, d: u8| !is_quiet(rooms[i].theme) && (rooms[i].doors | busy[i] | rooms[i].high) & d == 0 && !(rooms[i].theme == Theme::Chasm && rooms[i].open & DOWN != 0);
+        let fits = |i: usize, d: u8| !is_quiet(rooms[i].theme) && (rooms[i].doors | busy[i] | rooms[i].high) & d == 0 && !(is_tall(rooms[i].theme) && rooms[i].open & DOWN != 0) && !(rooms[i].theme == Theme::Vast && rooms[i].open & (UP | DOWN) != 0);
         let mut spots: Vec<(usize, u8)> = (0..rooms.len()).flat_map(|i| [(i, LEFT), (i, RIGHT)]).filter(|&(i, d)| fits(i, d) && l.closets.iter().all(|c| c.0 != i)).collect();
         let mut want = 1 + (lay.depth > 2) as usize + r.chance(50) as usize;
         while want > 0 && !spots.is_empty() {

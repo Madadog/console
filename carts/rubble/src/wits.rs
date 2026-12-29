@@ -7,10 +7,13 @@ use crate::sim::*;
 use crate::world::*;
 use rapier2d::prelude::Vector;
 
+/// The `pick` of a champion whose second swing it is.
+const AGAIN: u32 = 3;
+
 impl Run {
     pub(crate) fn think(&mut self, m: &mut Mob, l: &Look) {
         m.t += 1;
-        let turns = !matches!(m.kind, Foe::Guard | Foe::Bat | Foe::Crow) && !m.kind.is_boss() && !m.kind.tame();
+        let turns = !matches!(m.kind, Foe::Guard | Foe::Bat | Foe::Crow | Foe::Juggernaut) && !m.kind.is_boss() && !m.kind.tame();
         if m.act == Act::Roam && turns && (l.sees || l.d < 40.0) {
             m.a.face = l.toward;
         }
@@ -53,6 +56,11 @@ impl Run {
             Foe::Troll => self.troll(m, l),
             Foe::Wight => self.wight(m, l),
             Foe::Deer | Foe::Hare | Foe::Bird => self.shy(m, l),
+            Foe::Reaver => self.reaver(m, l),
+            Foe::Gazer => self.gazer(m, l),
+            Foe::Gravecaller => self.gravecaller(m, l),
+            Foe::Juggernaut => self.juggernaut(m, l),
+            Foe::Stalker => self.stalker(m, l),
         }
     }
 
@@ -102,7 +110,7 @@ impl Run {
             Some(Elite::Frosted) => COLD,
             _ => 0,
         };
-        self.shots.push(Shot { kind, x, y, vx, vy, life, id, foe: true, dmg: dmg * self.sting() });
+        self.shots.push(Shot { kind, x, y, vx, vy, life, id, foe: true, dmg: dmg * m.bite() * self.sting() });
         self.cues.push(Cue::Shoot);
     }
 
@@ -112,6 +120,14 @@ impl Run {
         let (x, y) = (m.a.mid().0, m.a.mid().1 - 2.0);
         let t = (dx.hypot(dy) / v).max(0.12);
         self.shoot(m, kind, x, y, dx / t, dy / t - 0.5 * shot_pull(kind) * t, 220, dmg);
+    }
+
+    /// The same, and for a great one two more to either side.
+    fn fan(&mut self, m: &Mob, kind: ShotKind, (dx, dy): (f32, f32), v: f32, dmg: f32) {
+        let side: &[f32] = m.if_great(&[-0.24, 0.0, 0.24], &[0.0]);
+        for (s, c) in side.iter().map(|a| a.sin_cos()) {
+            self.lob(m, kind, dx * c - dy * s, dy * c + dx * s, v, dmg);
+        }
     }
 
     /// Throws a body so that it comes down (`dx`, `dy`) from where it is.
@@ -138,11 +154,17 @@ impl Run {
             return;
         }
         m.a.vx *= 0.7;
+        if m.great && m.phase == 1 {
+            // It comes down hard.
+            m.phase = 0;
+            self.ripple(m.a.mid().0, m.a.y + m.a.h as f32, &[-1.0, 1.0], 17.0, 1);
+        }
         // Big ones wait longer and jump further.
         if m.t as f32 * self.pace(m) < 40.0 + (m.pick % 26) as f32 + 14.0 * (m.size - 1.0) {
             return;
         }
         m.t = 0;
+        m.phase = m.great as u8;
         m.pick = self.rng.next() >> 4;
         let step = if l.dx.abs() < 60.0 && l.dy.abs() < 24.0 { None } else { self.hunt.nav.step(&m.a) };
         let toward = step.map_or(l.toward, |s| (s.x - m.a.mid().0).signum());
@@ -158,7 +180,7 @@ impl Run {
         if self.hunt.nav.safe(&m.a, toward, 44.0, 400.0) {
             // Down on top of them, not over them.
             let v = if step.is_none() { (l.dx.abs() * 1.8).clamp(24.0, 1e3) } else { 1e3 };
-            m.a.vx = toward * v.min(kit(Foe::Slime).speed * 1.25 * self.pace(m).max(0.5));
+            m.a.vx = toward * v.min(m.kit().speed * 1.25 * self.pace(m).max(0.5));
         } else {
             m.a.vx = 0.0;
         }
@@ -167,7 +189,7 @@ impl Run {
     }
 
     pub(crate) fn skeleton(&mut self, m: &mut Mob, l: &Look) {
-        let speed = kit(m.kind).speed;
+        let speed = m.kit().speed;
         match m.act {
             Act::Roam => {
                 let swung = self.p.swing.is_some_and(|s| s.t <= 2);
@@ -212,7 +234,13 @@ impl Run {
                 if m.t <= 6 && self.in_front(m, 21.0, 16.0) {
                     self.maul(m, 12.0, m.a.face * 130.0, -80.0);
                 }
-                if self.beat(m, 32) {
+                if m.great && m.pick != AGAIN && self.beat(m, 14) {
+                    // And back again with the same swing.
+                    m.pick = AGAIN;
+                    m.a.face = l.toward;
+                    self.begin(m, Act::Wind);
+                    m.t = 6;
+                } else if self.beat(m, 32) {
                     let back = m.pick % 3 == 0;
                     self.begin(m, if back { Act::Back } else { Act::Roam });
                 }
@@ -221,7 +249,7 @@ impl Run {
     }
 
     fn bat(&mut self, m: &mut Mob, l: &Look) {
-        let speed = kit(Foe::Bat).speed * self.pace(m);
+        let speed = m.kit().speed * self.pace(m);
         let fly = |m: &mut Mob, tx: f32, ty: f32, v: f32, k: f32| {
             let n = tx.hypot(ty).max(1.0);
             m.a.vx += (tx / n * v - m.a.vx) * k;
@@ -269,7 +297,7 @@ impl Run {
                 m.a.face = l.toward;
                 if self.beat(m, 22) {
                     let (dx, dy) = self.lead(l, l.d / 190.0);
-                    self.lob(m, ShotKind::Fire, dx, dy, 190.0, 10.0);
+                    self.fan(m, ShotKind::Fire, (dx, dy), 190.0, 10.0);
                     // Deeper down, they throw twice.
                     let again = self.depth >= 3 && m.pick % 2 == 0;
                     m.pick = m.pick / 2 * 2 + 1;
@@ -278,7 +306,7 @@ impl Run {
                 }
             }
             _ => {
-                self.keep_off(m, l, 66.0, 125.0, kit(m.kind).speed);
+                self.keep_off(m, l, 66.0, 125.0, m.kit().speed);
                 if m.t > 70 && l.d < 180.0 && l.sees && m.a.ground {
                     if m.t < 80 {
                         m.pick = self.rng.next() >> 4;
@@ -309,7 +337,7 @@ impl Run {
                     m.wait = 170;
                     self.begin(m, Act::Wind);
                 } else {
-                    self.chase(m, l, kit(m.kind).speed);
+                    self.chase(m, l, m.kit().speed);
                 }
             }
             Act::Wind => {
@@ -322,7 +350,12 @@ impl Run {
                             let from = self.world.bodies[s].as_ref().map_or((x, y), |b| (b.pose.x, b.pose.y));
                             self.hurl(s, tx + x - from.0, ty + y - from.1);
                         }
-                        _ => self.slam(m, 20.0, 12.0, 22.0),
+                        _ => {
+                            self.slam(m, 20.0, 12.0, 22.0);
+                            if m.great {
+                                self.ripple(x, m.a.y + m.a.h as f32, &[m.a.face], 46.0, 3);
+                            }
+                        }
                     }
                     m.crushed = 30;
                     self.begin(m, Act::Strike);
@@ -346,7 +379,7 @@ impl Run {
                 }
                 if self.beat(m, 34) {
                     let (dx, dy) = m.aim;
-                    self.lob(m, ShotKind::Dart, dx, dy, 300.0, 11.0);
+                    self.fan(m, ShotKind::Dart, (dx, dy), 300.0, 11.0);
                     if self.depth >= 4 {
                         self.lob(m, ShotKind::Dart, dx, dy - 16.0, 270.0, 11.0);
                     }
@@ -354,13 +387,13 @@ impl Run {
                 }
             }
             Act::Strike => {
-                self.keep_off(m, l, 80.0, 170.0, kit(m.kind).speed * 0.7);
+                self.keep_off(m, l, 80.0, 170.0, m.kit().speed * 0.7);
                 if self.beat(m, 46) {
                     self.begin(m, Act::Roam);
                 }
             }
             _ => {
-                self.keep_off(m, l, 76.0, 165.0, kit(m.kind).speed);
+                self.keep_off(m, l, 76.0, 165.0, m.kit().speed);
                 if m.t > 24 && l.sees && l.d < 230.0 && m.a.ground {
                     self.begin(m, Act::Wind);
                 }
@@ -399,7 +432,7 @@ impl Run {
     }
 
     fn spider(&mut self, m: &mut Mob, l: &Look) {
-        let speed = kit(m.kind).speed;
+        let speed = m.kit().speed;
         match m.act {
             Act::Hide => {
                 let v = if l.dx.abs() > 8.0 { l.toward * speed * 0.7 * self.pace(m) } else { 0.0 };
@@ -451,7 +484,7 @@ impl Run {
             Act::Charge => {
                 if m.a.overlaps(&self.p.a, 1.0) {
                     if self.maul(m, 9.0, m.a.vx.signum() * 90.0, -70.0) {
-                        self.afflict_player(Effect::Poison, 100);
+                        self.afflict_player(Effect::Poison, m.if_great(220, 100));
                     }
                     m.a.vx *= -0.4;
                     self.begin(m, Act::Strike);
@@ -490,11 +523,11 @@ impl Run {
     fn web_at(&mut self, m: &mut Mob, l: &Look) {
         m.wait = 230;
         let (dx, dy) = self.lead(l, l.d / 210.0);
-        self.lob(m, ShotKind::Web, dx, dy, 210.0, 3.0);
+        self.fan(m, ShotKind::Web, (dx, dy), 210.0, 3.0);
     }
 
     fn bomber(&mut self, m: &mut Mob, l: &Look) {
-        let speed = kit(m.kind).speed;
+        let speed = m.kit().speed;
         match m.act {
             Act::Wind => {
                 m.a.vx *= 0.8;
@@ -507,6 +540,11 @@ impl Run {
                         let (x, y) = (m.a.mid().0, m.a.y - 8.0);
                         m.crushed = 30;
                         self.lit_keg(x, y, (dx / t).clamp(-260.0, 260.0), (dy + 8.0) / t - 0.5 * GRAVITY * self.world.floor.gravity() * t, 96);
+                        if m.great {
+                            // The next one a little further, and later.
+                            let t = t * 1.25;
+                            self.lit_keg(x - m.a.face * 6.0, y, (dx * 1.3 / t).clamp(-280.0, 280.0), (dy + 8.0) / t - 0.5 * GRAVITY * self.world.floor.gravity() * t, 124);
+                        }
                         self.cues.push(Cue::Shoot);
                         self.begin(m, Act::Strike);
                     } else {
@@ -520,7 +558,7 @@ impl Run {
                 let (x, y) = m.a.mid();
                 if m.t > 130 || l.d < 17.0 && m.t > 12 {
                     m.hp = 0.0;
-                    self.world.explode(x, y, 28.0);
+                    self.world.explode(x, y, m.if_great(38.0, 28.0));
                 }
             }
             Act::Strike => self.rest(m, 40),
@@ -540,7 +578,7 @@ impl Run {
     }
 
     fn wraith(&mut self, m: &mut Mob, l: &Look) {
-        let speed = kit(m.kind).speed * self.pace(m);
+        let speed = m.kit().speed * self.pace(m);
         let drift = |m: &mut Mob, tx: f32, ty: f32, v: f32, k: f32| {
             let n = tx.hypot(ty);
             let v = v.min(n * 3.0);
@@ -564,6 +602,13 @@ impl Run {
                         m.t = 22;
                     }
                 } else {
+                    // `poise`: a dread that has turned round once already.
+                    if m.great && m.poise == 0.0 && m.t > 34 {
+                        m.poise = 1.0;
+                        self.begin(m, Act::Wind);
+                        m.t = 6;
+                        return;
+                    }
                     // Solid and spent: the time to hit it.
                     drift(m, 0.0, 0.0, 0.0, 0.16);
                     if self.beat(m, 78) {
@@ -572,6 +617,7 @@ impl Run {
                 }
             }
             Act::Back => {
+                m.poise = 0.0;
                 drift(m, -l.dx, -l.dy - 40.0, speed * 1.4, 0.07);
                 if m.t > 60 {
                     self.begin(m, Act::Roam);
@@ -599,7 +645,7 @@ impl Run {
                     m.pick = 1;
                     self.begin(m, Act::Wind);
                 } else {
-                    self.chase(m, l, kit(m.kind).speed);
+                    self.chase(m, l, m.kit().speed);
                 }
             }
             Act::Wind => {
@@ -607,6 +653,9 @@ impl Run {
                 if self.beat(m, 42) {
                     if m.pick == 0 {
                         self.slam(m, 21.0, 17.0, 24.0);
+                        if m.great {
+                            self.ripple(m.a.mid().0, m.a.y + m.a.h as f32, &[-1.0, 1.0], 46.0, 3);
+                        }
                     } else {
                         // Tears a lump out of itself.
                         m.wait = 260;
@@ -615,6 +664,9 @@ impl Run {
                         if let Some(s) = self.world.add_body(w, h, cells, Place::at(x, y), Vector::ZERO, m.a.face * 4.0, Some(Prop::Boulder)) {
                             let (dx, dy) = self.lead(l, 0.4);
                             self.hurl(s, dx, dy + 14.0);
+                        }
+                        if m.great {
+                            self.bring_down();
                         }
                         m.crushed = 30;
                     }
@@ -648,7 +700,7 @@ impl Run {
                 m.a.face = l.toward;
                 if self.ticks.is_multiple_of(4) {
                     let s = m.a.vx.hypot(m.a.vy).max(1.0);
-                    self.world.carve(x + m.a.vx / s * 4.0, y + m.a.vy / s * 4.0, 5.0, 3, -m.a.vx * 0.3, 0.0);
+                    self.world.carve(x + m.a.vx / s * 4.0, y + m.a.vy / s * 4.0, m.if_great(7.0, 5.0), 3, -m.a.vx * 0.3, 0.0);
                 }
                 // The ground stirs above it.
                 m.aim = (x, (0..40).map(|d| y as i32 - d).find(|&r| m.t > 1 && !self.earthy(x, r as f32) && !matches!(self.world.grid.kind(x as i32, r), Kind::Gas | Kind::Empty) || self.world.grid.mat(x as i32, r) == EMPTY && r < y as i32 - 7).unwrap_or(y as i32 - 14) as f32);
@@ -671,13 +723,16 @@ impl Run {
                     let top = m.aim.1.min(y - 6.0).max(y - 40.0);
                     let mut r = y;
                     while r > top - 4.0 {
-                        self.world.carve(x, r, 7.0, 3, 0.0, -140.0);
+                        self.world.carve(x, r, m.if_great(11.0, 7.0), 3, 0.0, -140.0);
                         r -= 6.0;
                     }
                     m.a.vy = -(2.0 * GRAVITY * 1.15 * (y - top + 30.0)).sqrt();
                     m.a.vx = l.dx.clamp(-20.0, 20.0) * 1.5;
                     self.begin(m, Act::Charge);
                     self.fx.push(Fx::Crack(x, top, 40));
+                    if m.great {
+                        self.ripple(x, m.aim.1, &[-1.0, 1.0], 20.0, 2);
+                    }
                 }
             }
             Act::Charge => {
@@ -709,7 +764,7 @@ impl Run {
                 // Digging in.
                 (m.a.vx, m.a.vy) = (0.0, 38.0);
                 if m.t % 4 == 0 {
-                    self.world.carve(x, y + 5.0, 7.0, 3, 0.0, -70.0);
+                    self.world.carve(x, y + 5.0, m.if_great(11.0, 7.0), 3, 0.0, -70.0);
                 }
                 if m.t > 32 {
                     self.begin(m, Act::Hide);
@@ -722,7 +777,7 @@ impl Run {
                 } else if m.a.ground && m.t > 110 && self.earthy(x, feet + 2.0) && self.earthy(x - 5.0, feet + 12.0) && self.earthy(x + 5.0, feet + 12.0) {
                     self.begin(m, Act::Back);
                 } else {
-                    self.chase(m, l, kit(m.kind).speed);
+                    self.chase(m, l, m.kit().speed);
                 }
             }
         }
@@ -751,12 +806,19 @@ impl Run {
                     self.begin(m, Act::Strike);
                 }
             }
+            // A strongbox snaps twice: `poise` says whether it has.
+            Act::Strike if m.great && m.poise == 0.0 && m.t > 12 && m.a.ground => {
+                m.poise = 1.0;
+                self.begin(m, Act::Wind);
+                m.t = 4;
+            }
             Act::Strike => self.rest(m, 38),
             _ => {
                 if l.d < 80.0 && l.dy.abs() < 34.0 && m.a.ground && m.t > 26 && l.sees {
+                    m.poise = 0.0;
                     self.begin(m, Act::Wind);
                 } else {
-                    self.chase(m, l, kit(m.kind).speed);
+                    self.chase(m, l, m.kit().speed);
                 }
             }
         }
@@ -787,7 +849,7 @@ impl Run {
                     self.begin(m, Act::Wind);
                 } else {
                     let face = m.a.face;
-                    self.chase(m, l, kit(m.kind).speed);
+                    self.chase(m, l, m.kit().speed);
                     if l.d < 60.0 {
                         m.a.face = face;
                     }
@@ -806,9 +868,9 @@ impl Run {
             Act::Charge => {
                 // Behind the shield.
                 if self.hunt.nav.safe(&m.a, m.a.face, 20.0, 60.0) {
-                    m.a.vx = m.a.face * 155.0;
+                    m.a.vx = m.a.face * m.if_great(185.0, 155.0);
                 }
-                if self.in_front(m, 6.0, 16.0) && self.maul(m, 10.0, m.a.face * 230.0, -110.0) || m.t > 34 || m.a.wall != 0 {
+                if self.in_front(m, 6.0, 16.0) && self.maul(m, 10.0, m.a.face * 230.0, -110.0) || m.t > m.if_great(50, 34) || m.a.wall != 0 {
                     self.begin(m, Act::Strike);
                     m.t = 8;
                 }
@@ -840,7 +902,7 @@ impl Run {
                         for i in 0..self.mobs.len() {
                             let o = &mut self.mobs[i];
                             if near(o) {
-                                let share = if o.kind.is_boss() { 0.04 } else { 0.3 };
+                                let share = if o.kind.is_boss() { 0.04 } else { m.if_great(0.45, 0.3) };
                                 o.hp = (o.hp + o.max_hp * share).min(o.max_hp);
                                 (o.haste, o.awake) = (300, true);
                                 let to = o.a.mid();
@@ -851,15 +913,18 @@ impl Run {
                         self.cues.push(Cue::Heal);
                     } else {
                         m.wait = m.wait.max(90);
-                        let d = l.d.max(1.0);
-                        self.shoot(m, ShotKind::Orb, x, y - 8.0, l.dx / d * 60.0, l.dy / d * 60.0 - 30.0, 230, 9.0);
+                        let (d, side) = (l.d.max(1.0), m.if_great(1, 0));
+                        for i in -side..=side {
+                            let k = i as f32 * 55.0;
+                            self.shoot(m, ShotKind::Orb, x, y - 8.0, (l.dx * 60.0 - l.dy * k) / d, (l.dy * 60.0 + l.dx * k) / d - 30.0, 230, 9.0);
+                        }
                     }
                     self.begin(m, Act::Strike);
                 }
             }
             Act::Strike => self.rest(m, 34),
             _ => {
-                self.keep_off(m, l, 90.0, 150.0, kit(m.kind).speed);
+                self.keep_off(m, l, 90.0, 150.0, m.kit().speed);
                 if m.t < 40 || !m.a.ground {
                     return;
                 }
@@ -887,17 +952,19 @@ impl Run {
                 if self.beat(m, if m.pick == 0 { 28 } else { 36 }) {
                     if m.pick == 0 {
                         let a = l.dy.atan2(l.dx);
-                        for k in [-0.2f32, 0.0, 0.2] {
+                        let all: &[f32] = m.if_great(&[-0.4, -0.2, 0.0, 0.2, 0.4], &[-0.2, 0.0, 0.2]);
+                        for k in all {
                             let (s, c) = (a + k).sin_cos();
                             self.shoot(m, ShotKind::Shard, x + c * 6.0, y - 3.0 + s * 6.0, c * 190.0, s * 190.0, 120, 8.0);
                         }
                     } else {
                         // A burst of cold all round.
                         m.wait = 200;
-                        self.freeze_water(x, y, 40);
+                        let r = m.if_great(58.0, 42.0);
+                        self.freeze_water(x, y, r as i32 - 2);
                         self.world.spray(x, y, SNOW, 20, 170.0);
-                        self.hunt.gleams.push((Gleam::Ring(42.0), (x, y), (x, y), 14));
-                        if l.d < 42.0 && self.maul(m, 9.0, l.toward * 160.0, -100.0) {
+                        self.hunt.gleams.push((Gleam::Ring(r), (x, y), (x, y), 14));
+                        if l.d < r && self.maul(m, 9.0, l.toward * 160.0, -100.0) {
                             self.afflict_player(Effect::Chill, 170);
                         }
                     }
@@ -906,14 +973,14 @@ impl Run {
             }
             Act::Strike => self.rest(m, 40),
             _ => {
-                if l.d < 40.0 && m.wait == 0 && m.a.ground {
+                if l.d < m.if_great(54.0, 40.0) && m.wait == 0 && m.a.ground {
                     m.pick = 1;
                     self.begin(m, Act::Wind);
                 } else if m.t > 60 && l.sees && l.d < 190.0 && m.a.ground {
                     m.pick = 0;
                     self.begin(m, Act::Wind);
                 } else {
-                    self.keep_off(m, l, 60.0, 130.0, kit(m.kind).speed);
+                    self.keep_off(m, l, 60.0, 130.0, m.kit().speed);
                 }
             }
         }
@@ -925,8 +992,8 @@ impl Run {
                 m.a.vx *= 0.8;
                 if self.beat(m, 34) {
                     let (x, y) = m.a.mid();
-                    self.world.spray(x, y - 4.0, SPORE, 46, 120.0);
-                    if l.d < 30.0 && self.maul(m, 8.0, l.toward * 110.0, -80.0) {
+                    self.world.spray(x, y - 4.0, SPORE, m.if_great(90, 46), m.if_great(170.0, 120.0));
+                    if l.d < m.if_great(42.0, 30.0) && self.maul(m, 8.0, l.toward * 110.0, -80.0) {
                         self.afflict_player(Effect::Poison, 90);
                     }
                     self.begin(m, Act::Strike);
@@ -934,10 +1001,10 @@ impl Run {
             }
             Act::Strike => self.rest(m, 50),
             _ => {
-                if l.d < 27.0 && m.a.ground {
+                if l.d < m.if_great(38.0, 27.0) && m.a.ground {
                     self.begin(m, Act::Wind);
                 } else {
-                    self.chase(m, l, kit(m.kind).speed);
+                    self.chase(m, l, m.kit().speed);
                 }
             }
         }

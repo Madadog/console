@@ -4,6 +4,7 @@
 use crate::cells::*;
 use crate::foes::kit;
 use crate::gen::*;
+use crate::great;
 use crate::ops::*;
 
 /// A finished room as painted, for finding places in it.
@@ -250,7 +251,7 @@ const fn cast(foe: Foe, cost: i32, from: i32, weight: [u32; 9]) -> Cast {
     Cast { foe, cost, from, weight }
 }
 
-pub const CAST: [Cast; 21] = [
+pub const CAST: [Cast; 26] = [
     //                                keep cave sunk fire bone ice fungal clock buried
     cast(Foe::Slime,     2, 1, [5, 3, 8, 1, 0, 3, 6, 1, 0]),
     cast(Foe::Skeleton,  3, 1, [8, 2, 4, 4, 8, 4, 1, 2, 4]),
@@ -273,6 +274,12 @@ pub const CAST: [Cast; 21] = [
     cast(Foe::Scarab,    4, 1, [0, 1, 0, 0, 1, 0, 0, 0, 9]),
     cast(Foe::Husk,      4, 1, [0, 0, 0, 0, 2, 0, 0, 0, 8]),
     cast(Foe::Dervish,   6, 2, [0, 0, 0, 0, 0, 0, 0, 0, 6]),
+    // Below the King.
+    cast(Foe::Reaver,     11, 8, [6, 3, 4, 5, 4, 4, 2, 3, 4]),
+    cast(Foe::Gazer,      10, 8, [3, 5, 5, 3, 4, 5, 5, 4, 3]),
+    cast(Foe::Gravecaller, 11, 8, [4, 2, 4, 2, 8, 4, 3, 1, 6]),
+    cast(Foe::Juggernaut, 15, 8, [4, 4, 2, 6, 3, 3, 2, 7, 3]),
+    cast(Foe::Stalker,     9, 8, [3, 6, 4, 3, 3, 4, 6, 2, 4]),
 ];
 
 /// Who is more at home in some rooms than in the rest of the floor.
@@ -297,6 +304,21 @@ fn at_home(t: Theme) -> Option<Foe> {
         Theme::Tomb => Foe::Husk,
         Theme::Sinkhole => Foe::Scarab,
         Theme::Colonnade => Foe::Dervish,
+        Theme::Gaol => Foe::Guard,
+        Theme::Tower => Foe::Archer,
+        Theme::Seam => Foe::Burrower,
+        Theme::Geode => Foe::Golem,
+        Theme::Aqueduct | Theme::Sanctum => Foe::Slime,
+        Theme::Silo => Foe::Bomber,
+        Theme::Caldera => Foe::Imp,
+        Theme::Niches => Foe::Skeleton,
+        Theme::Nave => Foe::Wraith,
+        Theme::Crevasse | Theme::Court => Foe::Frost,
+        Theme::Roots => Foe::Sporeling,
+        Theme::Comb => Foe::Spider,
+        Theme::Clock => Foe::Sentry,
+        Theme::Assembly => Foe::Hound,
+        Theme::Pyramid | Theme::Street => Foe::Husk,
         _ => return None,
     })
 }
@@ -307,7 +329,13 @@ pub fn budget(room: &Room, route: Route, depth: i32) -> i32 {
     let share = match room.theme {
         Theme::Start | Theme::Shop | Theme::Shrine | Theme::Arena | Theme::Trial | Theme::Open => return 0,
         Theme::Vault | Theme::Armory => 1.2,
+        Theme::Rare => crate::rares::RARES[room.style as usize].foes(),
         Theme::Barracks | Theme::Nest => 1.25,
+        // There is more to climb and to fall into in these, so fewer foes will do
+        // until the player has some gear.
+        t if depth < 4 && (Theme::Gaol as u8..=Theme::Street as u8).contains(&(t as u8)) => if room.open != 0 { 0.55 } else { 0.7 },
+        // A hall is up to six rooms in one.
+        Theme::Vast => 0.6,
         // The two halves of a big room are filled one by one.
         _ if room.open != 0 => 0.8,
         _ => 1.0,
@@ -316,8 +344,10 @@ pub fn budget(room: &Room, route: Route, depth: i32) -> i32 {
     (points * share * route.twist.foe_number()) as i32
 }
 
-/// How likely a foe is to be an elite, in percent.
+/// How likely a foe is to be an elite, in percent. Below the King no more so
+/// than on his floor: what they drop would soon make up for all that is new.
 pub fn elites(route: Route, depth: i32) -> u32 {
+    let depth = depth.min(LAST_FLOOR);
     match route.twist {
         Twist::Proud => 100,
         _ if depth < 2 => 0,
@@ -360,6 +390,9 @@ pub(crate) fn people(r: &mut Rng, room: &mut Room, s: &mut Scout, route: Route, 
     }
     let mut left = budget(room, route, depth);
     let (sx, sy) = s.start;
+    // Nobody waits in a coffin or a cell right by the start.
+    let (x0, y0) = (s.x + sx, s.y + sy);
+    room.things.retain(|t| !matches!(t.0, Thing::Foe(k) if k != Foe::Mimic && !k.is_boss()) || (t.1 - x0).abs() > 130 || (t.2 - y0).abs() > 90);
     if left == 0 {
         return;
     }
@@ -367,26 +400,27 @@ pub(crate) fn people(r: &mut Rng, room: &mut Room, s: &mut Scout, route: Route, 
         if r.chance(elites(route, depth)) { Thing::Elite(f, ELITES[r.range(0, ELITES.len() as i32 - 1) as usize]) } else { Thing::Foe(f) }
     };
     // Some chests have teeth.
-    if depth > 1 {
+    if depth > 1 && room.theme != Theme::Rare {
         for t in &mut room.things {
             let by_start = (t.1 - s.x - sx).abs() < 200 && (t.2 - s.y - sy).abs() < 90;
             if matches!(t.0, Thing::Prop(Prop::Chest)) && !by_start && r.chance(if room.theme == Theme::Vault { 15 } else { 30 }) {
-                t.0 = Thing::Foe(Foe::Mimic);
-                left -= 3;
+                let (x, y) = (t.1 - s.x, t.2 - s.y);
+                let large = r.chance(great::odds(twist, depth)) && s.clear(x - 12, y - 20, 24, 19);
+                (t.0, left) = if large { (Thing::Great(Foe::Mimic), left - 6) } else { (Thing::Foe(Foe::Mimic), left - 3) };
             }
         }
     }
-    // Nobody waits in a coffin right by the start.
-    let (x0, y0) = (s.x + sx, s.y + sy);
-    room.things.retain(|t| !matches!(t.0, Thing::Foe(Foe::Husk)) || (t.1 - x0).abs() > 130 || (t.2 - y0).abs() > 90);
     if room.theme == Theme::Exit {
         // Someone minds the stairs.
         let f = if depth < 3 { Foe::Brute } else { Foe::Guard };
-        room.put(elite(r, f), if s.gate < 128 { 80 } else { 176 }, FLOOR);
-        left -= 5;
+        let (x, g) = (if s.gate < 128 { 80 } else { 176 }, great::of(f).unwrap());
+        let large = r.chance(2 * great::odds(twist, depth)) && s.clear(x - g.w / 2 - 1, FLOOR - g.h - 1, g.w + 2, g.h - 4);
+        room.put(if large { Thing::Great(f) } else { elite(r, f) }, x, FLOOR);
+        left -= if large { 9 } else { 5 };
     }
     let big = s.spots(room, 18, 28);
     let roof = s.ceilings(room);
+    let (wide, tall) = if depth > LAST_FLOOR { (s.spots(room, 26, 28), s.spots(room, 14, 20)) } else { (Vec::new(), Vec::new()) };
     let home = at_home(room.theme);
     let mut taken: Vec<Spot> = Vec::new();
     // On the first floor there are never more than three of them.
@@ -401,7 +435,9 @@ pub(crate) fn people(r: &mut Rng, room: &mut Room, s: &mut Scout, route: Route, 
             }
             // Those met first turn up less further down.
             let stale = if c.cost < 4 && depth > 3 { 2 } else { 1 };
-            c.weight[route.biome as usize] * 2 / stale + if home == Some(c.foe) { 9 } else { 0 }
+            // Below the King, the others give way to these.
+            let keen = if c.from > LAST_FLOOR { 3 } else { 1 };
+            c.weight[route.biome as usize] * 2 * keen / stale + if home == Some(c.foe) { 9 } else { 0 }
         };
         let all: u32 = CAST.iter().map(weight).sum();
         if all == 0 {
@@ -416,6 +452,8 @@ pub(crate) fn people(r: &mut Rng, room: &mut Room, s: &mut Scout, route: Route, 
         });
         let Some(c) = c else { break };
         let k = kit(c.foe);
+        // Now and then a larger one, for as much as two of the others.
+        let large = great::of(c.foe).filter(|_| c.cost * 2 <= left + 2 && r.chance(great::odds(twist, depth)));
         // Everyone where they are at their best.
         let far = |p: &Spot| ((p.x - sx).abs() > 130 || (p.y - sy).abs() > 90) && taken.iter().all(|t| (t.x - p.x).abs() > 14 || (t.y - p.y).abs() > 30);
         let pick = |r: &mut Rng, v: &[Spot]| {
@@ -423,7 +461,18 @@ pub(crate) fn people(r: &mut Rng, room: &mut Room, s: &mut Scout, route: Route, 
             any(r, &v)
         };
         let at = match c.foe {
-            Foe::Bat | Foe::Wraith => {
+            _ if let Some(g) = &large => match c.foe {
+                Foe::Bat | Foe::Wraith => {
+                    let p = Spot { x: r.range(44, 212), y: r.range(60, 104) };
+                    (s.is_open(p.x, p.y) && s.clear(p.x - 13, p.y - g.h - 3, 26, g.h + 8) && far(&p)).then_some(p)
+                }
+                Foe::Spider | Foe::Sentry => pick(r, &roof).map(|p| Spot { x: p.x, y: p.y + g.h + 1 }).filter(|p| s.clear(p.x - g.w / 2 - 1, p.y - g.h + 3, g.w + 2, g.h)),
+                _ => {
+                    let v: Vec<Spot> = s.spots(room, g.w + 5, g.h + 3).into_iter().filter(|p| p.y > 78).collect();
+                    pick(r, &v)
+                }
+            },
+            Foe::Bat | Foe::Wraith | Foe::Gazer => {
                 let p = Spot { x: r.range(40, 216), y: r.range(56, 100) };
                 (s.is_open(p.x, p.y) && s.clear(p.x - 8, p.y - 16, 16, 20) && far(&p)).then_some(p)
             }
@@ -435,7 +484,9 @@ pub(crate) fn people(r: &mut Rng, room: &mut Room, s: &mut Scout, route: Route, 
                 let v: Vec<Spot> = big.iter().copied().filter(|p| p.y > 132 && (p.x < 76 || p.x > 180)).collect();
                 pick(r, &v).or_else(|| pick(r, &big))
             }
-            Foe::Brute | Foe::Golem => pick(r, &big),
+            Foe::Brute | Foe::Golem | Foe::Reaver => pick(r, &big),
+            Foe::Juggernaut => pick(r, &wide),
+            Foe::Gravecaller => pick(r, &tall),
             _ => pick(r, &small),
         };
         let Some(p) = at else {
@@ -445,8 +496,8 @@ pub(crate) fn people(r: &mut Rng, room: &mut Room, s: &mut Scout, route: Route, 
         // Scarabs come by the handful: where the rest of them could go.
         let near: Vec<Spot> = small.iter().copied().filter(|q| c.foe == Foe::Scarab && q.x != p.x && (q.x - p.x).abs() < 44 && (q.y - p.y).abs() < 24 && far(q)).collect();
         taken.push(p);
-        let t = elite(r, c.foe);
-        left -= if matches!(t, Thing::Elite(..)) && twist != Twist::Proud { c.cost * 2 } else { c.cost };
+        let t = if large.is_some() { Thing::Great(c.foe) } else { elite(r, c.foe) };
+        left -= if matches!(t, Thing::Elite(..) | Thing::Great(_)) && twist != Twist::Proud { c.cost * 2 } else { c.cost };
         room.put(t, p.x, p.y);
         if c.foe == Foe::Scarab {
             for i in 0..r.range(2, 4) {

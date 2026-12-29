@@ -318,7 +318,7 @@ pub(crate) fn begin(lay: Lay, seed: u32, route: Route) -> Works {
     let backs = yard.deal(&mut rooms);
     let start = at(stone.x, stone.y - 8);
     let arrive = (stone.x + if stone.x < mouth.x { -26 } else { 26 }, stone.y);
-    let mut f = Floor { route, depth: 0, seed, lay, w: lay.w, h: lay.h, rooms, start, exit, arrive, well: None, cracks: Vec::new(), secrets: Vec::new(), gaps: gaps(&lay), sealed: false, backs };
+    let mut f = Floor { route, den: &DENS[route.biome as usize][0], depth: 0, seed, lay, w: lay.w, h: lay.h, rooms, start, exit, arrive, well: None, cracks: Vec::new(), secrets: Vec::new(), gaps: gaps(&lay), sealed: false, backs };
     f.cut_gate();
     f.seep();
     Works::new(f, Rng::new(seed), None)
@@ -375,8 +375,9 @@ pub(crate) fn settle(f: &mut Floor, i: usize) {
             Thing::Prop(p) => prop_size(*p),
             Thing::Site(_) | Thing::Tool(_) | Thing::Potion => (8, 12),
             // Those sleep in the ground, or in what is on it.
-            Thing::Foe(Foe::Wight | Foe::Lurker) | Thing::Elite(Foe::Wight | Foe::Lurker, _) => return true,
+            Thing::Foe(Foe::Wight | Foe::Lurker) | Thing::Elite(Foe::Wight | Foe::Lurker, _) | Thing::Great(Foe::Wight | Foe::Lurker) => return true,
             Thing::Foe(k) | Thing::Elite(k, _) => (kit(*k).w, kit(*k).h),
+            Thing::Great(k) => crate::great::of(*k).map_or((0, 0), |g| (g.w, g.h)),
             _ => return true,
         };
         let room_at = |x: i32, y: i32| {
@@ -389,7 +390,7 @@ pub(crate) fn settle(f: &mut Floor, i: usize) {
             };
             (0..=UP).find(|&up| !blocked(up)).map(|up| (x, y - up))
         };
-        if let (Thing::Foe(_) | Thing::Elite(..), Some(g)) = (&t, &ground) {
+        if let (Thing::Foe(_) | Thing::Elite(..) | Thing::Great(_), Some(g)) = (&t, &ground) {
             // Those can stand a bit to the side as well.
             let along = [0, -14, 14, -28, 28, -42, 42].into_iter().map(|dx| *x + dx).find_map(|to| room_at(to, *y + g.top(to) - g.top(*x)));
             (*x, *y) = along.unwrap_or((*x, *y));

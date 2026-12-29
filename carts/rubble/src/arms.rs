@@ -3,7 +3,6 @@
 //! `player.rs`, `volley.rs`, `mods.rs` and `tools.rs`.
 
 use crate::actor::*;
-use crate::gen::Foe;
 use crate::hang::Grip;
 use crate::relics::*;
 use crate::status::*;
@@ -819,9 +818,4 @@ impl Player {
     pub fn sapper(&self) -> f32 {
         1.0 + worth::SAPPER * self.has(Boon::Sapper) as f32
     }
-}
-
-/// Whether a foe is too heavy to be carried off by a spear.
-pub fn heavy(f: Foe) -> bool {
-    f.is_boss() || matches!(f, Foe::Brute | Foe::Golem)
 }

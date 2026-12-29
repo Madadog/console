@@ -115,6 +115,7 @@ impl Run {
                 Thing::Foe(k) if Some(k) == f.boss() && self.world.opened.contains(&f.lay.tract) => {}
                 Thing::Foe(k) => n.mobs.push(Mob::new(k, None, depth, fx, fy)),
                 Thing::Elite(k, e) => n.mobs.push(Mob::new(k, Some(e), depth, fx, fy)),
+                Thing::Great(k) => n.mobs.push(Mob::great(k, depth, fx, fy)),
                 Thing::Site(kind) => n.sites.push(Site { kind, x, y, used: false, offer: None }),
                 Thing::Tool(t) => n.loot.push((Loot::Tool(t), Actor::new(fx, fy, 8, 8))),
                 Thing::Torch => n.torches.push((x, y)),
@@ -211,7 +212,11 @@ impl Run {
         }
         if let Some(i) = self.world.floor.room_at(x as i32, y as i32) {
             if let Some(c) = self.charts.get_mut(&self.world.floor.lay.tract) {
-                c.plots[i].seen = true;
+                let new = !std::mem::replace(&mut c.plots[i].seen, true);
+                let room = &self.world.floor.rooms[i];
+                if new && room.theme == Theme::Rare {
+                    self.cues.push(Cue::Say(crate::rares::RARES[room.style as usize].text()));
+                }
             }
         }
     }

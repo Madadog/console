@@ -82,6 +82,7 @@ impl Game {
             Foe::Scarab | Foe::Husk | Foe::Dervish => self.buried_pose(m, n, t),
             Foe::Glutton | Foe::Worm | Foe::Engine => self.boss_pose(m, n, t),
             k if k.wild() => self.wild_pose(m, n, t),
+            k if k.is_fiend() => self.fiend_pose(m, t),
             _ => (stride.min(n - 1), 1.0 - breath, 1.0 + breath, 0.0),
         }
     }
@@ -94,11 +95,11 @@ impl Game {
             // `draw_boss_works` has drawn it, or its limbs lie about.
             return self.marks(m, t);
         }
-        let pics = &self.foes[m.kind as usize];
+        let pics = &if m.great { &self.greats } else { &self.foes }[m.kind as usize];
         let (frame, sx, sy, tilt) = self.pose(m, pics.len(), t);
         // Lean back to wind up, forward to strike.
         let lean = match m.act {
-            _ if matches!(m.kind, Foe::Spider | Foe::Queen | Foe::Sporeling | Foe::Shaman | Foe::Engine) || m.kind.wild() && m.kind != Foe::Wight => 0.0,
+            _ if matches!(m.kind, Foe::Spider | Foe::Queen | Foe::Sporeling | Foe::Shaman | Foe::Engine | Foe::Gazer | Foe::Gravecaller | Foe::Juggernaut) || m.kind.wild() && m.kind != Foe::Wight => 0.0,
             Act::Wind => -0.22,
             Act::Strike if (0..14).contains(&m.t) => 0.35,
             Act::Charge if m.kind == Foe::Bomber || m.kind.is_boss() => 0.25,
@@ -111,7 +112,7 @@ impl Game {
         // Upside down on a ceiling: the feet are up.
         let fy = if sy < 0.0 { m.a.y } else { fy };
         let at = at.scale(m.a.face * m.size * sx, m.size * sy).rotate(tilt + lean + m.limp.lean()).then_translate(fx, fy);
-        if let Some(e) = m.elite.filter(|_| m.act != Act::Hide || m.kind != Foe::Mimic) {
+        if let Some(e) = m.elite.filter(|_| !m.veiled() && (m.act != Act::Hide || m.kind != Foe::Mimic)) {
             // A coloured rim that breathes.
             blend(Blend::Add);
             let a = 120 + (math::sin(t as f32 * 0.12) * 60.0) as i32;
@@ -122,6 +123,8 @@ impl Game {
         }
         let tint = if m.status.frozen > 0 {
             0x90D0FFFF
+        } else if m.veiled() {
+            0x90A0D01C
         } else if m.faint() {
             0xC0E0FF78
         } else if m.status.chill > 0 {
@@ -158,15 +161,17 @@ impl Game {
             Act::Strike => (m.t as f32 * 0.5 - 1.6).min(0.7),
             _ => rest,
         };
-        let f = m.a.face;
+        // A great one's hands are further out, and what they hold is larger.
+        let (f, big) = (m.a.face, m.reach());
         let hold = |w: &Pic, x: f32, y: f32, a: f32, grip: f32| {
-            let at = Xform::translate(-w.w as f32 / 2.0, grip - w.h as f32).rotate(a + FRAC_PI_2).then_translate(x, y);
+            let at = Xform::translate(-w.w as f32 / 2.0, grip - w.h as f32).scale(big, big).rotate(a + FRAC_PI_2).then_translate(fx + (x - fx) * big, fy + (y - fy) * big);
             image(w).draw_xf(&at, if m.status.frozen > 0 { 0x90D0FFFF } else { WHITE_TINT }, 0);
         };
         match m.kind {
+            Foe::Skeleton if m.great => hold(&self.weapons[0], fx + f * 4.0, fy - 6.5, turn(blow(-0.5)), 1.0),
             Foe::Skeleton => self.held(&self.weapons[0], fx + f * 3.0, fy - 7.0, turn(blow(-0.5)), 0xC8B8A0FF),
             Foe::Brute | Foe::Warden => {
-                let k = if m.kind == Foe::Warden { 1.6 } else { 1.0 };
+                let k = if m.kind == Foe::Warden { 1.6 } else { big };
                 let a = match m.act {
                     Act::Wind => -2.0,
                     Act::Strike => (m.t as f32 * 0.4 - 1.6).min(0.6),
@@ -186,7 +191,7 @@ impl Game {
                 if m.act == Act::Wind {
                     // The arrow, drawn back, and a thin line where it will go.
                     let back = (m.t as f32 * 0.12).min(3.0);
-                    let p = |r: f32| ((hx + math::cos(a) * r) as i32, (hy + math::sin(a) * r) as i32);
+                    let p = |r: f32| ((fx + (hx - fx) * big + math::cos(a) * r) as i32, (fy + (hy - fy) * big + math::sin(a) * r) as i32);
                     let ((x0, y0), (x1, y1)) = (p(-back), p(9.0 - back));
                     line(x0, y0, x1, y1, 0xE8E0C8FF);
                     if m.t >= 24 {
@@ -207,7 +212,8 @@ impl Game {
                 hold(&self.gear[SPEAR], fx + f * (out + 1.0), fy - 6.0, turn(if down { 1.3 } else if m.act == Act::Roam { -0.35 } else { 0.0 }), 7.0);
                 let s = &self.gear[SHIELD];
                 let (x, y) = if m.shielded() { (fx + f * 6.0, fy - 14.0) } else { (fx - f * 5.0, fy - 10.0) };
-                image(s).draw_xf(&Xform::translate(-2.5, 0.0).scale(f, 1.0).then_translate(x, y), WHITE_TINT, 0);
+                let (x, y) = (fx + (x - fx) * big, fy + (y - fy) * big);
+                image(s).draw_xf(&Xform::translate(-2.5, 0.0).scale(f * big, big).then_translate(x, y), WHITE_TINT, 0);
                 if m.poise > 0.0 && m.shielded() && t / 3 % 3 == 0 {
                     line(x as i32 - 1, y as i32 + 3, x as i32 + 1, y as i32 + 7, 0x1A1622FF);
                 }
@@ -217,7 +223,7 @@ impl Game {
                 hold(&self.gear[STAFF], fx + f * 6.0, fy - up, -FRAC_PI_2 + f * 0.1, 0.0);
                 if m.act == Act::Wind {
                     blend(Blend::Add);
-                    self.halo(fx + f * 7.0, fy - up - 13.0, 4.0 + m.t as f32 * 0.25, if m.pick == 0 { 0x60FF6080 } else { 0xB060FF90 });
+                    self.halo(fx + f * 7.0 * big, fy - (up + 13.0) * big, 4.0 + m.t as f32 * 0.25, if m.pick == 0 { 0x60FF6080 } else { 0xB060FF90 });
                     blend(Blend::Alpha);
                 }
             }
@@ -225,14 +231,15 @@ impl Game {
                 hold(&self.gear[WAND], fx + f * 5.0, fy - 5.0, turn(blow(-1.0).max(-1.6)), 1.0);
                 if m.act == Act::Wind {
                     blend(Blend::Add);
-                    self.halo(fx, fy - 7.0, 6.0 + m.t as f32 * if m.pick == 1 { 0.9 } else { 0.3 }, 0x60B0FF60);
+                    self.halo(fx, fy - 7.0 * big, 6.0 + m.t as f32 * if m.pick == 1 { 0.9 } else { 0.3 }, 0x60B0FF60);
                     blend(Blend::Alpha);
                 }
             }
             Foe::Bomber if m.act == Act::Wind && m.pick == 0 || m.act == Act::Charge => {
                 let shake = math::sin(t as f32 * 1.1);
-                image(&self.keg).draw(fx as i32 - 6 + shake as i32, fy as i32 - 24, 0);
-                self.fuse(fx + 4.0, fy - 25.0, t);
+                let up = m.if_great(31.0, 24.0);
+                image(&self.keg).draw(fx as i32 - 6 + shake as i32, (fy - up) as i32, 0);
+                self.fuse(fx + 4.0, fy - up - 1.0, t);
             }
             Foe::King => {
                 let a = match m.act {
@@ -254,6 +261,7 @@ impl Game {
             Foe::Scarab | Foe::Husk | Foe::Dervish => self.buried_arms(m, fx, fy, t),
             Foe::Glutton | Foe::Worm | Foe::Engine => self.boss_arms(m, fx, fy, t),
             k if k.wild() => self.wild_arms(m, fx, fy, t),
+            k if k.is_fiend() => self.fiend_arms(m, fx, fy, t),
             _ => {}
         }
     }
@@ -388,6 +396,7 @@ impl Game {
                 Foe::Scarab | Foe::Husk | Foe::Dervish => self.buried_portents(run, m, t),
                 Foe::Glutton | Foe::Worm | Foe::Engine => self.boss_portents(run, m, t),
                 k if k.wild() => self.wild_portents(run, m, t),
+                k if k.is_fiend() => self.fiend_portents(run, m, t),
                 _ => {}
             }
         }
@@ -427,6 +436,7 @@ impl Game {
         blend(Blend::Add);
         for &(g, (x, y), (tx, ty), left) in &run.hunt.gleams {
             match g {
+                Gleam::Stare => self.draw_stare((x, y), (tx, ty)),
                 Gleam::Spark | Gleam::Mend => {
                     let c = if g == Gleam::Spark { 0xFFF8A0FF } else { 0x60FF70C0 };
                     let wild = if g == Gleam::Spark { 9.0 } else { 3.0 };

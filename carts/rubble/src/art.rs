@@ -184,6 +184,11 @@ pub fn foe(f: Foe) -> Vec<Pic> {
     }
 }
 
+/// The pictures of a foe, or of the great one of its kind.
+pub fn mob(f: Foe, great: bool) -> Vec<Pic> {
+    if great { crate::art_great::foe(f) } else { foe(f) }
+}
+
 /// What a foe is made of, for when it falls apart.
 pub fn stuff(f: Foe) -> Mat {
     match f {
@@ -200,7 +205,7 @@ pub fn stuff(f: Foe) -> Mat {
         Foe::Sporeling => FUNGUS,
         Foe::Wraith => WEB,
         Foe::Wisp => ASH,
-        Foe::Wight => BONE,
+        Foe::Wight | Foe::Gravecaller => BONE,
         _ => FLESH,
     }
 }

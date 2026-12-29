@@ -21,7 +21,7 @@ pub(crate) fn glow_of(m: &Mob) -> Option<[f32; 3]> {
                 Act::Strike => 0.6,
                 _ => 1.0,
             };
-            Some([1.25 * k, 0.75 * k, 0.32 * k])
+            Some(if m.great { [0.5 * k, 0.9 * k, 1.7 * k] } else { [1.25 * k, 0.75 * k, 0.32 * k] })
         }
         Foe::Wight if m.act != Act::Hide => Some([0.25, 0.6, 0.6]),
         _ => None,
@@ -111,7 +111,7 @@ impl Game {
         let f = m.a.face;
         match m.kind {
             Foe::Lurker if m.aim.1 > 0.0 && matches!(m.act, Act::Strike | Act::Hurl | Act::Back) => {
-                let (x, y) = (fx + f * 5.0, m.a.y + 3.0);
+                let (x, y) = (fx + f * m.if_great(9.0, 5.0), m.a.y + m.if_great(5.0, 3.0));
                 let (c, s) = (math::cos(m.aim.0), math::sin(m.aim.0));
                 let at = |r: f32, off: f32| ((x + c * r - s * off) as i32, (y + s * r + c * off) as i32);
                 let taut = m.act == Act::Hurl;
@@ -131,7 +131,7 @@ impl Game {
                 // What it dug up, held over its head.
                 let up = ((m.t - 20) as f32 * 1.4).min(11.0);
                 let c = |s: u8| color(m.aim.0 as Mat, s).swap_bytes() | 255;
-                let (x, y) = ((fx + f * 2.0) as i32, (fy - 24.0 - up) as i32);
+                let (x, y) = ((fx + f * 2.0) as i32, (fy - m.if_great(31.0, 24.0) - up) as i32);
                 circfill(x, y, 5, c(4));
                 circfill(x - 1, y - 1, 4, c(9));
                 circfill(x - 2, y - 2, 2, c(14));
@@ -143,18 +143,24 @@ impl Game {
                     Act::Strike => (m.t as f32 * 0.42 - 1.8).min(0.8),
                     _ => 1.1,
                 };
-                self.held(&self.weapons[0], fx + f * 6.0, fy - 7.0, turn(a), 0x8FC0B8FF);
+                if m.great {
+                    let w = &self.weapons[0];
+                    let at = Xform::translate(-w.w as f32 / 2.0, 1.0 - w.h as f32).scale(1.4, 1.4).rotate(turn(a) + PI / 2.0).then_translate(fx + f * 8.0, fy - 10.0);
+                    image(w).draw_xf(&at, 0xFFD890FF, 0);
+                } else {
+                    self.held(&self.weapons[0], fx + f * 6.0, fy - 7.0, turn(a), 0x8FC0B8FF);
+                }
             }
             // What it made off with, in its beak.
             Foe::Crow if !m.load.is_empty() => {
-                let (x, y) = ((fx + f * 7.0) as i32, fy as i32 - if m.a.ground && !m.awake { 8 } else { 3 });
+                let (x, y) = ((fx + f * m.if_great(10.0, 7.0)) as i32, fy as i32 - if m.a.ground && !m.awake { m.if_great(11, 8) } else { m.if_great(6, 3) });
                 rectfill(x - 1, y, 3, 2, GOLD);
                 pset(x, y, 0xFFF6C0FF);
             }
             Foe::Boar if m.act == Act::Wind => {
                 // Its breath.
                 let k = (m.t % 14) as f32;
-                let (x, y) = ((fx + f * (11.0 + k * 0.5)) as i32, (fy - 4.0 - k * 0.3) as i32);
+                let (x, y) = ((fx + f * (m.if_great(17.0, 11.0) + k * 0.5)) as i32, (fy - 4.0 - k * 0.3) as i32);
                 circ(x, y, 1 + (k * 0.2) as i32, with_alpha(0xF0E8E0FF, (170.0 - k * 11.0) as u8));
             }
             _ => {}
@@ -181,15 +187,15 @@ impl Game {
             // Eyes in the dark.
             Foe::Wolf if run.dark() && m.status.frozen == 0 => {
                 let low = if m.act == Act::Wind { 3.0 } else { 0.0 };
-                let (ex, ey) = (x + f * 8.0, m.a.y + 0.5 + low);
-                glow(ex, ey, 5.0, 0xFFC04050);
-                rectfill(ex as i32, ey as i32, 2, 1, 0xFFE070FF);
+                let (ex, ey) = if m.great { (x + f * 11.0, m.a.y + low) } else { (x + f * 8.0, m.a.y + 0.5 + low) };
+                glow(ex, ey, 5.0, m.if_great(0xFF402060, 0xFFC04050));
+                rectfill(ex as i32, ey as i32, 2, 1, m.if_great(0xFF6040FF, 0xFFE070FF));
             }
             Foe::Lurker if m.act == Act::Hide => {
                 // Two eyes on the mud, and a ring spreading round them.
                 let shut = (t + (m.pick & 63)) % 150 < 6;
                 let y = m.a.y as i32 - 2;
-                for d in [-4, 3] {
+                for d in m.if_great([-6, 5], [-4, 3]) {
                     let ex = (x + f * 2.0) as i32 + d;
                     rectfill(ex - 1, y, 4, 3, 0x6E7A3EFF);
                     rectfill(ex, y, 2, 2, if shut { 0x4A5430FF } else { 0xFFD35AFF });
@@ -206,22 +212,26 @@ impl Game {
                 let boils = m.act == Act::Wind;
                 let top = m.a.y as i32 - 3;
                 let c = color(run.world.grid.mat(x as i32, top + 2), 12).swap_bytes() | 255;
-                for d in -8..9i32 {
-                    let k = 1.0 - (d as f32 / 9.0) * (d as f32 / 9.0);
+                let half = m.if_great(13, 9);
+                for d in 1 - half..half {
+                    let k = 1.0 - (d as f32 / half as f32).powi(2);
                     let shake = if boils { (hash(t as i32 / 2, d, 5) & 3) as f32 } else { 0.0 };
                     let up = (k * 3.0 + shake) as i32;
                     rectfill(x as i32 + d, top - up, 1, up + 1, c);
                 }
                 if !boils {
-                    let fx = (x - f * 2.0) as i32;
-                    line(fx, top - 3, fx - f as i32 * 3, top - 7, 0x8E6432FF);
-                    line(fx - f as i32, top - 3, fx - f as i32 * 3, top - 7, 0xD9A95EFF);
+                    let (fx, tall) = ((x - f * 2.0) as i32, m.if_great(11, 7));
+                    for i in 0..m.if_great(4, 1) {
+                        line(fx - f as i32 * i, top - 3, fx - f as i32 * (tall - 4), top - tall, 0x8E6432FF);
+                    }
+                    line(fx - f as i32 * m.if_great(4, 1), top - 3, fx - f as i32 * (tall - 4), top - tall, 0xD9A95EFF);
                 }
             }
             Foe::Wisp => {
                 let k = if m.act == Act::Wind { 1.0 + m.t as f32 * 0.03 } else if m.act == Act::Strike { 0.6 } else { 1.0 };
-                glow(x, y, (17.0 + math::sin(t as f32 * 0.23) * 2.0) * k, 0xFF782858);
-                glow(x, y, 7.0 * k, 0xFFD07090);
+                let (k, hot, core) = m.if_great((k * 1.5, 0x3070FF60, 0xA0E8FF90), (k, 0xFF782858, 0xFFD07090));
+                glow(x, y, (17.0 + math::sin(t as f32 * 0.23) * 2.0) * k, hot);
+                glow(x, y, 7.0 * k, core);
                 if m.act == Act::Wind {
                     let n = m.aim.0.hypot(m.aim.1).max(1.0);
                     for i in (12..120).step_by(7) {
@@ -248,9 +258,10 @@ impl Game {
                 }
             }
             Foe::Wight => {
-                glow(x + f * 1.0, m.a.y + 3.5, 6.0, 0x40D0C070);
-                rectfill((x + f * 1.0) as i32, m.a.y as i32 + 2, 1, 1, COLD);
-                rectfill((x + f * 4.0) as i32, m.a.y as i32 + 2, 1, 1, COLD);
+                let (dy, far) = m.if_great((3, 5.0), (2, 4.0));
+                glow(x + f * 1.0, m.a.y + dy as f32 + 1.5, 6.0, 0x40D0C070);
+                rectfill((x + f * m.if_great(0.0, 1.0)) as i32, m.a.y as i32 + dy, 1, 1, COLD);
+                rectfill((x + f * far) as i32, m.a.y as i32 + dy, 1, 1, COLD);
             }
             Foe::Crow if !m.load.is_empty() => glow(x + f * 6.0, y, 7.0, 0xFFC04060),
             _ => {}

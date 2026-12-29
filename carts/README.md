@@ -591,6 +591,8 @@ burned in turn. [Rapier](https://rapier.rs) moves the bodies, inside the cart.
 | ![](../docs/rubble-forge.png) | ![](../docs/rubble-boss.png) |
 | ![](../docs/rubble-clockworks.png) | ![](../docs/rubble-buried.png) |
 
+![](../docs/rubble-great.png)
+
 The world is one piece, without loading screens or stairs. On top are seven lands
 side by side, from the Pale Peaks to the Cinders, and under each of them lies a
 dungeon, layer below layer. Pick a class and set out from the village in the
@@ -600,6 +602,14 @@ or the Glutton the first, the Brood Queen or the Worm the third, the Smelter or
 the Engine the fifth. The Hollow King sits on the seventh, under the Vale. From
 there one can leave, or go on down for as long as it lasts. `B` on the title
 screen has a bot play instead.
+
+Below the King it gets a good deal harder. Those layers are bigger, with halls as
+large as six rooms, and have foes that live nowhere else. A reaver cuts three
+times and is then out of breath. A gazer's stare burns through rock, and a good
+blow while it takes aim breaks it. A gravecaller keeps behind the dead it raises,
+which fall when it does. A juggernaut is plated in front, bare behind, and goes
+through walls until one holds. A stalker can hardly be seen until it strikes, but
+water and wounds show it.
 
 A run is kept all the time, along with what was dug, broken, killed and left
 lying. `C` on the title screen goes on with it from the very same spot, until it
@@ -666,6 +676,14 @@ that comes and goes, or tremors that bring the roof down. On a proud layer every
 foe is an elite, but few of them carry more than ordinary foes do: the second
 armory is what one goes there for.
 
+From the second layer on there are larger foes about, one of each of the 30 kinds
+that hunt, and more of them further down. Each has two or three times the health
+of its lesser kin, hits harder, isn't stopped short by a blow, and has a trick of
+its own: a fiend throws three fires at once, a bone champion swings again, a
+grave ooze comes apart twice, and a barrow king gets up with company. They leave
+more gold and experience than the others, but no mods. They are out in the wilder
+lands too, above all by night.
+
 What is next door shows. Ice, bone or sandstone from the next layer runs through
 the rock between the two, and water, sand and rubble fall from one into the other.
 Besides the shafts there are fissures, holes where a floor has fallen in, and
@@ -679,6 +697,19 @@ carry whatever lies on them, presses come down, and copper carries a shock to
 everyone who touches it. In the Buried City quicksand swallows the slow, a cut
 pillar brings down the sand it carries, and husks get up again unless they are
 burned or broken up.
+
+There are three kinds of dungeon to a biome, 27 in all, and the banner and the
+map say which one you are in. One is the plain mix. The others hang together
+differently and have rooms of their own: the Gaol is long halls of cells, the
+High Towers are shafts as high as the layer, the Drowned Temple has a great
+chamber in the middle, and the Catacombs are small rooms with ways between
+nearly all of them. The first layer is always the plain one; the Caldera waits for
+the third, and the Powder Mills for the fourth.
+
+Now and then a layer has one of 16 rare rooms, and says something when you walk
+in: a ship that has no business down there, a glass tank full of water, a chess
+game left unfinished, a dragon dead on its gold. Fewer than half the layers have
+one, and few repeat within a dungeon.
 
 The open country has its own days, nights and weather. Rain leaves puddles and
 puts out fires, snow and ash pile up, and lightning strikes whatever stands
@@ -706,7 +737,8 @@ How it works:
   costs nothing.
 * **Chunks** (`world.rs`): only the 8x8 chunks around the screen are loaded.
   They are painted from the plan of that part of the world when they come near:
-  `gen.rs` for dungeon layers, `lands.rs` for the country on top. `atlas.rs` says
+  `gen.rs` for dungeon layers (`dens.rs` has the kinds of dungeon, `rares.rs` the
+  rare rooms), `lands.rs` for the country on top. `atlas.rs` says
   where everything is, and `streams.rs` gets the parts nearby ready, a couple of
   rooms per frame, so one can walk or fall from any part into any other.
   Chunks that were changed are kept run-length encoded when they leave, and
@@ -723,6 +755,8 @@ How it works:
 * **Foes** (`nav.rs`) find their way over a coarse map of where one can stand,
   with walks, jumps and drops between, platforms included. The bot
   (`bot.rs`) uses the same map.
+* **The larger ones** (`great.rs`) are the same foes with other numbers, their own
+  pictures (`art_great.rs`) and a branch here and there in how they think.
 * **Ragdolls** (`ragdoll.rs`): sprites are cut at the joints into limbs
   (`figures.rs`), which are bodies like any other, held by hinges that turn only
   so far and give when they are cut, pulled or knocked too hard.
@@ -752,7 +786,8 @@ cargo test -p rubble --lib --release --target x86_64-unknown-linux-gnu
 
 For balancing there are ignored tests, which measure and print. `survey` tells
 how far the bot gets, played carelessly and played well, `toll` what each layer
-costs one that cannot die, `duels` how it fares against bosses, and `ledger` where
+costs one that cannot die (with `DEEP=10`, down to the tenth), `duels` how it
+fares against bosses, `bouts` against each foe and its larger kin, and `ledger` where
 health is lost and healed on each layer. `SEEDS` sets how many runs of each class
 they make:
 

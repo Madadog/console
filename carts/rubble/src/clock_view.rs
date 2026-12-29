@@ -51,7 +51,8 @@ impl Game {
                 let a = if down { math::sin(t as f32 * 0.4) * 0.5 - 1.2 } else { m.aim.0 };
                 let (c, s) = (math::cos(a), math::sin(a));
                 let (x, y) = m.a.mid();
-                let at = |along: f32, off: f32| ((x + c * along - s * off) as i32, (y + s * along + c * off) as i32);
+                let k = m.reach();
+                let at = |along: f32, off: f32| ((x + (c * along - s * off) * k) as i32, (y + (s * along + c * off) * k) as i32);
                 let stroke = |p: (i32, i32), q: (i32, i32), c: u32| line(p.0, p.1, q.0, q.1, c);
                 // The string comes back as it is wound.
                 let drawn = match m.act {
@@ -82,7 +83,7 @@ impl Game {
                     _ => t as f32 * 0.35,
                 };
                 let sag = if m.act == Act::Stagger && m.pick == SPENT { 2.0 } else { 0.0 };
-                let (x, y) = ((fx - m.a.face * 3.0) as i32, (fy - 9.0 + sag) as i32);
+                let (x, y) = ((fx - m.a.face * 3.0) as i32, (fy - m.if_great(13.0, 9.0) + sag) as i32);
                 let w = (math::cos(turn) * 3.6) as i32;
                 rectfill(x, y - 3, 1, 4, STEEL);
                 rectfill(x - w.abs(), y - 6, 2 * w.abs() + 1, 3, if w > 0 { BRIGHT } else { MID });
@@ -123,7 +124,7 @@ impl Game {
             }
             Foe::Hound => {
                 blend(Blend::Add);
-                let (ex, ey) = (x + m.a.face * 7.0, y - 3.0);
+                let (ex, ey) = if m.great { (x + m.a.face * 9.0, y - 5.0) } else { (x + m.a.face * 7.0, y - 3.0) };
                 if m.awake && !(m.act == Act::Stagger && m.pick == SPENT) {
                     self.halo(ex, ey, if m.act == Act::Wind { 6.0 + m.t as f32 * 0.2 } else { 3.5 }, 0xFF301080);
                 }
@@ -146,7 +147,7 @@ impl Game {
                         for i in 0..42 {
                             if (i + t as i32 / 3) % 3 > 0 {
                                 let a = i as f32 * TAU / 42.0;
-                                let (px, py) = (x + math::cos(a) * ARC, m.a.y + 3.0 + math::sin(a) * ARC);
+                                let (px, py) = (x + math::cos(a) * ARC * m.reach(), m.a.y + 3.0 + math::sin(a) * ARC * m.reach());
                                 pset(px as i32, py as i32, 0x90D0FF00 | (70.0 + 180.0 * k) as u32);
                             }
                         }

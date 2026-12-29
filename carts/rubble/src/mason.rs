@@ -260,7 +260,7 @@ impl Run {
         self.mobs.iter().any(|m| {
             let (dx, dy) = (m.a.mid().0 - x, m.a.mid().1 - y);
             let d = dx.hypot(dy);
-            !heavy(m.kind) && !m.hidden() && d < CLOSE + m.a.w as f32 / 2.0 && (d < 8.0 || angle_between(dy.atan2(dx), self.p.aim) < 1.2)
+            !m.heavy() && !m.hidden() && d < CLOSE + m.a.w as f32 / 2.0 && (d < 8.0 || angle_between(dy.atan2(dx), self.p.aim) < 1.2)
         })
     }
 
@@ -765,7 +765,7 @@ impl Run {
             if !over(&self.mobs[i].a) || self.mobs[i].ghost() {
                 continue;
             }
-            let big = heavy(self.mobs[i].kind);
+            let big = self.mobs[i].heavy();
             if !raise(&mut self.mobs[i].a, &self.world.grid, if big { 90.0 } else { lift }) {
                 // Up against the ceiling: out to the side.
                 let a = &mut self.mobs[i].a;

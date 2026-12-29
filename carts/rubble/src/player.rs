@@ -361,7 +361,7 @@ impl Run {
     /// that off.
     pub(crate) fn daze(&mut self, i: usize, n: i32) {
         let m = &mut self.mobs[i];
-        let n = if m.kind.is_boss() { 0 } else if heavy(m.kind) { n / 3 } else { n };
+        let n = if m.kind.is_boss() { 0 } else if m.heavy() { n / 3 } else { n };
         m.stun = m.stun.max(n);
     }
 
