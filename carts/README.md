@@ -671,9 +671,8 @@ map say which one you are in. One is the plain mix. The others hang together
 differently and have rooms of their own: the Gaol is long halls of cells, the
 High Towers are shafts as high as the layer, the Drowned Temple has a great
 chamber in the middle, and the Catacombs are small rooms with ways between
-nearly all of them. The first
-layer is always the plain one; the Caldera waits for the third, and the Powder
-Mills for the fourth.
+nearly all of them. The first layer is always the plain one; the Caldera waits for
+the third, and the Powder Mills for the fourth.
 
 Now and then a layer has one of 16 rare rooms, and says something when you walk
 in: a ship that has no business down there, a glass tank full of water, a chess
