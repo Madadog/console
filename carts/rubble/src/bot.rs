@@ -15,6 +15,8 @@ use crate::sim::*;
 
 pub struct Bot {
     pub sharp: bool,
+    /// Goes on down past the way out.
+    pub deeper: bool,
     /// Where it was told to go, before anything else.
     pub told: Option<(i32, i32)>,
     pub(crate) t: u32,
@@ -50,7 +52,7 @@ pub enum Choice {
 
 impl Bot {
     pub fn new(sharp: bool) -> Bot {
-        Bot { sharp, told: None, t: 0, search: Search::default(), step: None, mark: (0.0, 0.0), stuck: 0, shut: Vec::new(), done: Vec::new(), errand: None, bound: None, ahead: 0.0, place: None, aloft: 0, climb: 0, bout: (0.0, 0, 0) }
+        Bot { sharp, deeper: false, told: None, t: 0, search: Search::default(), step: None, mark: (0.0, 0.0), stuck: 0, shut: Vec::new(), done: Vec::new(), errand: None, bound: None, ahead: 0.0, place: None, aloft: 0, climb: 0, bout: (0.0, 0, 0) }
     }
 
     /// What it is up to, in words.
@@ -124,7 +126,7 @@ impl Bot {
         if let Some(s) = self.step {
             self.follow(r, s, i);
         }
-        i.enter = self.t.is_multiple_of(6) && (r.at_exit() && r.exit_open() && r.is_last() || r.near_site().is_some_and(|k| self.wants(r, k)));
+        i.enter = self.t.is_multiple_of(6) && (r.at_exit() && r.exit_open() && r.is_last() && !self.deeper || r.near_site().is_some_and(|k| self.wants(r, k)));
         // A grate is missing overhead: up by the rail.
         let up = self.step.is_none_or(|s| s.how == How::Jump && s.y < y);
         if self.climb == 0 && up && self.stuck % 160 == 60 {
@@ -180,7 +182,7 @@ impl Bot {
         }
         let mut goal = self.told.or(self.errand.map(|e| e.0));
         let down = here == f.exit && r.exit_open();
-        if goal.is_none() && down && r.is_last() {
+        if goal.is_none() && down && r.is_last() && !self.deeper {
             goal = Some(f.exit_pos());
         }
         if let (None, false) = (goal, r.exit_open()) {

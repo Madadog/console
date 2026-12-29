@@ -248,6 +248,33 @@ pub(crate) fn of(f: Foe, great: bool) -> Option<&'static Figure> {
         limb(&[(0, 14, 7, 5)], (4.0, 13.5), LEG),
         limb(&[(9, 14, 7, 5)], (11.5, 13.5), LEG),
     ]);
+    static REAVER: Figure = figure(&[
+        limb(&[(0, 0, 16, 8)], (7.5, 8.0), NECK),
+        limb(&[(0, 8, 4, 5)], (3.5, 9.5), ARM),
+        limb(&[(10, 8, 6, 5)], (10.0, 9.5), ARM),
+        limb(&[(0, 15, 8, 5)], (5.5, 15.5), LEG),
+        limb(&[(8, 15, 8, 5)], (8.5, 15.5), LEG),
+    ]);
+    // Antlers and hood, sleeves, and a hem in two halves.
+    static GRAVECALLER: Figure = figure(&[
+        limb(&[(0, 0, 14, 9)], (7.0, 9.0), NECK),
+        limb(&[(0, 10, 3, 4)], (2.5, 10.5), ARM),
+        limb(&[(10, 10, 4, 4)], (10.5, 10.5), ARM),
+        limb(&[(0, 15, 7, 3)], (5.0, 14.5), LEG),
+        limb(&[(7, 15, 7, 3)], (8.5, 14.5), LEG),
+    ]);
+    static STALKER: Figure = figure(&[
+        limb(&[(0, 0, 14, 5)], (6.0, 5.0), NECK),
+        limb(&[(0, 6, 3, 5)], (3.0, 6.5), ARM),
+        limb(&[(9, 6, 5, 4)], (9.0, 6.5), ARM),
+        limb(&[(0, 12, 6, 4)], (4.5, 12.0), LEG),
+        limb(&[(6, 12, 8, 4)], (7.5, 12.0), LEG),
+    ]);
+    static JUGGERNAUT: Figure = figure(&[
+        limb(&[(21, 0, 11, 19)], (21.0, 12.0), STIFF),
+        limb(&[(0, 19, 13, 8)], (8.0, 19.0), LEG),
+        limb(&[(13, 19, 19, 8)], (19.0, 19.0), LEG),
+    ]);
     static HARE: Figure = figure(&[limb(&[(6, 0, 6, 5)], (7.0, 5.5), NECK)]);
     Some(match f {
         Foe::Skeleton => &SKELETON,
@@ -278,6 +305,10 @@ pub(crate) fn of(f: Foe, great: bool) -> Option<&'static Figure> {
         Foe::Wight => &WIGHT,
         Foe::Deer => &DEER,
         Foe::Hare => &HARE,
+        Foe::Reaver => &REAVER,
+        Foe::Gravecaller => &GRAVECALLER,
+        Foe::Stalker => &STALKER,
+        Foe::Juggernaut => &JUGGERNAUT,
         Foe::Warden => &WARDEN,
         Foe::Queen => &QUEEN,
         Foe::Smelter => &SMELTER,

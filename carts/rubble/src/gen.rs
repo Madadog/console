@@ -13,6 +13,7 @@ use crate::ops::*;
 use crate::people::*;
 pub use crate::props::{prop_cells, prop_size};
 use crate::rooms::*;
+use crate::vast::{hardcore, join};
 
 pub const ROOM_W: i32 = 256;
 pub const ROOM_H: i32 = 192;
@@ -110,6 +111,8 @@ pub enum Theme {
     Arena,
     /// Under the sky, or in the ground right under it.
     Open,
+    /// A great hall, past the last floor: see `vast.rs`.
+    Vast,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -216,13 +219,25 @@ pub enum Foe {
     Deer,
     Hare,
     Bird,
+    // Those below the King.
+    /// Cuts three times over, and leaps.
+    Reaver,
+    /// An eye whose stare burns through rock.
+    Gazer,
+    /// Raises the dead and keeps behind them.
+    Gravecaller,
+    /// Plated in front. Charges through walls.
+    Juggernaut,
+    /// Not to be seen until it strikes.
+    Stalker,
 }
 
-pub const FOES: [Foe; 40] = [
+pub const FOES: [Foe; 45] = [
     Foe::Slime, Foe::Skeleton, Foe::Bat, Foe::Imp, Foe::Brute, Foe::Archer, Foe::Spider, Foe::Bomber, Foe::Wraith, Foe::Golem,
     Foe::Burrower, Foe::Mimic, Foe::Guard, Foe::Shaman, Foe::Frost, Foe::Sporeling, Foe::Sentry, Foe::Hound, Foe::Coil, Foe::Scarab, Foe::Husk,
     Foe::Dervish, Foe::Warden, Foe::Queen, Foe::Smelter, Foe::King, Foe::Glutton, Foe::Worm, Foe::Engine,
     Foe::Wolf, Foe::Boar, Foe::Crow, Foe::Lurker, Foe::Skate, Foe::Wisp, Foe::Troll, Foe::Wight, Foe::Deer, Foe::Hare, Foe::Bird,
+    Foe::Reaver, Foe::Gazer, Foe::Gravecaller, Foe::Juggernaut, Foe::Stalker,
 ];
 
 impl Foe {
@@ -544,18 +559,18 @@ fn back(d: u8) -> u8 {
 
 /// How the cells of a floor hang together, before anything is in them.
 pub(crate) struct Plan {
-    w: i32,
-    h: i32,
+    pub(crate) w: i32,
+    pub(crate) h: i32,
     doors: Vec<u8>,
     open: Vec<u8>,
     dist: Vec<i32>,
     path: Vec<bool>,
     /// Sides with a way out of the floor altogether.
     out: Vec<u8>,
-    start: usize,
-    exit: usize,
+    pub(crate) start: usize,
+    pub(crate) exit: usize,
     /// The cells of the boss's hall, the top left one first.
-    arena: Vec<usize>,
+    pub(crate) arena: Vec<usize>,
 }
 
 impl Plan {
@@ -577,7 +592,7 @@ impl Plan {
     }
 
     /// Takes out the wall between two cells.
-    fn merge(&mut self, i: usize, d: u8) {
+    pub(crate) fn merge(&mut self, i: usize, d: u8) {
         self.join(i, d);
         let to = self.step(i, d).unwrap();
         self.open[i] |= d;
@@ -642,7 +657,15 @@ impl Plan {
         if let Some((i, d)) = entry {
             p.join(i, d);
         }
-        // Distances from the start.
+        p.measure();
+        p
+    }
+
+    /// Works out how far each cell is from the start, and the way to the exit.
+    pub(crate) fn measure(&mut self) {
+        let p = self;
+        p.dist.fill(i32::MAX);
+        p.path.fill(false);
         p.dist[p.start] = 0;
         let mut queue = vec![p.start];
         let mut i = 0;
@@ -665,7 +688,6 @@ impl Plan {
             at = DIRS.into_iter().filter(|d| p.doors[at] & d != 0).filter_map(|d| p.step(at, d)).find(|&n| p.dist[n] == p.dist[at] - 1).unwrap();
         }
         p.path[p.start] = true;
-        p
     }
 
     /// Cells off the way to the exit, dead ends first.
@@ -745,6 +767,9 @@ impl Floor {
         let (w, h) = (p.w, p.h);
         let n = (w * h) as usize;
         let Route { biome, twist } = route;
+        // Where there is a hole in the floor or the roof.
+        let holes = [lay.rift.map(|c| (h - 1) * w + c), lay.crack, lay.sink.map(|s| (h - 1) * w + s.col), lay.cave_in.map(|s| s.col)];
+        let halls = if hardcore(depth) { join(&mut r, &mut p, &holes.iter().flatten().map(|i| *i as usize).collect::<Vec<_>>()) } else { Vec::new() };
 
         // Places to use go in dead ends off the way, where there are any.
         let mut themes: Vec<Option<Theme>> = vec![None; n];
@@ -753,11 +778,15 @@ impl Floor {
             themes[i] = Some(Theme::Arena);
         }
         themes[p.exit] = Some(Theme::Exit);
+        for hall in &halls {
+            // Now and then a long one is a longer one of the usual kind.
+            let theme = if hall.len() == 3 && r.chance(40) { common(&mut r, biome, depth, true) } else { Theme::Vast };
+            hall.iter().for_each(|&i| themes[i] = Some(theme));
+        }
         let mut free = p.aside();
         free.extend((0..n).filter(|&i| p.path[i] && themes[i].is_none() && p.dist[i] > 1));
         // Nobody drops in on them, or has a hole in the floor.
-        let holes = [lay.rift.map(|c| (h - 1) * w + c), lay.crack, lay.sink.map(|s| (h - 1) * w + s.col), lay.cave_in.map(|s| s.col)];
-        free.retain(|&i| !holes.contains(&Some(i as i32)));
+        free.retain(|&i| themes[i].is_none() && !holes.contains(&Some(i as i32)));
         let mut wanted = vec![Theme::Armory];
         // Where no boss is in the way, something else tests the player.
         if depth > 1 && p.arena.is_empty() {
@@ -782,7 +811,7 @@ impl Floor {
         for i in (1..n).rev() {
             order.swap(i, r.range(0, i as i32) as usize);
         }
-        let (mut big, mut quota) = (vec![], 2 + (depth > 1) as i32 + (depth > 4) as i32);
+        let (mut big, mut quota) = (halls, 2 + (depth > 1) as i32 + (depth > 4) as i32);
         for i in order {
             for d in if r.chance(35) { [DOWN, RIGHT] } else { [RIGHT, DOWN] } {
                 let Some(to) = p.step(i, d) else { continue };
@@ -1146,7 +1175,7 @@ impl Links {
         }
         // The fissure is behind the outermost wall.
         l.closets.extend(lay.rift.map(|c| (((p.h - 1) * p.w + c) as usize, if c == 0 { LEFT } else { RIGHT })));
-        let fits = |i: usize, d: u8| !is_quiet(rooms[i].theme) && (rooms[i].doors | busy[i] | rooms[i].high) & d == 0 && !(rooms[i].theme == Theme::Chasm && rooms[i].open & DOWN != 0);
+        let fits = |i: usize, d: u8| !is_quiet(rooms[i].theme) && (rooms[i].doors | busy[i] | rooms[i].high) & d == 0 && !(rooms[i].theme == Theme::Chasm && rooms[i].open & DOWN != 0) && !(rooms[i].theme == Theme::Vast && rooms[i].open & (UP | DOWN) != 0);
         let mut spots: Vec<(usize, u8)> = (0..rooms.len()).flat_map(|i| [(i, LEFT), (i, RIGHT)]).filter(|&(i, d)| fits(i, d) && l.closets.iter().all(|c| c.0 != i)).collect();
         let mut want = 1 + (lay.depth > 2) as usize + r.chance(50) as usize;
         while want > 0 && !spots.is_empty() {

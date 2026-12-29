@@ -36,6 +36,11 @@ const LONGEST: i32 = 900;
 const WETTED: i32 = 20;
 
 impl Status {
+    /// Nothing ails them.
+    pub fn is_well(&self) -> bool {
+        [self.burn, self.chill, self.poison, self.shock, self.bleed, self.frozen] == [0; 6]
+    }
+
     /// How fast it lets one move.
     pub fn pace(&self) -> f32 {
         if self.frozen > 0 { 0.0 } else if self.chill > 0 { 0.6 } else { 1.0 }
@@ -75,8 +80,8 @@ pub fn immune(f: Foe, e: Effect) -> bool {
     match e {
         Effect::Burn => matches!(f, Foe::Imp | Foe::Warden | Foe::Smelter | Foe::Golem | Foe::Sentry | Foe::Hound | Foe::Coil | Foe::Engine | Foe::Wisp),
         Effect::Chill => matches!(f, Foe::Frost),
-        Effect::Poison => matches!(f, Foe::Skeleton | Foe::Archer | Foe::Golem | Foe::Wraith | Foe::Sporeling | Foe::Guard | Foe::King | Foe::Sentry | Foe::Hound | Foe::Coil | Foe::Husk | Foe::Dervish | Foe::Engine | Foe::Wisp | Foe::Wight),
-        Effect::Bleed => matches!(f, Foe::Skeleton | Foe::Archer | Foe::Golem | Foe::Wraith | Foe::Slime | Foe::Queen | Foe::Sentry | Foe::Hound | Foe::Coil | Foe::Husk | Foe::Dervish | Foe::Glutton | Foe::Engine | Foe::Wisp | Foe::Wight),
+        Effect::Poison => matches!(f, Foe::Skeleton | Foe::Archer | Foe::Golem | Foe::Wraith | Foe::Sporeling | Foe::Guard | Foe::King | Foe::Sentry | Foe::Hound | Foe::Coil | Foe::Husk | Foe::Dervish | Foe::Engine | Foe::Wisp | Foe::Wight | Foe::Gravecaller),
+        Effect::Bleed => matches!(f, Foe::Skeleton | Foe::Archer | Foe::Golem | Foe::Wraith | Foe::Slime | Foe::Queen | Foe::Sentry | Foe::Hound | Foe::Coil | Foe::Husk | Foe::Dervish | Foe::Glutton | Foe::Engine | Foe::Wisp | Foe::Wight | Foe::Gravecaller),
         Effect::Shock => false,
     }
 }

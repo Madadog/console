@@ -118,10 +118,11 @@ fn sheet() {
 
 // ------------------------------------------------------------------- the plans
 
-/// Every biome, twist and depth turns up among these.
+/// Every biome, twist and depth turns up among these, and then some that are
+/// past the way out.
 fn floors(n: u32) -> impl Iterator<Item = Floor> {
-    (0..n).map(|i| {
-        let depth = 1 + (i % LAST_FLOOR as u32) as i32;
+    (0..n + n / 3).map(move |i| {
+        let depth = if i < n { 1 + (i % LAST_FLOOR as u32) as i32 } else { LAST_FLOOR + 1 + (i % 7) as i32 };
         let route = Route { biome: BIOMES[(i / 7) as usize % BIOMES.len()], twist: TWISTS[(i + i / 7) as usize % TWISTS.len()] };
         Floor::new(i.wrapping_mul(7919) ^ 0xA5, depth, if depth == 1 && i % 2 == 0 { FIRST } else { route })
     })
@@ -393,7 +394,9 @@ fn chains_hang_from_something_and_leave_head_room() {
 fn every_layout_settles() {
     let mut done = std::collections::HashSet::new();
     for f in floors(400) {
-        let new: Vec<usize> = (0..f.rooms.len()).filter(|&i| done.insert((f.rooms[i].theme, f.rooms[i].style, f.route.biome, if f.rooms[i].theme == Theme::Arena { f.depth } else { 0 }))).collect();
+        // Bosses' halls past the way out are the same as before it.
+        let old = |i: usize| f.rooms[i].theme == Theme::Arena && f.depth > LAST_FLOOR;
+        let new: Vec<usize> = (0..f.rooms.len()).filter(|&i| !old(i) && done.insert((f.rooms[i].theme, f.rooms[i].style, f.route.biome, if f.rooms[i].theme == Theme::Arena { f.depth } else { 0 }))).collect();
         if new.is_empty() {
             continue;
         }
@@ -417,7 +420,7 @@ fn every_layout_settles() {
 #[test]
 #[ignore]
 fn crowds() {
-    for depth in 1..=LAST_FLOOR {
+    for depth in 1..=LAST_FLOOR + 4 {
         let (mut pts, mut n, mut elites, mut rooms) = (0, 0, 0, 0);
         let mut kinds = std::collections::BTreeMap::new();
         for seed in 0..60 {
@@ -477,10 +480,40 @@ fn walks() {
     });
 }
 
+/// The same on floors below the King, one at a time.
+#[test]
+#[ignore]
+fn deep_walks() {
+    std::thread::scope(|s| {
+        for part in 0..4 {
+            s.spawn(move || {
+                for seed in (part..36).step_by(4) {
+                    let mut r = Run::on(Floor::new(seed, 8 + seed as i32 % 2 * 2, Route { biome: BIOMES[seed as usize % BIOMES.len()], twist: Twist::Plain }), CLASSES[seed as usize / 4 % CLASSES.len()]);
+                    // As strong as they would be by then, and no mortal.
+                    (r.p.max_hp, r.p.hp, r.p.level) = (1e5, 1e5, 16);
+                    r.p.boons = vec![Boon::Edge; 8];
+                    let mut bot = crate::bot::Bot::new(true);
+                    let mut t = 0;
+                    while t < 60 * 500 && !r.at_exit() && r.state != State::Won {
+                        bot.play(&mut r);
+                        r.p.hp = r.p.max_hp;
+                        t += 1;
+                    }
+                    let (x, y) = r.p.a.mid();
+                    let at = r.room().map(|r| (r.theme, r.style, x - (r.x * ROOM_W) as f32, y - (r.y * ROOM_H) as f32));
+                    println!("{seed} {:?} {:?}: {}s {}{at:?}", r.p.class, r.route.biome, t / 60, if t < 60 * 500 { "" } else { "LOST " });
+                    let Ok(dir) = std::env::var("SHEET") else { continue };
+                    snap(&r, &format!("{dir}/walk{seed}.ppm"), 400, 260);
+                }
+            });
+        }
+    });
+}
+
 #[test]
 #[ignore]
 fn how_long() {
-    for depth in [1, 4, 7] {
+    for depth in [1, 4, 7, 10] {
         let t = std::time::Instant::now();
         for seed in 0..50 {
             std::hint::black_box(Floor::new(seed, depth, Route { biome: BIOMES[seed as usize % BIOMES.len()], twist: Twist::Plain }));

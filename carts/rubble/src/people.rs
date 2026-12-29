@@ -251,7 +251,7 @@ const fn cast(foe: Foe, cost: i32, from: i32, weight: [u32; 9]) -> Cast {
     Cast { foe, cost, from, weight }
 }
 
-pub const CAST: [Cast; 21] = [
+pub const CAST: [Cast; 26] = [
     //                                keep cave sunk fire bone ice fungal clock buried
     cast(Foe::Slime,     2, 1, [5, 3, 8, 1, 0, 3, 6, 1, 0]),
     cast(Foe::Skeleton,  3, 1, [8, 2, 4, 4, 8, 4, 1, 2, 4]),
@@ -274,6 +274,12 @@ pub const CAST: [Cast; 21] = [
     cast(Foe::Scarab,    4, 1, [0, 1, 0, 0, 1, 0, 0, 0, 9]),
     cast(Foe::Husk,      4, 1, [0, 0, 0, 0, 2, 0, 0, 0, 8]),
     cast(Foe::Dervish,   6, 2, [0, 0, 0, 0, 0, 0, 0, 0, 6]),
+    // Below the King.
+    cast(Foe::Reaver,     11, 8, [6, 3, 4, 5, 4, 4, 2, 3, 4]),
+    cast(Foe::Gazer,      10, 8, [3, 5, 5, 3, 4, 5, 5, 4, 3]),
+    cast(Foe::Gravecaller, 11, 8, [4, 2, 4, 2, 8, 4, 3, 1, 6]),
+    cast(Foe::Juggernaut, 15, 8, [4, 4, 2, 6, 3, 3, 2, 7, 3]),
+    cast(Foe::Stalker,     9, 8, [3, 6, 4, 3, 3, 4, 6, 2, 4]),
 ];
 
 /// Who is more at home in some rooms than in the rest of the floor.
@@ -309,6 +315,8 @@ pub fn budget(room: &Room, route: Route, depth: i32) -> i32 {
         Theme::Start | Theme::Shop | Theme::Shrine | Theme::Arena | Theme::Trial | Theme::Open => return 0,
         Theme::Vault | Theme::Armory => 1.2,
         Theme::Barracks | Theme::Nest => 1.25,
+        // A hall is up to six rooms in one.
+        Theme::Vast => 0.6,
         // The two halves of a big room are filled one by one.
         _ if room.open != 0 => 0.8,
         _ => 1.0,
@@ -317,8 +325,10 @@ pub fn budget(room: &Room, route: Route, depth: i32) -> i32 {
     (points * share * route.twist.foe_number()) as i32
 }
 
-/// How likely a foe is to be an elite, in percent.
+/// How likely a foe is to be an elite, in percent. Below the King no more so
+/// than on his floor: what they drop would soon make up for all that is new.
 pub fn elites(route: Route, depth: i32) -> u32 {
+    let depth = depth.min(LAST_FLOOR);
     match route.twist {
         Twist::Proud => 100,
         _ if depth < 2 => 0,
@@ -391,6 +401,7 @@ pub(crate) fn people(r: &mut Rng, room: &mut Room, s: &mut Scout, route: Route, 
     }
     let big = s.spots(room, 18, 28);
     let roof = s.ceilings(room);
+    let (wide, tall) = if depth > LAST_FLOOR { (s.spots(room, 26, 28), s.spots(room, 14, 20)) } else { (Vec::new(), Vec::new()) };
     let home = at_home(room.theme);
     let mut taken: Vec<Spot> = Vec::new();
     // On the first floor there are never more than three of them.
@@ -405,7 +416,9 @@ pub(crate) fn people(r: &mut Rng, room: &mut Room, s: &mut Scout, route: Route, 
             }
             // Those met first turn up less further down.
             let stale = if c.cost < 4 && depth > 3 { 2 } else { 1 };
-            c.weight[route.biome as usize] * 2 / stale + if home == Some(c.foe) { 9 } else { 0 }
+            // Below the King, the others give way to these.
+            let keen = if c.from > LAST_FLOOR { 3 } else { 1 };
+            c.weight[route.biome as usize] * 2 * keen / stale + if home == Some(c.foe) { 9 } else { 0 }
         };
         let all: u32 = CAST.iter().map(weight).sum();
         if all == 0 {
@@ -440,7 +453,7 @@ pub(crate) fn people(r: &mut Rng, room: &mut Room, s: &mut Scout, route: Route, 
                     pick(r, &v)
                 }
             },
-            Foe::Bat | Foe::Wraith => {
+            Foe::Bat | Foe::Wraith | Foe::Gazer => {
                 let p = Spot { x: r.range(40, 216), y: r.range(56, 100) };
                 (s.is_open(p.x, p.y) && s.clear(p.x - 8, p.y - 16, 16, 20) && far(&p)).then_some(p)
             }
@@ -452,7 +465,9 @@ pub(crate) fn people(r: &mut Rng, room: &mut Room, s: &mut Scout, route: Route, 
                 let v: Vec<Spot> = big.iter().copied().filter(|p| p.y > 132 && (p.x < 76 || p.x > 180)).collect();
                 pick(r, &v).or_else(|| pick(r, &big))
             }
-            Foe::Brute | Foe::Golem => pick(r, &big),
+            Foe::Brute | Foe::Golem | Foe::Reaver => pick(r, &big),
+            Foe::Juggernaut => pick(r, &wide),
+            Foe::Gravecaller => pick(r, &tall),
             _ => pick(r, &small),
         };
         let Some(p) = at else {
