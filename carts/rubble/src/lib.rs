@@ -93,6 +93,7 @@ pub mod sim;
 pub mod sites;
 pub mod sky;
 mod soils;
+pub mod specials;
 pub mod status;
 mod squeeze;
 mod streams;
@@ -205,6 +206,8 @@ mod tests_settle;
 mod tests_spin;
 #[cfg(test)]
 mod tests_sky;
+#[cfg(test)]
+mod tests_specials;
 #[cfg(test)]
 mod tests_sleep;
 #[cfg(test)]

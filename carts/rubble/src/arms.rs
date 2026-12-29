@@ -53,7 +53,7 @@ impl Class {
             Stats {
                 name: "SWORD",
                 blurb: "SLICES CRATES, BEAMS AND CHAINS CLEAN THROUGH. A GOOD ALL-ROUNDER.",
-                special: "CRESCENT: A CUT THAT FLIES ACROSS THE ROOM.",
+                special: "CRESCENT: A SHORT FLYING CUT, SPENT ON THE FIRST FOE IT MEETS.",
                 hp: 65.0,
                 speed: 98.0,
                 damage: 10.0,
@@ -71,7 +71,7 @@ impl Class {
             Stats {
                 name: "DAGGER",
                 blurb: "FAST AND LIGHT, WITH A SECOND JUMP. TRIPLE DAMAGE FROM BEHIND.",
-                special: "SHADOWSTEP: DASH THROUGH FOES, CUTTING THEM. A KILL GIVES IT BACK.",
+                special: "SHADOWSTEP: DASH THROUGH FOES AND DAZE THEM, THEIR BACKS TO YOU. A KILL GIVES IT BACK.",
                 hp: 56.0,
                 speed: 116.0,
                 damage: 5.2,
@@ -107,7 +107,7 @@ impl Class {
             Stats {
                 name: "SPEAR",
                 blurb: "LONG THRUSTS THAT KEEP FOES AWAY. NARROW: AIM WELL.",
-                special: "THROW: PINS FOES TO WALLS AND STICKS THERE, A STEP TO STAND ON. AGAIN TO CALL IT BACK.",
+                special: "THROW: PINS A FOE TO A WALL AND STICKS THERE, A STEP TO STAND ON. AGAIN TO CALL IT BACK.",
                 hp: 62.0,
                 speed: 98.0,
                 damage: 12.0,
@@ -197,7 +197,7 @@ impl Class {
             Stats {
                 name: "MASON",
                 blurb: "TEARS BLOCKS OUT OF WALLS AND FLOORS, AND THROWS THEM. THE HARDER THE STONE, THE HARDER THE HIT.",
-                special: "WALL: RISES WHERE YOU AIM, AND THROWS UP WHO STANDS THERE. TWO STAY.",
+                special: "WALL: RISES WHERE YOU AIM, AND THROWS UP WHO STANDS THERE.",
                 hp: 68.0,
                 speed: 94.0,
                 damage: 13.0,

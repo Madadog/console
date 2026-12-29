@@ -4,6 +4,7 @@ use crate::cells::*;
 use crate::gen::*;
 use crate::flail::Way;
 use crate::sim::*;
+use crate::specials::TIERS;
 use crate::tests::*;
 use crate::tests_arms::*;
 
@@ -207,6 +208,7 @@ fn a_whirling_ball_grazes_and_keeps_shots_off() {
 
 /// Hauls at `(dx, dy)` and waits until the ball is back.
 fn haul(r: &mut Run, dx: f32, dy: f32) {
+    r.p.level = TIERS[1];
     let aim = at(r, dx, dy);
     r.tick(&Input { aim, ..Default::default() });
     r.tick(&Input { special: true, aim, ..Default::default() });
@@ -248,6 +250,7 @@ fn a_haul_takes_the_player_to_what_is_heavy() {
     // Up to a ledge of bedrock.
     let mut r = lab(Class::Flail);
     fill(&mut r, (300, 400), (230, 240), BEDROCK);
+    r.p.level = TIERS[1];
     let (aim, mut top) = (at(&r, 50.0, -60.0), 300.0f32);
     r.tick(&Input { aim, ..Default::default() });
     r.tick(&Input { special: true, aim, ..Default::default() });
@@ -459,20 +462,24 @@ fn a_wall_stops_shots() {
 #[test]
 fn walls_never_shut_anyone_in() {
     // A corridor with doors as high as doors are: there is always a way over.
-    let mut r = lab(Class::Mason);
-    fill(&mut r, (20, 492), (180, 260), BEDROCK);
-    for dx in [30.0, -30.0, 40.0, -44.0, 24.0, 0.0] {
-        wall(&mut r, dx, 0.0, 60);
-        assert!(r.tricks.yard.walls.len() <= 2);
-    }
-    for x in 200..320 {
-        let free = (260..300).filter(|&y| r.world.grid.kind(x, y) != Kind::Solid).count();
-        assert!(free >= 24, "{free} left at {x}");
+    for (k, level) in TIERS.into_iter().enumerate() {
+        let mut r = lab(Class::Mason);
+        r.p.level = level;
+        fill(&mut r, (20, 492), (180, 260), BEDROCK);
+        for dx in [30.0, -30.0, 40.0, -44.0, 24.0, 0.0] {
+            wall(&mut r, dx, 0.0, 60);
+            assert!(r.tricks.yard.walls.len() <= [1, 2, 3, 3][k]);
+        }
+        for x in 200..320 {
+            let free = (260..300).filter(|&y| r.world.grid.kind(x, y) != Kind::Solid).count();
+            assert!(free >= 24, "{free} left at {x}");
+        }
     }
     // Out of a doorway with walls right in front of it, on either side.
     for dx in [0.0, 14.0, 20.0, 30.0] {
         for side in [1.0, -1.0] {
             let mut r = lab(Class::Mason);
+            r.p.level = TIERS[1];
             fill(&mut r, (246, 266), (20, 260), BEDROCK);
             wall(&mut r, dx * side, 0.0, 40);
             wall(&mut r, (dx + 12.0) * side, 0.0, 40);
@@ -485,6 +492,7 @@ fn walls_never_shut_anyone_in() {
     }
     // And in the open they can be jumped.
     let mut r = lab(Class::Mason);
+    r.p.level = TIERS[1];
     wall(&mut r, 30.0, 0.0, 40);
     wall(&mut r, -30.0, 0.0, 40);
     let x = r.p.a.x;
@@ -496,13 +504,17 @@ fn walls_never_shut_anyone_in() {
 
 #[test]
 fn only_a_few_walls_stand() {
-    let mut r = lab(Class::Mason);
-    for i in 0..5 {
-        wall(&mut r, -80.0 + 40.0 * i as f32, 0.0, 40);
+    for (level, many) in TIERS.into_iter().zip([1, 2, 3, 3]) {
+        let mut r = lab(Class::Mason);
+        r.p.level = level;
+        for i in 0..5 {
+            wall(&mut r, -80.0 + 40.0 * i as f32, 0.0, 40);
+        }
+        assert_eq!(r.tricks.yard.walls.len(), many);
+        // At its best an old one bursts, and may take a bite out of the next.
+        let (n, all) = (count(&r.world.grid, STONE), 340 * many);
+        assert!((all * 3 / 4..=all + 10).contains(&n), "{n} of {all}");
     }
-    assert_eq!(r.tricks.yard.walls.len(), 2);
-    let n = count(&r.world.grid, STONE);
-    assert!((600..=690).contains(&n), "{n}");
     // Torn up again for something to throw.
     let mut r = lab(Class::Mason);
     wall(&mut r, 34.0, 0.0, 40);

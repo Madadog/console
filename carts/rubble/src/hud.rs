@@ -6,6 +6,7 @@ use crate::gen::*;
 use crate::gen::{DOWN, LEFT, RIGHT, UP};
 use crate::icons::{rarity_color, Icon, GOLDEN};
 use crate::sim::*;
+use crate::specials::*;
 use core::fmt::Write;
 use amigo_sdk::*;
 
@@ -108,7 +109,8 @@ impl Game {
             rectfill(48, y + 1, (v.clamp(0.06, 1.0) * 52.0) as i32, 3, GOLD);
         }
         let y = 153 + 8 * text_wrapped(s.blurb, 110, 153, 64, PAPER);
-        text_wrapped(s.special, 110, y + 3, 64, SKY);
+        let y = y + 3 + 8 * text_wrapped(s.special, 110, y + 3, 64, SKY);
+        text!(110, y, DIM, "GROWS STRONGER AT LEVELS {}, {} AND {}", TIERS[1], TIERS[2], TIERS[3]);
         if self.pad {
             text_centered("LEFT RIGHT: CHOOSE    A: GO DOWN    SELECT: WATCH A BOT PLAY", W / 2, 199, DIM);
         } else {
@@ -183,11 +185,17 @@ impl Game {
         let full = p.special_cooldown().max(1);
         rectfill(6, 16, 62, 4, INK);
         rectfill(7, 17, 60 - 60 * p.special_wait.min(full) / full, 2, if self.feel.ready > 0 { 0xFFFFFFFF } else if p.special_wait == 0 { SKY } else { 0x3C5A80FF });
+        // How many tiers of it there are, and how many are reached.
+        for k in 0..TIERS.len() {
+            let x = 70 + k as i32 * 4;
+            rectfill(x, 16, 4, 4, INK);
+            rectfill(x + 1, 17, 2, 2, if k <= p.tier() { SKY } else { 0x3C4058FF });
+        }
         rectfill(6, 20, 62, 3, INK);
         rectfill(7, 20, (60 * p.xp / need(p.level)) as i32, 2, 0xB890F0FF);
         if p.class == Class::Staff {
             let c = crate::player_view::element_color(p.element);
-            shaded(p.element.name(), 72, 16, c);
+            shaded(p.element.name(), 90, 16, c);
         }
         shaded("LV", 6, 25, PALE);
         shadedf!(16, 25, if p.shine > 0 { GOLD } else { PAPER }, "{}", p.level);
@@ -268,7 +276,12 @@ impl Game {
         text_centered(if self.leaving { "WRITING IT ALL DOWN" } else { "PAUSED" }, W / 2, 16, PAPER);
         font(FONT_MICRO, 1);
         centered!(W / 2, 28, DIM, "{}, LEVEL {}   {}: {}   {} KILLS   {}:{:02}", p.class.stats().name, p.level, run.tract().place().name(), depth_name(run.tract().depth).as_str(), run.kills, secs / 60, secs % 60);
-        self.draw_list(p, 42);
+        let special = p.class.tiers()[p.tier()];
+        match TIERS.get(p.tier() + 1) {
+            Some(l) => centered!(W / 2, 35, SKY, "{}. {} AT LEVEL {}", special, NUMERALS[p.tier() + 1], l),
+            None => _ = text_centered(special, W / 2, 35, SKY),
+        }
+        self.draw_list(p, 44);
         self.draw_jobs(run, 151);
         self.draw_controls(176, DIM);
         let (on, up, later) = if self.pad { ("START", "B", "Y") } else { ("P", "G", "L") };

@@ -7,6 +7,7 @@ use crate::cells::*;
 use crate::chains::{groups, BODIES, TERRAIN};
 use crate::gen::Prop;
 use crate::sim::*;
+use crate::specials::*;
 use crate::volley::lob;
 use crate::world::*;
 use rapier2d::prelude::{RigidBodyHandle, Vector};
@@ -32,12 +33,10 @@ const CLOSE: f32 = 14.0;
 pub const JAB: (i32, i32, i32) = (4, 4, 10);
 pub const TROWEL: (f32, f32) = (21.0, 1.0);
 
-/// How wide and how high a raised wall is, how far off, how many of them stand,
-/// the gap that is left over them, and how far to the sides of them: nobody is
+/// How wide and how high a raised wall is, how far off, the gap that is left over them, and how far to the sides of them: nobody is
 /// ever shut in.
 const WALL: (i32, i32) = (10, 34);
 const FAR: f32 = 110.0;
-const STAND: usize = 2;
 const GAP: i32 = 24;
 const BESIDE: i32 = 14;
 /// Rows that come up each tick.
@@ -696,9 +695,12 @@ impl Run {
         self.blows += 1;
         self.tricks.yard.walls.push(Rampart { x: x0, y, high, up: 0, stuff, id: self.blows, held: 0 });
         self.world.fx.push(Fx::Thud(x0 as f32 + 5.0, y as f32, 200.0));
-        if self.tricks.yard.walls.len() > STAND {
+        if self.tricks.yard.walls.len() > RAMPART[self.p.tier()].0 {
             let old = self.tricks.yard.walls.remove(0);
             self.raze_wall(&old);
+            if self.p.tier() == 3 {
+                self.burst(old.x as f32 + 5.0, (old.y - old.up / 2) as f32, 38.0, 1.5, Harm::Plain, None);
+            }
         }
     }
 
@@ -741,6 +743,7 @@ impl Run {
     /// One more row on top. Returns whether there was room for it.
     fn lay_course(&mut self, w: &mut Rampart) -> bool {
         let row = w.y - w.up - 1;
+        let (_, dmg, lift) = RAMPART[self.p.tier()];
         let over = |a: &Actor| a.x < (w.x + WALL.0) as f32 && a.x + a.w as f32 > w.x as f32 && a.y < (row + 1) as f32 && a.y + a.h as f32 > row as f32;
         // Whoever stands there goes up with it, and then some.
         let raise = |a: &mut Actor, g: &Grid, v: f32| {
@@ -763,7 +766,7 @@ impl Run {
                 continue;
             }
             let big = self.mobs[i].heavy();
-            if !raise(&mut self.mobs[i].a, &self.world.grid, if big { 90.0 } else { 240.0 }) {
+            if !raise(&mut self.mobs[i].a, &self.world.grid, if big { 90.0 } else { lift }) {
                 // Up against the ceiling: out to the side.
                 let a = &mut self.mobs[i].a;
                 a.vx = (a.mid().0 - w.x as f32 - 5.0).signum() * 160.0;
@@ -775,7 +778,7 @@ impl Run {
             }
             if !self.mobs[i].was_hit(w.id) {
                 self.mobs[i].note_hit(w.id);
-                self.strike(i, 1.1, 0.0, -60.0, true);
+                self.strike(i, dmg, 0.0, -60.0, true);
                 self.mobs[i].stun = self.mobs[i].stun.max(20);
             }
         }

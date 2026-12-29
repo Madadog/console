@@ -4,6 +4,7 @@
 use crate::cells::*;
 use crate::gen::*;
 use crate::sim::*;
+use crate::specials::*;
 use crate::world::*;
 
 /// Things under way that belong to the player: what tools and mods left
@@ -27,6 +28,8 @@ pub struct Tricks {
     /// The flail's ball, and what the mason has at work.
     pub ball: crate::flail::Ball,
     pub yard: crate::mason::Yard,
+    /// What of a special is still to come, and in how many ticks.
+    pub after: Option<(i32, After)>,
 }
 
 /// The spear, away from the hand and stuck in something.
@@ -451,6 +454,7 @@ impl Run {
         }
         self.tricks.stuck.retain(|s| s.3 < 260);
         self.hold_lance();
+        self.follow_up();
         self.swing_ball();
         self.masonry();
         self.run_tools();
@@ -481,6 +485,9 @@ impl Run {
             }
             p.shine = 60;
             self.cues.push(Cue::Level);
+            if let Some(k) = TIERS.iter().position(|l| *l == p.level) {
+                self.cues.push(Cue::Say(p.class.tiers()[k]));
+            }
         }
     }
 

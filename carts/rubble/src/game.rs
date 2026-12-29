@@ -868,7 +868,7 @@ impl Game {
             if s.foe {
                 self.draw_foe_shot(s);
             } else {
-                self.draw_player_shot(s);
+                self.draw_player_shot(run, s);
             }
         }
         if run.p.quake {
