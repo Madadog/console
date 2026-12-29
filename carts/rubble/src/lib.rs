@@ -15,7 +15,7 @@
 //! `buried.rs` have the foes of those biomes, `fiends.rs` those who live below the
 //! last boss, where `vast.rs` builds the halls, `beasts.rs` and `haunts.rs` those
 //! of the open country, `glutton.rs`, `worm.rs` and `engine.rs` a boss each, and
-//! `flail.rs` and `mason.rs` a class each. `folk.rs` and `town.rs` are the
+//! `flail.rs` and `mason.rs` a class each. `folk.rs`, `town.rs` and `mend.rs` are the
 //! village, and `sky.rs` and `showers.rs` the weather. `limp.rs` and `ragdoll.rs`
 //! are what becomes of the dead. `relics.rs` bends the rules for those who win a
 //! `trial.rs`. `save.rs` turns a run into bytes, and `keep.rs` the world.
@@ -64,6 +64,7 @@ mod marks_dry;
 mod marks_green;
 mod marks_pale;
 mod mason;
+mod mend;
 pub mod mods;
 mod mouths;
 mod ops;
@@ -178,6 +179,8 @@ mod tests_folk;
 mod tests_keep;
 #[cfg(test)]
 mod tests_lands;
+#[cfg(test)]
+mod tests_mend;
 #[cfg(test)]
 mod tests_ragdoll;
 #[cfg(test)]
