@@ -418,7 +418,7 @@ impl Run {
         // Whatever is behind a wall it finds out when it gets there.
         let ahead = |d: i32| info(self.world.grid.mat((x + f * (m.a.w as f32 / 2.0 + d as f32)) as i32, y as i32)).kind == Kind::Solid;
         let wall = (0..5).any(|i| ahead(i * 5));
-        if m.t > 110 || m.t > 20 && l.dx * f < -50.0 || m.a.ground && !wall && m.flinch == 0 && !self.hunt.nav.safe(&m.a, f, 14.0, 70.0) {
+        if m.t > 110 || m.t > 20 && l.dx * f < -50.0 || m.a.ground && !wall && m.flinch == 0 && !self.hunt.nav.safe(&m.a, f, 34.0, 70.0) {
             self.begin(m, Act::Strike);
         }
     }
