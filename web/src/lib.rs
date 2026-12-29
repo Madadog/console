@@ -2,8 +2,8 @@
 //!
 //! On the desktop wasmtime runs the cart. Here the browser does, and
 //! this module is its other half: the very same screen and sound chip as in
-//! `host/`, compiled to WebAssembly too. Every function below without `player_` in front is one that carts import. `player.js` hands
-//! them to the cart as they are, so the browser checks that their types agree.
+//! `host/`, compiled to WebAssembly too. Every function below without
+//! `player_` in front is one that carts import. `player.js` hands them to the cart as they are, so the browser checks that their types agree.
 //!
 //! The cart keeps a memory of its own, which code here can't see. What a call
 //! points at is copied over first, by [`cart_read`].
