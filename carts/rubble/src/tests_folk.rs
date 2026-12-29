@@ -538,3 +538,39 @@ fn bots_leave_the_village_behind() {
         assert!(r.tract().depth == 1, "{seed}: still at {:?}", r.p.a.mid());
     }
 }
+
+/// Nobody has to jump over the sign, or gets stuck at it: people walk past.
+#[test]
+fn the_sign_is_in_nobodys_way() {
+    for seed in 0..8 {
+        let mut r = village(seed);
+        let l = lots(&r.world.floor.lay).into_iter().find(|l| l.what == Mark::Village).unwrap();
+        // It stands on whichever side of the waystone the stall is.
+        let x = [l.x + 60, l.x - 60].into_iter().find(|&x| is_solid_at(&r, x - 5, l.y - 15)).expect("no sign");
+        for way in [-1, 1] {
+            r.p.a = Actor::new((x - way * 20) as f32, l.y as f32, 8, 14);
+            for _ in 0..60 {
+                r.mobs.clear();
+                r.tick(&Input { walk: way, ..Default::default() });
+            }
+            assert!((r.p.a.mid().0 - x as f32) * way as f32 > 20.0, "{seed}: stopped at {:?} by the sign at {x}", r.p.a.mid());
+        }
+        // Nor does it catch anyone who comes down on it.
+        r.p.a = Actor::new(x as f32, l.y as f32 - 30.0, 8, 14);
+        wait(&mut r, 60);
+        assert!(r.p.a.y + 14.0 > l.y as f32 - 4.0, "{seed}: stands on the sign");
+        // And a bot goes by without losing time.
+        let (mut r, mut bot, mut by) = (Run::new(seed, Class::Sword), crate::bot::Bot::new(true), 0);
+        for _ in 0..60 * 10 {
+            r.mobs.clear();
+            bot.play(&mut r);
+            let (px, py) = r.p.a.mid();
+            by += ((px - x as f32).abs() < 20.0 && (py - l.y as f32).abs() < 40.0) as u32;
+        }
+        assert!(by < 60, "{seed}: {by} ticks by the sign");
+    }
+}
+
+fn is_solid_at(r: &Run, x: i32, y: i32) -> bool {
+    r.world.grid.kind(x, y) == Kind::Solid
+}

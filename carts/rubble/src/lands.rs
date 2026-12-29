@@ -188,7 +188,12 @@ pub(crate) fn wilds_of(t: Tract) -> (i32, i32) {
 
 /// Where villagers may stand: in the world's cells, at foot height.
 pub(crate) fn doorsteps(lay: &Lay) -> Vec<(i32, i32)> {
-    lots(lay).iter().find(|l| l.what == Mark::Village).map_or(Vec::new(), |l| crate::village::doorsteps(l, lay.world))
+    village(lay).map_or(Vec::new(), |l| crate::village::doorsteps(&l, lay.world))
+}
+
+/// The village's ground, if it is in this land.
+pub(crate) fn village(lay: &Lay) -> Option<Lot> {
+    lots(lay).into_iter().find(|l| l.what == Mark::Village)
 }
 
 /// The ground, as far as a room needs to know of it: where the room is in the

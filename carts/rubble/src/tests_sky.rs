@@ -169,6 +169,11 @@ fn what_the_weather_left_is_gone_when_nobody_looks() {
 /// after a while.
 fn bonfire(kind: Spell) -> usize {
     let mut r = out_in(4, Land::Vale, kind);
+    // Out of the village, where people would clear it away.
+    let away = if r.world.floor.exit_pos().0 as f32 > r.p.a.x { -270.0 } else { 270.0 };
+    r.p.a = Actor::new(r.p.a.x + away, r.p.a.y - 40.0, 8, 14);
+    r.land();
+    r.mobs.clear();
     // Under the open sky.
     let x = r.p.a.x as i32 + 60;
     for (x, up) in (0..50 * 90).map(|i| (x - 10 + i % 50, i / 50)) {
