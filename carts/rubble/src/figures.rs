@@ -71,7 +71,10 @@ pub(crate) static PLAYER: Figure = figure(&[
 ]);
 
 /// What a foe's picture is cut into, if it has limbs.
-pub(crate) fn of(f: Foe) -> Option<&'static Figure> {
+pub(crate) fn of(f: Foe, great: bool) -> Option<&'static Figure> {
+    if great {
+        return great_of(f);
+    }
     static SKELETON: Figure = figure(&[
         limb(&[(0, 0, 12, 5)], (6.5, 5.0), NECK),
         limb(&[(0, 6, 4, 4)], (3.0, 7.0), ARM),
@@ -279,6 +282,168 @@ pub(crate) fn of(f: Foe) -> Option<&'static Figure> {
         Foe::Queen => &QUEEN,
         Foe::Smelter => &SMELTER,
         Foe::King => &KING,
+        _ => return None,
+    })
+}
+
+/// The same for the great ones, whose pictures are in `art_great.rs`.
+fn great_of(f: Foe) -> Option<&'static Figure> {
+    static SKELETON: Figure = figure(&[
+        limb(&[(0, 0, 16, 9)], (8.5, 9.5), NECK),
+        limb(&[(0, 9, 5, 8)], (4.5, 11.0), ARM),
+        limb(&[(12, 9, 4, 8)], (12.0, 11.0), ARM),
+        limb(&[(0, 17, 8, 5)], (6.5, 17.0), LEG),
+        limb(&[(8, 17, 8, 5)], (10.0, 17.0), LEG),
+    ]);
+    static ARCHER: Figure = figure(&[
+        limb(&[(0, 0, 14, 11)], (8.0, 11.0), NECK),
+        limb(&[(0, 12, 4, 6)], (3.5, 13.0), ARM),
+        limb(&[(10, 12, 4, 5)], (10.0, 13.0), ARM),
+        limb(&[(0, 18, 8, 5)], (6.5, 18.0), LEG),
+        limb(&[(8, 18, 6, 5)], (9.0, 18.0), LEG),
+    ]);
+    static HUSK: Figure = figure(&[
+        limb(&[(0, 0, 16, 10)], (8.0, 10.0), NECK),
+        limb(&[(0, 10, 4, 8)], (3.5, 12.0), ARM),
+        limb(&[(12, 10, 4, 8)], (12.0, 12.0), ARM),
+        limb(&[(0, 18, 7, 5)], (5.5, 18.0), LEG),
+        limb(&[(7, 18, 9, 5)], (9.0, 18.0), LEG),
+    ]);
+    static GUARD: Figure = figure(&[
+        limb(&[(0, 0, 16, 11)], (8.5, 11.0), NECK),
+        limb(&[(0, 11, 5, 8)], (4.5, 13.0), ARM),
+        limb(&[(12, 11, 4, 8)], (12.0, 13.0), ARM),
+        limb(&[(0, 19, 8, 5)], (6.0, 19.0), LEG),
+        limb(&[(8, 19, 8, 5)], (10.0, 19.0), LEG),
+    ]);
+    // Its arms take the wings with them; the last is its tail, on a leg.
+    static IMP: Figure = figure(&[
+        limb(&[(3, 0, 12, 9)], (8.5, 9.0), NECK),
+        limb(&[(0, 5, 5, 12)], (4.5, 11.0), ARM),
+        limb(&[(13, 5, 5, 9), (13, 14, 3, 3)], (13.0, 11.0), ARM),
+        limb(&[(0, 17, 9, 5)], (7.0, 17.0), LEG),
+        limb(&[(9, 17, 5, 5)], (10.0, 17.0), LEG),
+        Part { of: &[(14, 14, 7, 8)], on: 5, at: (13.5, 20.5), bend: FREE },
+    ]);
+    static BOMBER: Figure = figure(&[
+        limb(&[(3, 0, 14, 10)], (8.0, 10.0), NECK),
+        limb(&[(13, 10, 4, 5)], (13.5, 11.5), ARM),
+        limb(&[(0, 17, 9, 4)], (6.5, 17.0), LEG),
+        limb(&[(9, 17, 8, 4)], (10.5, 17.0), LEG),
+    ]);
+    // One head and the other.
+    static BRUTE: Figure = figure(&[
+        limb(&[(5, 0, 8, 5)], (8.5, 5.5), NECK),
+        limb(&[(13, 0, 8, 7)], (16.0, 7.0), NECK),
+        limb(&[(0, 8, 5, 13)], (4.5, 11.0), ARM),
+        limb(&[(20, 8, 4, 13)], (20.0, 11.0), ARM),
+        limb(&[(0, 21, 13, 6)], (9.0, 21.0), LEG),
+        limb(&[(13, 21, 11, 6)], (16.0, 21.0), LEG),
+    ]);
+    static SHAMAN: Figure = figure(&[
+        limb(&[(0, 0, 16, 12)], (8.0, 12.0), NECK),
+        limb(&[(0, 13, 4, 4)], (3.5, 14.0), ARM),
+        limb(&[(12, 13, 4, 4)], (12.0, 14.0), ARM),
+        limb(&[(0, 20, 8, 3)], (5.5, 20.0), LEG),
+        limb(&[(8, 20, 8, 3)], (10.5, 20.0), LEG),
+    ]);
+    static FROST: Figure = figure(&[
+        limb(&[(0, 0, 16, 12)], (7.5, 12.0), NECK),
+        limb(&[(0, 12, 3, 5)], (2.5, 13.5), ARM),
+        limb(&[(12, 12, 4, 5)], (12.0, 13.5), ARM),
+        limb(&[(0, 19, 8, 5)], (5.0, 19.0), LEG),
+        limb(&[(8, 19, 8, 5)], (10.0, 19.0), LEG),
+    ]);
+    static SPORELING: Figure = figure(&[limb(&[(0, 12, 25, 12)], (12.0, 12.0), (-0.9, 0.9))]);
+    static SPIDER: Figure = figure(&[
+        limb(&[(19, 4, 7, 8)], (19.0, 7.0), NECK),
+        limb(&[(0, 0, 8, 3), (0, 3, 5, 12)], (5.0, 7.0), FREE),
+        limb(&[(16, 0, 10, 3), (19, 3, 7, 1)], (17.5, 2.5), FREE),
+        limb(&[(5, 11, 4, 4)], (6.5, 10.5), FREE),
+        limb(&[(14, 12, 12, 3)], (15.0, 11.5), FREE),
+    ]);
+    static BAT: Figure = figure(&[limb(&[(0, 0, 8, 9)], (8.0, 6.0), FREE), limb(&[(17, 0, 8, 9)], (17.0, 6.0), FREE)]);
+    static GOLEM: Figure = figure(&[
+        limb(&[(7, 0, 10, 5)], (12.0, 5.0), NECK),
+        limb(&[(0, 7, 5, 13)], (4.5, 9.5), ARM),
+        limb(&[(20, 7, 5, 13)], (20.0, 9.5), ARM),
+        limb(&[(0, 20, 12, 6)], (9.0, 20.0), LEG),
+        limb(&[(12, 20, 13, 6)], (14.5, 20.0), LEG),
+    ]);
+    static BURROWER: Figure = figure(&[limb(&[(19, 0, 7, 15)], (19.0, 9.0), (-0.8, 0.8)), limb(&[(0, 0, 9, 15)], (9.0, 9.0), (-0.8, 0.8))]);
+    static MIMIC: Figure = Figure { frame: 1, parts: &[limb(&[(0, 0, 26, 8)], (3.0, 8.0), (-0.9, 0.35))] };
+    static SENTRY: Figure = Figure { frame: 1, parts: &[limb(&[(0, 8, 3, 5), (3, 9, 2, 4)], (3.0, 8.5), LEG), limb(&[(13, 8, 3, 5), (11, 9, 2, 4)], (13.0, 8.5), LEG)] };
+    static HOUND: Figure = figure(&[
+        limb(&[(14, 0, 11, 12)], (14.0, 7.0), NECK),
+        limb(&[(0, 0, 3, 6)], (3.0, 6.0), FREE),
+        limb(&[(0, 14, 6, 5)], (4.5, 14.0), LEG),
+        limb(&[(13, 14, 12, 5)], (15.0, 14.0), LEG),
+    ]);
+    static COIL: Figure = figure(&[
+        limb(&[(0, 6, 16, 10)], (7.5, 16.0), STIFF),
+        Part { of: &[(0, 0, 16, 6)], on: 1, at: (7.5, 6.0), bend: STIFF },
+        limb(&[(0, 25, 8, 3)], (5.0, 25.0), LEG),
+        limb(&[(8, 25, 8, 3)], (10.5, 25.0), LEG),
+    ]);
+    static WOLF: Figure = figure(&[
+        limb(&[(17, 0, 11, 9)], (17.5, 7.5), NECK),
+        limb(&[(0, 5, 4, 4)], (4.0, 8.5), FREE),
+        limb(&[(0, 13, 9, 5)], (5.0, 13.0), LEG),
+        limb(&[(13, 13, 8, 5)], (16.0, 13.0), LEG),
+    ]);
+    static BOAR: Figure = figure(&[
+        limb(&[(22, 4, 11, 12)], (22.0, 11.0), STIFF),
+        limb(&[(0, 16, 9, 5)], (5.0, 16.0), LEG),
+        limb(&[(15, 16, 8, 5)], (18.0, 16.0), LEG),
+    ]);
+    static CROW: Figure = Figure { frame: 2, parts: &[limb(&[(12, 0, 8, 6)], (13.0, 6.0), NECK), limb(&[(0, 9, 4, 3)], (4.0, 9.5), FREE)] };
+    static LURKER: Figure = figure(&[
+        limb(&[(18, 4, 14, 9)], (18.0, 9.0), (-0.3, 0.5)),
+        limb(&[(0, 13, 7, 3)], (4.0, 12.5), LEG),
+        limb(&[(17, 14, 11, 2)], (21.0, 13.5), LEG),
+    ]);
+    static SKATE: Figure = figure(&[limb(&[(0, 3, 5, 9)], (5.0, 7.0), FREE), limb(&[(23, 3, 11, 10)], (23.0, 8.0), (-0.8, 0.8))]);
+    static TROLL: Figure = figure(&[
+        limb(&[(11, 0, 13, 13)], (16.0, 13.0), NECK),
+        limb(&[(0, 14, 4, 13)], (3.5, 15.0), ARM),
+        limb(&[(23, 14, 5, 13)], (23.0, 15.0), ARM),
+        limb(&[(5, 26, 8, 6)], (8.0, 26.0), LEG),
+        limb(&[(15, 26, 8, 6)], (19.5, 26.0), LEG),
+    ]);
+    static WIGHT: Figure = figure(&[
+        limb(&[(0, 0, 18, 12)], (9.0, 12.0), NECK),
+        limb(&[(0, 12, 5, 10)], (4.5, 14.0), ARM),
+        limb(&[(13, 12, 5, 8)], (13.0, 14.0), ARM),
+        limb(&[(0, 22, 9, 5)], (7.0, 22.0), LEG),
+        limb(&[(9, 22, 9, 5)], (11.0, 22.0), LEG),
+    ]);
+    Some(match f {
+        Foe::Skeleton => &SKELETON,
+        Foe::Archer => &ARCHER,
+        Foe::Husk => &HUSK,
+        Foe::Guard => &GUARD,
+        Foe::Imp => &IMP,
+        Foe::Bomber => &BOMBER,
+        Foe::Brute => &BRUTE,
+        Foe::Shaman => &SHAMAN,
+        Foe::Frost => &FROST,
+        Foe::Sporeling => &SPORELING,
+        Foe::Spider => &SPIDER,
+        Foe::Bat => &BAT,
+        Foe::Golem => &GOLEM,
+        Foe::Burrower => &BURROWER,
+        Foe::Mimic => &MIMIC,
+        Foe::Sentry => &SENTRY,
+        Foe::Hound => &HOUND,
+        Foe::Coil => &COIL,
+        Foe::Wolf => &WOLF,
+        Foe::Boar => &BOAR,
+        Foe::Crow => &CROW,
+        Foe::Lurker => &LURKER,
+        Foe::Skate => &SKATE,
+        Foe::Troll => &TROLL,
+        Foe::Wight => &WIGHT,
+        Foe::Scarab => &THING,
         _ => return None,
     })
 }

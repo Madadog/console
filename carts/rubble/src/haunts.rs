@@ -61,7 +61,7 @@ impl Run {
                 let way = if l.dx.abs() < 26.0 { m.a.face } else { l.toward };
                 let ahead = self.turf(x + way * 14.0, m.a.y, 20, 20).is_some_and(|t| (2..9).all(|k| soft(self.world.grid.mat((x + way * 14.0) as i32, t + k))));
                 m.a.face = way;
-                m.a.vx += (if ahead { way * kit(m.kind).speed * self.pace(m) } else { 0.0 } - m.a.vx) * 0.12;
+                m.a.vx += (if ahead { way * m.kit().speed * self.pace(m) } else { 0.0 } - m.a.vx) * 0.12;
                 if self.ticks.is_multiple_of(3) && m.a.vx.abs() > 20.0 {
                     self.furrow(x - way * 6.0, top, 1, -60.0);
                 }
@@ -97,6 +97,9 @@ impl Run {
                     self.afflict_player(Effect::Poison, 80);
                 }
                 if m.a.ground && m.t > 5 {
+                    if m.great {
+                        self.ripple(x, m.a.y + m.a.h as f32, &[-1.0, 1.0], 22.0, 1);
+                    }
                     // Flat on its belly, on whatever is there.
                     m.a.vx *= 0.3;
                     self.begin(m, Act::Back);
@@ -203,7 +206,7 @@ impl Run {
         if self.dampen(m) {
             return;
         }
-        let speed = kit(m.kind).speed * self.pace(m);
+        let speed = m.kit().speed * self.pace(m);
         let (x, y) = m.a.mid();
         if m.a.hot > 0 && m.hp > 0.0 {
             m.hp = (m.hp + m.max_hp * 0.2 * DT).min(m.max_hp);
@@ -231,6 +234,10 @@ impl Run {
                     m.t = m.t.max(30);
                 }
                 if m.t > 34 || m.a.wall != 0 || m.a.ground {
+                    // A pyre throws off some of itself.
+                    for i in 0..m.if_great(3, 0) {
+                        self.shoot(m, ShotKind::Fire, x, y - 6.0, (i - 1) as f32 * 85.0, -140.0, 150, 6.0);
+                    }
                     self.begin(m, Act::Strike);
                 }
             }
@@ -287,6 +294,9 @@ impl Run {
                         self.pitch(m, l);
                     } else {
                         self.slam(m, 21.0, 15.0, 21.0);
+                        if m.great {
+                            self.ripple(m.a.mid().0, m.a.y + m.a.h as f32, &[-1.0, 1.0], 46.0, 3);
+                        }
                     }
                     m.crushed = 30;
                     self.begin(m, Act::Strike);
@@ -304,7 +314,7 @@ impl Run {
                     let x = m.a.mid().0;
                     self.cry(Cry::Roar, x);
                 } else {
-                    self.chase(m, l, kit(m.kind).speed);
+                    self.chase(m, l, m.kit().speed);
                 }
             }
         }
@@ -396,7 +406,7 @@ impl Run {
             return self.abed(m);
         }
         let (x, y) = m.a.mid();
-        let speed = kit(m.kind).speed;
+        let speed = m.kit().speed;
         if !matches!(m.act, Act::Hide) && m.pick != RISING && self.sunlit(m) {
             m.hp -= m.max_hp * 0.11 * DT;
             if self.ticks.is_multiple_of(4) {
@@ -430,6 +440,9 @@ impl Run {
                     self.world.throw(x as i32 + (r & 7) as i32 - 3, (m.aim.1 - MOUND.1 as f32) as i32 - 2, cell(SAND, (r >> 8) as u8 & 7), (r >> 3 & 63) as f32 - 32.0, -90.0);
                 }
                 if m.t >= DIGS {
+                    if m.great {
+                        self.court(m);
+                    }
                     m.pick = 0;
                     self.begin(m, Act::Roam);
                 }
@@ -498,6 +511,9 @@ impl Run {
             return Some(m);
         }
         self.clear_up(&mut m);
+        if m.great {
+            self.dismiss(&m);
+        }
         let from = m.a.mid();
         self.world.spray(from.0, from.1, ASH, 26, 70.0);
         self.hunt.gleams.push((Gleam::Mend, from, (m.aim.0, m.aim.1 - 4.0), 40));
