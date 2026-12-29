@@ -77,8 +77,8 @@ both at any time:
   slots per cart, and screen shaders (sharp pixels, scanlines, LCD grid, CRT).
 * **Backends chosen at compile time:** an OpenGL window (miniquad) that scales
   on the GPU and runs the shaders as GLSL, and a software window (minifb).
-* **Sandboxing:** the wasmi interpreter with a per-callback instruction budget,
-  so a runaway loop halts the cart instead of hanging the console. Every
+* **Sandboxing:** carts are compiled to machine code by wasmtime, with a per-callback
+  instruction budget, so a runaway loop halts the cart instead of hanging the console. Every
   memory access is bounds-checked. When a cart crashes, the console shows the
   error and the cart's last log lines on screen.
 * **Developer workflow:** hot reload when the cart file changes (or press F5),
@@ -377,7 +377,7 @@ and what their tests cover.
 
 `web/` is the site at [madadog.github.io/console](https://madadog.github.io/console/),
 with every example cart to play. There the browser runs the cart itself instead
-of wasmi. The screen, input and sound chip are the ones in `host/src`, compiled to
+of wasmtime. The screen, input and sound chip are the ones in `host/src`, compiled to
 WebAssembly, so carts look and sound the same.
 
 ```sh
@@ -806,7 +806,12 @@ that all have filters, modulators, cords and echo. Every channel with all of
 its eight cords, FM, overload and crush at once comes to about 1 ms.
 
 A full SIXFOLD gameplay frame went from 527 µs to 389 µs. Most of what remains
-is the wasm interpreter running the game's own code.
+was the wasm interpreter running the game's own code. Now that carts are compiled to
+machine code, RUBBLE's `update` takes a ninth of the time it did, and TOPPLE's a fifth.
+
+Compiling happens when a cart is loaded: RUBBLE, at 3.4 MB by far the largest, takes about
+1.5 s on four cores, TOPPLE 0.3 s, small ones a few hundredths. Starting the same cart again
+in the same session doesn't compile it again.
 
 ## Layout
 

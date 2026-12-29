@@ -9,9 +9,9 @@ use crate::input::Input;
 use crate::replay::{Marked, Moment, Recorder, Replay, Start};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 use crate::state::{self, Dec, Enc};
-use wasmi::errors::{ErrorKind, InstantiationError, LinkerError};
-use wasmi::{Caller, Config, Engine, Error, ExternType, Instance, Linker, Memory, Module, Store, TrapCode, TypedFunc, Val};
+use wasmtime::{Caller, Config, Engine, Error, Extern, ExternType, Instance, Linker, Memory, Module, Store, Trap, TypedFunc, Val};
 
 /// What carts import the console's functions from.
 const MODULE: &str = "amigo";
@@ -23,7 +23,7 @@ pub const DEFAULT_H: i32 = 180;
 pub const MAX_SAVE: usize = 64 * 1024;
 const LOG_LINES: usize = 12;
 
-/// Everything a cart can touch, owned by the wasmi store.
+/// Everything a cart can touch, owned by the wasmtime store.
 pub struct Console {
     pub gfx: Gfx,
     pub audio: Chip,
@@ -205,12 +205,9 @@ impl Runtime {
     }
 
     fn open(path: &Path, opts: &Options, calls: Option<Vec<SoundCall>>, save: Save) -> Runtime {
-        let mut config = Config::default();
-        config.consume_fuel(true);
-        let engine = Engine::new(&config);
         // As it is before the cart gets to change it.
         let saved = if opts.record { save.read() } else { None };
-        let mut store = Store::new(&engine, Console::new(opts.seed, save));
+        let mut store = Store::new(engine(), Console::new(opts.seed, save));
         store.data_mut().calls = calls;
         let mut rt = Runtime {
             store,
@@ -225,7 +222,7 @@ impl Runtime {
             error: None,
             rec: None,
         };
-        match rt.boot(&engine, path) {
+        match rt.boot(path) {
             Ok(code) if opts.record => {
                 let start = Start { hash: rt.hash, seed: opts.seed, fuel: opts.fuel, fps: rt.console().fps, save: saved };
                 rt.rec = Some(Recorder::new(path, code, start));
@@ -237,24 +234,24 @@ impl Runtime {
     }
 
     /// Returns the cart's code.
-    fn boot(&mut self, engine: &Engine, path: &Path) -> Result<Vec<u8>, String> {
+    fn boot(&mut self, path: &Path) -> Result<Vec<u8>, String> {
         let bytes = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
         // Text carts are compiled to binary here so the module can be patched.
         let code = wat::parse_bytes(&bytes).map_err(|e| format!("invalid cart: {e}"))?;
         self.hash = state::fnv1a(&code);
         let (bytes, globals) = state::export_globals(&code);
         self.globals = globals;
-        let module = Module::new(engine, &bytes[..]).map_err(|e| format!("invalid cart: {e}"))?;
-        let mut linker = Linker::<Console>::new(engine);
+        let module = compile(&bytes).map_err(|e| format!("invalid cart: {e}"))?;
+        let mut linker = Linker::<Console>::new(engine());
         register(&mut linker).map_err(|e| format!("host API: {e}"))?;
         self.store.set_fuel(self.fuel).ok();
         let instance = linker
-            .instantiate_and_start(&mut self.store, &module)
+            .instantiate(&mut self.store, &module)
             .map_err(|e| describe(&e, "instantiate"))?;
         self.instance = Some(instance);
-        let memory = instance.get_memory(&self.store, "memory");
+        let memory = instance.get_memory(&mut self.store, "memory");
         self.store.data_mut().memory = memory;
-        let get = |name: &str| instance.get_typed_func::<(), ()>(&self.store, name).ok();
+        let mut get = |name: &str| instance.get_typed_func::<(), ()>(&mut self.store, name).ok();
         self.update = get("update");
         self.draw = get("draw");
         let initialize = get("_initialize");
@@ -281,7 +278,7 @@ impl Runtime {
             r.input(&self.store.data().input);
         }
         self.store.data_mut().gfx.frame_start();
-        for (i, (name, f)) in [("update", self.update), ("draw", self.draw)].into_iter().enumerate() {
+        for (i, (name, f)) in [("update", self.update.clone()), ("draw", self.draw.clone())].into_iter().enumerate() {
             if let Some(f) = f {
                 self.store.set_fuel(self.fuel).ok();
                 let t = std::time::Instant::now();
@@ -346,8 +343,8 @@ impl Runtime {
                 let (tag, bits) = match g.get(&self.store) {
                     Val::I32(v) => (0, v as u32 as u64),
                     Val::I64(v) => (1, v as u64),
-                    Val::F32(v) => (2, v.to_bits() as u64),
-                    Val::F64(v) => (3, v.to_bits()),
+                    Val::F32(v) => (2, v as u64),
+                    Val::F64(v) => (3, v),
                     _ => continue,
                 };
                 globals.push((name, tag, bits));
@@ -417,8 +414,8 @@ impl Runtime {
             let v = match tag {
                 0 => Val::I32(bits as u32 as i32),
                 1 => Val::I64(bits as i64),
-                2 => Val::F32(f32::from_bits(bits as u32).into()),
-                _ => Val::F64(f64::from_bits(bits).into()),
+                2 => Val::F32(bits as u32),
+                _ => Val::F64(bits),
             };
             g.set(&mut self.store, v).map_err(|e| format!("cannot restore global {name}: {e}"))?;
         }
@@ -491,39 +488,31 @@ impl Runtime {
 }
 
 /// What a cart asks for that the console doesn't have, or has with other
-/// arguments, in words. Linking stops at the first, so put something in its
-/// place and try again until it goes through.
+/// arguments, in words.
 pub fn bad_imports(bytes: &[u8]) -> Result<Vec<String>, String> {
-    let engine = Engine::default();
-    let module = Module::new(&engine, bytes).map_err(|e| format!("isn't a cart: {e}"))?;
-    let mut bad = Vec::new();
-    let mut linker = Linker::<Console>::new(&engine);
+    let module = compile(bytes).map_err(|e| format!("isn't a cart: {e}"))?;
+    let mut linker = Linker::<Console>::new(engine());
     register(&mut linker).map_err(|e| format!("host API: {e}"))?;
-    linker.allow_shadowing(true);
-    loop {
-        let mut store = Store::new(&engine, Console::new(1, Save::Nowhere));
-        let result = linker.instantiate_and_start(&mut store, &module);
-        let Err(e) = &result else { return Ok(bad) };
-        let (name, ty) = match e.kind() {
-            ErrorKind::Linker(LinkerError::MissingDefinition { name, ty: ExternType::Func(ty) }) => {
-                let why = if is_ours(name.module()) {
+    let mut store = Store::new(engine(), Console::new(1, Save::Nowhere));
+    let mut bad = Vec::new();
+    for import in module.imports() {
+        // Anything but a function will show when it's run.
+        let ExternType::Func(wanted) = import.ty() else { continue };
+        let (name, from) = (import.name(), import.module());
+        match linker.get(&mut store, from, name) {
+            Ok(Extern::Func(f)) if f.ty(&store).matches(&wanted) => {}
+            Ok(_) => bad.push(format!("imports `{name}` with the wrong arguments or result.")),
+            Err(_) => {
+                let why = if is_ours(from) {
                     "which this console doesn't have: a newer one may, or the name is wrong"
                 } else {
                     "but carts only have `amigo` to import from: build for wasm32-unknown-unknown"
                 };
-                bad.push(format!("imports `{}` from `{}`, {why}.", name.name(), name.module()));
-                (name, ty)
+                bad.push(format!("imports `{name}` from `{from}`, {why}."));
             }
-            ErrorKind::Instantiation(InstantiationError::FuncTypeMismatch { name, expected, .. }) => {
-                bad.push(format!("imports `{}` with the wrong arguments or result.", name.name()));
-                (name, expected)
-            }
-            // Anything else will show when it's run.
-            _ => return Ok(bad),
-        };
-        let nothing = |_: Caller<'_, Console>, _: &[Val], _: &mut [Val]| Ok(());
-        linker.func_new(name.module(), name.name(), ty.clone(), nothing).map_err(|e| format!("host API: {e}"))?;
+        }
     }
+    Ok(bad)
 }
 
 /// Whether the console's functions can be imported from this module.
@@ -532,11 +521,40 @@ pub fn is_ours(module: &str) -> bool {
 }
 
 fn describe(e: &Error, during: &str) -> String {
-    match e.as_trap_code() {
-        Some(TrapCode::OutOfFuel) => format!("`{during}` exceeded the CPU budget (infinite loop?)"),
-        Some(code) => format!("trap in `{during}`: {code}"),
-        None => format!("error in `{during}`: {e}"),
+    match e.downcast_ref::<Trap>() {
+        Some(Trap::OutOfFuel) => format!("`{during}` exceeded the CPU budget (infinite loop?)"),
+        Some(trap) => format!("trap in `{during}`: {}", trap.to_string().trim_start_matches("wasm trap: ")),
+        // The cause alone, without where in the machine code it happened.
+        None => format!("error in `{during}`: {}", e.root_cause()),
     }
+}
+
+/// The compiler of carts, set up once for all of them.
+fn engine() -> &'static Engine {
+    static ENGINE: OnceLock<Engine> = OnceLock::new();
+    ENGINE.get_or_init(|| {
+        let mut config = Config::new();
+        config.consume_fuel(true);
+        // So that replays run the same on every machine. NaNs are left as the
+        // machine makes them: settling their bits would halve the speed of
+        // carts that do much with floats.
+        config.relaxed_simd_deterministic(true);
+        Engine::new(&config).expect("this machine can run compiled carts")
+    })
+}
+
+/// Compiles a cart, unless it is the one compiled last: that takes a second
+/// for a big one, and reloads and replays start the same cart again and again.
+fn compile(code: &[u8]) -> Result<Module, Error> {
+    static LAST: Mutex<Option<(Vec<u8>, Module)>> = Mutex::new(None);
+    // Held while compiling, so that nobody compiles the same cart alongside.
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, module)) = last.as_ref().filter(|(of, _)| of == code) {
+        return Ok(module.clone());
+    }
+    let module = Module::new(engine(), code)?;
+    *last = Some((code.to_vec(), module.clone()));
+    Ok(module)
 }
 
 pub fn wrap(s: &str, width: usize) -> String {
@@ -570,7 +588,7 @@ fn split<'a>(caller: &'a mut Caller<'_, Console>) -> Result<(&'a mut [u8], &'a m
 
 /// The same for functions that neither look at the screen nor draw on it.
 fn split_still<'a>(caller: &'a mut Caller<'_, Console>) -> Result<(&'a mut [u8], &'a mut Console), Error> {
-    let mem = caller.data().memory.ok_or_else(|| Error::new("cart does not export `memory`"))?;
+    let mem = caller.data().memory.ok_or_else(|| Error::msg("cart does not export `memory`"))?;
     Ok(mem.data_and_store_mut(caller))
 }
 
@@ -578,7 +596,7 @@ fn range(mem_len: usize, ptr: i32, len: i32) -> Result<std::ops::Range<usize>, E
     let (p, l) = (ptr as u32 as usize, len as u32 as usize);
     match p.checked_add(l) {
         Some(end) if end <= mem_len => Ok(p..end),
-        _ => Err(Error::new(format!("memory access {p:#x}+{l} out of bounds"))),
+        _ => Err(Error::msg(format!("memory access {p:#x}+{l} out of bounds"))),
     }
 }
 
@@ -613,7 +631,7 @@ fn finite(x: f32) -> f32 {
 }
 
 fn host_err(e: String) -> Error {
-    Error::new(e)
+    Error::msg(e)
 }
 
 type C<'a> = Caller<'a, Console>;
@@ -826,7 +844,7 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
             let (sx, sy, sw, sh) = (sx.max(0) as u32, sy.max(0) as u32, sw.max(0) as u32, sh.max(0) as u32);
             let stride = stride.max(0) as u32;
             if sx + sw > stride {
-                return Err(Error::new("blit_ex: source rect wider than stride"));
+                return Err(Error::msg("blit_ex: source rect wider than stride"));
             }
             let src = Src::new(mem, ptr as u32, bpp as u32, stride, sy + sh).map_err(host_err)?;
             c.gfx.blit(&src, sx, sy, sw, sh, dx, dy, dw, dh, flags as u32);
@@ -851,7 +869,7 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
             let (mem, c) = split(&mut caller)?;
             let [stride, x, y, w, h] = [stride, sx, sy, sw, sh].map(|v| v.max(0) as u32);
             if x + w > stride {
-                return Err(Error::new("blit_xf: source rect wider than stride"));
+                return Err(Error::msg("blit_xf: source rect wider than stride"));
             }
             let src = Src::new(mem, ptr as u32, bpp as u32, stride, y + h).map_err(host_err)?;
             let tex = Tex { src: &src, x, y, w, h, flags: flags as u32, tint: tint as u32 };
@@ -931,7 +949,7 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
             let (mem, c) = split(&mut caller)?;
             let (mx, my, mw, mh, map_w) = (mx.max(0), my.max(0), mw.max(0), mh.max(0), map_w.max(0));
             if mx + mw > map_w {
-                return Err(Error::new("map: region wider than map"));
+                return Err(Error::msg("map: region wider than map"));
             }
             let r = range(mem.len(), ptr, (my + mh) * map_w)?;
             c.gfx.map(mem, &mem[r], map_w, mx, my, mw, mh, dx, dy, empty).map_err(host_err)
@@ -943,7 +961,7 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
         |mut caller: C<'_>, light: i32, fade: i32, out: i32, w: i32, h: i32, ambient: i32| -> Result<(), Error> {
             let (mem, _) = split_still(&mut caller)?;
             if !(0..=1024).contains(&w) || !(0..=1024).contains(&h) {
-                return Err(Error::new(format!("lightmap: bad size {w}x{h}")));
+                return Err(Error::msg(format!("lightmap: bad size {w}x{h}")));
             }
             let n = w * h;
             let mut map = read_floats::<3>(mem, light, n)?;

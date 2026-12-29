@@ -709,8 +709,8 @@ mod tests {
         .unwrap();
         let (patched, names) = export_globals(&wasm);
         assert_eq!(names, ["__lumen_g0", "__lumen_g2"]);
-        let engine = wasmi::Engine::default();
-        let module = wasmi::Module::new(&engine, &patched[..]).expect("patched module is valid");
+        let engine = wasmtime::Engine::default();
+        let module = wasmtime::Module::new(&engine, &patched[..]).expect("patched module is valid");
         let exported: Vec<String> = module.exports().map(|e| e.name().to_string()).collect();
         assert!(exported.contains(&"__lumen_g0".to_string()) && exported.contains(&"draw".to_string()));
     }
