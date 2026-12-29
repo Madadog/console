@@ -4,7 +4,8 @@
 use crate::atlas::*;
 use crate::beasts::Cry;
 use crate::cells::LAVA;
-use crate::lands::doorsteps;
+use crate::lands::{doorsteps, village, Lot};
+use crate::mend::{Chore, Mend};
 use crate::sim::*;
 use crate::town::*;
 use crate::sky::is_night;
@@ -26,6 +27,10 @@ const FEAR: f32 = 120.0;
 const SHAKEN: i32 = 200;
 const STEP: f32 = 26.0;
 const FLIGHT: f32 = 84.0;
+/// How fast they walk to work, and climb a ladder, and get off it in a hurry.
+const BUSY: f32 = 54.0;
+const CLIMB: f32 = 44.0;
+const SLIDE: f32 = 110.0;
 /// The share of all health in a bowl of broth, and ticks until the next.
 const BROTH: (f32, u32) = (0.4, 5400);
 
@@ -43,6 +48,15 @@ pub struct Villager {
     goal: f32,
     wait: i32,
     stuck: i32,
+    /// Where they live as long as there is no hole.
+    home: (i32, i32),
+    /// What they are mending, how far up a ladder they are, and whether they
+    /// found no way there on foot.
+    pub chore: Option<Chore>,
+    pub up: f32,
+    /// How high the ladder is.
+    pub ladder: f32,
+    lost: bool,
 }
 
 /// Something one can say yes to.
@@ -69,6 +83,10 @@ pub struct Folk {
     pub said: Option<Said>,
     /// The job that got further last, and how long ago.
     pub news: Option<(Job, i32)>,
+    /// What is broken, on what ground, and when the player was last there.
+    pub(crate) mend: Mend,
+    lot: Option<Lot>,
+    left: Option<u32>,
 }
 
 impl Said {
@@ -88,16 +106,22 @@ impl Run {
         let doors = if lay.lone || lay.tract != Tract::START { Vec::new() } else if self.folk.there.is_empty() { doorsteps(&lay) } else { self.folk.there.iter().map(|v| v.door).collect() };
         let (px, py) = self.p.a.mid();
         if doors.is_empty() || (doors[0].0 as f32 - px).abs() > ABOUT {
+            if !self.folk.there.is_empty() {
+                self.folk.left = Some(self.ticks);
+            }
             self.folk.there.clear();
             self.folk.said = None;
             return;
         }
         let night = is_night(self.ticks);
-        if self.folk.there.is_empty() {
+        let back = self.folk.there.is_empty();
+        if back {
+            self.folk.lot = village(&lay);
+            self.folk.mend = Mend::after(self.folk.left.take().map_or(0, |t| self.ticks.saturating_sub(t)));
             for (who, &door) in doors.iter().enumerate().take(FOLK) {
                 let a = Actor::new(door.0 as f32, door.1 as f32, 8, if who == PIP { 10 } else { 14 });
                 let inside = night && !late(who);
-                self.folk.there.push(Villager { who, a, door, inside, scared: 0, walk_t: 0.0, goal: door.0 as f32, wait: who as i32 * 50, stuck: 0 });
+                self.folk.there.push(Villager { who, a, door, inside, scared: 0, walk_t: 0.0, goal: door.0 as f32, wait: who as i32 * 50, stuck: 0, home: door, chore: None, up: 0.0, ladder: 0.0, lost: false });
             }
         }
         if let Some(s) = &mut self.folk.said {
@@ -107,11 +131,13 @@ impl Run {
                 self.hush();
             }
         }
-        let mut there = std::mem::take(&mut self.folk.there);
-        for v in &mut there {
-            self.live(v, night);
+        let Some(lot) = self.folk.lot else { return };
+        self.mind_village(&lot, back);
+        for k in 0..self.folk.there.len() {
+            let mut v = self.folk.there[k];
+            self.live(&mut v, night, &lot);
+            self.folk.there[k] = v;
         }
-        self.folk.there = there;
     }
 
     /// Ends a talk. A job that was not taken is off the board.
@@ -121,7 +147,7 @@ impl Run {
         }
     }
 
-    fn live(&mut self, v: &mut Villager, night: bool) {
+    fn live(&mut self, v: &mut Villager, night: bool, lot: &Lot) {
         let (x, y) = v.a.mid();
         let g = &self.world.grid;
         if !g.holds(x as i32 - 10, y as i32 - 20, x as i32 + 10, y as i32 + 20, 10) {
@@ -133,13 +159,41 @@ impl Run {
         let home = v.door.0 as f32;
         if v.inside {
             if !indoors && self.ticks.is_multiple_of(30) {
-                v.inside = false;
-                v.a = Actor::new(home, v.door.1 as f32, v.a.w, v.a.h);
+                // Those who found no way to their work on foot turn up there.
+                let (x, y) = v.chore.filter(|_| v.lost).map_or(v.door, |c| (c.stand, c.foot));
+                (v.inside, v.lost) = (false, false);
+                v.a = Actor::new(x as f32, y as f32, v.a.w, v.a.h);
             }
             return;
         }
         let talks = self.folk.said.as_ref().is_some_and(|s| s.who == v.who);
-        let speed = if v.scared > 0 { FLIGHT } else { STEP };
+        // Hester stays by her board, and has the others do it.
+        if indoors || v.who == HESTER {
+            v.chore = None;
+        } else if v.chore.is_none() && self.folk.mend.broken() && (self.ticks + v.who as u32 * 3).is_multiple_of(12) && v.up == 0.0 {
+            let taken: Vec<(i32, i32)> = self.folk.there.iter().filter(|o| o.who != v.who).filter_map(|o| o.chore.map(|c| c.at)).collect();
+            v.chore = self.chore_for(lot, v, &taken);
+        }
+        let there = v.chore.filter(|c| !talks && (c.stand as f32 - x).abs() < 3.0);
+        let up = there.map_or(0.0, |c| c.up());
+        if v.up > 0.0 || up > 0.0 && v.a.ground {
+            // On a ladder.
+            if v.up == 0.0 {
+                v.ladder = up;
+            }
+            let foot = v.a.y + v.up;
+            let step = if v.scared > 0 { SLIDE } else { CLIMB } * DT;
+            v.up += (up - v.up).clamp(-step, step);
+            (v.a.y, v.a.vx, v.a.vy) = (foot - v.up, 0.0, 0.0);
+            if v.up > 0.0 {
+                if let Some(c) = there.filter(|_| v.up == up) {
+                    v.a.face = if c.at.0 < c.stand { -1.0 } else { 1.0 };
+                    v.chore = self.work(lot, c);
+                }
+                return;
+            }
+        }
+        let speed = if v.scared > 0 { FLIGHT } else if v.chore.is_some() { BUSY } else { STEP };
         v.wait -= 1;
         if indoors {
             v.goal = home;
@@ -147,6 +201,8 @@ impl Run {
                 v.inside = true;
                 return;
             }
+        } else if let Some(c) = v.chore {
+            (v.goal, v.wait) = (c.stand as f32, 60);
         } else if v.wait <= 0 {
             // A few steps this way or that, and a good while to look about. The
             // smith and the keeper of the board stay where they are needed.
@@ -161,6 +217,9 @@ impl Run {
             v.stuck = if v.a.vx.abs() < 4.0 { v.stuck + 1 } else { 0 };
         } else if talks {
             v.a.face = if self.p.a.mid().0 < x { -1.0 } else { 1.0 };
+        } else if let Some(c) = there.filter(|c| c.up() == 0.0) {
+            v.a.face = if (c.at.0 as f32) < x { -1.0 } else { 1.0 };
+            v.chore = self.work(lot, c);
         }
         if v.a.wall != 0 && v.a.ground && way != 0.0 {
             (v.a.vy, v.a.ground) = (-170.0, false);
@@ -172,8 +231,13 @@ impl Run {
         // Down a hole, under rubble or at the foot of a wall: home by the
         // back way.
         let fell = v.a.y > v.door.1 as f32 + 40.0;
-        if v.stuck > 120 || fell {
-            (v.stuck, v.inside) = (0, true);
+        // Hopping about in a hole gets nobody to work either.
+        let astray = !talks && there.is_none() && v.chore.as_mut().is_some_and(|c| c.astray((c.stand as f32 - x).abs()));
+        if v.stuck > 120 || fell || astray {
+            (v.stuck, v.inside, v.lost) = (0, true, true);
+        }
+        if !self.folk.mend.broken() {
+            v.door = v.home;
         }
         if fell {
             v.door = self.doorstep(v.door).unwrap_or(v.door);
@@ -310,8 +374,10 @@ impl Run {
             }
         };
         let night = is_night(self.ticks);
+        let broken = self.folk.mend.broken();
         match who {
             HESTER => {
+                say(broken, "THAT WAS SOMEONE'S HOUSE. THE OTHERS ARE SEEING TO IT.");
                 say(night, "STAY BY THE LAMP. WOLVES WALK AT NIGHT, AND THEY COME IN PACKS.");
                 say(true, "THREE JOBS ARE ENOUGH FOR ANYONE. FINISH ONE FIRST.");
                 say(lit < 2, "WAKE EVERY WAYSTONE YOU FIND. FROM ONE YOU CAN GO TO ANY OTHER.");
@@ -325,6 +391,7 @@ impl Run {
                     Class::Mason => "BLOCKS? YOU ARE HARDLY A WARRIOR. I LIKE YOU.",
                     _ => "A BLADE WON'T MARK STONE. DROP SOMETHING HEAVY ON IT.",
                 };
+                say(broken, "NAILS. I SPEND MY DAYS MAKING NAILS.");
                 say(self.town.next_edge().is_none(), "THAT IS AS KEEN AS STEEL GETS. I AM PROUD OF IT.");
                 say(true, class);
                 if let Some(price) = self.town.next_edge() {
@@ -334,6 +401,7 @@ impl Run {
                 say(deep >= 3, "THERE IS ORE DOWN THERE. BREAK IT, AND COINS FALL OUT.");
             }
             TILDA => {
+                say(broken, "MIND WHERE YOU SWING THAT. PEOPLE LIVE HERE.");
                 say(night, "CAN'T YOU SLEEP EITHER?");
                 say(true, "WOLVES WILL NOT COME NEAR A FIRE. GRASS BURNS WELL.");
                 say(true, "A TROLL'S WOUNDS CLOSE WHILE YOU WATCH. BURN IT, AND THEY DON'T.");
@@ -344,6 +412,7 @@ impl Run {
             }
             OSRIC => {
                 let gate = self.world.floor.exit_pos().0 as f32 > self.folk.there.first().map_or(0.0, |v| v.door.0 as f32);
+                say(broken, "HOLD THAT BEAM FOR ME. NO, THE OTHER END.");
                 say(deep == 0, &format!("THE WAY DOWN IS TO THE {}. DROP THROUGH THE GRATE.", if gate { "RIGHT" } else { "LEFT" }));
                 say(deep > 0, "WHAT YOU CAN'T CUT, DROP THE ROOF ON.");
                 say(true, "EACH LAYER LIES RIGHT UNDER THE LAST, AND WHATEVER LIVES THERE IS STRONGER.");
@@ -357,6 +426,7 @@ impl Run {
             }
             _ => {
                 let class = format!("IS THAT YOUR {}? CAN I HOLD IT?", self.p.class.stats().name);
+                say(broken, "THAT WAS SO LOUD! DO IT AGAIN!");
                 say(lands >= 4, &format!("YOU HAVE BEEN TO {lands} LANDS? TAKE ME ALONG!"));
                 say(true, "CROWS STEAL GOLD. HIT ONE, AND IT DROPS THE LOT!");
                 say(true, "A BOAR RAN INTO OUR TREE. IT JUST LAY THERE. I POKED IT.");

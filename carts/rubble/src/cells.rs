@@ -135,6 +135,7 @@ mats! {
     DAUB:     Solid,  1.6,   2,   0,   0,  SAND,   0x8E7F64, 0xE6DABA;
     RIB:      Solid,  1.0,   1,   0,   0,  ASH,    0x8C8571, 0xDCD4BC;
     STRAW:    Solid,  0.2,   0,   90,  0,  STRAW,  0x7C5C26, 0xEAD07A;
+    SIGN:     Solid,  0.7,   1,  26,   0,  SPLINT, 0x4F3220, 0xA87445;
 }
 
 pub fn info(m: Mat) -> &'static Info {
@@ -147,10 +148,11 @@ pub const fn is_platform(m: Mat) -> bool {
     matches!(m, BEAM | CHAIN | GRATE | WEB | VINE | PILLAR) || is_plant(m)
 }
 
-/// What stands about under the sky in nobody's way: one walks past a tree, or
-/// the ribs of something huge, not into them. Nobody stands on them either.
+/// What stands about under the sky in nobody's way: one walks past a tree, a
+/// sign or the ribs of something huge, not into them. Nobody stands on them
+/// either.
 pub const fn is_plant(m: Mat) -> bool {
-    matches!(m, TRUNK | RIB) || is_flimsy(m)
+    matches!(m, TRUNK | RIB | SIGN) || is_flimsy(m)
 }
 
 /// Leaves, blades of grass and straw: they tear, and go up in one flame.

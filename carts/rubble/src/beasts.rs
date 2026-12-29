@@ -35,6 +35,8 @@ pub enum Cry {
     Wings,
     /// The sound of a job paid for.
     Paid,
+    /// The stroke of a hammer.
+    Hammer,
     /// Someone in the village, by number.
     Talk(u8),
 }

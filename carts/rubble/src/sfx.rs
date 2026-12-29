@@ -157,6 +157,7 @@ const FLARE: Patch = Patch { env: (0.01, 0.3, 0.1, 0.1), filter: (snd::BANDPASS,
 const MOAN: Patch = Patch { env: (0.08, 0.6, 0.4, 0.3), filter: (snd::LOWPASS, 900.0, 0.6), rank: 2, ..sweep(SAW, 82.0, 124.0, 44, 0.26) };
 const WINGS: Patch = Patch { env: (0.004, 0.05, 0.0, 0.03), filter: (snd::BANDPASS, 2400.0, 0.2), rank: 1, ..arp(NOISE, &[90, 1, 94, 1, 96, 1, 98], 2, 0.16) };
 const PAID: Patch = Patch { rank: 4, ..arp(TRI, &[67, 72, 76, 79, 76, 79, 84], 4, 0.4) };
+const HAMMER: Patch = Patch { env: (0.001, 0.05, 0.0, 0.03), filter: (snd::BANDPASS, 1300.0, 0.5), rank: 0, ..sweep(SQ, 420.0, 190.0, 4, 0.14) };
 /// Those of the village, by number.
 const TALK: [Patch; 5] = [
     Patch { env: (0.002, 0.05, 0.1, 0.03), ..arp(P25, &[66, 64, 69, 66], 4, 0.16) },
@@ -177,6 +178,7 @@ pub fn cry(c: Cry) -> Patch {
         Cry::Moan => MOAN,
         Cry::Wings => WINGS,
         Cry::Paid => PAID,
+        Cry::Hammer => HAMMER,
         Cry::Talk(who) => TALK[who as usize % TALK.len()],
     }
 }
