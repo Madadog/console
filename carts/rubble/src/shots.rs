@@ -76,8 +76,8 @@ impl Run {
     }
 
     /// Moves the flying cut's edge through the world. Returns whether it ends.
-    /// It reaches `half` to either side, and hits for `dmg`.
-    pub(crate) fn crescent(&mut self, s: &Shot, half: i32, dmg: f32) -> bool {
+    /// It reaches `half` to either side, and each foe leaves `keep` of it.
+    pub(crate) fn crescent(&mut self, s: &mut Shot, half: i32, keep: f32) -> bool {
         let v = s.vx.hypot(s.vy).max(1.0);
         let (c, si) = (s.vx / v, s.vy / v);
         let power = self.p.power();
@@ -106,7 +106,12 @@ impl Run {
             let size = self.mobs[i].a.w.max(self.mobs[i].a.h) as f32 / 2.0;
             if !self.mobs[i].was_hit(s.id) && (mx - s.x).hypot(my - s.y) < size + half as f32 * 0.8 {
                 self.mobs[i].note_hit(s.id);
+                let dmg = s.dmg;
                 self.strike(i, dmg, c * 100.0 * dmg.min(1.4), -70.0 * dmg.min(1.0), true);
+                s.dmg *= keep;
+                if s.dmg < 0.2 {
+                    return true;
+                }
             }
         }
         blocked

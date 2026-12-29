@@ -607,15 +607,29 @@ ends for good.
 
 | Class | Health | Blow | Special |
 |---|---|---|---|
-| **SWORD** | 65 | Slices crates, beams and chains along a clean line | CRESCENT: a flying cut |
-| **DAGGER** | 56 | Quick; triple damage from behind. Has a second jump | SHADOWSTEP: dash through foes. A kill readies it again |
+| **SWORD** | 65 | Slices crates, beams and chains along a clean line | CRESCENT: a short flying cut |
+| **DAGGER** | 56 | Quick; triple damage from behind. Has a second jump | SHADOWSTEP: dash through foes, who stand dazed with their backs open. A kill readies it again |
 | **HAMMER** | 95 | Slow; cracks stone, digs, and sends boulders flying | QUAKE: shatter the ground and throw what lies on it |
-| **SPEAR** | 62 | Long and narrow | THROW: pins foes to walls, and is a step to stand on |
+| **SPEAR** | 62 | Long and narrow | THROW: pins a foe to a wall, and is a step to stand on |
 | **BOW** | 54 | Hold to draw. Arrows drop, cut chains and catch fire | RAIN: arrows fall where you aim |
 | **STAFF** | 50 | Bolts of fire, frost, acid or sand, which stay behind | POUR: a stream of it, then on to the next element |
 | **PICK** | 76 | Weak, but eats through rock. Starts with bombs | DRILL: dash through rock and foes |
 | **FLAIL** | 64 | Hold to spin an iron ball, let go to let it fly. At full spin it goes through stone | HAUL: the ball bites and yanks. Light foes come along; walls and heavy ones pull back |
 | **MASON** | 68 | Tears blocks out of walls and floors, and throws them. Hard stone hits hard | WALL: rises where you aim, throws up whoever stands there and stops shots |
+
+Specials start out modest and grow by themselves at levels 4, 8 and 13 (`specials.rs`):
+
+| Special | I | II, level 4 | III, level 8 | IV, level 13 |
+|---|---|---|---|---|
+| **CRESCENT** | Short, spent on the first foe | Goes on through foes, weaker each time | Flies far, and no foe weakens it | Wide, and across the room |
+| **SHADOWSTEP** | Dazes those it goes through | Further, and a longer daze | Leaves them bleeding | Cuts everyone again, from behind |
+| **QUAKE** | Right around you | Reaches further | Stuns | The ground heaves a second time |
+| **THROW** | Takes one foe along | Further, through everyone | Pins longer, hits hard coming back | Brings the pinned back with it |
+| **RAIN** | 7 arrows | 10 arrows | 12, and every other one burns | Rains twice |
+| **POUR** | Short | Longer, and reaches further | Hits much harder | The next element follows at once |
+| **DRILL** | Short | Further | Further still, and stuns | Ends in a blast |
+| **HAUL** | Bites and yanks | Reaches further | Strikes whoever is pulled in | Ends in a slam around you |
+| **WALL** | One stands | Two stand, and hit harder | Three stand, and throw higher | The oldest bursts as it makes way |
 
 | Action | Keys | Pad |
 |---|---|---|

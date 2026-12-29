@@ -854,6 +854,7 @@ carts/    example carts: showcase, plasma, dodge, sixfold, loopbox, relay, glean
   rubble/src/chains.rs   chains and bridges made of joined links
   rubble/src/bot.rs      the bot of the title's demo and the balance tests
   rubble/src/relics.rs   relics that change the rules, won in `trial.rs`
+  rubble/src/specials.rs how each class's special grows with levels
   rubble/src/atlas.rs    where everything in RUBBLE's world is
   rubble/src/lands.rs    the open country on top
   rubble/src/ragdoll.rs  bodies gone limp

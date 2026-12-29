@@ -5,6 +5,7 @@
 
 use crate::cells::*;
 use crate::sim::*;
+use crate::specials::*;
 use crate::world::*;
 use rapier2d::prelude::Vector;
 
@@ -24,8 +25,8 @@ pub const SHORT: f32 = 24.0;
 const ROUND: f32 = 1.5;
 /// How fast it goes to break what is soft, and what the weapon breaks at best.
 const SMASH: (f32, f32) = (230.0, 430.0);
-/// How far a haul goes, in lengths of the chain, and how fast.
-const HAUL: (f32, f32) = (1.6, 640.0);
+/// How fast a haul goes.
+const HAULING: f32 = 640.0;
 /// Ticks a haul may take, and in which the ball gets home by the way it came.
 const YANK: i32 = 34;
 const REEL: i32 = 42;
@@ -195,7 +196,7 @@ impl Run {
         self.p.swing = None;
         // Out of the hand, so as not to catch on what is beside the player.
         (self.tricks.ball.x, self.tricks.ball.y) = self.p.a.mid();
-        self.loose_ball(self.p.aim, HAUL.1, Way::Hook);
+        self.loose_ball(self.p.aim, HAULING, Way::Hook);
     }
 
     /// The ghost of a blow: of a throw it flies the same way.
@@ -508,7 +509,7 @@ impl Run {
             if !hook && self.ball_pounds(b) {
                 return;
             }
-            let far = self.p.reach() * if hook { HAUL.0 } else { 0.7 + 0.3 * b.wind };
+            let far = self.p.reach() * if hook { HAUL[self.p.tier()].0 } else { 0.7 + 0.3 * b.wind };
             if self.chain_out(b) > far {
                 // The end of the chain.
                 if hook {
@@ -672,7 +673,7 @@ impl Run {
             self.mobs[i].note_hit(b.id);
             let m = &self.mobs[i];
             let light = !heavy(m.kind) && m.a.w * m.a.h < 200;
-            self.strike(i, 0.8, 0.0, 0.0, true);
+            self.strike(i, HAUL[self.p.tier()].1, 0.0, 0.0, true);
             self.mark_ball(b, true);
             b.go(Way::Bite(Hold::Foe(light)));
             return true;
@@ -761,6 +762,9 @@ impl Run {
                 if let Some(i) = foe {
                     let a = &mut self.mobs[i].a;
                     (a.vx, a.vy) = (0.0, -60.0);
+                    if near && self.p.tier() > 1 {
+                        self.strike(i, 1.2, -c * 40.0, -60.0, true);
+                    }
                 }
             }
             Hold::Body(k, true) => {
@@ -779,6 +783,9 @@ impl Run {
                 }
             }
             _ => {}
+        }
+        if near && self.p.tier() == 3 {
+            self.burst(b.x, b.y, 36.0, 1.2, Harm::Plain, None);
         }
         (b.vx, b.vy) = (0.0, 0.0);
         self.send_home(b);

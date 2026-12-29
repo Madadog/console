@@ -3,12 +3,11 @@
 
 use crate::cells::*;
 use crate::sim::*;
+use crate::specials::*;
 use crate::world::*;
 
 /// Ticks the spear stays where it stuck before it comes back by itself.
 const STAY: i32 = 420;
-/// Ticks for which it holds a foe against a wall.
-const PINNED: i32 = 130;
 
 impl Element {
     pub fn harm(self) -> Harm {
@@ -106,8 +105,11 @@ impl Run {
         let kind = info(m).kind;
         let spent = s.life <= 0;
         match s.kind {
-            ShotKind::Crescent => return self.crescent(s, 9, 1.9) || spent,
-            ShotKind::Sliver => return self.crescent(s, 4, s.dmg) || spent,
+            ShotKind::Crescent => {
+                let k = &CRESCENT[self.p.tier()];
+                return self.crescent(s, k.half, k.keep) || spent;
+            }
+            ShotKind::Sliver => return self.crescent(s, 4, 1.0) || spent,
             ShotKind::Shade => {
                 self.pierce(s, 5.0, s.dmg, 0);
                 return spent || kind == Kind::Solid && !is_platform(m);
@@ -294,12 +296,19 @@ impl Run {
     /// One tick of a staff's stream.
     pub(crate) fn pour(&mut self) {
         let p = &mut self.p;
+        let tier = p.tier();
         p.pour -= 1;
         let e = p.element;
         let (x, y) = p.a.mid();
         let a = p.aim;
         if p.pour == 0 {
             p.element = e.next();
+        }
+        let (long, far, k) = POUR[tier];
+        if tier == 3 && p.pour == long / 2 {
+            // The next one follows at once.
+            p.element = e.next();
+            self.cues.push(Cue::Cast(p.element));
         }
         let m = [FIRE, SNOW, ACID, SAND][e as usize];
         for _ in 0..[6, 3, 4, 7][e as usize] {
@@ -313,8 +322,8 @@ impl Run {
             for i in 0..self.mobs.len() {
                 let (mx, my) = self.mobs[i].a.mid();
                 let d = (mx - x).hypot(my - y);
-                if d < 90.0 && (d < 14.0 || angle_between((my - y).atan2(mx - x), a) < 0.3) && self.clear_line(x, y, mx, my) {
-                    self.smite(i, 0.45, a.cos() * 60.0, a.sin() * 30.0 - 10.0, true, e.harm());
+                if d < far && (d < 14.0 || angle_between((my - y).atan2(mx - x), a) < 0.3) && self.clear_line(x, y, mx, my) {
+                    self.smite(i, k, a.cos() * 60.0, a.sin() * 30.0 - 10.0, true, e.harm());
                     match e {
                         Element::Fire => self.afflict(i, Effect::Burn, 120),
                         Element::Frost => self.afflict(i, Effect::Chill, 60),
@@ -332,16 +341,27 @@ impl Run {
 
     /// Arrows fall around where the player aims.
     pub(crate) fn rain(&mut self, tx: f32, ty: f32) {
+        self.volley(tx, ty);
+        if self.p.tier() == 3 {
+            self.tricks.after = Some((LATER, After::Rain(tx, ty)));
+        }
+    }
+
+    /// One shower of them.
+    pub(crate) fn volley(&mut self, tx: f32, ty: f32) {
+        let tier = self.p.tier();
+        let (n, wide) = RAIN[tier];
         // From as high above as there is room, so that it works indoors.
         let mut top = ty.floor() as i32;
         while top > ty as i32 - 96 && matches!(self.world.grid.kind(tx as i32, top - 1), Kind::Empty | Kind::Gas | Kind::Liquid) {
             top -= 1;
         }
-        let kind = if self.p.fit(Mod::Flaming) > 0 { ShotKind::FireArrow } else { ShotKind::Arrow };
-        for i in 0..9 + 2 * self.p.fit(Mod::Forked) {
+        let lit = self.p.fit(Mod::Flaming) > 0;
+        for i in 0..n + 2 * self.p.fit(Mod::Forked) {
             self.blows += 1;
             let r = self.rng.next() >> 3;
-            let x = tx + (r % 60) as f32 - 30.0;
+            let x = tx + (r % wide) as f32 - wide as f32 / 2.0;
+            let kind = if lit || tier > 1 && i % 2 == 1 { ShotKind::FireArrow } else { ShotKind::Arrow };
             // Later ones start further up in time, not in space.
             let wait = i as f32 * 0.05;
             if self.world.grid.kind(x as i32, top + 1) == Kind::Solid {
@@ -361,13 +381,28 @@ impl Run {
     /// Calls the spear back, if it is stuck somewhere.
     pub(crate) fn recall(&mut self) -> bool {
         let Some(l) = self.tricks.lance.take() else { return false };
+        let tier = self.p.tier();
+        if tier == 3 && l.id > 0 {
+            // Whoever it holds comes along.
+            let (px, py) = self.p.a.mid();
+            for m in self.mobs.iter_mut().filter(|m| m.was_hit(l.id) && !heavy(m.kind)) {
+                let (mx, my) = m.a.mid();
+                if (mx - l.x).hypot(my - l.y) < 26.0 {
+                    let (dx, dy) = (px - mx, py - my);
+                    let d = dx.hypot(dy).max(1.0);
+                    let v = (d * 1.1).min(220.0);
+                    (m.a.vx, m.a.vy, m.a.ground) = (dx / d * v, dy / d * v - 90.0, false);
+                    m.stun = m.stun.max(40);
+                }
+            }
+        }
         for (x, y) in l.step {
             if self.world.grid.mat(x, y) == GRATE {
                 self.world.grid.set(x, y, 0);
             }
         }
         self.blows += 1;
-        self.shots.push(Shot { kind: ShotKind::Recall, x: l.x, y: l.y, vx: 0.0, vy: 0.0, life: 60, id: self.blows, foe: false, dmg: 1.0 });
+        self.shots.push(Shot { kind: ShotKind::Recall, x: l.x, y: l.y, vx: 0.0, vy: 0.0, life: 60, id: self.blows, foe: false, dmg: THROW[tier].back });
         true
     }
 
@@ -379,7 +414,9 @@ impl Run {
             run.tricks.lance = Some(Lance { x: bx, y: by, a: 0.0, t: 0, id: 0, step: Vec::new(), body: None });
             run.recall()
         };
-        while let Some(i) = self.met(s, 3.0) {
+        // At first it only takes one along.
+        let laden = |run: &Run| run.p.tier() == 0 && run.mobs.iter().any(|m| m.was_hit(s.id));
+        while let Some(i) = self.met(s, 3.0).filter(|_| !laden(self)) {
             self.mobs[i].note_hit(s.id);
             self.strike(i, s.dmg, c * 200.0, -20.0, true);
             self.mark(s.x, s.y, c, si);
@@ -446,7 +483,7 @@ impl Run {
     pub(crate) fn hold_lance(&mut self) {
         let Some(l) = &mut self.tricks.lance else { return };
         l.t += 1;
-        if l.t < PINNED {
+        if l.t < THROW[self.p.tier()].pin {
             for m in self.mobs.iter_mut().filter(|m| m.was_hit(l.id) && !heavy(m.kind)) {
                 let (mx, my) = m.a.mid();
                 if (mx - l.x).hypot(my - l.y) < 26.0 {

@@ -2,6 +2,7 @@
 
 use crate::cells::*;
 use crate::sim::*;
+use crate::specials::*;
 use crate::world::*;
 
 /// Ticks of rest that each dodge asks for.
@@ -95,7 +96,8 @@ impl Run {
         self.deeds(inp);
 
         let p = &mut self.p;
-        if p.step > 0 {
+        let stepping = p.step > 0;
+        if stepping {
             p.step -= 1;
             let v = if p.class == Class::Pick { 250.0 } else { 420.0 };
             (p.a.vx, p.a.vy) = (p.step_dir.0 * v, p.step_dir.1 * v);
@@ -143,7 +145,7 @@ impl Run {
             self.p.quake = false;
             self.quake();
         }
-        if self.p.step > 0 {
+        if self.p.step > 0 || stepping {
             self.cut_through();
         }
     }
@@ -222,6 +224,7 @@ impl Run {
         self.cues.push(Cue::Special);
         self.blows += 1;
         let p = &mut self.p;
+        let tier = p.tier();
         let (x, y) = p.a.mid();
         let (c, s) = (p.aim.cos(), p.aim.sin());
         match p.class {
@@ -231,20 +234,20 @@ impl Run {
                 y: y + s * 8.0,
                 vx: c * 300.0,
                 vy: s * 300.0,
-                life: 34 + 8 * p.fit(Mod::Long),
+                life: CRESCENT[tier].life + 8 * p.fit(Mod::Long),
                 id: self.blows,
                 foe: false,
-                dmg: 0.0,
+                dmg: CRESCENT[tier].dmg,
             }),
             Class::Dagger => {
-                p.step = 11;
+                p.step = SHADOWSTEP[tier].ticks;
                 p.step_dir = (c, s);
-                p.safe = p.safe.max(16);
+                p.safe = p.safe.max(p.step + 5);
                 p.swing = None;
             }
             Class::Spear => {
                 p.swing = None;
-                self.loose(ShotKind::Lance, self.p.aim - 0.03 * c.signum(), 430.0, 42, 1.9);
+                self.loose(ShotKind::Lance, self.p.aim - 0.03 * c.signum(), 430.0, THROW[tier].life, THROW[tier].dmg);
             }
             Class::Bow => {
                 p.swing = None;
@@ -253,12 +256,12 @@ impl Run {
             }
             Class::Staff => {
                 p.swing = None;
-                p.pour = 36;
+                p.pour = POUR[tier].0;
             }
             Class::Pick => {
-                p.step = 20;
+                p.step = DRILL[tier].0;
                 p.step_dir = (c, s);
-                p.safe = p.safe.max(26);
+                p.safe = p.safe.max(p.step + 6);
                 p.swing = None;
             }
             Class::Flail => self.haul(),
@@ -278,26 +281,37 @@ impl Run {
         let (x, _) = self.p.a.mid();
         let y = self.p.a.y + self.p.a.h as f32;
         let power = self.p.power();
-        self.cues.push(Cue::Quake(x, y));
-        self.freeze = 4;
         for d in [-20.0, 0.0, 20.0] {
             self.world.shatter(x + d, y + 6.0, 13.0, power, d * 3.0, -120.0);
         }
         self.mark(x, y, 0.0, 1.0);
+        self.heave(x, y, 1.0);
+        if self.p.tier() == 3 {
+            self.tricks.after = Some((LATER, After::Quake(x, y)));
+        }
+    }
+
+    /// Throws up what lies on the ground around a place, and hurts whoever
+    /// stands there, `k` times as hard as a quake does.
+    pub(crate) fn heave(&mut self, x: f32, y: f32, k: f32) {
+        let q = &QUAKE[self.p.tier()];
+        self.cues.push(Cue::Quake(x, y));
+        self.freeze = 4;
         for s in 0..self.world.bodies.len() {
             let Some(b) = &self.world.bodies[s] else { continue };
             let (dx, dy) = (b.pose.x - x, b.pose.y - y);
-            if dx.abs() < 62.0 && dy.abs() < 34.0 {
-                self.world.shove(s, x, y, dx.signum() * 90.0, -330.0 * (1.0 - dx.abs() / 80.0));
+            if dx.abs() < q.reach && dy.abs() < 34.0 {
+                self.world.shove(s, x, y, dx.signum() * 90.0, -330.0 * (1.0 - dx.abs() / (q.reach * 1.3)));
                 self.world.bodies[s].as_mut().unwrap().thrown = 90;
             }
         }
         for i in 0..self.mobs.len() {
             let (mx, my) = self.mobs[i].a.mid();
             let d = (mx - x).abs();
-            if d < 60.0 && (my - y).abs() < 34.0 {
-                let k = 1.0 - d / 90.0;
-                self.strike(i, 1.5 * k, (mx - x).signum() * 160.0 * k, -230.0 * k, true);
+            if d < q.reach && (my - y).abs() < 34.0 {
+                let k = k * (1.0 - d / (q.reach * 1.5));
+                self.strike(i, q.dmg * k, (mx - x).signum() * 160.0 * k, -230.0 * k, true);
+                self.daze(i, q.stun);
             }
         }
     }
@@ -305,7 +319,8 @@ impl Run {
     /// A shadowstep, or a drill, cuts everyone it passes through.
     pub(crate) fn cut_through(&mut self) {
         let id = self.blows;
-        let k = if self.p.class == Class::Pick { 2.2 } else { 2.4 };
+        let (tier, pick) = (self.p.tier(), self.p.class == Class::Pick);
+        let k = if pick { DRILL[tier].1 } else { SHADOWSTEP[tier].dmg };
         for i in 0..self.mobs.len() {
             if !self.mobs[i].was_hit(id) && self.mobs[i].a.overlaps(&self.p.a, 6.0) {
                 self.mobs[i].note_hit(id);
@@ -313,8 +328,41 @@ impl Run {
                 if killed && self.p.class == Class::Dagger {
                     self.p.special_wait = 0;
                 }
+                if !pick {
+                    self.daze(i, SHADOWSTEP[tier].daze);
+                } else if tier > 1 {
+                    self.daze(i, 40);
+                }
+                if !pick && tier > 1 {
+                    self.afflict(i, Effect::Bleed, 180);
+                }
             }
         }
+        if self.p.step > 0 || tier < 3 {
+            return;
+        }
+        // The end of it, at its best.
+        let (x, y) = self.p.a.mid();
+        if pick {
+            return self.burst(x, y, 34.0, 1.6, Harm::Plain, None);
+        }
+        for i in 0..self.mobs.len() {
+            let m = &self.mobs[i];
+            if m.was_hit(id) && m.hp > 0.0 && (m.a.mid().0 - x).hypot(m.a.mid().1 - y) < 130.0 {
+                self.cues.push(Cue::Stick(m.a.mid().0, m.a.mid().1));
+                if self.strike(i, PARTING, self.p.step_dir.0 * 40.0, -30.0, true) {
+                    self.p.special_wait = 0;
+                }
+            }
+        }
+    }
+
+    /// Leaves a foe standing for `n` ticks. Bosses and the heavy shrug most of
+    /// that off.
+    pub(crate) fn daze(&mut self, i: usize, n: i32) {
+        let m = &mut self.mobs[i];
+        let n = if m.kind.is_boss() { 0 } else if heavy(m.kind) { n / 3 } else { n };
+        m.stun = m.stun.max(n);
     }
 
     /// Starts, advances and lands blows with the weapon.

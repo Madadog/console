@@ -5,6 +5,7 @@ use crate::class_view::ghost_sweep;
 use crate::game::*;
 use crate::icons::Icon;
 use crate::sim::*;
+use crate::specials::*;
 use crate::tools::PULL;
 use core::f32::consts::{FRAC_PI_2, PI, TAU};
 use amigo_sdk::*;
@@ -258,13 +259,18 @@ impl Game {
     }
 
     /// The player's shot, over the darkness, with blending set to add.
-    pub(crate) fn draw_player_shot(&self, s: &Shot) {
+    pub(crate) fn draw_player_shot(&self, run: &Run, s: &Shot) {
         let a = s.vy.atan2(s.vx);
         let (c, si) = (math::cos(a), math::sin(a));
         match s.kind {
             ShotKind::Crescent | ShotKind::Sliver => {
                 let small = s.kind == ShotKind::Sliver;
-                let (reach, back, tint) = if small { (11.0, 8.0, 0xD8C0FFB0) } else { (25.0, 14.0, TRAILS[0]) };
+                let (reach, back, tint) = if small { (11.0, 8.0, 0xD8C0FFB0) } else {
+                    // As wide as it cuts, and fainter once it is nearly spent.
+                    let c = &CRESCENT[run.p.tier()];
+                    let a = (TRAILS[0] & 255) as i32 * s.life.clamp(2, 6) / 6;
+                    (c.half as f32 * 1.9 + 4.0, c.half as f32 + 2.0, with_alpha(TRAILS[0], a as u8))
+                };
                 for side in [1.0, -1.0] {
                     let sw = Swing { t: 0, angle: a, side, combo: 0, id: 0 };
                     self.trail(reach, 1.25, tint, &sw, (s.x - c * back, s.y - si * back), 1.0);
