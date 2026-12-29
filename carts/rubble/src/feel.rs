@@ -2,7 +2,7 @@
 //! for what happened, and whether hands are on the keys or on a pad.
 
 use crate::game::*;
-use crate::gen::Foe;
+use crate::gen::{Foe, LAST_FLOOR};
 use crate::hud::shaded;
 use crate::icons::Icon;
 use crate::sfx;
@@ -346,7 +346,7 @@ impl Game {
         let mut n = 0;
         for m in &run.mobs {
             let (x, y) = ((m.a.x + m.a.w as f32 / 2.0) as i32, m.a.y as i32);
-            let secret = m.hidden() || m.kind == Foe::Mimic && m.act == Act::Hide;
+            let secret = m.hidden() || m.veiled() || m.kind == Foe::Mimic && m.act == Act::Hide;
             if secret || m.kind.is_boss() || x < cx - 20 || x > cx + W + 20 || y < cy - 10 || y > cy + H + 30 {
                 continue;
             }
@@ -390,6 +390,7 @@ impl Game {
                     let t = run.tract();
                     let _ = match run.route.twist {
                         _ if t.depth == 0 => write!(s, "UNDER THE SKY"),
+                        crate::gen::Twist::Plain if t.depth > LAST_FLOOR => write!(s, "LAYER {}, BELOW THE KING", t.depth),
                         crate::gen::Twist::Plain => write!(s, "LAYER {}", t.depth),
                         w => write!(s, "LAYER {}, {}", t.depth, w.text().0),
                     };

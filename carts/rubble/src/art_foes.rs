@@ -32,6 +32,10 @@ fn hue(ch: u8) -> Option<u32> {
         b'X' => 0x43182F,
         b'e' => 0xA8485E,
         b'D' => 0x8463AC,
+        // What hides in the dark.
+        b'B' => 0x1C1A2C,
+        b'C' => 0x343250,
+        b'J' => 0xFF4A3A,
         _ => return None,
     })
 }
@@ -294,15 +298,18 @@ pub fn foe(f: Foe) -> Vec<Pic> {
         Foe::Scarab | Foe::Husk | Foe::Dervish => crate::art_buried::foe(f),
         Foe::Glutton | Foe::Worm | Foe::Engine => crate::art_bosses::foe(f),
         k if k.wild() => crate::art_wild::foe(k),
+        k if k.is_fiend() => crate::art_fiends::foe(k),
         _ => vec![draw(&["k"], none)],
     }
 }
 
 /// What foes hold, pointing up, gripped at the middle of the bottom row: a
-/// bow, a spear, a staff, a wand, the king's scythe; and a shield, upright.
-pub const GEAR: usize = 6;
+/// bow, a spear, a staff, a wand, the king's scythe; a shield, upright; and a
+/// reaver's cleaver and a gravecaller's lantern.
+pub const GEAR: usize = 8;
 pub fn gear() -> [Pic; GEAR] {
     let g = |rows: &[&str]| draw(rows, (0x3F5E9E, 0x263A66));
+    let [cleaver, lantern] = crate::art_fiends::gear();
     [
         g(&["....zzz....", "..zz...zz..", ".z.......z.", "z.........z", "wwwwwwwwwww"]),
         g(&[
@@ -317,5 +324,7 @@ pub fn gear() -> [Pic; GEAR] {
             "...M..............", "...M..............", "...m..............", "...M..............", "...M..............", "...m..............", "...M..............", "...M..............", "...y..............",
         ]),
         g(&[".hhhh", "hcccH", "hccdH", "hcydH", "hyyyH", "hcydH", "hccdH", "hccdH", "hccdH", "hccdH", ".hdH.", "..H.."]),
+        cleaver,
+        lantern,
     ]
 }

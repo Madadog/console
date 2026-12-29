@@ -420,7 +420,7 @@ fn every_layout_settles() {
 #[test]
 #[ignore]
 fn crowds() {
-    for depth in 1..=LAST_FLOOR {
+    for depth in 1..=LAST_FLOOR + 4 {
         let (mut pts, mut n, mut elites, mut rooms) = (0, 0, 0, 0);
         let mut kinds = std::collections::BTreeMap::new();
         for seed in 0..60 {
@@ -480,10 +480,40 @@ fn walks() {
     });
 }
 
+/// The same on floors below the King, one at a time.
+#[test]
+#[ignore]
+fn deep_walks() {
+    std::thread::scope(|s| {
+        for part in 0..4 {
+            s.spawn(move || {
+                for seed in (part..36).step_by(4) {
+                    let mut r = Run::on(Floor::new(seed, 8 + seed as i32 % 2 * 2, Route { biome: BIOMES[seed as usize % BIOMES.len()], twist: Twist::Plain }), CLASSES[seed as usize / 4 % CLASSES.len()]);
+                    // As strong as they would be by then, and no mortal.
+                    (r.p.max_hp, r.p.hp, r.p.level) = (1e5, 1e5, 16);
+                    r.p.boons = vec![Boon::Edge; 8];
+                    let mut bot = crate::bot::Bot::new(true);
+                    let mut t = 0;
+                    while t < 60 * 500 && !r.at_exit() && r.state != State::Won {
+                        bot.play(&mut r);
+                        r.p.hp = r.p.max_hp;
+                        t += 1;
+                    }
+                    let (x, y) = r.p.a.mid();
+                    let at = r.room().map(|r| (r.theme, r.style, x - (r.x * ROOM_W) as f32, y - (r.y * ROOM_H) as f32));
+                    println!("{seed} {:?} {:?}: {}s {}{at:?}", r.p.class, r.route.biome, t / 60, if t < 60 * 500 { "" } else { "LOST " });
+                    let Ok(dir) = std::env::var("SHEET") else { continue };
+                    snap(&r, &format!("{dir}/walk{seed}.ppm"), 400, 260);
+                }
+            });
+        }
+    });
+}
+
 #[test]
 #[ignore]
 fn how_long() {
-    for depth in [1, 4, 7] {
+    for depth in [1, 4, 7, 10] {
         let t = std::time::Instant::now();
         for seed in 0..50 {
             std::hint::black_box(Floor::new(seed, depth, Route { biome: BIOMES[seed as usize % BIOMES.len()], twist: Twist::Plain }));

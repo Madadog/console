@@ -219,13 +219,25 @@ pub enum Foe {
     Deer,
     Hare,
     Bird,
+    // Those below the King.
+    /// Cuts three times over, and leaps.
+    Reaver,
+    /// An eye whose stare burns through rock.
+    Gazer,
+    /// Raises the dead and keeps behind them.
+    Gravecaller,
+    /// Plated in front. Charges through walls.
+    Juggernaut,
+    /// Not to be seen until it strikes.
+    Stalker,
 }
 
-pub const FOES: [Foe; 40] = [
+pub const FOES: [Foe; 45] = [
     Foe::Slime, Foe::Skeleton, Foe::Bat, Foe::Imp, Foe::Brute, Foe::Archer, Foe::Spider, Foe::Bomber, Foe::Wraith, Foe::Golem,
     Foe::Burrower, Foe::Mimic, Foe::Guard, Foe::Shaman, Foe::Frost, Foe::Sporeling, Foe::Sentry, Foe::Hound, Foe::Coil, Foe::Scarab, Foe::Husk,
     Foe::Dervish, Foe::Warden, Foe::Queen, Foe::Smelter, Foe::King, Foe::Glutton, Foe::Worm, Foe::Engine,
     Foe::Wolf, Foe::Boar, Foe::Crow, Foe::Lurker, Foe::Skate, Foe::Wisp, Foe::Troll, Foe::Wight, Foe::Deer, Foe::Hare, Foe::Bird,
+    Foe::Reaver, Foe::Gazer, Foe::Gravecaller, Foe::Juggernaut, Foe::Stalker,
 ];
 
 impl Foe {

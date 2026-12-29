@@ -175,7 +175,7 @@ fn foes_leap_gaps_and_cross_planks() {
 fn awake_foes_stay_out_of_lava() {
     for kind in FOES {
         // Those who fly, dig or fight in arenas of their own don't walk.
-        if matches!(kind, Foe::Bat | Foe::Wraith | Foe::Burrower | Foe::Spider | Foe::Crow | Foe::Skate | Foe::Wisp) || kind.is_boss() {
+        if matches!(kind, Foe::Bat | Foe::Wraith | Foe::Burrower | Foe::Spider | Foe::Crow | Foe::Skate | Foe::Wisp | Foe::Gazer) || kind.is_boss() {
             continue;
         }
         let mut r = hall();

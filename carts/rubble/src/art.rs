@@ -200,7 +200,7 @@ pub fn stuff(f: Foe) -> Mat {
         Foe::Sporeling => FUNGUS,
         Foe::Wraith => WEB,
         Foe::Wisp => ASH,
-        Foe::Wight => BONE,
+        Foe::Wight | Foe::Gravecaller => BONE,
         _ => FLESH,
     }
 }

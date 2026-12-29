@@ -82,6 +82,7 @@ impl Game {
             Foe::Scarab | Foe::Husk | Foe::Dervish => self.buried_pose(m, n, t),
             Foe::Glutton | Foe::Worm | Foe::Engine => self.boss_pose(m, n, t),
             k if k.wild() => self.wild_pose(m, n, t),
+            k if k.is_fiend() => self.fiend_pose(m, t),
             _ => (stride.min(n - 1), 1.0 - breath, 1.0 + breath, 0.0),
         }
     }
@@ -98,7 +99,7 @@ impl Game {
         let (frame, sx, sy, tilt) = self.pose(m, pics.len(), t);
         // Lean back to wind up, forward to strike.
         let lean = match m.act {
-            _ if matches!(m.kind, Foe::Spider | Foe::Queen | Foe::Sporeling | Foe::Shaman | Foe::Engine) || m.kind.wild() && m.kind != Foe::Wight => 0.0,
+            _ if matches!(m.kind, Foe::Spider | Foe::Queen | Foe::Sporeling | Foe::Shaman | Foe::Engine | Foe::Gazer | Foe::Gravecaller | Foe::Juggernaut) || m.kind.wild() && m.kind != Foe::Wight => 0.0,
             Act::Wind => -0.22,
             Act::Strike if (0..14).contains(&m.t) => 0.35,
             Act::Charge if m.kind == Foe::Bomber || m.kind.is_boss() => 0.25,
@@ -111,7 +112,7 @@ impl Game {
         // Upside down on a ceiling: the feet are up.
         let fy = if sy < 0.0 { m.a.y } else { fy };
         let at = at.scale(m.a.face * m.size * sx, m.size * sy).rotate(tilt + lean + m.limp.lean()).then_translate(fx, fy);
-        if let Some(e) = m.elite.filter(|_| m.act != Act::Hide || m.kind != Foe::Mimic) {
+        if let Some(e) = m.elite.filter(|_| !m.veiled() && (m.act != Act::Hide || m.kind != Foe::Mimic)) {
             // A coloured rim that breathes.
             blend(Blend::Add);
             let a = 120 + (math::sin(t as f32 * 0.12) * 60.0) as i32;
@@ -122,6 +123,8 @@ impl Game {
         }
         let tint = if m.status.frozen > 0 {
             0x90D0FFFF
+        } else if m.veiled() {
+            0x90A0D01C
         } else if m.faint() {
             0xC0E0FF78
         } else if m.status.chill > 0 {
@@ -254,6 +257,7 @@ impl Game {
             Foe::Scarab | Foe::Husk | Foe::Dervish => self.buried_arms(m, fx, fy, t),
             Foe::Glutton | Foe::Worm | Foe::Engine => self.boss_arms(m, fx, fy, t),
             k if k.wild() => self.wild_arms(m, fx, fy, t),
+            k if k.is_fiend() => self.fiend_arms(m, fx, fy, t),
             _ => {}
         }
     }
@@ -388,6 +392,7 @@ impl Game {
                 Foe::Scarab | Foe::Husk | Foe::Dervish => self.buried_portents(run, m, t),
                 Foe::Glutton | Foe::Worm | Foe::Engine => self.boss_portents(run, m, t),
                 k if k.wild() => self.wild_portents(run, m, t),
+                k if k.is_fiend() => self.fiend_portents(run, m, t),
                 _ => {}
             }
         }
@@ -427,6 +432,7 @@ impl Game {
         blend(Blend::Add);
         for &(g, (x, y), (tx, ty), left) in &run.hunt.gleams {
             match g {
+                Gleam::Stare => self.draw_stare((x, y), (tx, ty)),
                 Gleam::Spark | Gleam::Mend => {
                     let c = if g == Gleam::Spark { 0xFFF8A0FF } else { 0x60FF70C0 };
                     let wild = if g == Gleam::Spark { 9.0 } else { 3.0 };

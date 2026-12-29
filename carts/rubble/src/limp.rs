@@ -287,9 +287,11 @@ impl Run {
             Foe::Shaman => (gear(2), 1.0),
             Foe::Frost => (gear(3), 1.0),
             Foe::King => (gear(4), 1.0),
+            Foe::Reaver => (gear(6), 1.15),
+            Foe::Gravecaller => (gear(7), 1.0),
             _ => return,
         };
-        let metal = matches!(m.kind, Foe::Skeleton | Foe::Warden | Foe::Brute | Foe::King);
+        let metal = matches!(m.kind, Foe::Skeleton | Foe::Warden | Foe::Brute | Foe::King | Foe::Reaver);
         self.let_fall(&pic, &m.a, scale, if metal { IRON } else { WOOD }, v);
     }
 
