@@ -11,7 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 # Compiles carts to machine code. Of its many features only the compiler.
-wasmtime = { version = "52", default-features = false, features = ["std", "runtime", "cranelift", "parallel-compilation"] }
+wasmtime = { version = "52", default-features = false, features = ["std", "runtime", "cranelift", "parallel-compilation", "cache"] }
 minifb = { version = "0.29", optional = true }
 cpal = { version = "0.18", optional = true }
 miniquad = { version = "0.4", optional = true }

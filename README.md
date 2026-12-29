@@ -811,7 +811,10 @@ machine code, RUBBLE's `update` takes a ninth of the time it did, and TOPPLE's a
 
 Compiling happens when a cart is loaded: RUBBLE, at 3.4 MB by far the largest, takes about
 1.5 s on four cores, TOPPLE 0.3 s, small ones a few hundredths. Starting the same cart again
-in the same session doesn't compile it again.
+in the same session doesn't compile it again. With `--store-compiled` compiled carts are
+also kept on disk (in wasmtime's cache folder, `~/.cache/wasmtime` on Linux, which it keeps
+to a limited size and which can be deleted at any time), and then RUBBLE starts in
+under 0.1 s the second time. It is off unless asked for.
 
 ## Layout
 

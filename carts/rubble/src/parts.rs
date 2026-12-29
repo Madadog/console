@@ -91,10 +91,10 @@ impl Yard<'_> {
         }
     }
 
-    /// A board on a post, to know a place by.
+    /// A board on a post, to know a place by. One walks past all of it.
     pub(crate) fn board(&mut self, x: i32, y: i32) {
-        self.fill(x, y - 21, 2, 21, BEAM);
-        self.fill(x - 7, y - 19, 16, 8, WOOD);
+        self.fill(x, y - 21, 2, 21, SIGN);
+        self.fill(x - 7, y - 19, 16, 8, SIGN);
     }
 
     /// Rungs from a floor up to a height, close enough together to climb.

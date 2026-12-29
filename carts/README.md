@@ -685,7 +685,9 @@ puts out fires, snow and ash pile up, and lightning strikes whatever stands
 tallest. Trees can be felled and woods burn down. Wolves hunt in packs and by
 night, crows steal gold, trolls tear their boulders out of the ground, and a
 wight gets up again until its mound is dug apart. In the village there are jobs
-to take, a smith, a pot of broth and some gossip.
+to take, a smith, a pot of broth and some gossip. Whatever is broken there gets
+mended: the villagers haul off the rubble, put up ladders and rebuild their houses
+piece by piece, as long as no foe is about.
 
 Whoever dies goes limp and drops where they were struck. Limbs are joined at the
 hip, the neck and so on, so bodies tumble down stairs, hang over ledges, and lose
@@ -729,6 +731,9 @@ How it works:
   things, who is left, the map. An adaptive range coder (`squeeze.rs`) halves
   that. A save file holds 64 KiB, so after a lot of digging the parts furthest
   from the player are left out, and are as new the next time.
+* **The village** (`mend.rs`) is compared with what the seed makes of it, a chunk a
+  tick. Villagers are sent to where it differs, and lay cells on to what stands.
+  Time spent elsewhere is made up for before one is back to see it.
 * **Sky and weather** (`sky.rs`) follow from the seed, the place and the time, so
   there is nothing to keep of them.
 * **Drawing** (`game.rs`): bodies, weapons and foes are `Image::draw_xf`, the
