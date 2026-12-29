@@ -420,8 +420,15 @@ impl Game {
             };
             let w = text_width(name) + if more.is_some() { 11 } else { 0 };
             let what = more.map(|m| m.1.replace('\n', " "));
-            let wide = w.max(what.as_deref().map_or(0, text_width)) + 10;
-            rectfill(W / 2 - wide / 2, y - 3, wide, if what.is_some() { 21 } else { 12 }, 0x140E1CB0);
+            // How much of it there is by now, and what that comes to.
+            let sum = MODS.iter().find(|m| m.text().0 == name && run.p.fit(**m) > 0).map(|m| {
+                let n = run.p.fit(*m);
+                let all: Vec<String> = m.ladder(run.p.class).iter().map(|r| format!("{} {}", r.what, r.at[n as usize - 1])).collect();
+                format!("LEVEL {n}:  {}", all.join("   "))
+            });
+            let wide = w.max(what.as_deref().map_or(0, text_width)).max(sum.as_deref().map_or(0, text_width)) + 10;
+            let high = if sum.is_some() { 30 } else if what.is_some() { 21 } else { 12 };
+            rectfill(W / 2 - wide / 2, y - 3, wide, high, 0x140E1CB0);
             let x = W / 2 - w / 2;
             if let Some((i, _)) = more {
                 self.icon(i, x, y - 1, 1.0, WHITE_TINT);
@@ -429,6 +436,9 @@ impl Game {
             shaded(name, x + w - text_width(name), y, GOLD);
             if let Some(what) = what {
                 text_centered(&what, W / 2, y + 10, 0xC0B8CCFF);
+            }
+            if let Some(sum) = sum {
+                text_centered(&sum, W / 2, y + 19, GOLD);
             }
         }
     }

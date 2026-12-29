@@ -8,7 +8,7 @@ use crate::cells::*;
 use crate::gen::*;
 use crate::limp::gilt;
 use crate::world::*;
-pub use crate::{actor::*, arms::*, foe_shots::*, foes::*, hang::*, machines::*, mods::*, realm::*, relics::*, shots::*, sites::*, status::*, trial::*};
+pub use crate::{actor::*, arms::*, foe_shots::*, foes::*, hang::*, ladder::*, machines::*, mods::*, realm::*, relics::*, shots::*, sites::*, status::*, trial::*};
 use rapier2d::prelude::Vector;
 use std::collections::BTreeMap;
 
@@ -408,7 +408,7 @@ impl Run {
         let dmg = self.brace(dmg) * if self.p.status.shock > 0 { 1.3 } else { 1.0 };
         let p = &mut self.p;
         p.hp -= dmg;
-        p.safe = 36 + worth::GHOST * p.has(Boon::Ghost);
+        p.safe = worth::SAFE + worth::GHOST * p.has(Boon::Ghost);
         p.flash = 8;
         p.a.vx = vx;
         p.a.vy = vy;

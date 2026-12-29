@@ -19,6 +19,7 @@
 //! village, and `sky.rs` and `showers.rs` the weather. `limp.rs` and `ragdoll.rs`
 //! are what becomes of the dead. `relics.rs` bends the rules for those who win a
 //! `trial.rs`. `save.rs` turns a run into bytes, and `keep.rs` the world.
+//! `ladder.rs` has what mods come to at each level, and says it of boons too.
 //! None of them call the console, so they build natively and are tested.
 //! `game.rs` draws and plays, and `feel.rs` says back what happened.
 
@@ -61,6 +62,7 @@ pub mod nav;
 pub mod icons;
 mod keep;
 mod lands;
+pub mod ladder;
 pub mod machines;
 mod marks;
 mod marks_dry;
@@ -186,6 +188,8 @@ mod tests_folk;
 mod tests_great;
 #[cfg(test)]
 mod tests_keep;
+#[cfg(test)]
+mod tests_ladder;
 #[cfg(test)]
 mod tests_lands;
 #[cfg(test)]

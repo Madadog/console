@@ -2,6 +2,7 @@
 //! strong all of it makes them. The numbers are here; what they do is in
 //! `player.rs`, `volley.rs`, `mods.rs` and `tools.rs`.
 
+use crate::ladder::fitted;
 use crate::actor::*;
 use crate::hang::Grip;
 use crate::relics::*;
@@ -354,6 +355,11 @@ pub mod worth {
     pub const EDGE: f32 = 0.18;
     pub const SWIFT: f32 = 0.1;
     pub const LEECH: f32 = 1.5;
+    /// How much harder rubble is shoved.
+    pub const BREAKER: f32 = 0.3;
+    /// What is left of the wait for a special, and of what fire and acid do.
+    pub const FOCUS: f32 = 0.75;
+    pub const WARD: f32 = 0.4;
     pub const EYE: f32 = 0.1;
     pub const EYE_BY: f32 = 0.25;
     pub const THORNS: f32 = 1.5;
@@ -362,8 +368,17 @@ pub mod worth {
     /// Coins per 1% of damage, and the most it can come to for one stack.
     pub const GILT: (f32, f32) = (6.0, 0.35);
     pub const CRUSHER: f32 = 1.0;
+    /// The part of that which goes for the blocks a mason throws.
+    pub const BLOCKS: f32 = 0.35;
+    /// Health back per second in flames.
+    pub const HEART: f32 = 5.0;
     pub const STREAK: (f32, i32) = (0.06, 8);
+    /// Ticks for which nobody who was hit is hit again, and those that are added.
+    pub const SAFE: i32 = 36;
     pub const GHOST: i32 = 24;
+    /// Chances in 100 of an epic card, and what luck adds to that and to drops.
+    pub const EPIC: i32 = 9;
+    pub const LUCK: (i32, i32) = (9, 6);
     pub const GIANT: f32 = 0.35;
     pub const BLIGHT: f32 = 0.5;
     pub const SAPPER: f32 = 0.35;
@@ -378,34 +393,34 @@ pub mod worth {
 impl Boon {
     pub fn text(self) -> (&'static str, &'static str) {
         match self {
-            Boon::Vigor => ("VIGOR", "+20 HEALTH,\nAND HEAL AS MUCH"),
-            Boon::Edge => ("EDGE", "+18% DAMAGE"),
-            Boon::Swift => ("SWIFT", "+10% SPEED, ON\nFOOT AND IN HAND"),
-            Boon::Leech => ("LEECH", "HEAL 3 FOR\nEVERY TWO KILLS"),
-            Boon::Breaker => ("BREAKER", "BREAK HARDER THINGS,\nSHOVE 30% HARDER"),
-            Boon::Feather => ("FEATHER", "+1 JUMP IN\nTHE AIR"),
-            Boon::Focus => ("FOCUS", "SPECIAL IS BACK\n25% SOONER"),
-            Boon::Ward => ("WARD", "FIRE, LAVA AND ACID\nHURT 60% LESS"),
-            Boon::Eye => ("KEEN EYE", "+10% CRITICAL HITS,\nAND THEY HURT MORE"),
+            Boon::Vigor => ("VIGOR", "MORE HEALTH, AND YOU\nHEAL AS MUCH AT ONCE"),
+            Boon::Edge => ("EDGE", "YOU HIT HARDER"),
+            Boon::Swift => ("SWIFT", "FASTER, ON FOOT\nAND IN HAND"),
+            Boon::Leech => ("LEECH", "EVERY KILL HEALS YOU"),
+            Boon::Breaker => ("BREAKER", "BREAK HARDER THINGS,\nSHOVE THEM HARDER"),
+            Boon::Feather => ("FEATHER", "MORE JUMPS IN THE AIR"),
+            Boon::Focus => ("FOCUS", "YOUR SPECIAL IS\nBACK SOONER"),
+            Boon::Ward => ("WARD", "FIRE, LAVA AND ACID\nHURT YOU LESS"),
+            Boon::Eye => ("KEEN EYE", "MORE CRITICAL HITS,\nAND THEY HURT MORE"),
             Boon::Thorns => ("THORNS", "WHOEVER HURTS YOU\nIS HURT BACK"),
-            Boon::Armour => ("ARMOUR", "BLOWS HURT\n13% LESS"),
+            Boon::Armour => ("ARMOUR", "BLOWS HURT YOU LESS"),
             Boon::SecondWind => ("SECOND WIND", "ONCE A LAYER, DEATH\nIS PUT OFF"),
-            Boon::Dash => ("FLEET", "+1 DODGE BEFORE\nYOU NEED A REST"),
-            Boon::Pockets => ("DEEP POCKETS", "TOOLS COME WITH\n+1 USE, EACH TIME"),
-            Boon::Gilt => ("GILDED HAND", "COINS CARRIED ADD\nDAMAGE, UP TO 35%"),
-            Boon::Crusher => ("AVALANCHE", "RUBBLE HURTS FOES\nTWICE AS MUCH"),
+            Boon::Dash => ("FLEET", "MORE DODGES BEFORE\nYOU NEED A REST"),
+            Boon::Pockets => ("DEEP POCKETS", "TOOLS COME WITH\nMORE USES, EACH TIME"),
+            Boon::Gilt => ("GILDED HAND", "COINS YOU CARRY\nADD DAMAGE"),
+            Boon::Crusher => ("AVALANCHE", "RUBBLE HURTS\nFOES MORE"),
             Boon::FireHeart => ("FIRE HEART", "FLAMES HEAL YOU.\nLAVA STILL WILL NOT"),
-            Boon::Streak => ("BLOODLUST", "EACH KILL ADDS 6%\nDAMAGE FOR A WHILE"),
+            Boon::Streak => ("BLOODLUST", "EACH KILL ADDS DAMAGE\nFOR A WHILE"),
             Boon::Ghost => ("GHOST", "HIT, YOU CAN'T BE HIT\nAGAIN FOR LONGER"),
-            Boon::Giant => ("GIANT SLAYER", "+35% DAMAGE TO BOSSES,\nELITES AND THE BIG"),
+            Boon::Giant => ("GIANT SLAYER", "HIT HARDER AT BOSSES,\nELITES AND THE BIG"),
             Boon::Luck => ("LUCK", "RARER CARDS,\nMORE LOOT"),
-            Boon::Blight => ("BLIGHT", "FIRE, POISON AND WOUNDS\nYOU DEAL HURT 50% MORE"),
-            Boon::Sapper => ("SAPPER", "BLASTS 35% BIGGER, AND\nYOURS HARDLY HURT YOU"),
-            Boon::Opener => ("FIRST BLOOD", "+60% DAMAGE TO THE\nUNHURT"),
-            Boon::Diver => ("DIVER", "+30% DAMAGE WHILE\nIN THE AIR"),
-            Boon::Scholar => ("SCHOLAR", "+30% EXPERIENCE"),
+            Boon::Blight => ("BLIGHT", "FIRE, POISON AND WOUNDS\nYOU DEAL HURT MORE"),
+            Boon::Sapper => ("SAPPER", "BIGGER BLASTS, AND\nYOURS HARDLY HURT YOU"),
+            Boon::Opener => ("FIRST BLOOD", "HIT HARDER AT\nTHE UNHURT"),
+            Boon::Diver => ("DIVER", "HIT HARDER WHILE\nIN THE AIR"),
+            Boon::Scholar => ("SCHOLAR", "LEARN MORE\nFROM EVERY KILL"),
             Boon::Regrowth => ("REGROWTH", "HEAL SLOWLY,\nALL THE TIME"),
-            Boon::Riposte => ("RIPOSTE", "+70% DAMAGE TO THE NEXT\nBLOW AFTER A DODGE"),
+            Boon::Riposte => ("RIPOSTE", "THE NEXT BLOW AFTER\nA DODGE HITS HARDER"),
         }
     }
 
@@ -499,23 +514,23 @@ impl Mod {
     pub fn text(self) -> (&'static str, &'static str) {
         match self {
             Mod::Flaming => ("FLAMING", "BLOWS SET FIRE TO FOES,\nOIL AND WOOD"),
-            Mod::Frost => ("FROST", "BLOWS CHILL, THEN FREEZE.\nWATER TURNS TO ICE"),
-            Mod::Venom => ("VENOM", "BLOWS POISON"),
+            Mod::Frost => ("FROST", "4S OF CHILL FREEZE A FOE.\nWATER TURNS TO ICE"),
+            Mod::Venom => ("VENOM", "BLOWS POISON, AND\nEACH ADDS TO IT"),
             Mod::Storm => ("STORM", "SPARKS JUMP BETWEEN FOES,\nFURTHER IF WET"),
-            Mod::Serrated => ("SERRATED", "FOES BLEED, WORSE\nWHEN THEY MOVE"),
+            Mod::Serrated => ("SERRATED", "FOES BLEED, WORSE WHEN\nTHEY MOVE. BLOWS ADD UP"),
             Mod::Blasting => ("BLASTING", "EVERY THIRD BLOW\nBLOWS UP"),
-            Mod::Long => ("LONG", "+18% REACH. SHOTS GO\nTHROUGH FOES"),
-            Mod::Heavy => ("HEAVY", "+24% DAMAGE, SLOWER.\nSMASHES THE FROZEN"),
-            Mod::Quick => ("QUICK", "+14% FASTER BLOWS"),
+            Mod::Long => ("LONG", "REACHES FURTHER. SHOTS\nGO THROUGH FOES"),
+            Mod::Heavy => ("HEAVY", "HARDER, SLOWER BLOWS.\nSMASHES THE FROZEN"),
+            Mod::Quick => ("QUICK", "FASTER BLOWS"),
             Mod::Echo => ("ECHO", "A GHOST REPEATS\nEVERY BLOW"),
             Mod::Magnet => ("MAGNET", "PULLS COINS AND RUBBLE\nINTO YOUR BLOWS"),
             Mod::Caustic => ("CAUSTIC", "SPLASHES REAL ACID,\nWHICH EATS ANYTHING"),
             Mod::Shatter => ("SHATTER", "THE KILLED BURST\nINTO SHARDS"),
             Mod::Berserk => ("BERSERK", "THE LESS HEALTH LEFT,\nTHE HARDER YOU HIT"),
             Mod::Reaper => ("REAPER", "FINISHES OFF THE BADLY\nHURT, AND THE POISONED"),
-            Mod::Drinker => ("DRINKER", "HEAL 1.5% OF THE\nDAMAGE YOU DEAL"),
+            Mod::Drinker => ("DRINKER", "HEAL BY PART OF THE\nDAMAGE YOU DEAL"),
             Mod::Forked => ("FORKED", "LOOSES EXTRA SHOTS,\nOR FLYING CUTS"),
-            Mod::Keen => ("KEEN", "+10% CRITICAL HITS"),
+            Mod::Keen => ("KEEN", "MORE CRITICAL HITS"),
             Mod::Delving => ("DELVING", "BLOWS BITE HOLES\nIN ROCK"),
             Mod::Gilded => ("GILDED", "KNOCKS COINS OUT\nOF FOES"),
         }
@@ -757,16 +772,16 @@ impl Player {
     }
 
     pub fn reach(&self) -> f32 {
-        self.class.stats().reach * (1.0 + 0.18 * self.fit(Mod::Long) as f32)
+        self.class.stats().reach * (1.0 + fitted::LONG * self.fit(Mod::Long) as f32)
     }
 
     pub fn special_cooldown(&self) -> i32 {
-        (self.class.stats().cooldown as f32 * 0.75f32.powi(self.has(Boon::Focus))) as i32
+        (self.class.stats().cooldown as f32 * worth::FOCUS.powi(self.has(Boon::Focus))) as i32
     }
 
     /// How much faster than usual blows are.
     pub(crate) fn haste(&self) -> f32 {
-        self.quick() * (1.0 + 0.14 * self.fit(Mod::Quick) as f32) / (1.0 + 0.09 * self.fit(Mod::Heavy) as f32)
+        self.quick() * (1.0 + fitted::QUICK * self.fit(Mod::Quick) as f32) / (1.0 + fitted::HEAVY.1 * self.fit(Mod::Heavy) as f32)
     }
 
     /// Windup, swing and recovery at the current speed.
@@ -792,26 +807,26 @@ impl Player {
             * (1.0 + worth::EDGE * self.has(Boon::Edge) as f32)
             * (1.0 + rich)
             * (1.0 + worth::STREAK.0 * (self.streak.0 * self.has(Boon::Streak)) as f32)
-            * (1.0 + 0.24 * self.fit(Mod::Heavy) as f32)
-            * (1.0 + 0.4 * self.fit(Mod::Berserk) as f32 * lost)
+            * (1.0 + fitted::HEAVY.0 * self.fit(Mod::Heavy) as f32)
+            * (1.0 + fitted::BERSERK * self.fit(Mod::Berserk) as f32 * lost)
             * if self.a.ground { 1.0 } else { 1.0 + worth::DIVER * self.has(Boon::Diver) as f32 }
     }
 
     /// Chance of a critical hit, and what one multiplies damage by.
     pub fn crit(&self) -> (f32, f32) {
         let eye = self.has(Boon::Eye) as f32;
-        (GROWTH.crit + worth::EYE * eye + 0.1 * self.fit(Mod::Keen) as f32, GROWTH.crit_by + worth::EYE_BY * eye)
+        (GROWTH.crit + worth::EYE * eye + fitted::KEEN * self.fit(Mod::Keen) as f32, GROWTH.crit_by + worth::EYE_BY * eye)
     }
 
     /// How much more what lingers hurts the player's foes: more for each
     /// level past the first of the mod that causes it.
     pub fn blight(&self, m: Mod) -> f32 {
-        self.might() * (1.0 + worth::BLIGHT * self.has(Boon::Blight) as f32) * (1.0 + 0.7 * (self.fit(m) - 1).max(0) as f32)
+        self.might() * (1.0 + worth::BLIGHT * self.has(Boon::Blight) as f32) * fitted::festers(self.fit(m))
     }
 
     /// How much more falling and flying rubble hurts them.
     pub fn crusher(&self) -> f32 {
-        self.might() * (1.0 + worth::CRUSHER * self.has(Boon::Crusher) as f32 + 0.25 * self.fit(Mod::Magnet) as f32)
+        self.might() * (1.0 + worth::CRUSHER * self.has(Boon::Crusher) as f32 + fitted::magnet(self.fit(Mod::Magnet)).1)
     }
 
     /// How much bigger blasts are.

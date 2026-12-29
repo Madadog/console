@@ -98,9 +98,9 @@ impl Run {
 
     /// Picks a rarity: rarer with luck, and never under `least`.
     fn rarity(&mut self, least: Rarity) -> Rarity {
-        let luck = 9 * self.p.has(Boon::Luck);
+        let luck = worth::LUCK.0 * self.p.has(Boon::Luck);
         let r = self.rng.range(0, 99) - luck;
-        let got = if r < 9 { Rarity::Epic } else if r < 38 { Rarity::Rare } else { Rarity::Common };
+        let got = if r < worth::EPIC { Rarity::Epic } else if r < 38 { Rarity::Rare } else { Rarity::Common };
         got.max(least)
     }
 
@@ -369,7 +369,7 @@ impl Run {
 
     /// What the dead leave behind, besides coins: bosses a mod and a tool.
     pub(crate) fn drop_loot(&mut self, m: &Mob, x: f32, y: f32) {
-        let luck = 6 * self.p.has(Boon::Luck) as u32;
+        let luck = (worth::LUCK.1 * self.p.has(Boon::Luck)) as u32;
         let boss = m.kind.is_boss();
         let elite = m.elite.is_some() && (self.route.twist != Twist::Proud || self.rng.range(1, PROUD) == 1);
         let drop = |run: &mut Run, l: Loot, vx: f32| {

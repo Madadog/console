@@ -464,7 +464,7 @@ impl Run {
     /// Lets the block in hand go, to come down where the player points.
     fn hurl_block(&mut self, sw: &Swing) {
         let Some(b) = self.tricks.yard.block.take() else { return };
-        let v = THROW * (1.0 + 0.1 * self.p.fit(Mod::Long) as f32);
+        let v = THROW * fitted::hurl(self.p.fit(Mod::Long));
         let a = match self.p.target {
             Some((tx, ty)) => lob(tx - b.x, ty - b.y, v, GRAVITY * self.world.floor.gravity()),
             None => sw.angle - 0.2 * sw.angle.cos(),
@@ -603,9 +603,9 @@ impl Run {
     fn block_hits(&mut self, f: &Hurled, i: usize, (c, s): (f32, f32), v: f32) {
         let Some(cells) = self.world.bodies[f.slot].as_ref().map(|b| b.cells.clone()) else { return };
         let made = |m: Mat, least: f32| share(&cells, m) > least;
-        let push = self.p.class.stats().shove * (1.0 + 0.3 * self.p.has(Boon::Breaker) as f32 + 0.35 * self.p.fit(Mod::Heavy) as f32);
+        let push = self.p.class.stats().shove * (1.0 + worth::BREAKER * self.p.has(Boon::Breaker) as f32 + 0.35 * self.p.fit(Mod::Heavy) as f32);
         // Rubble it is, after all.
-        let k = f.k * (v / THROW).clamp(0.5, 1.2) * (1.0 + 0.35 * worth::CRUSHER * self.p.has(Boon::Crusher) as f32);
+        let k = f.k * (v / THROW).clamp(0.5, 1.2) * (1.0 + worth::BLOCKS * worth::CRUSHER * self.p.has(Boon::Crusher) as f32);
         let harm = if made(ICE, 0.4) { Harm::Frost } else if made(EMBER, 0.1) { Harm::Fire } else { Harm::Plain };
         let how = if f.k >= 1.0 { Blow::Rubble } else { Blow::Blade };
         self.smite_by(i, k, c * push, s * push * 0.4 - 60.0, true, harm, how);

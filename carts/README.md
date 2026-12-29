@@ -654,7 +654,8 @@ Specials start out modest and grow by themselves at levels 4, 8 and 13 (`special
 | Map, pause | M, P | SELECT, START away from any of those |
 
 The hints on the screen follow whichever was used last. Paused, L (Y on a pad)
-leaves the run for later, and G (B) twice gives it up.
+leaves the run for later, and G (B) twice gives it up. Point at anything in the
+list there, or go through it with W A S D (the pad), to read what it does.
 
 Blows go towards the pointer, or straight ahead when the mouse isn't used.
 
@@ -670,8 +671,9 @@ boulder.
 There are many ways through a layer. Chains can be climbed and cut, thin walls
 broken, and ten kinds of tool (a grapple, planks, a drill, a decoy and so on)
 get you past the rest. Weapons take 20 kinds of mod, up to three of each, from
-shops, armories and elites; levels bring boons. Every layer is one of nine biomes,
-the first of a kind with the land above it, and many have a twist, such as a tide
+shops, armories and elites; levels bring boons. A card says what either comes to
+at each level, with the level it would bring you to in gold. Every layer is one of
+nine biomes, the first of a kind with the land above it, and many have a twist, such as a tide
 that comes and goes, or tremors that bring the roof down. On a proud layer every
 foe is an elite, but few of them carry more than ordinary foes do: the second
 armory is what one goes there for.
