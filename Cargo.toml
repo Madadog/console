@@ -11,3 +11,13 @@ license = "MIT OR Apache-2.0"
 
 [profile.release]
 opt-level = 3
+
+# The compiler of carts, itself compiled with care even in debug builds, where a
+# big cart would take a quarter of a minute to start otherwise.
+[profile.dev.package]
+cranelift-codegen = { opt-level = 2 }
+cranelift-frontend = { opt-level = 2 }
+regalloc2 = { opt-level = 2 }
+wasmtime-environ = { opt-level = 2 }
+wasmparser = { opt-level = 2 }
+hashbrown = { opt-level = 2 }
