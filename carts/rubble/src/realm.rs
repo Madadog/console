@@ -212,7 +212,11 @@ impl Run {
         }
         if let Some(i) = self.world.floor.room_at(x as i32, y as i32) {
             if let Some(c) = self.charts.get_mut(&self.world.floor.lay.tract) {
-                c.plots[i].seen = true;
+                let new = !std::mem::replace(&mut c.plots[i].seen, true);
+                let room = &self.world.floor.rooms[i];
+                if new && room.theme == Theme::Rare {
+                    self.cues.push(Cue::Say(crate::rares::RARES[room.style as usize].text()));
+                }
             }
         }
     }

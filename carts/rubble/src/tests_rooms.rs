@@ -116,6 +116,80 @@ fn sheet() {
     }
 }
 
+/// Draws rooms that belong to one kind of dungeon, and the rare ones: every
+/// layout, by itself and at its biggest, on a sheet for each theme. Run with
+/// `SHEET=folder cargo test signature -- --ignored`, and `ONLY=Geode` for one.
+#[test]
+#[ignore]
+fn signature_sheets() {
+    let dir = std::env::var("SHEET").unwrap();
+    let only = std::env::var("ONLY").unwrap_or_default();
+    let mut best = std::collections::BTreeMap::<String, (u32, i32, Route, Vec<usize>)>::new();
+    for i in 0..2400u32 {
+        let (depth, biome) = (2 + (i % 6) as i32, BIOMES[(i / 6) as usize % BIOMES.len()]);
+        let route = Route { biome, twist: Twist::Plain };
+        let f = Floor::new(i, depth, route);
+        for (k, r) in f.rooms.iter().enumerate() {
+            let own = r.theme == Theme::Rare || f.den.own.iter().any(|o| o.0 == r.theme && o.0 as usize > Theme::Colonnade as usize);
+            if !own || r.open & (LEFT | UP) != 0 || !format!("{:?}", r.theme).contains(&only) {
+                continue;
+            }
+            let mut cells = vec![k];
+            let (mut w, mut h) = (1, 1);
+            while f.rooms[k + w - 1].open & RIGHT != 0 {
+                w += 1;
+            }
+            while f.rooms[k + (h - 1) * f.w as usize].open & DOWN != 0 {
+                h += 1;
+            }
+            for c in 1..w * h {
+                cells.push(k + c / w * f.w as usize + c % w);
+            }
+            let name = format!("{:?}_{:02}_{}", r.theme, r.style, if w * h > 1 { format!("{w}x{h}") } else { String::new() });
+            best.entry(name).or_insert((i, depth, route, cells));
+        }
+    }
+    let list: Vec<_> = best.into_iter().collect();
+    std::thread::scope(|s| {
+        for part in 0..4 {
+            let (list, dir) = (&list, &dir);
+            s.spawn(move || {
+                for (name, (seed, depth, route, cells)) in list.iter().skip(part).step_by(4) {
+                    let mut run = on_floor(*seed, Class::Sword);
+                    (run.depth, run.route) = (*depth, *route);
+                    run.world = World::new(Floor::new(*seed, *depth, *route));
+                    run.arrive();
+                    let (a, b) = { let r = &run.world.floor.rooms; (&r[cells[0]], &r[*cells.last().unwrap()]) };
+                    let (x0, y0, w, h) = (a.x * ROOM_W, a.y * ROOM_H, (b.x - a.x + 1) * ROOM_W, (b.y - a.y + 1) * ROOM_H);
+                    let mut px = vec![[60u8, 56, 74]; (w * h) as usize];
+                    for &c in cells {
+                        let (x, y) = { let r = &run.world.floor.rooms[c]; (r.x * ROOM_W, r.y * ROOM_H) };
+                        run.world.focus((x + 128) as f32, (y + 96) as f32);
+                        for _ in 0..120 {
+                            run.world.step();
+                        }
+                        shoot(&run.world, x, y, ROOM_W, ROOM_H, |xx, yy, p| px[((y - y0 + yy) * w + x - x0 + xx) as usize] = p);
+                    }
+                    let mut dot = |a: Actor, c: [u8; 3]| {
+                        for i in 0..a.w * a.h {
+                            let (x, y) = (a.x as i32 - x0 + i % a.w, a.y as i32 - y0 + i / a.w);
+                            if (0..w).contains(&x) && (0..h).contains(&y) {
+                                px[(y * w + x) as usize] = c;
+                            }
+                        }
+                    };
+                    run.mobs.iter().for_each(|m| dot(m.a, [230, 60, 60]));
+                    run.sites.iter().for_each(|s| dot(Actor::new(s.x as f32, s.y as f32, 12, 12), [255, 0, 255]));
+                    run.loot.iter().for_each(|l| dot(l.1, [0, 255, 200]));
+                    let mut out = format!("P6 {w} {h} 255\n").into_bytes();
+                    out.extend(px.iter().flatten());
+                    std::fs::write(format!("{dir}/{name}.ppm"), out).unwrap();
+                }
+            });
+        }
+    });
+}
+
 // ------------------------------------------------------------------- the plans
 
 /// Every biome, twist and depth turns up among these, and then some that are
@@ -155,10 +229,41 @@ fn doors_and_open_walls_meet() {
 }
 
 #[test]
+fn every_biome_has_its_dungeons_and_every_rare_room_turns_up() {
+    let (mut dens, mut rares, mut hubs, mut long, mut high) = (std::collections::HashMap::new(), std::collections::HashMap::new(), 0, 0, 0);
+    let (mut n, mut with) = (0, 0);
+    for f in floors(1960) {
+        *dens.entry(f.den.name).or_insert(0) += 1;
+        n += 1;
+        let v: Vec<&Room> = f.rooms.iter().filter(|r| r.theme == Theme::Rare).collect();
+        assert!(v.len() < 2, "{}", tag(&f));
+        for r in &v {
+            with += 1;
+            *rares.entry(r.style).or_insert(0) += 1;
+            // Nobody arrives there by a shaft.
+            assert!(r.doors & (UP | DOWN) == 0 && r.open == 0, "{}", tag(&f));
+        }
+        let hub = f.rooms.iter().any(|r| r.open & (RIGHT | DOWN) == RIGHT | DOWN && r.theme != Theme::Arena);
+        hubs += (hub && f.den.shape == Shape::Hub) as i32;
+        long += f.rooms.iter().any(|r| r.open == LEFT | RIGHT) as i32;
+        high += f.rooms.iter().any(|r| r.open == UP | DOWN) as i32;
+        for r in &f.rooms {
+            assert!(!f.den.own.iter().any(|o| o.0 == r.theme) || r.open == 0 || crate::rooms::is_wide(r.theme) || crate::rooms::is_tall(r.theme), "{}: {:?}", tag(&f), r.theme);
+        }
+    }
+    println!("{dens:?}\n{rares:?}\n{with} rare rooms on {n} floors, {hubs} hubs, {long} with a long hall, {high} with a high shaft");
+    assert_eq!(dens.len(), 27);
+    assert_eq!(rares.len(), crate::rares::RARES.len());
+    assert!(with * 100 > n * 20 && with * 100 < n * 50);
+    assert!(hubs > 100 && long > 100 && high > 60);
+}
+
+#[test]
 fn every_floor_has_its_sites_and_its_boss() {
     let (mut wells, mut tools, mut aside, mut n) = (0, 0, 0, 0);
     for f in floors(980) {
-        let site = |k: SiteKind| count_of(&f, |t| matches!(t, Thing::Site(s) if *s == k));
+        // What a rare room has is on top of that.
+        let site = |k: SiteKind| f.rooms.iter().filter(|r| r.theme != Theme::Rare).flat_map(|r| &r.things).filter(|t| matches!(t.0, Thing::Site(s) if s == k)).count();
         let proud = (f.route.twist == Twist::Proud) as usize;
         assert_eq!(site(SiteKind::Armory), 1 + proud, "{}", tag(&f));
         assert_eq!(site(SiteKind::Shop), (f.depth > 1) as usize, "{}", tag(&f));

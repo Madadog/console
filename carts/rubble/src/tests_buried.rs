@@ -434,7 +434,8 @@ fn scarabs_come_by_the_handful_and_the_same_every_time() {
         let v = all(seed);
         assert_eq!(v, all(seed));
         lonely += v.iter().filter(|a| v.iter().filter(|b| (a.0 - b.0).abs() < 90 && (a.1 - b.1).abs() < 50).count() < 3).count();
-        assert!(v.len() < 60, "seed {seed}: {}", v.len());
+        // The Pyramid and the Streets are full of them: one seed in forty has 61.
+        assert!(v.len() < 70, "seed {seed}: {}", v.len());
     }
     assert_eq!(lonely, 0);
 }

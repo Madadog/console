@@ -3,7 +3,7 @@
 
 use crate::atlas::*;
 use crate::game::*;
-use crate::gen::{Biome, Twist, ROOM_H, ROOM_W};
+use crate::gen::{Biome, Den, Twist, ROOM_H, ROOM_W};
 use crate::hud::*;
 use crate::lands::Ground;
 use crate::realm::{Chart, Plot, Spot};
@@ -214,7 +214,8 @@ impl Game {
         text!(8, FOOT + 3, PAPER, "{}: {}", t.place().name(), depth_name(t.depth).as_str());
         if t.depth > 0 {
             let twist = if c.route.twist == Twist::Plain { "" } else { c.route.twist.text().0 };
-            text!(8, FOOT + 13, biome_color(c.route.biome), "{}{}{}", c.route.biome.text().0, if twist.is_empty() { "" } else { ", " }, twist);
+            let den = Den::of(t.seed(run.seed), c.route.biome, t.depth).name;
+            text!(8, FOOT + 13, biome_color(c.route.biome), "{}{}{}", den, if twist.is_empty() { "" } else { ", " }, twist);
         } else {
             text("OPEN COUNTRY", 8, FOOT + 13, DIM);
         }

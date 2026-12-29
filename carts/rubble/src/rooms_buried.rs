@@ -14,7 +14,7 @@ impl Draft<'_> {
     // ----------------------------------------------------------------- parts
 
     /// A pillar of drums, 8 wide. `x` is its left edge.
-    fn pillar(&mut self, x: i32, top: i32) {
+    pub(crate) fn pillar(&mut self, x: i32, top: i32) {
         let y0 = self.floor;
         self.rect(x, top, 8, y0 - top, PILLAR);
         self.rect(x - 2, top, 12, 3, PILLAR);
@@ -22,12 +22,12 @@ impl Draft<'_> {
     }
 
     /// One of two, by chance.
-    fn either<T>(&mut self, a: T, b: T) -> T {
+    pub(crate) fn either<T>(&mut self, a: T, b: T) -> T {
         if self.r.chance(50) { a } else { b }
     }
 
     /// A coffin, stood on end. Now and then whoever is in it is not at rest.
-    fn coffin(&mut self, x: i32, y: i32, restless: u32) {
+    pub(crate) fn coffin(&mut self, x: i32, y: i32, restless: u32) {
         self.prop(Prop::Sarcophagus, x, y);
         if self.r.chance(restless) {
             self.put(Thing::Foe(Foe::Husk), x, y);
@@ -35,7 +35,7 @@ impl Draft<'_> {
     }
 
     /// A spout in a stone mouth.
-    fn spout(&mut self, x: i32, y: i32) {
+    pub(crate) fn spout(&mut self, x: i32, y: i32) {
         self.rect(x - 6, y - 5, 12, 5, STONE);
         self.put(Thing::Gadget(Gadget::Spout(SAND)), x, y);
     }
@@ -77,7 +77,7 @@ impl Draft<'_> {
 
     /// Coffins side by side on a step, with sand coming down on them, or a lamp
     /// and what they were buried with.
-    fn burial(&mut self, h: Span, t: Span, filling: bool) {
+    pub(crate) fn burial(&mut self, h: Span, t: Span, filling: bool) {
         let (y0, m) = (self.floor, (h.0 + h.1) / 2);
         let wide = h.1 - h.0 > 70;
         let hw = if wide { 27 } else { 13 };
@@ -119,7 +119,7 @@ impl Draft<'_> {
 
     /// A walled up chamber with a chest in it, filling with sand from the
     /// moment anyone comes near. The door is of clay; a dart waits at the back.
-    fn chamber(&mut self, h: Span, left: bool) {
+    pub(crate) fn chamber(&mut self, h: Span, left: bool) {
         let (y0, m) = (self.floor, (h.0 + h.1) / 2);
         let (x, w, y) = (m - 32, 64, y0 - 37);
         self.rect(x, y, w, 37, SANDSTONE);

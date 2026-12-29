@@ -12,12 +12,12 @@ fn tread(way: i32) -> Mat {
 }
 
 impl Draft<'_> {
-    fn gadget(&mut self, g: Gadget, x: i32, y: i32) {
+    pub(crate) fn gadget(&mut self, g: Gadget, x: i32, y: i32) {
         self.put(Thing::Gadget(g), x, y);
     }
 
     /// A belt flush with the floor, between two brass sills.
-    fn belt_floor(&mut self, x: i32, w: i32, way: i32) {
+    pub(crate) fn belt_floor(&mut self, x: i32, w: i32, way: i32) {
         self.pits = true;
         self.rect(x - 3, self.floor, w + 6, 7, BRASS);
         self.rect(x, self.floor, w, 5, tread(way));
@@ -25,20 +25,20 @@ impl Draft<'_> {
 
     /// The same with a lip at its far end: people step over it, and what the
     /// belt brings stays there, clear of doors and shafts.
-    fn feed(&mut self, x: i32, w: i32, way: i32) {
+    pub(crate) fn feed(&mut self, x: i32, w: i32, way: i32) {
         self.belt_floor(x, w, way);
         self.rect(if way > 0 { x + w } else { x - 4 }, self.floor - 3, 4, 3, BRASS);
     }
 
     /// A press in the ceiling that comes down to a hand's breadth over the floor.
-    fn press(&mut self, x: i32) {
+    pub(crate) fn press(&mut self, x: i32) {
         self.laden = true;
         // A plate to hold it, whatever has got into the ceiling.
         self.rect(x - 14, CEIL - 6, 28, 6, IRON);
         self.gadget(Gadget::Piston(self.floor - CEIL - 13), x, CEIL);
     }
 
-    fn vent(&mut self, x: i32) {
+    pub(crate) fn vent(&mut self, x: i32) {
         self.pits = true;
         self.rect(x - 10, self.floor, 20, 6, IRON);
         self.gadget(Gadget::Vent, x, self.floor);

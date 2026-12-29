@@ -53,12 +53,26 @@ pub(crate) fn common(r: &mut Rng, b: Biome, depth: i32, wide: bool) -> Theme {
     Theme::Hall
 }
 
+/// Whether a room of this kind may be several cells high, with a ladder down
+/// the middle of each column.
+pub(crate) fn is_tall(t: Theme) -> bool {
+    matches!(t, Theme::Chasm | Theme::Tower | Theme::Geode | Theme::Sanctum | Theme::Caldera | Theme::Nave | Theme::Crevasse | Theme::Roots | Theme::Clock | Theme::Pyramid)
+}
+
+/// Whether it can fill cells side by side.
+pub(crate) fn is_wide(t: Theme) -> bool {
+    COMMON.iter().find(|c| c.0 == t).map_or(!matches!(t, Theme::Silo | Theme::Rare), |c| c.2)
+}
+
 /// How many layouts a theme has.
 pub fn styles(t: Theme) -> i32 {
     match t {
         Theme::Hall | Theme::Cave | Theme::Forge => 4,
         Theme::Start => 1,
-        Theme::Trial | Theme::Shop | Theme::Armory | Theme::Shrine | Theme::Quarry | Theme::Bog | Theme::Barracks | Theme::Chasm | Theme::Library | Theme::Gallows => 2,
+        Theme::Rare => crate::rares::RARES.len() as i32,
+        _ if is_tall(t) => 2,
+        Theme::Gaol | Theme::Seam | Theme::Aqueduct | Theme::Silo | Theme::Niches | Theme::Court | Theme::Comb | Theme::Assembly | Theme::Street => 2,
+        Theme::Trial | Theme::Shop | Theme::Armory | Theme::Shrine | Theme::Quarry | Theme::Bog | Theme::Barracks | Theme::Library | Theme::Gallows => 2,
         _ => 3,
     }
 }
@@ -118,7 +132,7 @@ impl<'a> Draft<'a> {
         let (a, b) = (&rooms[cells[0]], &rooms[*cells.last().unwrap()]);
         let size = (b.x - a.x + 1, b.y - a.y + 1);
         let theme = a.theme;
-        let style = r.range(0, styles(theme) - 1);
+        let style = if theme == Theme::Rare { a.style } else { r.range(0, styles(theme) - 1) };
         Draft { r, rooms, cells, ops: Vec::new(), things: Vec::new(), theme, style, route, lay, size, floor: (size.1 - 1) * ROOM_H + FLOOR, pits: false, laden: false }
     }
 
@@ -141,6 +155,8 @@ impl<'a> Draft<'a> {
     pub(crate) fn is_cave(&mut self) -> bool {
         match self.theme {
             Theme::Cave | Theme::Mine | Theme::Nest | Theme::Fungus | Theme::Glacier | Theme::Quarry | Theme::Bog | Theme::Sinkhole => true,
+            Theme::Seam | Theme::Geode | Theme::Caldera | Theme::Crevasse | Theme::Roots | Theme::Comb => true,
+            Theme::Rare => crate::rares::RARES[self.style as usize].is_cave(),
             Theme::Dunes => self.biome() != Biome::Keep || self.r.chance(50),
             Theme::Flooded => self.biome() != Biome::Keep && self.r.chance(50),
             Theme::Chasm | Theme::Vast => !matches!(self.biome(), Biome::Keep | Biome::Foundry | Biome::Clockworks),
@@ -156,7 +172,7 @@ impl<'a> Draft<'a> {
         let seed = self.r.next();
         // Smoother where things stand low over the floor.
         let rough = match self.theme {
-            Theme::Fungus | Theme::Mine | Theme::Bog => 8,
+            Theme::Fungus | Theme::Mine | Theme::Bog | Theme::Seam | Theme::Roots | Theme::Comb | Theme::Rare => 8,
             Theme::Quarry | Theme::Flooded => 13,
             _ => 22,
         };
@@ -478,6 +494,25 @@ impl<'a> Draft<'a> {
             Theme::Tomb => self.tomb(k, &halves, &tops),
             Theme::Sinkhole => self.sinkhole(k, &halves, &tops),
             Theme::Colonnade => self.colonnade(k, &halves, &tops),
+            Theme::Gaol => self.gaol(k, &halves, &tops),
+            Theme::Tower => self.tower(k, &halves, &tops),
+            Theme::Seam => self.seam(k, &halves, &tops),
+            Theme::Geode => self.geode(k, &halves, &tops),
+            Theme::Aqueduct => self.aqueduct(k, &halves, &tops),
+            Theme::Sanctum => self.sanctum(k, &halves, &tops),
+            Theme::Silo => self.silo(k, &halves, &tops),
+            Theme::Caldera => self.caldera(k, &halves, &tops),
+            Theme::Niches => self.niches(k, &halves, &tops),
+            Theme::Nave => self.cathedral(k, &halves, &tops),
+            Theme::Crevasse => self.crevasse(k, &halves, &tops),
+            Theme::Court => self.court(k, &halves, &tops),
+            Theme::Roots => self.roots(k, &halves, &tops),
+            Theme::Comb => self.comb(k, &halves, &tops),
+            Theme::Clock => self.clock(k, &halves, &tops),
+            Theme::Assembly => self.assembly(k, &halves, &tops),
+            Theme::Pyramid => self.pyramid(k, &halves, &tops),
+            Theme::Street => self.street(k, &halves, &tops),
+            Theme::Rare => self.rare(),
             Theme::Trial => self.trial(k, &halves),
             Theme::Vast => self.vast(),
             // Nothing here is built.
@@ -489,7 +524,7 @@ impl<'a> Draft<'a> {
 
     /// What the biome and the twist add to any room.
     fn dress(&mut self, halves: &[Span], tops: &[Span]) {
-        if self.theme == Theme::Start {
+        if matches!(self.theme, Theme::Start | Theme::Rare) {
             return;
         }
         let (biome, twist) = (self.biome(), self.route.twist);
@@ -589,7 +624,7 @@ impl<'a> Draft<'a> {
             }
             // Ladders of grating in the shafts, on rails.
             let (sx, sw) = (SHAFT.0, SHAFT.1 - SHAFT.0);
-            if doors & UP != 0 || (open & UP != 0 && theme == Theme::Chasm) {
+            if doors & UP != 0 || (open & UP != 0 && is_tall(theme)) {
                 room.ops.push(Rect(sx, 0, sw, CEIL + 34, EMPTY));
                 for x in [sx + 4, SHAFT.1 - 6] {
                     room.ops.push(Fill(x, 0, 2, FLOOR, GRATE));
@@ -598,7 +633,7 @@ impl<'a> Draft<'a> {
                     room.ops.push(Rect(sx + 4, 16 + k * 24, sw - 8, 3, GRATE));
                 }
             }
-            if doors & DOWN != 0 || (open & DOWN != 0 && theme == Theme::Chasm) {
+            if doors & DOWN != 0 || (open & DOWN != 0 && is_tall(theme)) {
                 room.ops.push(Rect(sx, FLOOR, sw, ROOM_H - FLOOR, EMPTY));
                 for x in [sx + 4, SHAFT.1 - 6] {
                     room.ops.push(Rect(x, FLOOR, 2, ROOM_H - FLOOR, GRATE));
