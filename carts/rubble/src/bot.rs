@@ -103,7 +103,7 @@ impl Bot {
             (self.errand, self.bound) = (None, None);
             let near = |m: &Mob| (m.a.mid().0 - r.p.a.mid().0).hypot(m.a.mid().1 - r.p.a.mid().1) as i32;
             if self.t.is_multiple_of(8) {
-                self.step = r.mobs.iter().filter(|m| m.awake && t.holds(m.a.mid())).min_by_key(|m| near(m)).and_then(|m| {
+                self.step = r.mobs.iter().filter(|m| m.awake && t.within(m.a.mid())).min_by_key(|m| near(m)).and_then(|m| {
                     let (gx, gy) = (m.a.mid().0, m.a.y + m.a.h as f32);
                     r.hunt.nav.route(&r.p.a, r.p.class.stats().speed * 0.92, &|x, y| (x - gx).abs() < 20.0 && (y - gy).abs() < 24.0, (gx, gy), &mut self.search).map(|w| w.0)
                 });
