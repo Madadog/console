@@ -585,11 +585,17 @@ impl Game {
         };
         if let Some((x, y)) = arc(DAWN, DUSK - DAWN) {
             let red = ((y - 40.0) / 70.0).clamp(0.0, 1.0);
-            let c = mix([1.0, 0.95, 0.8], [1.0, 0.55, 0.25], red);
-            self.halo(x, y, 120.0, paint(c, 0.20 * clear + 0.04));
-            self.halo(x, y, 46.0, paint(c, 0.42 * clear + 0.05));
-            blend(Blend::Alpha);
-            circfill(x as i32, y as i32, 8, paint(mix([1.0, 0.98, 0.88], [1.0, 0.72, 0.42], red), clear));
+            // By day its glow is light added to the sky. Low down that would come
+            // out white, so there it tints the sky instead.
+            for (r, a, least) in [(120.0, 0.20, 0.04), (46.0, 0.42, 0.05)] {
+                let k = a * clear + least;
+                blend(Blend::Add);
+                self.halo(x, y, r, paint([1.0, 0.95, 0.8], k * (1.0 - red)));
+                blend(Blend::Alpha);
+                self.halo(x, y, r, paint([1.0, 0.62, 0.32], (k * 1.4 * red).min(1.0)));
+            }
+            // The sun itself is paler than its glow ever gets, or it looks dark.
+            circfill(x as i32, y as i32, 8, paint(mix([1.0, 1.0, 0.96], [1.0, 0.94, 0.74], red), clear));
         }
         if let Some((x, y)) = arc(DUSK - 1.0, 11.0) {
             let k = n.night * clear;

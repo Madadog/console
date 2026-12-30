@@ -406,3 +406,35 @@ fn a_waystone_has_one_draught() {
     r.next_boon();
     assert!(r.buy_draught());
 }
+
+/// The halls of two keepers can be right next to each other, on either side of
+/// a line between two lands. What wakes or falls asleep behind that wall is no
+/// business of the worm's.
+#[test]
+fn a_worm_keeps_its_tail_whoever_lives_next_door() {
+    let layers = (0..12).flat_map(|seed| (0..LANDS).map(move |land| (seed, Tract { land, depth: 3 })));
+    for (seed, t) in layers.filter(|(seed, t)| t.keeper(*seed) == Some(Foe::Worm)).take(8) {
+        let mut r = Run::start(World::open(seed, t), Class::Sword);
+        let (x, y, w, h) = r.world.floor.arena().unwrap();
+        let (left, _, wide, _) = t.bounds();
+        // From the far side of the layer into the hall, out, and in again.
+        let (out, hall) = if x > left + wide / 2 { (left + 200, x + w - 40) } else { (left + wide - 200, x + 40) };
+        let (mut at, y, mut seen) = (out, y + h / 2, 0);
+        put(&mut r, at, y);
+        for goal in [hall, out, hall] {
+            while at != goal {
+                at += (goal - at).clamp(-6, 6);
+                r.p.a = Actor::new(at as f32, y as f32, 8, 14);
+                wait(&mut r, 1);
+                let mut links: Vec<u32> = r.mobs.iter().filter(|m| m.link()).map(|m| m.pick).collect();
+                links.sort_unstable();
+                seen += links.len();
+                assert!(links.is_empty() || links == (0..10).collect::<Vec<_>>(), "{t:?} of {seed}: {links:?}, awake: {:?}", r.live);
+            }
+        }
+        assert!(seen > 0, "{t:?} of {seed}: it was never there");
+        r.passing(&Mob::new(Foe::Queen, None, 3, at as f32, y as f32));
+        wait(&mut r, 1);
+        assert_eq!(r.mobs.iter().filter(|m| m.link()).count(), 10, "the queen next door dies, and not its tail");
+    }
+}
