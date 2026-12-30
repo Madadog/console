@@ -380,7 +380,7 @@ impl Game {
         let wide = rungs.iter().map(|r| r.width() + gap).sum::<i32>() - gap;
         let mut x = (W - wide) / 2;
         for r in &rungs {
-            draw_rung(r, times as usize - 1, x, y + 18);
+            draw_rung(r, times as usize, false, x, y + 18);
             x += r.width() + gap;
         }
     }
@@ -522,14 +522,15 @@ impl Game {
         for (k, l) in what.split('\n').enumerate() {
             text_centered(l, mid, y + 60 + k as i32 * 8, PALE);
         }
-        // What it comes to at every level, and which one this would be.
-        let (rungs, now) = match c {
-            Card::Boon(b) => (b.ladder(p.class), p.has(*b)),
-            Card::Mod(m) => (m.ladder(p.class), p.fit(*m)),
+        // What it comes to at every level. The one it would bring the player to
+        // only stands out on the card that is pointed at.
+        let (rungs, have) = match c {
+            Card::Boon(b) => (b.ladder(p.class), p.has(*b) as usize),
+            Card::Mod(m) => (m.ladder(p.class), p.fit(*m) as usize),
             _ => return,
         };
         for (k, r) in rungs.iter().enumerate() {
-            draw_rung(r, now as usize, mid - r.width() / 2, y + 80 + k as i32 * 8);
+            draw_rung(r, have, on, mid - r.width() / 2, y + 80 + k as i32 * 8);
         }
     }
 
@@ -672,13 +673,19 @@ impl Carried {
     }
 }
 
-/// What something comes to at every level, with level `now` (from 0) standing out
-/// and those yet to come dimmed.
-fn draw_rung(r: &Rung, now: usize, mut x: i32, y: i32) {
+/// What something comes to at every level: the one there is now in gold, those
+/// yet to come dimmed, and the next in green if it is on offer.
+fn draw_rung(r: &Rung, have: usize, next: bool, mut x: i32, y: i32) {
     text(r.what, x, y, PALE);
     x += text_width(r.what) + STEP;
     for (k, s) in r.row().enumerate() {
-        text(s, x, y, if k == now { GOLD } else if k < now { PALE } else { 0x82789CFF });
+        let c = match k + 1 {
+            n if n == have => GOLD,
+            n if n < have => PALE,
+            n if n == have + 1 && next => 0x8CF07CFF,
+            _ => 0x82789CFF,
+        };
+        text(s, x, y, c);
         x += text_width(s) + STEP;
     }
 }

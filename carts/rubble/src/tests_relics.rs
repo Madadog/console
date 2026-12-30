@@ -363,6 +363,45 @@ fn a_wave_lasts_until_its_husks_lie_still() {
 }
 
 #[test]
+fn those_behind_the_doors_of_a_trial_do_not_hold_it_up() {
+    let mut shut = [0; 4];
+    for seed in 0..12 {
+        let (mut r, _) = on_trial(seed);
+        r.tick(&Input { enter: true, ..Default::default() });
+        let (x, y) = r.trial.as_ref().unwrap().corner();
+        let doors: Vec<_> = r.trial.as_ref().unwrap().doors().collect();
+        // One pressed against the far side of each, still in the room's square.
+        let mut outside = Vec::new();
+        for (dx, dy, w, h) in doors {
+            let (side, at) = match (h > w, dx < x + 128, dy < y + 96) {
+                (true, true, _) => (0, (dx - 4, y + FLOOR - 10)),
+                (true, false, _) => (1, (dx + w + 3, y + FLOOR - 10)),
+                (_, _, true) => (2, (dx + w / 2, dy - 4)),
+                _ => (3, (dx + w / 2, dy + h + 3)),
+            };
+            shut[side] += 1;
+            outside.push((at.0 as f32, at.1 as f32));
+        }
+        let t = r.trial.as_mut().unwrap();
+        assert!(outside.iter().all(|p| t.holds(*p) && !t.within(*p)), "seed {seed}: {outside:?}");
+        // The last wave, and all of it dead.
+        (t.wave, t.t, t.coming) = (WAVES, HERALD + 1, Vec::new());
+        for _ in 0..20 {
+            r.mobs.clear();
+            for (mx, my) in &outside {
+                let mut m = Mob::new(Foe::Guard, None, 2, *mx, *my);
+                (m.a.x, m.a.y) = (mx - m.a.w as f32 / 2.0, my - m.a.h as f32 / 2.0);
+                r.mobs.push(m);
+            }
+            r.freeze = 0;
+            r.tick(&Input::default());
+        }
+        assert!(r.trial.is_none() && r.trial_won(), "seed {seed}");
+    }
+    assert!(shut.iter().all(|n| *n > 0), "every kind of door: {shut:?}");
+}
+
+#[test]
 fn whoever_leaves_a_trial_has_lost_it() {
     let (mut r, s) = on_trial(4);
     r.tick(&Input { enter: true, ..Default::default() });

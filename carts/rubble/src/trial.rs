@@ -42,6 +42,10 @@ pub const HERALD: i32 = 54;
 const PAUSE: i32 = 70;
 /// A wave with someone in it who can't be got at is over after this long.
 const LONG: i32 = 60 * 75;
+/// How far into the room the shut doors reach, and how far under its floor the
+/// one in the shaft is.
+const SHUT: i32 = 12;
+const SUNK: i32 = 5;
 /// How long one may be gone.
 const GONE: i32 = 240;
 
@@ -53,6 +57,15 @@ impl Trial {
     /// Whether a place is in its room.
     pub fn holds(&self, (x, y): (f32, f32)) -> bool {
         x > self.x as f32 && x < (self.x + ROOM_W) as f32 && y > self.y as f32 && y < (self.y + ROOM_H) as f32
+    }
+
+    /// Whether a place is in its room and on this side of the doors that are
+    /// shut. The walls go on for a little behind those, and so do the passages.
+    pub fn within(&self, (x, y): (f32, f32)) -> bool {
+        let (dx, dy) = (x - self.x as f32, y - self.y as f32);
+        let beside = dx < SHUT as f32 || dx > (ROOM_W - SHUT) as f32 || dy < SHUT as f32;
+        let below = dy > (FLOOR + SUNK) as f32 && self.seal.iter().any(|s| s.1 == self.y + FLOOR + SUNK && dx > SHAFT.0 as f32 && dx < SHAFT.1 as f32);
+        self.holds((x, y)) && !beside && !below
     }
 
     /// The top left corner of its room.
@@ -104,16 +117,16 @@ impl Run {
         let mut seal = Vec::new();
         let mut shut = |x0: i32, y0: i32, w: i32, h: i32| seal.push((x + x0, y + y0, w, h));
         if room.ways & LEFT != 0 {
-            shut(5, DOOR_TOP, 7, FLOOR - DOOR_TOP);
+            shut(SHUT - 7, DOOR_TOP, 7, FLOOR - DOOR_TOP);
         }
         if room.ways & RIGHT != 0 {
-            shut(ROOM_W - 12, DOOR_TOP, 7, FLOOR - DOOR_TOP);
+            shut(ROOM_W - SHUT, DOOR_TOP, 7, FLOOR - DOOR_TOP);
         }
         if room.doors & UP != 0 {
-            shut(SHAFT.0, 6, SHAFT.1 - SHAFT.0, 6);
+            shut(SHAFT.0, SHUT - 6, SHAFT.1 - SHAFT.0, 6);
         }
         if room.doors & DOWN != 0 {
-            shut(SHAFT.0, FLOOR + 5, SHAFT.1 - SHAFT.0, 6);
+            shut(SHAFT.0, FLOOR + SUNK, SHAFT.1 - SHAFT.0, 6);
         }
         self.trial = Some(Trial { site: (s.x, s.y), x, y, wave: 0, t: -PAUSE, coming: Vec::new(), seal, away: 0 });
         self.cues.push(Cue::Say("THE DOORS ARE SHUT. HOLD OUT"));
@@ -139,7 +152,7 @@ impl Run {
     pub(crate) fn run_trial(&mut self) {
         let Some(mut t) = self.trial.take() else { return };
         // Whoever breaks out and stays away has lost.
-        t.away = if t.holds(self.p.a.mid()) { 0 } else { t.away + 1 };
+        t.away = if t.within(self.p.a.mid()) { 0 } else { t.away + 1 };
         if t.away == 20 {
             self.cues.push(Cue::Say("GO BACK, OR THE TRIAL IS LOST"));
         }
@@ -150,8 +163,9 @@ impl Run {
             }
             return self.open_doors(&t.seal);
         }
-        // A husk that lies in a heap is not done yet.
-        let left = self.mobs.iter().any(|m| m.hp > 0.0 && t.holds(m.a.mid())) || self.hunt.heaps.iter().any(|h| t.holds((h.x, h.y)));
+        // Those of other rooms gather behind the doors, where nobody can get at
+        // them. A husk that lies in a heap is not done yet.
+        let left = self.mobs.iter().any(|m| m.hp > 0.0 && t.within(m.a.mid())) || self.hunt.heaps.iter().any(|h| t.within((h.x, h.y)));
         t.t += 1;
         for a in &mut t.coming {
             a.t -= 1;
