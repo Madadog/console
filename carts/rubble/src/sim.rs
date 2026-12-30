@@ -444,7 +444,6 @@ impl Run {
     }
 
     /// Rubble hurts whoever it lands on.
-    #[cfg(test)]
     pub(crate) fn crush(&mut self) {
         self.crush_foes();
         self.crush_player();
