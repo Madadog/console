@@ -138,6 +138,19 @@ mats! {
     RIB:      Solid,  1.0,   1,   0,   0,  ASH,    0x8C8571, 0xDCD4BC;
     STRAW:    Solid,  0.2,   0,   90,  0,  STRAW,  0x7C5C26, 0xEAD07A;
     SIGN:     Solid,  0.7,   1,  26,   0,  SPLINT, 0x4F3220, 0xA87445;
+    // Floors to come up through: of what a dungeon is built of, but no more in
+    // the way than a beam is. See `deck`.
+    DECK_ROCK: Solid, 2.4,   3,   0,   0,  GRAVEL, 0x2B2836, 0x575468;
+    DECK_STONE: Solid, 2.6,   3,   0,   0,  GRAVEL, 0x4C4F5E, 0xA3A6B0;
+    DECK_MOSS: Solid, 1.6,   2,  20,   0,  ASH,    0x24452F, 0x5E9A4A;
+    DECK_ICE: Solid, 0.72,  2,   0,   0,  SNOW,   0x5E93C4, 0xD8F4FF;
+    DECK_FIRN: Solid, 0.6,   1,   0,   0,  SNOW,   0x93B2D0, 0xF2FAFF;
+    DECK_IRON: Solid, 4.0,   4,   0,   0,  EMPTY,  0x353B45, 0x8792A0;
+    DECK_BRASS: Solid, 3.6,   4,   0,   0,  EMPTY,  0x4E3A1C, 0xD8B25C;
+    DECK_SANDSTONE: Solid, 2.0,   2,   0,   0,  SAND,   0x6E5232, 0xDCB880;
+    DECK_BASALT: Solid, 2.8,   3,   0,   0,  GRAVEL, 0x1C1A22, 0x625C6C;
+    // Wood that came to rest where it fell.
+    LUMBER:   Solid,  0.7,   2,  20,   0,  SPLINT, 0x4F3220, 0xA87445;
 }
 
 pub fn info(m: Mat) -> &'static Info {
@@ -147,7 +160,52 @@ pub fn info(m: Mat) -> &'static Info {
 /// Solids an actor walks through and up into. Most can be stood on, but see
 /// `Grid::carries`.
 pub const fn is_platform(m: Mat) -> bool {
-    matches!(m, BEAM | CHAIN | GRATE | WEB | VINE | PILLAR) || is_plant(m)
+    matches!(m, BEAM | CHAIN | GRATE | WEB | VINE | PILLAR) || is_deck(m) || is_plant(m)
+}
+
+/// Floors to come up through, and wood that lies about.
+pub const fn is_deck(m: Mat) -> bool {
+    m >= DECK_ROCK && m <= LUMBER
+}
+
+/// What a floor of `m` is made of where one can come up through it. What there
+/// is no such floor of stays as it is.
+pub const fn deck(m: Mat) -> Mat {
+    match m {
+        ROCK => DECK_ROCK,
+        STONE => DECK_STONE,
+        MOSS => DECK_MOSS,
+        ICE => DECK_ICE,
+        FIRN => DECK_FIRN,
+        IRON => DECK_IRON,
+        BRASS => DECK_BRASS,
+        SANDSTONE => DECK_SANDSTONE,
+        BASALT => DECK_BASALT,
+        WOOD => LUMBER,
+        _ => m,
+    }
+}
+
+/// The other way round: what a deck looks like, and does.
+pub const fn undecked(m: Mat) -> Mat {
+    match m {
+        DECK_ROCK => ROCK,
+        DECK_STONE => STONE,
+        DECK_MOSS => MOSS,
+        DECK_ICE => ICE,
+        DECK_FIRN => FIRN,
+        DECK_IRON => IRON,
+        DECK_BRASS => BRASS,
+        DECK_SANDSTONE => SANDSTONE,
+        DECK_BASALT => BASALT,
+        LUMBER => WOOD,
+        _ => m,
+    }
+}
+
+/// What floats, burns and splinters.
+pub const fn is_wooden(m: Mat) -> bool {
+    matches!(m, WOOD | BEAM | LUMBER | TRUNK | THATCH | SIGN)
 }
 
 /// What stands about under the sky in nobody's way: one walks past a tree, a
@@ -164,17 +222,17 @@ pub const fn is_flimsy(m: Mat) -> bool {
 
 /// Ice and packed snow, which flames turn to water.
 const fn is_frozen(m: Mat) -> bool {
-    matches!(m, ICE | FIRN)
+    matches!(m, ICE | FIRN | DECK_ICE | DECK_FIRN)
 }
 
 /// Whether a shock runs through it.
 pub fn conducts(m: Mat) -> bool {
-    matches!(m, WATER | BLOOD | ACID | COPPER | BRASS)
+    matches!(m, WATER | BLOOD | ACID) || is_metal(m)
 }
 
 /// Metal that carries a shock.
 pub const fn is_metal(m: Mat) -> bool {
-    matches!(m, COPPER | BRASS)
+    matches!(m, COPPER | BRASS | DECK_BRASS)
 }
 
 /// Metal cells that one shock runs through: rails and plates go on for longer
@@ -346,6 +404,12 @@ pub struct Grid {
     pub lax: [bool; 256],
     /// Slots of the limbs of the fallen, whom people walk right through.
     pub limp: [bool; 256],
+    /// Slots of boards and thin pieces of rubble: like planks to people, and
+    /// like any other body to everything else.
+    pub thin: [bool; 256],
+    /// Slots of what is too small to be in anyone's way. The planks of a bridge
+    /// are too, but those are `lax`.
+    pub slight: [bool; 256],
     /// What lies on belts, for `run_belts`.
     rides: Vec<Ride>,
     seen: Box<[u16; AREA]>,
@@ -393,6 +457,8 @@ impl Grid {
             visited: 0,
             budget: 60_000,
             lax: [false; 256],
+            thin: [false; 256],
+            slight: [false; 256],
             limp: [false; 256],
             rides: Vec::new(),
             seen: zeroed(),
@@ -490,9 +556,47 @@ impl Grid {
         let c = self.raw(x, y);
         match (c >> 8) as Mat {
             BEAM | CHAIN | GRATE => true,
-            BODY => self.lax[c as u8 as usize] && !self.limp[c as u8 as usize],
-            _ => false,
+            BODY => {
+                let s = c as u8 as usize;
+                (self.lax[s] || self.thin[s]) && !self.limp[s]
+            }
+            m => is_deck(m),
         }
+    }
+
+    /// Whether people pass through a body, whether or not they can stand on it.
+    pub fn yields(&self, s: u8) -> bool {
+        let s = s as usize;
+        self.lax[s] || self.thin[s] || self.slight[s]
+    }
+
+    /// Whether a cell of loose stuff has come to rest on something, and so
+    /// bears a foot. What falls, or sinks, doesn't.
+    pub fn rests(&self, x: i32, y: i32) -> bool {
+        for i in 0..8 {
+            let c = self.raw(x, y + i);
+            let f = FACTS[(c >> 8) as usize & 255];
+            if f & F_POWDER == 0 {
+                return f & F_SOLID != 0 || (c >> 8) as Mat == BODY;
+            }
+            if c & MOVED != 0 {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Whether a cell of loose stuff has so much more of it around that nobody
+    /// can push through.
+    pub fn packed(&self, x: i32, y: i32) -> bool {
+        let thick = |i: i32| FACTS[self.mat(x + i % 5 - 2, y + i / 5 - 2) as usize] & (F_POWDER | F_SOLID) != 0;
+        self.rests(x, y) && (0..25).filter(|&i| thick(i)).count() > 15
+    }
+
+    /// Whether a cell of wall is a bump of one cell, or the end of a thread.
+    #[inline(always)]
+    pub fn nub(&self, x: i32, y: i32) -> bool {
+        self.firm(x, y) && [(0, 1), (-1, 0), (1, 0), (0, -1)].into_iter().filter(|d| self.firm(x + d.0, y + d.1)).count() < 2
     }
 
     /// Whether a cell is loose stuff lying on somebody: it is no more in the

@@ -400,6 +400,7 @@ impl Run {
         self.each_up(|r| {
             let (px, py) = r.p.a.mid();
             r.world.set_pawn(px, py - 1.0);
+            r.shake_off();
         });
         self.face_lead();
         self.world.step();

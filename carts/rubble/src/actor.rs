@@ -6,6 +6,11 @@ use crate::world::{World, BELT, GRAVITY};
 pub const DT: f32 = 1.0 / 60.0;
 /// How fast quicksand takes one down, in cells a second.
 const SWALLOW: f32 = 11.0;
+/// How far aside the edge of a ceiling moves whoever jumps against it, and that
+/// of a ledge whoever falls on it, and how deep it has to be beside that.
+const LIP: i32 = 3;
+const EDGE: i32 = 2;
+const DEEP: i32 = 6;
 
 /// A box that walks: position is its top-left corner.
 #[derive(Clone, Copy, Debug)]
@@ -39,6 +44,8 @@ pub struct Actor {
     pub icy: i32,
     /// Cells of quicksand it is in.
     pub mire: i32,
+    /// Ticks that it has overlapped some body for.
+    pub lodged: i32,
 }
 
 impl Actor {
@@ -65,6 +72,7 @@ impl Actor {
             foul: 0,
             icy: 0,
             mire: 0,
+            lodged: 0,
         }
     }
 
@@ -85,11 +93,22 @@ impl Actor {
         let c = g.raw(x, y);
         let m = (c >> 8) as Mat;
         match info(m).kind {
-            Kind::Solid => !is_platform(m) && g.speck(x, y).is_none(),
-            Kind::Powder => !g.strewn(x, y),
-            Kind::Body => !g.lax[c as u8 as usize] && !self.inside.contains(&Some(c as u8)),
+            Kind::Solid => !is_platform(m) && !g.nub(x, y) && g.speck(x, y).is_none(),
+            Kind::Powder => g.rests(x, y) && !g.strewn(x, y),
+            Kind::Body => !g.yields(c as u8) && !self.inside.contains(&Some(c as u8)),
             _ => false,
         }
+    }
+
+    /// Whether a cell stops this actor from going up or aside: loose stuff has
+    /// to be heaped up for that.
+    fn bars(&self, g: &Grid, x: i32, y: i32) -> bool {
+        self.blocks(g, x, y) && (g.kind(x, y) != Kind::Powder || g.packed(x, y))
+    }
+
+    /// Whether anything keeps the whole of it from being at a place.
+    fn barred(&self, g: &Grid, x: i32, y: i32) -> bool {
+        (y..y + self.h).any(|y| (x..x + self.w).any(|x| self.bars(g, x, y)))
     }
 
     /// Whether anything in the box `(x, y, w, h)` stops this actor.
@@ -99,7 +118,29 @@ impl Actor {
 
     /// Whether something in row `y` stops this actor's head.
     fn bumps(&self, g: &Grid, x: i32, y: i32) -> bool {
-        (x..x + self.w).any(|x| self.blocks(g, x, y) && !g.dusting(x, y))
+        (x..x + self.w).any(|x| self.bars(g, x, y) && !g.dusting(x, y))
+    }
+
+    /// How far aside its head gets past what is right above it, if a little is
+    /// enough. Not much against the way it is going.
+    fn past_the_lip(&self, g: &Grid, x: i32, y: i32) -> Option<i32> {
+        let way = if self.vx < 0.0 { -1 } else { 1 };
+        let clear = |d: i32| !self.bumps(g, x + d, y - 1) && (1..=d.abs()).all(|i| !self.barred(g, x + d.signum() * i, y));
+        (1..=LIP).flat_map(|d| [d * way, -d * way]).filter(|d| d * way > 0 || self.vx.abs() < 20.0 || d.abs() == 1).find(|&d| clear(d))
+    }
+
+    /// How far aside it slips when it comes down on no more than the edge of
+    /// something, with nothing else near to stand on.
+    fn off_the_edge(&self, g: &Grid, x: i32, y: i32, drop: bool) -> Option<i32> {
+        let feet = |x: i32, y: i32| self.footing(g, x, y + self.h - 1, drop);
+        [1, -1].into_iter().find_map(|way| {
+            // Whoever is on their way onto it gets there.
+            if self.vx * way as f32 <= -12.0 {
+                return None;
+            }
+            let d = (1..=EDGE).find(|d| !feet(x + d * way, y))? * way;
+            ((0..=DEEP).all(|k| !feet(x + d, y + k)) && (1..=d.abs()).all(|i| !self.barred(g, x + way * i, y))).then_some(d)
+        })
     }
 
     /// Whether there is something to stand on right below row `y`.
@@ -137,7 +178,7 @@ impl Actor {
                 let c = w.grid.raw(x, y);
                 let m = (c >> 8) as Mat;
                 match info(m).kind {
-                    Kind::Body if w.grid.limp[c as u8 as usize] => {}
+                    Kind::Body if w.grid.limp[c as u8 as usize] || w.grid.slight[c as u8 as usize] && !w.grid.lax[c as u8 as usize] => {}
                     Kind::Body => {
                         // Remember each body, and the highest it reaches.
                         for b in &mut bodies {
@@ -154,6 +195,13 @@ impl Actor {
                         // Kick it out to the nearer side.
                         w.grid.set(x, y, 0);
                         let side = if x * 2 < x0 * 2 + self.w { x0 - 1 } else { x0 + self.w };
+                        // Under water the two trade places.
+                        let there = w.grid.raw(side, y);
+                        if info((there >> 8) as Mat).kind == Kind::Liquid {
+                            w.grid.set(side, y, c);
+                            w.grid.set(x, y, there);
+                            continue;
+                        }
                         let free = matches!(w.grid.kind(side, y - 2), Kind::Empty | Kind::Gas);
                         let to = if free { (side, y - 2) } else { (x, y0 - 1) };
                         w.throw(to.0, to.1, c, (side - x) as f32 * 9.0, -40.0);
@@ -181,7 +229,7 @@ impl Actor {
         // Step up onto a body that rose under the feet; let any other pass.
         for (s, top) in bodies.into_iter().flatten() {
             let up = y0 + self.h - top;
-            let lax = w.grid.lax[s as usize];
+            let lax = w.grid.yields(s);
             if up <= 4 && !self.sink && !(lax && self.vy < 0.0) && !self.hits(&w.grid, x0, y0 - up, self.w, self.h) {
                 self.y -= up as f32;
             } else if lax {
@@ -190,6 +238,7 @@ impl Actor {
                 *free = Some(s);
             }
         }
+        self.lodged = if self.inside[0].is_some() { self.lodged + 1 } else { 0 };
         // Walls never move into anyone, but arrivals and pushes can.
         let (x0, y0) = self.cell();
         if self.hits(&w.grid, x0, y0, self.w, self.h) {
@@ -250,10 +299,12 @@ impl Actor {
             let to = nx.floor() as i32;
             if to != x0 {
                 let edge = if to > x0 { to + self.w - 1 } else { to };
-                let hit = (y0..y0 + self.h).find(|&y| self.blocks(g, edge, y));
-                if let Some(hit) = hit {
-                    let up = y0 + self.h - hit;
-                    let climb = up <= 5 && !self.hits(g, to, y0 - up, self.w, self.h);
+                let feet = y0 + self.h;
+                let bar = (y0..feet).find(|&y| self.bars(g, edge, y));
+                // Over what is low, and through what is loose and higher.
+                let up = bar.map_or_else(|| (1..=6).take_while(|d| self.blocks(g, edge, feet - d)).count() as i32, |y| feet - y);
+                let climb = up <= 5 && !self.barred(g, to, y0 - up);
+                if up > 0 && (climb || bar.is_some()) {
                     if !climb {
                         self.wall = if to > x0 { 1 } else { -1 };
                         // Carried into something is not leaning on it.
@@ -294,6 +345,10 @@ impl Actor {
         loop {
             let (x0, y0) = self.cell();
             if left >= 0.0 && self.footing(g, x0, y0 + self.h - 1, drop) && self.y + left.min(1.0) >= y0 as f32 {
+                if let Some(d) = self.off_the_edge(g, x0, y0, drop).filter(|_| !was_ground && self.vy > 0.0) {
+                    self.x = (x0 + d) as f32 + if d < 0 { 0.9 } else { 0.0 };
+                    continue;
+                }
                 self.y = y0 as f32;
                 self.vy = 0.0;
                 self.ground = true;
@@ -307,6 +362,11 @@ impl Actor {
             left -= step;
             let ny = self.y + step;
             if step < 0.0 && ny.floor() as i32 != y0 && self.bumps(g, x0, y0 - 1) {
+                if let Some(d) = self.past_the_lip(g, x0, y0) {
+                    self.x = (x0 + d) as f32 + if d < 0 { 0.9 } else { 0.0 };
+                    self.y = ny;
+                    continue;
+                }
                 self.y = y0 as f32;
                 self.vy = 0.0;
                 break;

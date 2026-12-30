@@ -187,6 +187,7 @@ impl World {
     /// Makes a limb of a body.
     fn as_part(&mut self, s: usize, state: Limb, trunk: bool) -> Part {
         (self.grid.lax[s], self.grid.limp[s]) = (true, true);
+        (self.grid.thin[s], self.grid.slight[s]) = (false, false);
         let b = self.bodies[s].as_mut().unwrap();
         b.limb = state;
         b.thrown = 60;

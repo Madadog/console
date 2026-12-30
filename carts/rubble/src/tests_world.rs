@@ -331,16 +331,25 @@ fn the_player_climbs_swings_and_leaps() {
     r.world.hang(250, 180, 112, Load::Bare);
     hold(&mut r, Input::default(), 30);
     assert!(r.p.hang.is_none());
-    // Space beside a chain is a jump past it.
-    r.tick(&Input { jump: true, jump_held: true, ..Default::default() });
-    assert!(r.p.a.vy < 0.0);
+    // Whoever runs and jumps goes past it with the key held.
+    r.p.a.x -= 30.0;
+    r.tick(&Input { walk: 1, jump: true, jump_held: true, ..Default::default() });
+    for _ in 0..50 {
+        r.tick(&Input { walk: 1, jump_held: true, ..Default::default() });
+        assert!(r.p.hang.is_none(), "caught on the way past");
+    }
+    r.p.a = Actor::new(250.0, 300.0, 8, 14);
     hold(&mut r, Input::default(), 80);
     assert!(r.p.hang.is_none() && r.p.a.ground);
-    r.tick(&Input { jump: true, ..up });
-    assert!(r.p.hang.is_some(), "W takes hold");
+    // Either key takes hold of it, and climbs.
+    r.tick(&Input { jump: true, jump_held: true, ..Default::default() });
+    assert!(r.p.hang.is_some(), "takes hold");
+    let y = r.p.a.y;
+    hold(&mut r, Input { jump_held: true, ..Default::default() }, 30);
+    assert!(r.p.a.y < y - 15.0);
     let y = r.p.a.y;
     hold(&mut r, up, 100);
-    assert!(r.p.a.y < y - 70.0, "climbs from {y} to {}", r.p.a.y);
+    assert!(r.p.a.y < y - 60.0, "climbs from {y} to {}", r.p.a.y);
     let y = r.p.a.y;
     hold(&mut r, Input::default(), 60);
     assert!((r.p.a.y - y).abs() < 3.0, "stays put");
@@ -366,6 +375,35 @@ fn the_player_climbs_swings_and_leaps() {
     assert!(r.p.hang.is_none() && r.p.a.vy < -150.0 && r.p.a.vx > 100.0, "{} {}", r.p.a.vx, r.p.a.vy);
     hold(&mut r, Input { walk: 1, jump_held: true, ..Default::default() }, 20);
     assert!(r.p.a.mid().0 > x + 30.0 && r.p.a.mid().1 < y - 15.0);
+}
+
+#[test]
+fn a_press_in_the_air_catches_and_down_lets_go() {
+    for keys in [Input { jump: true, jump_held: true, walk: 1, ..Default::default() }, Input { jump: true, jump_held: true, up: true, ..Default::default() }] {
+        let mut r = alone(200.0);
+        fill(&mut r.world, 150, 170, 200, 10, BEDROCK);
+        r.world.hang(250, 180, 112, Load::Bare);
+        r.p.a = Actor::new(247.0, 250.0, 8, 14);
+        r.p.a.vx = 60.0;
+        r.tick(&keys);
+        assert!(r.p.hang.is_some(), "caught");
+        hold(&mut r, Input::default(), 5);
+        r.tick(&Input { down: true, jump: true, jump_held: true, ..Default::default() });
+        assert!(r.p.hang.is_none() && r.p.a.vy >= 0.0, "lets go without a leap");
+        hold(&mut r, Input { down: true, jump_held: true, ..Default::default() }, 60);
+        assert!(r.p.hang.is_none() && r.p.a.ground);
+    }
+    // From the top, straight up.
+    let mut r = alone(250.0);
+    fill(&mut r.world, 240, 170, 20, 10, BEAM);
+    fill(&mut r.world, 240, 20, 3, 150, BEDROCK);
+    r.world.hang(250, 180, 112, Load::Bare);
+    hold(&mut r, Input { jump_held: true, ..Default::default() }, 140);
+    r.tick(&Input { jump: true, jump_held: true, ..Default::default() });
+    assert!(r.p.hang.is_none() && r.p.a.vy < -150.0);
+    hold(&mut r, Input { walk: 1, jump_held: true, ..Default::default() }, 1);
+    hold(&mut r, Input { jump_held: true, ..Default::default() }, 50);
+    assert!(r.p.a.ground && r.p.a.y + 14.0 < 171.0, "on top of the beam: {}", r.p.a.y);
 }
 
 #[test]
@@ -412,7 +450,7 @@ fn hooks_bite_walls_and_drag_what_is_light() {
     }
     assert!(far > 50.0, "swings {far}");
     assert!(r.p.hang.is_some());
-    r.tick(&Input { jump: true, ..Default::default() });
+    r.tick(&Input { jump: true, walk: 1, ..Default::default() });
     assert!(r.p.hang.is_none());
     hold(&mut r, Input::default(), 80);
     assert!(r.world.chains.is_empty(), "the hook is gone");
@@ -420,7 +458,7 @@ fn hooks_bite_walls_and_drag_what_is_light() {
     let mut r = alone(200.0);
     assert!(!r.grapple(-std::f32::consts::FRAC_PI_2));
     // A crate comes along; so does a foe.
-    let s = block(&mut r.world, 270, 292, 12, 12, WOOD);
+    let s = r.world.add_body(12, 12, vec![cell(WOOD, 5); 144], Place::at(270.0, 292.0), Vector::ZERO, 0.0, Some(Prop::Crate)).unwrap();
     hold(&mut r, Input::default(), 5);
     assert!(r.grapple(0.0));
     hold(&mut r, Input::default(), 30);

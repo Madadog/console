@@ -1474,6 +1474,11 @@ fn rock(own: u32, layer: u32) -> u8 {
 /// The shade a cell starts with: this is what draws bricks, grain and strata.
 pub fn shade(m: Mat, x: i32, y: i32) -> u8 {
     let speck = (hash(x, y, 1) & 3) as i32;
+    if is_deck(m) && m != LUMBER {
+        // Laid in slats, so that one can tell it from a wall.
+        let s = shade(undecked(m), x, y);
+        return if x.rem_euclid(6) == 0 { s / 3 } else { (s + 1).min(15) };
+    }
     let s = match m {
         BRICK => {
             let row = y.div_euclid(7);
@@ -1493,7 +1498,7 @@ pub fn shade(m: Mat, x: i32, y: i32) -> u8 {
             let edge = x.rem_euclid(16) == 0 || y.rem_euclid(12) == 0;
             if edge { 4 + speck } else { 9 + speck }
         }
-        WOOD | BEAM | SIGN => 4 + (hash(0, y, 8) % 7) as i32 + speck,
+        WOOD | BEAM | SIGN | LUMBER => 4 + (hash(0, y, 8) % 7) as i32 + speck,
         CHAIN => if (x + y / 2).rem_euclid(2) == 0 { 13 } else { 3 },
         GRATE => if y.rem_euclid(3) == 0 { 14 } else if x.rem_euclid(4) < 2 { 8 } else { 2 },
         ICE => {

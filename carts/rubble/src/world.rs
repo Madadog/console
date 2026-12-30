@@ -26,6 +26,11 @@ const CELL_MASS: f32 = 0.01;
 pub const MAX_BODIES: usize = 180;
 /// Pieces smaller than this crumble into loose cells.
 const MIN_PIECE: usize = 14;
+/// Pieces of so many cells are in nobody's way, nor are bigger ones of flesh or
+/// slime. Others are, unless they are no thicker than this.
+const SLIGHT: i32 = 40;
+const MORSEL: i32 = 160;
+const THIN: f32 = 5.5;
 /// Of someone, smaller ones are still worth keeping.
 const MIN_LIMB: usize = 4;
 /// Solid pieces up to this many cells, and this wide, can come loose.
@@ -73,6 +78,9 @@ pub struct Body {
     pub(crate) before: Vector,
     /// Ticks for which it counts as thrown by the player.
     pub thrown: u16,
+    /// Ticks since a player touched it: from then on it only moves because of
+    /// them, and is no danger.
+    pub(crate) met: u8,
     /// Part of a bridge: people pass up and down through it, and walk on it.
     pub plank: bool,
     /// Hangs on a chain, or is part of one.
@@ -262,7 +270,6 @@ pub(crate) struct Stand {
     pub pawn: RigidBodyHandle,
     pub rider: Option<Rider>,
     pub no_grab: u8,
-    pub was_up: bool,
     pub last_hp: f32,
 }
 
@@ -308,10 +315,9 @@ pub struct World {
     pub(crate) others: Vec<Stand>,
     /// Where the middle of the body being broken up was, in its picture.
     pub(crate) broken: (f32, f32),
-    /// Ticks before a chain can be caught again, whether W was down, and the
+    /// Ticks before a chain can be caught again, and the
     /// rider's health: see `hang.rs`.
     pub(crate) no_grab: u8,
-    pub(crate) was_up: bool,
     pub(crate) last_hp: f32,
     /// The tick from which nitre can go off again.
     nitre: u32,
@@ -388,7 +394,6 @@ impl World {
             others: Vec::new(),
             broken: (0.0, 0.0),
             no_grab: 0,
-            was_up: false,
             last_hp: 0.0,
             nitre: 0,
             live: Vec::new(),
@@ -671,6 +676,7 @@ impl World {
             cool: if drums { 4 } else { 20 },
             before: vel,
             thrown: 0,
+            met: 0,
             plank: false,
             tied: false,
             far: false,
@@ -683,6 +689,12 @@ impl World {
             b.unload();
         }
         (self.grid.lax[slot], self.grid.limp[slot]) = (false, false);
+        let (thin, slight) = manner(&b);
+        (self.grid.thin[slot], self.grid.slight[slot]) = (thin, slight);
+        if thin {
+            // Whoever walks through a board doesn't take it along.
+            self.phys.colliders[collider].set_collision_groups(groups(BODIES, Group::ALL & !PAWN));
+        }
         b.feelers = feelers(&b);
         self.bodies[slot] = Some(Box::new(b));
         self.stamp(slot);
@@ -741,7 +753,7 @@ impl World {
     /// Room in the world for one more player.
     pub(crate) fn seat_other(&mut self) {
         let pawn = new_pawn(&mut self.phys);
-        self.others.push(Stand { pawn, rider: None, no_grab: 0, was_up: false, last_hp: 0.0 });
+        self.others.push(Stand { pawn, rider: None, no_grab: 0, last_hp: 0.0 });
     }
 
     /// Takes the `k`th of the others out of the world.
@@ -760,7 +772,6 @@ impl World {
         swap(&mut self.pawn, &mut o.pawn);
         swap(&mut self.rider, &mut o.rider);
         swap(&mut self.no_grab, &mut o.no_grab);
-        swap(&mut self.was_up, &mut o.was_up);
         swap(&mut self.last_hp, &mut o.last_hp);
     }
 
@@ -1253,6 +1264,7 @@ impl World {
             let Some(b) = &mut self.bodies[s] else { continue };
             b.cool = b.cool.saturating_sub(1);
             b.thrown = b.thrown.saturating_sub(1);
+            b.met = b.met.saturating_sub(1);
             if b.dirty && b.cool == 0 {
                 self.split(s);
             }
@@ -1483,7 +1495,7 @@ impl World {
     /// Whether a cell is ice, loose or part of a body.
     pub fn is_ice(&self, x: i32, y: i32) -> bool {
         match self.grid.mat(x, y) {
-            ICE => true,
+            ICE | DECK_ICE => true,
             BODY => self.grid.body(x, y).and_then(|s| self.bodies[s as usize].as_ref()).is_some_and(|b| b.pixel_at(x, y).is_some_and(|i| (b.cells[i] >> 8) as Mat == ICE)),
             _ => false,
         }
@@ -1716,6 +1728,31 @@ impl Place {
 }
 
 /// A stand-in for a player.
+/// How a body is to people: whether it is something to stand on but not to run
+/// into, as boards and thin pieces are, and whether it is too small for either.
+fn manner(b: &Body) -> (bool, bool) {
+    if !matches!(b.prop, None | Some(Prop::Plank)) {
+        return (false, false);
+    }
+    let (mut n, mut wood, mut soft) = (0, 0, 0);
+    let (mut xx, mut yy, mut xy) = (0.0, 0.0, 0.0);
+    for (i, &c) in b.cells.iter().enumerate().filter(|(_, c)| is_solid(**c)) {
+        let m = (c >> 8) as Mat;
+        n += 1;
+        wood += is_wooden(m) as i32;
+        soft += matches!(m, FLESH | SLIME) as i32;
+        let (x, y) = ((i as i32 % b.w) as f32 + 0.5 - b.cx, (i as i32 / b.w) as f32 + 0.5 - b.cy);
+        (xx, yy, xy) = (xx + x * x, yy + y * y, xy + x * y);
+    }
+    if n <= SLIGHT || soft * 2 > n && n <= MORSEL {
+        return (false, true);
+    }
+    // As thick as a bar that is as hard to turn about its length.
+    let (half, off) = ((xx + yy) / 2.0, ((xx - yy) / 2.0).hypot(xy));
+    let thick = (12.0 * (half - off).max(0.0) / n as f32 + 1.0).sqrt();
+    (wood * 2 > n || thick <= THIN, false)
+}
+
 fn new_pawn(phys: &mut PhysicsWorld) -> RigidBodyHandle {
     let pawn = phys.insert_body(RigidBodyBuilder::kinematic_position_based());
     phys.insert_collider(ColliderBuilder::capsule_y(2.0, 2.5).friction(0.0).collision_groups(groups(PAWN, BODIES)), Some(pawn));

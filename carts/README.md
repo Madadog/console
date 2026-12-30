@@ -645,8 +645,9 @@ Specials start out modest and grow by themselves at levels 4, 8 and 13 (`special
 |---|---|---|
 | Walk | A D or the arrows | left / right |
 | Jump, and again off a wall | Space, W or up | A |
-| Climb chains, vines and rails | W or up, held | up, held |
-| Drop through a platform or grating | S or down | down |
+| Climb chains and vines | hold the same keys under one, or press them in the air as you pass; S or down slides | the same; down |
+| Let go of a chain | jump with A or D held to leap, with S held to drop | the same |
+| Drop through a platform, a grating or a board | S or down | down |
 | Strike / special | left / right mouse button, or J / K | B / X |
 | Dodge | Shift or L | Y |
 | Use a tool / take out the next | F or middle mouse button / R | down and X / down and Y |
@@ -667,6 +668,10 @@ beaten. A guard's shield can be got round or beaten down, golems mind rubble
 more than blades, and the Warden's charge can be led into a wall. The Glutton
 swallows whatever lies about, lit kegs too, and the Engine's arms jam on a
 boulder.
+
+Ledges and decks laid in slats can be jumped up through and dropped through, and
+so can boards and thin pieces of rubble. Small pieces, crumbs and falling sand are in
+nobody's way. What falls or flies at you hurts; what you jump on or walk into doesn't.
 
 There are many ways through a layer. Chains can be climbed and cut, thin walls
 broken, and ten kinds of tool (a grapple, planks, a drill, a decoy and so on)

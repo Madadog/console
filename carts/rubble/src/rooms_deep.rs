@@ -18,6 +18,7 @@ impl Draft<'_> {
     /// bridge, a board of `walk`, or nothing. Returns the ledges: the middle
     /// of each, and its level.
     pub(crate) fn storeys(&mut self, slab: Mat, walk: Mat) -> Vec<(i32, i32)> {
+        let (slab, walk) = (deck(slab), deck(walk));
         let mut ledges = Vec::new();
         for cy in 0..self.size.1 - 1 {
             let y = cy * ROOM_H + FLOOR;

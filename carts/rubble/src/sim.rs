@@ -165,6 +165,11 @@ pub struct Run {
 }
 
 
+/// Ticks for which a body a player touched is no danger to them, and after which
+/// one that is stuck in them is let through.
+const MET: u8 = 20;
+const LODGED: i32 = 12;
+
 impl Run {
     /// A run from its beginning, at home and in daylight.
     pub fn new(seed: u32, class: Class) -> Run {
@@ -295,6 +300,7 @@ impl Run {
             self.world.focus(vx, vy);
         }
         self.world.set_pawn(px, py - 1.0);
+        self.shake_off();
         self.world.step();
         self.crush();
         self.hazards();
@@ -438,9 +444,17 @@ impl Run {
     }
 
     /// Rubble hurts whoever it lands on.
+    #[cfg(test)]
     pub(crate) fn crush(&mut self) {
         self.crush_foes();
         self.crush_player();
+    }
+
+    /// What got stuck in the player stays behind and doesn't go where they go.
+    pub(crate) fn shake_off(&mut self) {
+        if self.p.hang.is_none() {
+            self.world.pawn_solid(self.p.a.lodged < LODGED);
+        }
     }
 
     /// The heaviest blow a body moving through or against `a` deals it: how
@@ -456,13 +470,13 @@ impl Run {
                     continue;
                 }
                 last = Some(s);
-                if spare_thrown && w.bodies[s as usize].as_ref().is_none_or(|b| b.thrown > 0 || b.limb.soft()) {
+                if spare_thrown && w.bodies[s as usize].as_ref().is_none_or(|b| b.thrown > 0 || b.met > 0 || b.limb.soft()) {
                     continue;
                 }
                 let (mut vx, mut vy) = w.velocity(s as usize);
-                // What lands on the player has been stopped by now: go by
-                // how fast it came.
-                if let Some(v) = w.bodies[s as usize].as_ref().map(|b| b.before).filter(|v| spare_thrown && v.length() > vx.hypot(vy)) {
+                // What lands on the player has been stopped by now, and what
+                // they landed on has been knocked away: go by how it came.
+                if let Some(v) = w.bodies[s as usize].as_ref().map(|b| b.before).filter(|_| spare_thrown) {
                     (vx, vy) = (v.x, v.y);
                 }
                 let (rx, ry) = (vx - a.vx, vy - a.vy);
@@ -501,8 +515,17 @@ impl Run {
     }
 
     pub(crate) fn crush_player(&mut self) {
+        let blow = Run::blow(&self.world, &self.p.a, true);
+        // From now on it is they who push it about.
+        let (x0, y0) = self.p.a.cell();
+        for i in 0..(self.p.a.w + 4) * (self.p.a.h + 4) {
+            let at = (x0 - 2 + i % (self.p.a.w + 4), y0 - 2 + i / (self.p.a.w + 4));
+            if let Some(b) = self.world.grid.body(at.0, at.1).and_then(|s| self.world.bodies[s as usize].as_mut()) {
+                b.met = MET;
+            }
+        }
         if self.p.safe == 0 {
-            if let Some((d, s, vx, vy)) = Run::blow(&self.world, &self.p.a, true) {
+            if let Some((d, s, vx, vy)) = blow {
                 self.hurt(d.min(40.0), vx.clamp(-160.0, 160.0), -60.0);
                 self.world.shove(s as usize, self.p.a.mid().0, self.p.a.mid().1, -vx * 0.4, -vy * 0.4);
             }

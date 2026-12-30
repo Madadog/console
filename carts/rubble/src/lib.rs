@@ -204,6 +204,8 @@ mod tests_lands;
 #[cfg(test)]
 mod tests_mend;
 #[cfg(test)]
+mod tests_moves;
+#[cfg(test)]
 mod tests_party;
 #[cfg(test)]
 mod tests_ragdoll;
