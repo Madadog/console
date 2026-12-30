@@ -260,6 +260,7 @@ export class Player {
       return 0;
     };
     api.net_read = (seat, ptr, cap) => this.together?.read(seat, at(ptr, cap)) ?? 0;
+    api.net_pending = () => this.together?.pending() ?? 0;
     api.net_check = (hash) => void this.together?.checked(hash);
     // Carts from when the console was called Lumen ask for the old name.
     return { amigo: api, lumen: api };
@@ -310,9 +311,13 @@ export class Player {
     }
   }
 
+  fps() {
+    return this.con.player_fps();
+  }
+
   tick(now) {
     if (this.paused) return;
-    const fps = this.con.player_fps();
+    const fps = this.fps();
     let dt = this.last === undefined ? 1 / fps : (now - this.last) / 1000;
     this.last = now;
     // As host/src/frontend.rs does: a 60 fps cart on a 60 Hz screen runs one
@@ -321,14 +326,15 @@ export class Player {
     this.due += dt * fps * (this.together?.pace() ?? 1);
     const whole = Math.floor(this.due);
     this.due -= whole;
-    const frames = this.together ? this.together.frames(whole) : Math.min(whole, 3);
+    const frames = this.together ? this.together.frames(whole, this.due) : Math.min(whole, 3);
     if (!frames) return;
     this.guarded(() => {
       const from = performance.now();
       for (let i = 0; i < frames; i++) {
-        // Whoever has far to catch up does it a little at a time, unseen.
+        // Whoever has far to catch up does it a little at a time. With others,
+        // only the last is drawn, or a slow computer would fall further behind.
         const last = i === frames - 1 || performance.now() - from > 30;
-        this.frame(i === 0, last || frames <= 3);
+        this.frame(i === 0, last || (!this.together && frames <= 3));
         if (last) break;
       }
       this.show();

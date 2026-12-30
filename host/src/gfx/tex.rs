@@ -191,6 +191,17 @@ impl Gfx {
         let keep_clear = self.blend != Blend::Replace || tex.src.bpp != 32;
         let tinted = tinter(tex.tint);
         match self.mode {
+            // A row of samples first, then all of it onto the screen at once.
+            ColorMode::Rgba if self.blend != Blend::Replace || !keep_clear => {
+                let mut line = std::mem::take(&mut self.line);
+                self.rows(pts, inv, |g, r| {
+                    line.clear();
+                    line.extend((0..(r.x1 - r.x0) as i64).map(|i| tinted(sample(g, r.u + i * r.du, r.v + i * r.dv))));
+                    let at = (r.y * g.w + r.x0) as usize;
+                    composite(&mut g.rgba[at..at + line.len()], &line, g.blend);
+                });
+                self.line = line;
+            }
             ColorMode::Rgba => {
                 let mode = self.blend;
                 self.scan(pts, inv, |g, i, _, _, u, v| {
@@ -332,10 +343,19 @@ impl Tex<'_> {
         let fetch = |u, v| fetch_rgba(self.src.data, self.index(u, v));
         let v = r.v - 0x8000;
         let (iv, fv) = (v >> 16, (v >> 8) as u32 & 0xFF);
+        // Colours are weighted by alpha, as in `bilinear`.
         let column = |iu: i64| {
             let (a, b) = (fetch(iu, iv), fetch(iu, iv + 1));
-            let mix = |s| super::ch(a, s) * (256 - fv) + super::ch(b, s) * fv;
-            ([mix(24), mix(16), mix(8)], a & b & 0xFF == 0xFF)
+            let (wa, wb) = ((a & 0xFF) * (256 - fv), (b & 0xFF) * fv);
+            let sum = |s| super::ch(a, s) * wa + super::ch(b, s) * wb;
+            // The one colour of what isn't clear, if there is just one.
+            let hue = match (wa, wb) {
+                (0, 0) => None,
+                (_, 0) => Some(a >> 8),
+                (0, _) => Some(b >> 8),
+                _ => (a >> 8 == b >> 8).then_some(a >> 8),
+            };
+            Column { rgb: [sum(24), sum(16), sum(8)], a: wa + wb, hue }
         };
         let mut u = r.u - 0x8000;
         let mut left = (r.x1 - r.x0) as i64;
@@ -345,21 +365,54 @@ impl Tex<'_> {
             let far = column(iu + 1);
             // Pixels until the next column.
             let n = ((((iu + 1) << 16) - u + r.du - 1) / r.du).min(left);
-            if near.1 && far.1 {
-                let (a, b) = (near.0, far.0);
-                out.extend((0..n).map(|i| {
-                    let f = ((u + i * r.du) >> 8) as u32 & 0xFF;
+            // How far along the first is, and each after it. Both fit easily.
+            let (f0, du) = ((u & 0xFFFF) as u32, r.du as u32);
+            let part = |i: u32| (f0 + i * du) >> 8 & 0xFF;
+            let (a, b) = (&near, &far);
+            let alpha = |f: u32| a.a * (256 - f) + b.a * f;
+            let hue = if a.a == 0 { b.hue } else if b.a == 0 || a.hue == b.hue { a.hue } else { None };
+            const FULL: u32 = 255 * 256;
+            if a.a == 0 && b.a == 0 {
+                out.resize(out.len() + n as usize, 0);
+            } else if let Some(hue) = hue {
+                // Halos, smoke and the like: only how clear it is changes.
+                out.extend((0..n as u32).map(|i| {
+                    let sum = alpha(part(i));
+                    let c = hue << 8 | (sum + 0x8000) >> 16;
+                    tinted(if sum == 0 { 0 } else { c })
+                }));
+            } else if a.a == FULL && b.a == FULL {
+                let (a, b) = (a.rgb.map(|c| c / 255), b.rgb.map(|c| c / 255));
+                out.extend((0..n as u32).map(|i| {
+                    let f = part(i);
                     let mix = |k: usize| (a[k] * (256 - f) + b[k] * f + 0x8000) >> 16;
                     tinted(mix(0) << 24 | mix(1) << 16 | mix(2) << 8 | 0xFF)
                 }));
             } else {
-                out.extend((0..n).map(|i| tinted(bilinear(u + i * r.du + 0x8000, r.v, fetch))));
+                // The largest sum, 255 * 255 * 65536 and a half more of the
+                // divisor, still fits in 32 bits.
+                out.extend((0..n as u32).map(|i| {
+                    let f = part(i);
+                    let sum = alpha(f);
+                    if sum == 0 {
+                        return tinted(0);
+                    }
+                    let mix = |k: usize| (a.rgb[k] * (256 - f) + b.rgb[k] * f + sum / 2) / sum;
+                    tinted(pack(mix(0), mix(1), mix(2), (sum + 0x8000) >> 16))
+                }));
             }
             u += n * r.du;
             left -= n;
             near = far;
         }
     }
+}
+
+/// Two texels, one above the other, mixed: colours times alpha, and alpha.
+struct Column {
+    rgb: [u32; 3],
+    a: u32,
+    hue: Option<u32>,
 }
 
 #[inline(always)]
@@ -561,7 +614,17 @@ mod tests {
                 *a = 255;
             }
         }
-        let src = Src::new(&mem, 0, 32, 24, 10).unwrap();
+        rows_match_pixels(&mem);
+        // White, and only more or less clear, with holes: halos.
+        for p in mem.chunks_exact_mut(4) {
+            p[..3].fill(255);
+            p[3] = p[3].saturating_sub(100);
+        }
+        rows_match_pixels(&mem);
+    }
+
+    fn rows_match_pixels(mem: &[u8]) {
+        let src = Src::new(mem, 0, 32, 24, 10).unwrap();
         for flags in [0, TEX_REPEAT, TEX_LINEAR, TEX_LINEAR | TEX_REPEAT, TEX_LINEAR | FLIP_Y] {
             for (blend, tint) in [(0, u32::MAX), (1, u32::MAX), (1, 0xC080FF90), (2, 0xFFFFFFFF), (3, u32::MAX), (3, 0xFFC0A0FF)] {
                 for (k, x, y) in [(1.0, 5.0, 4.0), (1.0, -7.25, 3.5), (2.7, 1.3, -9.0), (8.0, -20.0, 2.0)] {
@@ -580,9 +643,9 @@ mod tests {
                             let screen: Vec<Pt> = quad.iter().map(|&p| g.to_screen(m.apply(p))).collect();
                             let inv = m.inverse().unwrap();
                             if flags & TEX_LINEAR != 0 {
-                                g.shade(&tex, &screen, &inv, |_, u, v| bilinear(u, v, |u, v| fetch_rgba(&mem, tex.index(u, v))));
+                                g.shade(&tex, &screen, &inv, |_, u, v| bilinear(u, v, |u, v| fetch_rgba(mem, tex.index(u, v))));
                             } else {
-                                g.shade(&tex, &screen, &inv, |_, u, v| fetch_rgba(&mem, tex.index(u >> 16, v >> 16)));
+                                g.shade(&tex, &screen, &inv, |_, u, v| fetch_rgba(mem, tex.index(u >> 16, v >> 16)));
                             }
                         }
                         pixels(&g)

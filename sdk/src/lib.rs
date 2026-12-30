@@ -57,6 +57,7 @@ pub mod sys {
         pub fn net_token(seat: i32) -> i32;
         pub fn net_send(ptr: *const u8, len: i32) -> i32;
         pub fn net_read(seat: i32, ptr: *mut u8, cap: i32) -> i32;
+        pub fn net_pending() -> i32;
         pub fn net_check(hash: i32);
 
         pub fn cls(c: u32);
@@ -384,6 +385,9 @@ pub mod net {
     pub fn read(seat: usize, buf: &mut [u8]) -> usize {
         unsafe { sys::net_read(seat as i32, buf.as_mut_ptr(), buf.len() as i32) }.max(0) as usize
     }
+    /// How many of the packets this player sent haven't come out of [`read`]
+    /// yet. For showing at once what they will do, before everyone agrees.
+    pub fn pending() -> usize { unsafe { sys::net_pending() }.max(0) as usize }
     /// A number made of the state that is shared, every now and then: whoever
     /// has another one than seat 0 gets a new copy of the memory.
     pub fn check(hash: u32) { unsafe { sys::net_check(hash as i32) } }

@@ -762,6 +762,9 @@ How it works:
   `wire.rs` is what is sent, and `together.rs` which part of a tick is the same for
   everyone and which is about one screen. Seven tests and an ignored one, `outing`, are in
   `tests_party.rs`; one plays two copies of a run and compares them at every tick.
+  What you press takes a while to count, so `ahead.rs` shows your body where
+  `foresee.rs` says it will be by then: walking, jumping, dodging and swinging answer
+  at once, while what a blow does to a foe comes with everyone else's.
 * **Chunks** (`world.rs`): only the 8x8 chunks around the screen are loaded.
   They are painted from the plan of that part of the world when they come near:
   `gen.rs` for dungeon layers (`dens.rs` has the kinds of dungeon, `rares.rs` the

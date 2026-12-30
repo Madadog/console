@@ -62,7 +62,7 @@ impl Relic {
 }
 
 /// What relics keep track of, from one floor to the next as well.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Wonders {
     /// Ticks spent standing still.
     pub still: i32,

@@ -103,6 +103,9 @@ impl Game {
                     _ => {}
                 }
             }
+            if who == me && self.table.ahead.was_heard(c) {
+                continue;
+            }
             let class = run.turn_of(who).map_or(run.p.class, |t| run.whereabouts(t).0.class) as usize;
             match *c {
                 Cue::Swing => self.sfx.play(0, sfx::SWINGS[class]),

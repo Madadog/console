@@ -40,6 +40,7 @@ AMIGO_IMPORT(net_me)     int32_t net_me(void);
 AMIGO_IMPORT(net_token)  int32_t net_token(int32_t seat);
 AMIGO_IMPORT(net_send)   int32_t net_send(const void *data, int32_t len);
 AMIGO_IMPORT(net_read)   int32_t net_read(int32_t seat, void *buf, int32_t cap);
+AMIGO_IMPORT(net_pending) int32_t net_pending(void);
 AMIGO_IMPORT(net_check)  void    net_check(int32_t hash);
 
 /* draw state */
