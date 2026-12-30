@@ -8,7 +8,7 @@ use crate::cells::*;
 use crate::gen::*;
 use crate::limp::gilt;
 use crate::world::*;
-pub use crate::{actor::*, arms::*, foe_shots::*, foes::*, hang::*, ladder::*, machines::*, mods::*, realm::*, relics::*, shots::*, sites::*, status::*, trial::*};
+pub use crate::{actor::*, arms::*, foe_shots::*, foes::*, hang::*, ladder::*, machines::*, mods::*, realm::*, relics::*, shots::*, sites::*, status::*, stuck::*, trial::*};
 use rapier2d::prelude::Vector;
 use std::collections::BTreeMap;
 

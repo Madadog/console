@@ -140,16 +140,18 @@ impl Run {
         let (id, mut at) = (r.chain, r.at);
         let Some(c) = self.world.chain(id) else { return false };
         let (len, hook) = (c.len(), c.hook);
+        // On one that stands up from the floor, up is the other way.
+        let up = if c.aloft && c.point(at - 3.0).1 > c.point(at + 3.0).1 { -1.0 } else { 1.0 };
         if inp.down {
-            at += SLIDE * DT;
-            if at > len + 3.0 || self.p.a.ground {
+            at += SLIDE * DT * up;
+            if !(-3.0..=len + 3.0).contains(&at) || self.p.a.ground {
                 return false;
             }
         } else if inp.up || (hook && self.p.a.ground) {
-            at -= CLIMB * DT * if self.p.a.ground { 1.5 } else { 1.0 };
+            at -= CLIMB * DT * up * if self.p.a.ground { 1.5 } else { 1.0 };
         }
         let r = self.world.rider.as_mut().unwrap();
-        r.at = at.max(TOP.min(len));
+        r.at = at.max(TOP.min(len)).min(if up < 0.0 { (len - TOP).max(0.0) } else { f32::MAX });
         self.p.hang = Some(Grip { chain: id as usize, at: r.at });
         self.world.seat();
         if inp.walk != 0 {

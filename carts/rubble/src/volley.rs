@@ -8,6 +8,8 @@ use crate::world::*;
 
 /// Ticks the spear stays where it stuck before it comes back by itself.
 const STAY: i32 = 420;
+/// How far its point goes in.
+const DEEP: f32 = 3.0;
 
 impl Element {
     pub fn harm(self) -> Harm {
@@ -266,8 +268,8 @@ impl Run {
                 if k == ShotKind::FireArrow {
                     self.ignite(s.x, s.y, 4.0, 5);
                 }
-                if kind == Kind::Solid && self.tricks.stuck.len() < 24 {
-                    self.tricks.stuck.push((s.x, s.y, si.atan2(c), 0));
+                if matches!(kind, Kind::Solid | Kind::Body) {
+                    self.leave_arrow(s.x, s.y, si.atan2(c));
                 }
             }
         }
@@ -396,11 +398,6 @@ impl Run {
                 }
             }
         }
-        for (x, y) in l.step {
-            if self.world.grid.mat(x, y) == GRATE {
-                self.world.grid.set(x, y, 0);
-            }
-        }
         self.blows += 1;
         self.shots.push(Shot { kind: ShotKind::Recall, x: l.x, y: l.y, vx: 0.0, vy: 0.0, life: 60, id: self.blows, foe: false, dmg: THROW[tier].back, by: self.party.seat });
         true
@@ -411,7 +408,7 @@ impl Run {
         let v = s.vx.hypot(s.vy).max(1.0);
         let (c, si) = (s.vx / v, s.vy / v);
         let back = |run: &mut Run| {
-            run.tricks.lance = Some(Lance { x: bx, y: by, a: 0.0, t: 0, id: 0, step: Vec::new(), body: None });
+            run.tricks.lance = Some(Lance { x: bx, y: by, a: 0.0, t: 0, id: 0, hold: Hold::Wall, body: None });
             run.recall()
         };
         // At first it only takes one along.
@@ -435,20 +432,19 @@ impl Run {
                 let b = self.world.grid.body(cx, cy).unwrap() as usize;
                 let light = self.world.mass(b) < 4.0;
                 let (vx, vy) = self.world.velocity(b);
-                // Light ones are carried along, heavy ones knocked away.
+                // Light ones are carried along, and it sticks in heavy ones.
                 self.world.shove(b, s.x, s.y, s.vx * 0.5 - vx, s.vy * 0.5 - vy - 20.0);
                 if let Some(b) = &mut self.world.bodies[b] {
                     b.thrown = 90;
                 }
                 self.world.break_at(cx, cy, 1, 0.0, 0.0);
-                if !light {
-                    return back(self);
+                if light {
+                    return false;
                 }
-                false
+                self.stick(s, bx, by, c, si) || back(self)
             }
             Kind::Solid if !is_platform(m) => {
-                self.stick(s, bx, by, c, si);
-                true
+                self.stick(s, bx, by, c, si) || back(self)
             }
             Kind::Solid => {
                 self.world.break_at(cx, cy, 1, c * 30.0, 0.0);
@@ -459,24 +455,18 @@ impl Run {
         }
     }
 
-    /// The spear bites into a wall, and its shaft becomes a step.
-    fn stick(&mut self, s: &Shot, x: f32, y: f32, c: f32, si: f32) {
+    /// The spear bites into what it hit, and stays there as it came. Returns
+    /// whether it holds.
+    fn stick(&mut self, s: &Shot, x: f32, y: f32, c: f32, si: f32) -> bool {
+        let (x, y, a) = (x + c * DEEP, y + si * DEEP, si.atan2(c));
+        let Some(hold) = self.world.hold_at(x, y, a) else { return false };
         self.cues.push(Cue::Stick(x, y));
         self.mark(s.x, s.y, c, si);
-        let mut step = Vec::new();
-        if si.abs() < 0.8 {
-            let d = -c.signum() as i32;
-            for i in 0..20 {
-                let (cx, cy) = (x.floor() as i32 + d * i, y.floor() as i32);
-                if matches!(self.world.grid.kind(cx, cy), Kind::Empty | Kind::Gas) {
-                    self.world.grid.set(cx, cy, cell(GRATE, 6));
-                    step.push((cx, cy));
-                }
-            }
-        }
         // A body it drove against the wall stays there.
-        let body = (2..22).find_map(|i| self.world.grid.body((x - c * i as f32) as i32, (y - si * i as f32) as i32));
-        self.tricks.lance = Some(Lance { x, y, a: si.atan2(c), t: 0, id: s.id, step, body });
+        let own = if let Hold::Body { slot, .. } = hold { Some(slot as u8) } else { None };
+        let body = (2..22).find_map(|i| self.world.grid.body((x - c * i as f32) as i32, (y - si * i as f32) as i32)).filter(|b| Some(*b) != own);
+        self.tricks.lance = Some(Lance { x, y, a, t: 0, id: s.id, hold, body });
+        true
     }
 
     /// Holds what the stuck spear pins, and brings it back in the end.
@@ -492,11 +482,18 @@ impl Run {
                 }
             }
         }
+        // It comes back by itself when what it is in breaks up.
+        (l.x, l.y, l.a) = self.world.follow(&l.hold, (l.x, l.y, l.a));
+        let Some(hold) = self.world.still_holds(&l.hold, (l.x, l.y, l.a)) else {
+            self.recall();
+            return;
+        };
+        l.hold = hold;
         if let Some(b) = l.body {
             let b = b as usize;
             let (vx, vy) = self.world.velocity(b);
-            match self.world.bodies[b].as_ref().map(|b| b.pose) {
-                Some(p) if (p.x - l.x).hypot(p.y - l.y) < 40.0 => self.world.shove(b, p.x, p.y, -vx, -vy - GRAVITY * DT),
+            match self.world.bodies[b].as_ref().map(|b| (b.pose, b.pull())) {
+                Some((p, pull)) if (p.x - l.x).hypot(p.y - l.y) < 40.0 => self.world.shove(b, p.x, p.y, -vx, -vy - GRAVITY * DT * pull),
                 _ => l.body = None,
             }
         }

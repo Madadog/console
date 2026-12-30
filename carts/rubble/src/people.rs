@@ -172,6 +172,23 @@ impl Scout {
                     *wy = self.y + y;
                     true
                 }
+                Thing::Upended(p) => {
+                    let (w, h) = prop_size(*p);
+                    let Some(down) = (0..46).find(|d| self.clear(x - w / 2, y + d, w, h)) else { return false };
+                    bodies += 1;
+                    self.mark(x - w / 2, y + down, w, h);
+                    *wy = self.y + y + down;
+                    true
+                }
+                Thing::Tether(len, p) => {
+                    let (w, h) = prop_size(*p);
+                    if !self.clear(x - w / 2, y - *len - h, w, *len + h - 2) {
+                        return false;
+                    }
+                    bodies += 1;
+                    self.mark(x - w / 2, y - *len - h, w, h);
+                    true
+                }
                 Thing::Foe(_) | Thing::Site(_) | Thing::Tool(_) | Thing::Potion => {
                     let Some(up) = (0..46).find(|up| self.clear(x - 4, y - 12 - up, 8, 12)) else { return false };
                     *wy = self.y + y - up;

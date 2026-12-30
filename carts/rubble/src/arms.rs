@@ -108,7 +108,7 @@ impl Class {
             Stats {
                 name: "SPEAR",
                 blurb: "LONG THRUSTS THAT KEEP FOES AWAY. NARROW: AIM WELL.",
-                special: "THROW: PINS A FOE TO A WALL AND STICKS THERE, A STEP TO STAND ON. AGAIN TO CALL IT BACK.",
+                special: "THROW: PINS A FOE TO A WALL AND STICKS IN WHATEVER IT HITS. AGAIN TO CALL IT BACK.",
                 hp: 62.0,
                 speed: 98.0,
                 damage: 12.0,

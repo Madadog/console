@@ -77,6 +77,8 @@ pub struct Body {
     pub plank: bool,
     /// Hangs on a chain, or is part of one.
     pub tied: bool,
+    /// Falls upward: see `aloft.rs`.
+    pub(crate) aloft: bool,
     /// Outside the window, and so held still.
     pub far: bool,
     /// What it was put there as, for as long as it is whole.
@@ -137,7 +139,7 @@ impl Place {
 }
 
 impl Body {
-    fn solid(&self, x: i32, y: i32) -> bool {
+    pub(crate) fn solid(&self, x: i32, y: i32) -> bool {
         x >= 0 && y >= 0 && x < self.w && y < self.h && is_solid(self.cells[(y * self.w + x) as usize])
     }
 
@@ -206,6 +208,7 @@ pub(crate) struct Dormant {
     /// Half its longest side, for deciding when it fits in the window.
     pub(crate) reach: i32,
     pub(crate) plank: bool,
+    pub(crate) aloft: bool,
     pub(crate) origin: Option<Origin>,
 }
 
@@ -463,6 +466,7 @@ impl World {
             // They needn't fit: what sticks out of the window is held still.
             let (w, up, h, bodies) = match t {
                 Thing::Chain(len, _) => (0, 60, len + 40, 1),
+                Thing::Tether(len, _) => (0, len + 40, 60, 1),
                 Thing::Bridge(w) => (w, 8, 24, World::planks_for(w)),
                 _ => continue,
             };
@@ -474,6 +478,7 @@ impl World {
             let ids = self.chain_ids;
             match t {
                 Thing::Chain(len, load) => self.hang(x, y, len, load),
+                Thing::Tether(len, p) => self.tether(x, y, len, p),
                 _ => self.bridge(x, y, x + w, y),
             }
             if let Some(c) = self.chains.last().filter(|_| self.chain_ids > ids) {
@@ -541,11 +546,14 @@ impl World {
         let b = self.bodies[s].take()?;
         let old = self.phys.remove_body(b.rb)?;
         let place = Place::of(&old).or(b.pose);
-        Some(Dormant { place, reach: b.w.max(b.h), w: b.w, h: b.h, cells: b.cells, prop: b.prop, plank: b.plank, origin: b.origin })
+        Some(Dormant { place, reach: b.w.max(b.h), w: b.w, h: b.h, cells: b.cells, prop: b.prop, plank: b.plank, aloft: b.aloft, origin: b.origin })
     }
 
     pub(crate) fn bring_back(&mut self, d: Dormant) -> Option<usize> {
         let s = self.add_body(d.w, d.h, d.cells, d.place, Vector::ZERO, 0.0, d.prop)?;
+        if d.aloft {
+            self.loft(s);
+        }
         self.grid.lax[s] = d.plank;
         let b = self.bodies[s].as_mut().unwrap();
         (b.plank, b.origin) = (d.plank, d.origin);
@@ -673,6 +681,7 @@ impl World {
             thrown: 0,
             plank: false,
             tied: false,
+            aloft: false,
             far: false,
             origin: None,
             lain: 0,
@@ -784,11 +793,19 @@ impl World {
     /// Writes a body's cells into the grid where it now is, pushing loose
     /// cells out of the way.
     pub(crate) fn stamp(&mut self, slot: usize) {
+        self.stamp_from(slot, &[]);
+    }
+
+    /// The same for a body that was at `old` until now.
+    pub(crate) fn stamp_from(&mut self, slot: usize, old: &[(i32, i32)]) {
         let Some(mut b) = self.bodies[slot].take() else { return };
         let p = Place::of(&self.phys.bodies[b.rb]);
         b.pose = p;
         b.stamped.clear();
         let (rx, ry) = b.reach(&p);
+        let mut ousted = Vec::new();
+        let (left, right) = ((p.x - rx).floor() as i32 - 1, (p.x + rx).ceil() as i32 + 1);
+        let wet = self.in_water(old);
         for y in (p.y - ry).floor() as i32..=(p.y + ry).ceil() as i32 {
             let (mut lx, mut ly) = p.local((p.x - rx).floor() + 0.5, y as f32 + 0.5);
             lx += b.cx;
@@ -805,7 +822,8 @@ impl World {
                     // Webs and leaves tear.
                     Kind::Solid if (there >> 8) as Mat == WEB || is_flimsy((there >> 8) as Mat) => {}
                     Kind::Solid | Kind::Body => continue,
-                    Kind::Powder | Kind::Liquid => self.displace(x, y, there, (p.x - rx).floor() as i32 - 1, (p.x + rx).ceil() as i32 + 1),
+                    Kind::Powder if !wet => self.displace(x, y, there, left, right),
+                    Kind::Powder | Kind::Liquid => ousted.push((x, y, there)),
                     _ => {}
                 }
                 self.grid.stamp_body(x, y, slot as u8);
@@ -813,12 +831,15 @@ impl World {
             }
         }
         self.bodies[slot] = Some(b);
+        if !ousted.is_empty() {
+            self.make_way(slot, ousted, old, left, right);
+        }
     }
 
     /// Finds room for a loose cell that a body between columns `left` and
     /// `right` moved onto: on top of whatever lies beside the body, or else
     /// anywhere close.
-    fn displace(&mut self, x: i32, y: i32, c: u16, left: i32, right: i32) {
+    pub(crate) fn displace(&mut self, x: i32, y: i32, c: u16, left: i32, right: i32) {
         let sides = if x - left < right - x { [left, right] } else { [right, left] };
         for nx in sides {
             for ny in (y - 60..=y).rev() {
@@ -933,7 +954,8 @@ impl World {
             let level = wet == 0.0 && arm.abs() < b.reach(&p).0 * 0.35;
             // What sand can't hold up, but lies still, lies on something else.
             let resting = wet == 0.0 && lift < 1.0 && rb.linvel().length() < 6.0;
-            if !resting {
+            // What falls upward needs no help.
+            if !resting && !b.aloft {
                 // A force, which works against gravity all through the tick: an
                 // impulse would let the body creep.
                 rb.add_force(Vector::new(0.0, -lift * k), false);
@@ -1330,6 +1352,9 @@ impl World {
                     (0..piece.px.len()).filter(|&i| piece.cells[i] != 0).for_each(|i| piece.px[i] = b.px[from(i) as usize]);
                 }
                 self.grid.lax[slot] = b.plank;
+                if b.aloft {
+                    self.loft(slot);
+                }
                 *went.last_mut().unwrap() = Some((slot as u8, x0, y0));
             }
         }
@@ -1615,8 +1640,7 @@ impl World {
             }
             let d = (p.x - b.pose.x).abs().max((p.y - b.pose.y).abs()).max((p.sin - b.pose.sin).abs() * 12.0);
             if d > 0.25 {
-                self.unstamp(s);
-                self.stamp(s);
+                self.restamp(s);
             }
         }
         self.grid.step();
@@ -1640,7 +1664,7 @@ impl World {
                 continue;
             }
             let (v0, v1) = (b.before, rb.linvel());
-            let jolt = (v1 - v0 - self.phys.gravity * DT).length();
+            let jolt = (v1 - v0 - self.phys.gravity * DT * b.pull()).length();
             let drums = jolt > BURST && b.cells.iter().any(|&c| (c >> 8) as Mat == PILLAR);
             if jolt < 110.0 && !drums {
                 continue;

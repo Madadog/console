@@ -109,7 +109,7 @@ fn every_class_kills_with_attack_alone() {
 }
 
 #[test]
-fn a_thrown_spear_pins_and_makes_a_step() {
+fn a_thrown_spear_pins_and_is_no_step() {
     let mut r = lab(Class::Spear);
     for y in 200..300 {
         for x in 330..340 {
@@ -124,16 +124,15 @@ fn a_thrown_spear_pins_and_makes_a_step() {
         r.tick(&Input { aim, ..Default::default() });
     }
     assert!(r.tricks.lance.is_some(), "it sticks");
-    assert!(count(&r.world.grid, GRATE) >= 12, "and can be stood on");
+    assert_eq!(count(&r.world.grid, GRATE), 0, "and nobody can stand on it");
     let mx = r.mobs[0].a.mid().0;
     assert!(mx > 300.0 && r.mobs[0].stun > 0, "carried to the wall and held: {mx}");
-    // Calling it back clears the step, and gives the weapon back.
+    // Calling it back gives the weapon back.
     r.tick(&Input { special: true, aim, ..Default::default() });
     for _ in 0..60 {
         r.tick(&Input { aim, ..Default::default() });
     }
     assert!(!r.spear_out());
-    assert_eq!(count(&r.world.grid, GRATE), 0);
 }
 
 #[test]

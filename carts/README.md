@@ -620,7 +620,7 @@ ends for good.
 | **SWORD** | 65 | Slices crates, beams and chains along a clean line | CRESCENT: a short flying cut |
 | **DAGGER** | 56 | Quick; triple damage from behind. Has a second jump | SHADOWSTEP: dash through foes, who stand dazed with their backs open. A kill readies it again |
 | **HAMMER** | 95 | Slow; cracks stone, digs, and sends boulders flying | QUAKE: shatter the ground and throw what lies on it |
-| **SPEAR** | 62 | Long and narrow | THROW: pins a foe to a wall, and is a step to stand on |
+| **SPEAR** | 62 | Long and narrow | THROW: pins a foe to a wall, and sticks in whatever it hits |
 | **BOW** | 54 | Hold to draw. Arrows drop, cut chains and catch fire | RAIN: arrows fall where you aim |
 | **STAFF** | 50 | Bolts of fire, frost, acid or sand, which stay behind | POUR: a stream of it, then on to the next element |
 | **PICK** | 76 | Weak, but eats through rock. Starts with bombs | DRILL: dash through rock and foes |

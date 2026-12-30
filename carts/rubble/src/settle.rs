@@ -84,7 +84,7 @@ impl World {
     /// The cells a body would become, if it can settle where it lies.
     fn settled(&mut self, s: usize, clear: &dyn Fn(i32, i32, i32, i32) -> bool) -> Option<Vec<(i32, i32, u16)>> {
         let b = self.bodies[s].as_ref()?;
-        if b.prop.is_some() || b.limb != Limb::No || b.plank || b.tied || b.far || b.thrown > 0 || !b.whole() || !b.cells.iter().all(|&c| c == 0 || plain((c >> 8) as Mat)) {
+        if b.prop.is_some() || b.limb != Limb::No || b.plank || b.aloft || b.tied || b.far || b.thrown > 0 || !b.whole() || !b.cells.iter().all(|&c| c == 0 || plain((c >> 8) as Mat)) {
             return None;
         }
         let cells = b.lying();

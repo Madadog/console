@@ -122,7 +122,7 @@ impl Run {
                 Thing::Potion => n.loot.push((Loot::Potion, Actor::new(fx, fy, 6, 8))),
                 Thing::Gadget(what) => n.machines.push(Machine::new(what, x, y)),
                 // The world has these.
-                Thing::Prop(_) | Thing::Chain(..) | Thing::Bridge(_) => {}
+                Thing::Prop(_) | Thing::Upended(_) | Thing::Chain(..) | Thing::Tether(..) | Thing::Bridge(_) => {}
             }
         }
         crate::buried::entomb(&mut n.mobs, things);

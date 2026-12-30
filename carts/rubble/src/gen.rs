@@ -497,6 +497,10 @@ pub enum Thing {
     Tool(crate::arms::Tool),
     /// A chain of this length; the position is where it hangs from.
     Chain(i32, Load),
+    /// Stands on its head on the ceiling here, and falls upward.
+    Upended(Prop),
+    /// The same on a chain of this length, tied to the floor here.
+    Tether(i32, Prop),
     /// A bridge of planks on chains from here to this far right.
     Bridge(i32),
     Gadget(Gadget),
@@ -1181,7 +1185,7 @@ impl Floor {
         // Nothing dangles in the way.
         let clear = |r: &mut Room, s: &Shaft| {
             let x = r.x * ROOM_W + s.x;
-            r.things.retain(|(what, at, _)| !matches!(what, Thing::Chain(..) | Thing::Bridge(_)) || (at - x).abs() > half(s) + 30);
+            r.things.retain(|(what, at, _)| !matches!(what, Thing::Chain(..) | Thing::Tether(..) | Thing::Bridge(_)) || (at - x).abs() > half(s) + 30);
         };
         if let Some(s) = self.lay.sink {
             let (n, x) = (half(&s), root(&s));

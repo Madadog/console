@@ -389,7 +389,7 @@ impl Draft<'_> {
     fn inverted(&mut self) {
         let y0 = self.floor;
         // A table, chairs, a carpet and shelves, all of them hanging down.
-        self.rect(40, CEIL - 2, 176, 5, LINEN);
+        self.rect(56, CEIL - 2, 144, 5, LINEN);
         self.fill(96, CEIL + 18, 64, 3, BEAM);
         for x in [100, 153] {
             self.fill(x, CEIL - 2, 3, 20, BEAM);
@@ -400,17 +400,13 @@ impl Draft<'_> {
             self.fill(x + 7, CEIL - 2, 2, 12, BEAM);
             self.fill(if x < M { x } else { x + 7 }, CEIL + 12, 2, 12, BEAM);
         }
-        for x in [36, 208] {
-            // Statues, on their heads.
-            self.rect(x, CEIL - 2, 14, 6, STONE);
-            self.rect(x + 2, CEIL + 4, 10, 14, STONE);
-            self.oval(x + 7, CEIL + 21, 4, 4, STONE);
+        // Statues on their heads, and lamps that float over the floor on their
+        // chains: all of these fall upward.
+        for x in [43, 213] {
+            self.put(Thing::Upended(Prop::Statue), x, CEIL);
         }
-        // Lamps that stand up on their chains, and doors under the roof.
         for x in [66, 190] {
-            self.fill(x - 1, y0 - 44, 3, 44, GRATE);
-            self.fill(x - 9, y0 - 46, 19, 3, GRATE);
-            self.prop(Prop::Brazier, x, y0 - 46);
+            self.put(Thing::Tether(40, Prop::Brazier), x, y0);
         }
         self.slung(M - 18, 36, 78, BEAM);
         self.prop(Prop::Chest, M, 78);

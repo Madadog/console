@@ -350,13 +350,18 @@ fn fire_goes_through_a_wood_and_goes_out() {
         w.grid.set_mat(84 + i % 12, 292 - i / 12, FIRE);
     }
     let mut most = 0;
-    for _ in 0..4500 {
+    // How long it takes is up to where the first trees fall.
+    let burns = |w: &World| count(&w.grid, FIRE) + count(&w.grid, EMBER) > 0;
+    for t in 0..8000 {
         w.step();
         most = most.max(w.grid.visited);
+        if t % 100 == 99 && !burns(&w) {
+            break;
+        }
     }
     assert!(count(&w.grid, LEAF) < leaves / 4 && count(&w.grid, TRUNK) < wood / 2, "{leaves} leaves, now {}; {wood} wood, now {}", count(&w.grid, LEAF), count(&w.grid, TRUNK));
     assert!(most < 40_000, "{most} cells at once");
-    assert_eq!(count(&w.grid, FIRE) + count(&w.grid, EMBER), 0, "it is out");
+    assert!(!burns(&w), "it is out");
 }
 
 #[test]

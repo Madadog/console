@@ -363,7 +363,7 @@ fn room_of(theme: Theme, style: i32) -> (Run, usize) {
 }
 
 /// The first such room from this seed on.
-fn room_from(first: u32, theme: Theme, style: i32) -> (Run, usize) {
+pub(crate) fn room_from(first: u32, theme: Theme, style: i32) -> (Run, usize) {
     for seed in first..first + 300 {
         let mut r = on_floor(seed, Class::Sword);
         r.route = Route { biome: Biome::Buried, twist: Twist::Plain };

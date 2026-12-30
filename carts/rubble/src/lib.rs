@@ -103,6 +103,9 @@ pub mod specials;
 pub mod status;
 mod squeeze;
 mod streams;
+pub mod stuck;
+mod wash;
+mod aloft;
 pub mod tape;
 mod town;
 mod wilds;
@@ -179,6 +182,8 @@ mod wild_view;
 mod tests;
 #[cfg(test)]
 mod tests_arms;
+#[cfg(test)]
+mod tests_stuck;
 #[cfg(test)]
 mod tests_bosses;
 #[cfg(test)]

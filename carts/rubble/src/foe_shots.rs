@@ -31,8 +31,8 @@ impl Run {
     /// Moves a foe's shot by a tick. Returns whether it is gone.
     pub(crate) fn fly_foe(&mut self, s: &mut Shot) -> bool {
         if s.id & STUCK != 0 {
-            // It falls out when what it stuck in goes.
-            return !matches!(self.world.grid.kind(s.x as i32, s.y as i32), Kind::Solid | Kind::Powder | Kind::Body);
+            // It is gone when what it stuck in goes, or comes loose.
+            return !matches!(self.world.grid.kind(s.x as i32, s.y as i32), Kind::Solid | Kind::Powder);
         }
         if s.kind == ShotKind::Orb && s.id & BACK == 0 {
             // Homes in, slowly.

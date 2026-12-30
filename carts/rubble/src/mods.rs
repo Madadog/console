@@ -12,8 +12,8 @@ use crate::world::*;
 #[derive(Default)]
 pub struct Tricks {
     pub lance: Option<Lance>,
-    /// Arrows left sticking in walls: position, angle, age.
-    pub stuck: Vec<(f32, f32, f32, i32)>,
+    /// Arrows left sticking in things: see `stuck.rs`.
+    pub stuck: Vec<Stuck>,
     /// Bombs: the body, and ticks left on the fuse.
     pub fuses: Vec<(usize, i32)>,
     pub rifts: Vec<Rift>,
@@ -40,8 +40,8 @@ pub struct Lance {
     pub t: i32,
     /// The blow that threw it, which marks the foes it pins.
     pub id: u32,
-    /// The step it makes: cells to be cleared when it leaves.
-    pub step: Vec<(i32, i32)>,
+    /// What it sticks in.
+    pub hold: Hold,
     /// The body it holds against the wall.
     pub body: Option<u8>,
 }
@@ -453,10 +453,7 @@ impl Run {
                 self.smite(i, k, (self.mobs[i].a.mid().0 - x).signum() * 120.0, -60.0, false, Harm::Bleed);
             }
         }
-        for s in &mut self.tricks.stuck {
-            s.3 += 1;
-        }
-        self.tricks.stuck.retain(|s| s.3 < 260);
+        self.mind_arrows();
         self.hold_lance();
         self.follow_up();
         self.swing_ball();

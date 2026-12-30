@@ -153,6 +153,7 @@ impl World {
         match (c.bottom, h.what.0) {
             (End::Body(s, ..), _) => slots.push(s as usize),
             (End::Free, Thing::Chain(_, load)) if load != Load::Bare => return None,
+            (End::Free, Thing::Tether(..)) => return None,
             _ => {}
         }
         Some(slots)
@@ -162,8 +163,8 @@ impl World {
     pub(crate) fn things(&self, f: &Floor) -> (Vec<bool>, Vec<bool>) {
         let t = f.lay.tract;
         let all = f.rooms.iter().flat_map(|r| &r.things);
-        let mut props = vec![false; all.clone().filter(|t| matches!(t.0, Thing::Prop(_))).count()];
-        let mut chains = vec![false; all.filter(|t| matches!(t.0, Thing::Chain(..) | Thing::Bridge(_))).count()];
+        let mut props = vec![false; all.clone().filter(|t| matches!(t.0, Thing::Prop(_) | Thing::Upended(_))).count()];
+        let mut chains = vec![false; all.filter(|t| matches!(t.0, Thing::Chain(..) | Thing::Tether(..) | Thing::Bridge(_))).count()];
         let asleep = self.dormant.iter().filter_map(|d| at_home(d.origin, &d.place));
         let awake = self.bodies.iter().flatten().filter_map(|b| at_home(b.origin, &b.pose));
         for o in asleep.chain(awake).filter(|o| o.tract == t) {
@@ -184,12 +185,12 @@ impl World {
     /// the world it is in.
     fn strays(&self) -> Vec<(Tract, Vec<u8>)> {
         let kept: BTreeSet<usize> = self.hung.iter().filter_map(|h| self.whole(h)).flatten().collect();
-        let asleep = self.dormant.iter().map(|d| (d.origin, d.place, d.prop, d.plank, d.w, d.h, &d.cells));
+        let asleep = self.dormant.iter().map(|d| (d.origin, d.place, d.prop, (d.plank, d.aloft), d.w, d.h, &d.cells));
         // The fallen don't outlast a session: they only hang together as dolls.
         let awake = self.bodies.iter().enumerate().filter(|(s, b)| !kept.contains(s) && b.as_ref().is_some_and(|b| b.limb == Limb::No));
-        let awake = awake.filter_map(|(_, b)| b.as_ref()).map(|b| (b.origin, b.pose, b.prop, b.plank, b.w, b.h, &b.cells));
+        let awake = awake.filter_map(|(_, b)| b.as_ref()).map(|b| (b.origin, b.pose, b.prop, (b.plank, b.aloft), b.w, b.h, &b.cells));
         let mut out = Vec::new();
-        for (origin, p, prop, plank, w, h, cells) in asleep.chain(awake) {
+        for (origin, p, prop, (plank, aloft), w, h, cells) in asleep.chain(awake) {
             let Some(t) = Tract::at(p.x as i32, p.y as i32).filter(|_| at_home(origin, &p).is_none() && w < 255 && h < 255) else { continue };
             let mut o = Out(Vec::new());
             let (x0, y0, ..) = t.bounds();
@@ -197,7 +198,7 @@ impl World {
             o.short(((p.x - x0 as f32) * FINE) as usize);
             o.short(((p.y - y0 as f32) * FINE) as usize);
             o.short((p.sin.atan2(p.cos).rem_euclid(TAU) / TAU * 65535.0) as usize);
-            o.0.push(plank as u8);
+            o.0.push(plank as u8 | (aloft as u8) << 1);
             match prop {
                 Some(p) => o.at(&PROPS, &p),
                 None => {
@@ -234,7 +235,7 @@ impl World {
 
 /// A thing that is whole, and where it was put.
 fn at_home(o: Option<Origin>, p: &Place) -> Option<Origin> {
-    o.filter(|o| (p.x - o.at.0).abs() < 3.0 && (p.y - o.at.1).abs() < 3.0 && p.cos > 0.97)
+    o.filter(|o| (p.x - o.at.0).abs() < 3.0 && (p.y - o.at.1).abs() < 3.0 && p.cos.abs() > 0.97)
 }
 
 // ----------------------------------------------------------------- the people
@@ -536,7 +537,8 @@ fn read_stray(i: &mut In) -> Option<Dormant> {
     let (x, y) = (x0 as f32 + i.short()? as f32 / FINE, y0 as f32 + i.short()? as f32 / FINE);
     let (sin, cos) = (i.short()? as f32 / 65535.0 * TAU).sin_cos();
     let place = Place { x, y, cos, sin };
-    let plank = i.byte()? != 0;
+    let kind = i.byte()?;
+    let (plank, aloft) = (kind & 1 != 0, kind & 2 != 0);
     let what = i.byte()?;
     let (prop, w, h, cells) = if what == SAME {
         let (w, h) = (i.byte()? as i32, i.byte()? as i32);
@@ -558,7 +560,7 @@ fn read_stray(i: &mut In) -> Option<Dormant> {
         let (w, h, cells) = prop_cells(p, 0);
         (Some(p), w, h, cells)
     };
-    Some(Dormant { place, w, h, cells, prop, reach: w.max(h), plank, origin: None })
+    Some(Dormant { place, w, h, cells, prop, reach: w.max(h), plank, aloft, origin: None })
 }
 
 /// Reads as much as makes sense.

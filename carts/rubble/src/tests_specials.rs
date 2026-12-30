@@ -30,7 +30,9 @@ fn once(r: &mut Run, at: &[f32], n: i32) -> Vec<f32> {
         for m in &mut r.mobs {
             m.stun = m.stun.max(2);
         }
-        r.tick(&Input { special: t == 1, aim: Some((x + 60.0, y)), ..Default::default() });
+        // A spear that stuck is called back.
+        let back = t == 120 && r.tricks.lance.is_some();
+        r.tick(&Input { special: t == 1 || back, aim: Some((x + 60.0, y)), ..Default::default() });
     }
     let one = r.p.class.stats().damage * r.p.might();
     r.mobs.iter().map(|m| (BIG - m.hp) / one).collect()

@@ -164,7 +164,8 @@ fn differs(made: Mat, c: u16) -> Option<Fix> {
         Kind::Solid if grown(made) => Some(Fix::Clear),
         Kind::Solid if kind == Kind::Solid && !is_flimsy(now) && (grown(now) || soil(made) && soil(now)) => None,
         Kind::Solid => Some(Fix::Lay(made)),
-        Kind::Liquid if matches!(kind, Kind::Empty | Kind::Powder) => Some(Fix::Lay(made)),
+        // Rubble that is wedged in the well comes out, but not ice.
+        Kind::Liquid if matches!(kind, Kind::Empty | Kind::Powder) || kind == Kind::Solid && !grown(now) => Some(Fix::Lay(made)),
         Kind::Empty => match kind {
             Kind::Powder if !matches!(now, COIN | SNOW) => Some(Fix::Clear),
             Kind::Solid if !grown(now) => Some(Fix::Clear),

@@ -54,18 +54,19 @@ impl World {
         for (i, room) in self.floor.rooms.iter().enumerate() {
             for (k, t) in room.things.iter().enumerate() {
                 let at = (t.1 as f32, t.2 as f32);
-                if matches!(t.0, Thing::Chain(..) | Thing::Bridge(_)) {
+                if matches!(t.0, Thing::Chain(..) | Thing::Tether(..) | Thing::Bridge(_)) {
                     if !gone(&chains, nc) {
                         self.unhung.push((t.0, t.1, t.2, Origin { tract, n: nc, at }));
                     }
                     nc += 1;
                 }
-                if let Thing::Prop(p) = t.0 {
+                if let Thing::Prop(p) | Thing::Upended(p) = t.0 {
                     if !gone(&props, np) {
                         let (pw, ph, cells) = prop_cells(p, (i * 31 + k) as u32);
-                        let place = Place::at(at.0, at.1 - ph as f32 / 2.0);
+                        let aloft = matches!(t.0, Thing::Upended(_));
+                        let place = if aloft { World::upended(at.0, at.1, pw, ph, &cells) } else { Place::at(at.0, at.1 - ph as f32 / 2.0) };
                         let origin = Some(Origin { tract, n: np, at: (place.x, place.y) });
-                        self.dormant.push(Dormant { place, w: pw, h: ph, cells, prop: Some(p), reach: pw.max(ph), plank: false, origin });
+                        self.dormant.push(Dormant { place, w: pw, h: ph, cells, prop: Some(p), reach: pw.max(ph), plank: false, aloft, origin });
                     }
                     np += 1;
                 }

@@ -107,6 +107,8 @@ pub struct Chain {
     pub life: u16,
     /// Thrown by the player.
     pub hook: bool,
+    /// Its links fall upward: see `aloft.rs`.
+    pub(crate) aloft: bool,
     strain: u8,
     /// The box it lies in.
     lo: (f32, f32),
@@ -204,7 +206,7 @@ impl World {
     /// The material anywhere on the floor, loaded or not. Chunks it had to
     /// paint for that are kept until the window next moves, since painting one
     /// is slow and looks come in crowds.
-    fn look(&self, x: i32, y: i32) -> Mat {
+    pub(crate) fn look(&self, x: i32, y: i32) -> Mat {
         if self.grid.inside(x, y) {
             return self.grid.mat(x, y);
         }
@@ -217,16 +219,16 @@ impl World {
         (seen[k].1[(y.rem_euclid(CHUNK) * CHUNK + x.rem_euclid(CHUNK)) as usize] >> 8) as Mat
     }
 
-    fn new_chain(&mut self, links: Vec<Link>, top: End, bottom: End) -> Chain {
+    pub(crate) fn new_chain(&mut self, links: Vec<Link>, top: End, bottom: End) -> Chain {
         self.chain_ids += 1;
         let joints = vec![None; links.len() + 1];
-        let mut c = Chain { id: self.chain_ids, links, top, bottom, joints, rope: None, life: LITTER, hook: false, strain: 0, lo: (0.0, 0.0), hi: (0.0, 0.0) };
+        let mut c = Chain { id: self.chain_ids, links, top, bottom, joints, rope: None, life: LITTER, hook: false, aloft: false, strain: 0, lo: (0.0, 0.0), hi: (0.0, 0.0) };
         c.bound();
         c
     }
 
     /// `n` iron links in a straight line between two points.
-    fn iron(x0: f32, y0: f32, x1: f32, y1: f32, n: usize) -> Vec<Link> {
+    pub(crate) fn iron(x0: f32, y0: f32, x1: f32, y1: f32, n: usize) -> Vec<Link> {
         let (dx, dy) = ((x1 - x0) / n as f32, (y1 - y0) / n as f32);
         let len = dx.hypot(dy).max(0.5);
         (0..n)
@@ -361,7 +363,7 @@ impl World {
     // --------------------------------------------------------------- joining
 
     /// Makes the links and joints a chain lacks, and adds it to the world.
-    fn rig(&mut self, mut c: Chain) {
+    pub(crate) fn rig(&mut self, mut c: Chain) {
         for l in &mut c.links {
             if let Some(s) = l.slot {
                 l.rb = self.bodies[s as usize].as_ref().map_or(RigidBodyHandle::invalid(), |b| b.rb);
@@ -369,6 +371,7 @@ impl World {
                 let half = l.long() / 2.0;
                 let mut rb = RigidBodyBuilder::dynamic()
                     .pose(pose(&l.pos))
+                    .gravity_scale(if c.aloft { -1.0 } else { 1.0 })
                     .linear_damping(0.5)
                     .angular_damping(3.0)
                     .additional_solver_iterations(4)
@@ -472,7 +475,7 @@ impl World {
         let gone: Vec<Link> = c.links.drain(from..).collect();
         let bottom = std::mem::replace(&mut c.bottom, End::Free);
         c.bound();
-        let mut lower = Chain { id, links, top: End::Free, bottom, joints, rope: None, life: LITTER, hook: c.hook, strain: 0, lo: (0.0, 0.0), hi: (0.0, 0.0) };
+        let mut lower = Chain { id, links, top: End::Free, bottom, joints, rope: None, life: LITTER, hook: c.hook, aloft: c.aloft, strain: 0, lo: (0.0, 0.0), hi: (0.0, 0.0) };
         lower.bound();
         for h in dead {
             self.unjoin(h);
@@ -740,7 +743,7 @@ impl World {
         let pull = if let (End::Body(s, ..), true) = (c.bottom, c.is_iron() && c.held()) {
             self.bodies[s as usize].as_ref().map_or(0.0, |b| {
                 let rb = &self.phys.bodies[b.rb];
-                rb.mass() * ((rb.linvel() - b.before) * 60.0 - Vector::new(0.0, GRAVITY)).length()
+                rb.mass() * ((rb.linvel() - b.before) * 60.0 - Vector::new(0.0, GRAVITY * b.pull())).length()
             })
         } else {
             0.0
@@ -1032,6 +1035,6 @@ fn touches(lo: (f32, f32), hi: (f32, f32), nx: i32, ny: i32, n: i32) -> bool {
 }
 
 /// Whether a material can carry a chain.
-fn is_firm(m: Mat) -> bool {
+pub(crate) fn is_firm(m: Mat) -> bool {
     info(m).kind == Kind::Solid && !matches!(m, WEB | VINE) && !is_flimsy(m)
 }

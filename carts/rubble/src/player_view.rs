@@ -233,15 +233,16 @@ impl Game {
     /// What the player left standing about: arrows, the spear, the decoy.
     pub(crate) fn draw_tricks(&self, run: &Run) {
         let k = &run.tricks;
-        for &(x, y, a, t) in &k.stuck {
-            let quiver = if t < 10 { math::sin(t as f32 * 2.0) * 0.12 } else { 0.0 };
+        for s in &k.stuck {
+            let (x, y, a) = run.world.follow(&s.hold, (s.x, s.y, s.a));
+            let quiver = if s.t < 10 { math::sin(s.t as f32 * 2.0) * 0.12 } else { 0.0 };
             self.draw_arrow(x, y, a + quiver, false);
         }
         if let Some(l) = &k.lance {
             let quiver = if l.t < 14 { math::sin(l.t as f32 * 1.8) * 0.1 } else { 0.0 };
-            // Over the step it makes, which lies level.
-            let a = if l.step.is_empty() { l.a } else if math::cos(l.a) < 0.0 { PI } else { 0.0 } + quiver;
-            self.held(&self.weapons[Class::Spear as usize], l.x - math::cos(a) * 20.0, l.y - math::sin(a) * 20.0, a, WHITE_TINT);
+            let (x, y, a) = run.world.follow(&l.hold, (l.x, l.y, l.a));
+            let a = a + quiver;
+            self.held(&self.weapons[Class::Spear as usize], x - math::cos(a) * 20.0, y - math::sin(a) * 20.0, a, WHITE_TINT);
         }
         if let Some(d) = &k.decoy {
             let img = image(&self.players[run.p.class as usize][if d.a.ground { 0 } else { 3 }]);
