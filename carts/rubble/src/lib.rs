@@ -52,6 +52,8 @@ mod flail;
 mod folk;
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 mod foresee;
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub mod fork;
 pub mod foe_shots;
 pub mod foes;
 pub mod gen;

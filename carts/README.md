@@ -769,9 +769,12 @@ How it works:
   `wire.rs` is what is sent, and `together.rs` which part of a tick is the same for
   everyone and which is about one screen. Seven tests and an ignored one, `outing`, are in
   `tests_party.rs`; one plays two copies of a run and compares them at every tick.
-  What you press takes a while to count, so `ahead.rs` shows your body where
-  `foresee.rs` says it will be by then: walking, jumping, dodging and swinging answer
-  at once, while what a blow does to a foe comes with everyone else's.
+  What a guest presses takes a while to count, so their computer runs a second copy
+  of the run, `fork.rs`, with those keys already in it, and shows that: moves, blows,
+  shots, digging and how foes take it all come at once. When somebody else does
+  something it didn't expect, it takes a new copy of the real run, and `ahead.rs`
+  hides the difference. The host, and computers too slow for two copies, only look
+  ahead for their own body, with `foresee.rs`.
 * **Chunks** (`world.rs`): only the 8x8 chunks around the screen are loaded.
   They are painted from the plan of that part of the world when they come near:
   `gen.rs` for dungeon layers (`dens.rs` has the kinds of dungeon, `rares.rs` the

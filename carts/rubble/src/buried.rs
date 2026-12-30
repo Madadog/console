@@ -27,6 +27,7 @@ const ENOUGH: usize = 30;
 const LUMP: usize = 45;
 
 /// What is left of a husk that will get up again.
+#[derive(Clone)]
 pub struct Heap {
     pub x: f32,
     pub y: f32,

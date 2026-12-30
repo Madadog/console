@@ -69,6 +69,7 @@ pub struct Step {
 }
 
 /// The way to the player from everywhere, for foes of one height.
+#[derive(Clone)]
 struct Field {
     tall: i32,
     far: Box<[u16; ALL]>,
@@ -99,6 +100,7 @@ impl Default for Route {
     }
 }
 
+#[derive(Clone)]
 pub struct Nav {
     /// Which column of the world each one holds, and its spots, top to bottom.
     at: [i32; COLS],

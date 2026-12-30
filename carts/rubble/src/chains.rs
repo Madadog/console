@@ -58,6 +58,7 @@ pub enum End {
     Body(u8, f32, f32),
 }
 
+#[derive(Clone)]
 pub struct Link {
     pub(crate) rb: RigidBodyHandle,
     /// The body it is, if it is a plank.
@@ -93,6 +94,7 @@ impl Link {
     }
 }
 
+#[derive(Clone)]
 pub struct Chain {
     /// Stays the same for as long as the top part of it exists.
     pub id: u32,
@@ -177,6 +179,7 @@ impl Chain {
 }
 
 /// Whoever holds on to a chain: a body of its own, joined to a link.
+#[derive(Clone)]
 pub struct Rider {
     rb: RigidBodyHandle,
     joint: Option<ImpulseJointHandle>,
@@ -191,6 +194,7 @@ pub struct Rider {
 }
 
 /// Chains and bodies that hang together, out of the window.
+#[derive(Clone)]
 pub(crate) struct Kin {
     bodies: Vec<Dormant>,
     chains: Vec<Chain>,

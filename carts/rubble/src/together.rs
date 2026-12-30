@@ -34,14 +34,14 @@ const NEAR: f32 = 230.0;
 
 #[derive(Default)]
 pub(crate) struct Table {
-    chairs: [Chair; SEATS],
+    pub(crate) chairs: [Chair; SEATS],
     /// Ticks since the run ended.
     over: u32,
 
     // The rest is about this screen only.
     /// Whether the last tick was played with others, and in which seat.
     on: bool,
-    me: usize,
+    pub(crate) me: usize,
     /// What the player was doing a tick ago, by kind.
     was: Option<core::mem::Discriminant<State>>,
     /// Ticks left to wait for an answer.
@@ -375,7 +375,15 @@ impl Game {
     /// Lets everyone know what happened, once: nothing clears these while the
     /// game waits.
     pub(crate) fn tell_all(&mut self) {
-        self.react();
+        let tell = |g: &mut Game| {
+            g.react();
+            if let Screen::Run(run) = &mut g.screen {
+                run.cues.clear();
+                run.fx.clear();
+                run.party.said.clear();
+            }
+        };
+        self.as_seen(tell);
         if let Screen::Run(run) = &mut self.screen {
             run.cues.clear();
             run.fx.clear();

@@ -376,6 +376,7 @@ struct Span {
 
 const NONE: Span = Span { x0: CHUNK, y0: CHUNK, x1: -1, y1: -1 };
 
+#[derive(Clone)]
 pub struct Grid {
     cells: Box<[u16; AREA]>,
     px: Box<[u32; AREA]>,
@@ -420,6 +421,7 @@ pub struct Grid {
 }
 
 /// A row of loose cells on a belt, from `x0` to `x1`.
+#[derive(Clone)]
 struct Ride {
     x0: i32,
     x1: i32,
