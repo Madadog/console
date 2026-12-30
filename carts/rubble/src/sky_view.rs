@@ -113,6 +113,10 @@ fn ground_tint(l: Land) -> (u32, u32) {
     }
 }
 
+/// How much of that is left behind the ground, in soil and in rock. In the same
+/// tone as `DIRT` and `ROCK`, nobody could tell a cave from what it is in.
+const BEHIND: [f32; 2] = [0.62, 0.52];
+
 /// What the weather does to the colours of the sky.
 fn pall(w: &Weather) -> (u32, f32) {
     let (c, k) = match w.kind {
@@ -488,7 +492,7 @@ impl SkyView {
                     let c = ground_tint(ALL_LANDS[l as usize]);
                     rgb(if k == 0 { c.0 } else { c.1 })
                 };
-                image(tex).draw_poly(&at, &to_screen, paint(mix(of(a), of(b), t), 1.0), TEX_REPEAT);
+                image(tex).draw_poly(&at, &to_screen, paint(times(mix(of(a), of(b), t), BEHIND[k]), 1.0), TEX_REPEAT);
             }
         }
     }

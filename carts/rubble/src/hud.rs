@@ -148,7 +148,7 @@ impl Game {
         font(FONT_MICRO, 1);
         let s = if self.pad { "DEMO: B TO LEAVE" } else { "DEMO: CLICK TO LEAVE" };
         // Clear of the player's health, and of the cards.
-        let y = if matches!(&self.screen, Screen::Run(r) if r.state == State::Play && !self.paused) { 19 } else { 6 };
+        let y = if matches!(&self.screen, Screen::Run(r) if r.state == State::Play && !self.paused) { 24 } else { 6 };
         let w = s.len() as i32 * 4 + 7;
         rectfill((W - w) / 2, y - 2, w, 9, 0x140E1CC0);
         text_centered(s, W / 2, y, if self.t / 40 % 2 == 0 { GOLD } else { PAPER });
@@ -200,18 +200,21 @@ impl Game {
         let full = p.special_cooldown().max(1);
         rectfill(6, 16, 62, 4, INK);
         rectfill(7, 17, 60 - 60 * p.special_wait.min(full) / full, 2, if self.feel.ready > 0 { 0xFFFFFFFF } else if p.special_wait == 0 { SKY } else { 0x3C5A80FF });
-        // How many tiers of it there are, and how many are reached.
-        for k in 0..TIERS.len() {
-            let x = 70 + k as i32 * 4;
-            rectfill(x, 16, 4, 4, INK);
-            rectfill(x + 1, 17, 2, 2, if k <= p.tier() { SKY } else { 0x3C4058FF });
+        // What it is called by now, and what that means, until the player knows.
+        let ((name, what), lesson) = (p.class.tier_text(p.tier()), &self.feel.lesson);
+        let mut x = 72;
+        if p.class == Class::Staff {
+            shaded(p.element.name(), x, 15, crate::player_view::element_color(p.element));
+            x += text_width(p.element.name()) + 5;
         }
+        if lesson.is_on() {
+            rectfill(x - 2, 14, text_width(name) + text_width(what) + 11, 8, 0x140E1CC0);
+            shaded(what, x + text_width(name) + 7, 15, PAPER);
+        }
+        let new = lesson.is_news() && self.t / 16 % 2 == 0;
+        shaded(name, x, 15, if new { GOLD } else if p.special_wait == 0 { SKY } else { PALE });
         rectfill(6, 20, 62, 3, INK);
         rectfill(7, 20, (60 * p.xp / need(p.level)) as i32, 2, 0xB890F0FF);
-        if p.class == Class::Staff {
-            let c = crate::player_view::element_color(p.element);
-            shaded(p.element.name(), 90, 16, c);
-        }
         shaded("LV", 6, 25, PALE);
         shadedf!(16, 25, if p.shine > 0 { GOLD } else { PAPER }, "{}", p.level);
         shadedf!(28, 25, GOLD, "{} GOLD", p.gold);
@@ -299,15 +302,12 @@ impl Game {
         self.draw_list(p, READ_Y, self.read);
         self.draw_jobs(run, 151);
         match self.read.and_then(|k| p.carried().get(k).copied()) {
+            Some(Carried::Special) => draw_tiers(p, 172),
             Some(c) => self.draw_carried(p, c, 175),
             None => self.draw_controls(176, DIM),
         }
         let (on, up, later) = if self.pad { ("START", "B", "Y") } else { ("P", "G", "L") };
-        let read = match (p.carried().is_empty(), self.pad) {
-            (true, _) => "",
-            (_, true) => "    PAD: READ WHAT YOU HAVE",
-            _ => "    MOUSE OR W A S D: READ WHAT YOU HAVE",
-        };
+        let read = if self.pad { "    PAD: READ WHAT YOU HAVE" } else { "    MOUSE OR W A S D: READ WHAT YOU HAVE" };
         if self.sure {
             centered!(W / 2, 204, BLOOD_RED, "{up} AGAIN: GIVE THIS RUN UP    {on}: GO ON");
         } else if net::me() > 0 {
@@ -378,9 +378,6 @@ impl Game {
             } else {
                 text(name, x + 10, y + 1, tint);
             }
-        }
-        if all.is_empty() {
-            text_centered("NOTHING BUT A WEAPON", W / 2, y0, DIM);
         }
     }
 
@@ -688,6 +685,7 @@ impl Carried {
     /// Its picture, its name and what it does, and how many there are.
     fn card(self, p: &Player) -> (Icon, (&'static str, &'static str), i32) {
         match self {
+            Carried::Special => (Icon::Special, p.class.tier_text(p.tier()), 1),
             Carried::Relic(r) => (Icon::Relic(r), r.text(), 1),
             Carried::Mod(m) => (Icon::Mod(m), m.text(), p.fit(m)),
             Carried::Boon(b) => (Icon::Boon(b), b.text(), p.has(b)),
@@ -696,10 +694,22 @@ impl Carried {
 
     fn ladder(self, class: Class) -> Vec<Rung> {
         match self {
-            Carried::Relic(_) => Vec::new(),
+            Carried::Special | Carried::Relic(_) => Vec::new(),
             Carried::Mod(m) => m.ladder(class),
             Carried::Boon(b) => b.ladder(class),
         }
+    }
+}
+
+/// Every tier of the special, in the colours of `draw_rung`.
+fn draw_tiers(p: &Player, y: i32) {
+    let wide = (0..TIERS.len()).map(|k| text_width(p.class.tiers()[k])).max().unwrap_or(0) + 40;
+    let x = (W - wide) / 2;
+    for (k, l) in TIERS.iter().enumerate() {
+        let y = y + k as i32 * 8;
+        let c = if k == p.tier() { GOLD } else if k < p.tier() { PALE } else { 0x82789CFF };
+        text!(x, y, c, "LEVEL {l}");
+        text(p.class.tiers()[k], x + 40, y, c);
     }
 }
 

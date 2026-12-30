@@ -22,8 +22,8 @@ fn mood(b: Biome) -> (u32, [f32; 3]) {
 }
 
 /// The light under the ground of the open country, where the sky's does not
-/// reach.
-pub(crate) const SOIL_LIGHT: [f32; 3] = [0.13, 0.13, 0.17];
+/// reach. Enough to see the shape of a cave by.
+pub(crate) const SOIL_LIGHT: [f32; 3] = [0.21, 0.23, 0.30];
 
 /// The light on a floor without any lamp.
 pub(crate) fn ambient(r: Route) -> [f32; 3] {

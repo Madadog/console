@@ -18,6 +18,8 @@ pub enum Icon {
     Stairs,
     /// The open sky.
     Sky,
+    /// A class's special.
+    Special,
 }
 
 // Seven rows of seven, end to end.
@@ -105,7 +107,7 @@ const RELIC_ICONS: [&str; RELICS.len()] = [
     "......#.....##....###..#o##..#oo##.#o###...##....", // horn
 ];
 #[rustfmt::skip]
-const OTHER_ICONS: [&str; 9] = [
+const OTHER_ICONS: [&str; 10] = [
     "...#.....##....###.#..#####.##oo##.##oo##..####..", // burn
     ".#.#.#...###..#.#.#.#.##o##.#.#.#.#..###...#.#.#.", // chill
     "..###...#####.#.###.##.###.#.##.##...#.#....###..", // poison
@@ -115,6 +117,7 @@ const OTHER_ICONS: [&str; 9] = [
     "..###.....#.....#.#...#...#..#ooo#..#ooo#...###..", // potion
     "##.....o#......###.....o#......###.....o#......##", // stairs
     "...#...#..#..#..###..##ooo##..###..#..#..#...#...", // sky
+    "..###...##....##.....##.....##....#.##.##...###..", // special
 ];
 
 impl Icon {
@@ -128,6 +131,7 @@ impl Icon {
             Icon::Potion => OTHER_ICONS[6],
             Icon::Stairs => OTHER_ICONS[7],
             Icon::Sky => OTHER_ICONS[8],
+            Icon::Special => OTHER_ICONS[9],
         }
     }
 
@@ -143,6 +147,7 @@ impl Icon {
             Icon::Stairs => m + b + t + 6,
             Icon::Sky => m + b + t + 7,
             Icon::Relic(x) => m + b + t + 8 + x as usize,
+            Icon::Special => m + b + t + 8 + RELICS.len(),
         }
     }
 
@@ -181,6 +186,7 @@ impl Icon {
             Icon::Potion => 0xF0606AFF,
             Icon::Stairs => 0x90B0FFFF,
             Icon::Sky => 0xFFE9A0FF,
+            Icon::Special => 0x7AC8FFFF,
             Icon::Relic(r) => match r {
                 Relic::Midas | Relic::Purse => GOLDEN,
                 Relic::Tread | Relic::Cloud => 0xA8E4FFFF,
@@ -211,7 +217,8 @@ pub fn all() -> Vec<Pic> {
         .chain(TOOLS.map(Icon::Tool))
         .chain(effects.map(Icon::Effect))
         .chain([Icon::Potion, Icon::Stairs, Icon::Sky])
-        .chain(RELICS.map(Icon::Relic));
+        .chain(RELICS.map(Icon::Relic))
+        .chain([Icon::Special]);
     list.map(|i| {
         let (c, dim) = (i.color(), (i.color() >> 1 & 0x7F7F7F00) | 255);
         let px = i.rows().bytes().map(|b| match b {

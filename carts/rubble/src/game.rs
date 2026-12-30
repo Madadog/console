@@ -431,7 +431,7 @@ impl Game {
                             self.cam = frame_on(run, x, y);
                             self.pops.clear();
                             self.flashes.clear();
-                            self.feel = Feel::on(run);
+                            self.feel = Feel::on(run).knowing(self.feel.lesson);
                             self.over = 0;
                         }
                     }
