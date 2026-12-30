@@ -1,0 +1,575 @@
+//! What lies over the picture: bars, the map, cards, words and menus.
+
+use crate::arms::*;
+use crate::art::mix;
+use crate::foes::Kind;
+use crate::gen::{biome, Room, LAST};
+use crate::maths::*;
+use crate::player::Act;
+use crate::run::*;
+use crate::save::Kept;
+use crate::scene::{Scene, H, W};
+use amigo_sdk::*;
+
+const PAPER: u32 = 0xF4ECDC;
+const DIM: u32 = 0xA8A094;
+const GOLD: u32 = 0xFFD060;
+const RED: u32 = 0xFF5038;
+pub const MENU: i32 = 15;
+
+fn small(s: &str, x: i32, y: i32, rgb: u32) -> i32 {
+    font(FONT_MICRO, 1);
+    text(s, x + 1, y + 1, 0x000000C0);
+    text(s, x, y, hex(rgb))
+}
+fn small_mid(s: &str, x: i32, y: i32, rgb: u32) {
+    font(FONT_MICRO, 1);
+    small(s, x - text_width(s) / 2, y, rgb);
+}
+fn small_right(s: &str, x: i32, y: i32, rgb: u32) {
+    font(FONT_MICRO, 1);
+    small(s, x - text_width(s), y, rgb);
+}
+fn big(s: &str, x: i32, y: i32, scale: i32, rgb: u32) {
+    font(FONT_8X8, scale);
+    let x = x - text_width(s) / 2;
+    text(s, x + scale, y + scale, 0x000000C0);
+    text(s, x, y, hex(rgb));
+}
+fn panel(x: i32, y: i32, w: i32, h: i32) {
+    rectfill(x, y, w, h, 0x14101CD8);
+    rect(x, y, w, h, 0xF4ECDC60);
+}
+fn bar(x: i32, y: i32, w: i32, h: i32, k: f32, rgb: u32) {
+    rectfill(x - 1, y - 1, w + 2, h + 2, 0x000000A0);
+    let n = (w as f32 * k.clamp(0.0, 1.0)) as i32;
+    if n > 0 {
+        gradient(x, y, n, h, hex(mix(rgb, 0xFFFFFF, 0.3)), hex(mix(rgb, 0, 0.2)), true);
+    }
+}
+/// Words that don't fit in one line, in the middle of `x`.
+fn lines(s: &str, x: i32, y: i32, wide: i32, rgb: u32) -> i32 {
+    font(FONT_MICRO, 1);
+    let mut y = y;
+    let mut line = String::new();
+    for word in s.split(' ') {
+        let more = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
+        if text_width(&more) > wide && !line.is_empty() {
+            small_mid(&line, x, y, rgb);
+            y += 9;
+            line = word.to_string();
+        } else {
+            line = more;
+        }
+    }
+    small_mid(&line, x, y, rgb);
+    y + 9
+}
+
+pub fn clock(ticks: u32) -> String {
+    format!("{}:{:02}", ticks / 3600, ticks / 60 % 60)
+}
+
+/// The colour of a boon, by what it is good for.
+fn tint(b: Boon) -> u32 {
+    match b {
+        Boon::Vigor | Boon::Leech | Boon::Regrowth | Boon::SecondWind => 0x70D880,
+        Boon::Armour | Boon::Ward | Boon::Thorns => 0x80B8E8,
+        Boon::Swift | Boon::Feather | Boon::Focus => 0xE8E080,
+        Boon::Flaming | Boon::FireHeart | Boon::Blasting | Boon::Sapper => 0xFF9050,
+        Boon::Frost => 0x90E0FF,
+        _ => 0xE88080,
+    }
+}
+
+struct Banner {
+    s: String,
+    rgb: u32,
+    t: u32,
+    big: bool,
+}
+
+pub struct Hud {
+    banners: Vec<Banner>,
+    health: f32,
+    boss: f32,
+    empty: u32,
+    /// The card that is pointed at.
+    pub chosen: usize,
+}
+
+impl Hud {
+    pub fn new() -> Hud {
+        Hud { banners: Vec::new(), health: 60.0, boss: 1.0, empty: 0, chosen: 0 }
+    }
+
+    pub fn clear(&mut self) {
+        self.banners.clear();
+        self.boss = 1.0;
+    }
+
+    pub fn say(&mut self, s: &str, rgb: u32, big: bool) {
+        self.banners.retain(|b| b.big != big);
+        self.banners.push(Banner { s: s.into(), rgb, t: 0, big });
+    }
+
+    pub fn tick(&mut self, r: &Run) {
+        self.empty = self.empty.saturating_sub(1);
+        self.health += (r.hero.hp - self.health) * 0.08;
+        if let Some(b) = r.boss() {
+            self.boss += (b.hp / b.most - self.boss) * 0.06;
+        }
+        for b in &mut self.banners {
+            b.t += 1;
+        }
+        self.banners.retain(|b| b.t < 130);
+    }
+
+    pub fn cue(&mut self, c: &Cue) {
+        match *c {
+            Cue::Got(s) => self.say(s, GOLD, false),
+            Cue::Level => self.say("LEVEL UP", GOLD, true),
+            Cue::Roar(_, k) if self.boss > 0.99 => self.say(k.kit().name, 0xFFB060, true),
+            Cue::Unsealed => self.say("THE WAY DOWN IS OPEN", 0xC890FF, true),
+            Cue::Not => self.empty = 24,
+            _ => {}
+        }
+    }
+
+    fn banner(&self) {
+        for b in &self.banners {
+            if b.t > 105 && b.t % 4 < 2 {
+                continue;
+            }
+            if b.big {
+                let pop = if b.t < 6 { 3 } else { 2 };
+                big(&b.s, W / 2, 58 - pop * 2, pop, b.rgb);
+            } else {
+                small_mid(&b.s, W / 2, 84, b.rgb);
+            }
+        }
+    }
+
+    pub fn play(&mut self, r: &Run, scene: &Scene, tick: u32, map: bool) {
+        let most = r.hero.most();
+        let part = r.hero.hp / most;
+        if r.arm.flash > 0 || part < 0.3 {
+            let a = if r.arm.flash > 0 { r.arm.flash * 8 } else { 26 + ((tick as f32 * 0.12).sin() * 14.0) as u32 };
+            let c = 0xE0201000;
+            gradient(0, 0, W, 34, c | a, c, true);
+            gradient(0, 0, 44, H, c | a, c, false);
+            gradient(0, H - 34, W, 34, c, c | a, true);
+            gradient(W - 44, 0, 44, H, c, c | a, false);
+        }
+        for p in &scene.pops {
+            if let Some((x, y)) = scene.on_screen(p.p) {
+                let s = format!("{:.0}", p.n.max(1.0));
+                if p.twice {
+                    big(&s, x, y - 4, 1, GOLD);
+                } else {
+                    small_mid(&s, x, y, if p.t < 6 { 0xFFFFFF } else { 0xF0E0C0 });
+                }
+            }
+        }
+        self.over_foes(r, scene);
+        self.way(r, scene, tick);
+        self.cross(r);
+        // -------------------------------------------------------- health and such
+        let (x, y) = (10, H - 24);
+        bar(x, y, 130, 8, self.health / most, 0x802018);
+        let c = if part < 0.3 { RED } else { 0xE85850 };
+        let n = (130.0 * part.clamp(0.0, 1.0)) as i32;
+        gradient(x, y, n, 8, hex(mix(c, 0xFFFFFF, 0.3)), hex(mix(c, 0, 0.2)), true);
+        small(&format!("{:.0}", r.hero.hp.ceil()), x + 134, y + 1, PAPER);
+        bar(x, y + 12, 130, 3, r.hero.xp / need(r.hero.level), 0x60A8F0);
+        small(&format!("LEVEL {}", r.hero.level), x, y - 10, PAPER);
+        if r.hero.owed > 0 && r.cards.is_none() {
+            let c = if tick % 40 < 28 { GOLD } else { PAPER };
+            small(&format!("E: CHOOSE A BOON{}", if r.hero.owed > 1 { format!(" ({})", r.hero.owed) } else { String::new() }), x + 42, y - 10, c);
+        }
+        // Special, dodge and bombs.
+        let x = W - 100;
+        let k = 1.0 - r.arm.cool as f32 / r.hero.cooldown().max(1) as f32;
+        let name = r.hero.class.stats().special.split(':').next().unwrap_or("");
+        let rgb = if r.hero.class == Class::Staff { r.hero.element.rgb() } else { 0x90D8F0 };
+        small(name, x, H - 34, if k >= 1.0 { PAPER } else { DIM });
+        if r.hero.class == Class::Staff {
+            small_right(r.hero.element.name(), W - 10, H - 34, rgb);
+        }
+        bar(x, H - 25, 90, 4, k, if k >= 1.0 { rgb } else { mix(rgb, 0x404048, 0.5) });
+        bar(x, H - 18, 90, 2, 1.0 - r.arm.rest as f32 / 42.0, 0xC8C0B0);
+        let flash = self.empty > 0 && self.empty % 8 < 4;
+        small("BOMBS", x, H - 13, if flash { RED } else { DIM });
+        for k in 0..r.hero.bombs.min(12) as i32 {
+            rectfill(x + 28 + k * 5, H - 12, 3, 5, 0xE07050FF);
+        }
+        small(&format!("{}  {}", r.depth, biome(r.depth).name), 8, 8, PAPER);
+        if let Some(b) = r.boss() {
+            small_mid(b.kind.kit().name, W / 2, 10, 0xFFB060);
+            bar(W / 2 - 110, 20, 220, 6, self.boss, 0x802018);
+            let n = (220.0 * (b.hp / b.most).clamp(0.0, 1.0)) as i32;
+            gradient(W / 2 - 110, 20, n, 6, 0xFFB070FF, 0xC04830FF, true);
+            for k in [1, 2] {
+                rectfill(W / 2 - 110 + 220 * k / 3, 20, 1, 6, 0x000000A0);
+            }
+        }
+        if let Some(u) = r.reach() {
+            let s = match u {
+                Use::Chest(_) => "E: OPEN",
+                Use::Spring => "E: DRINK",
+            };
+            small_mid(s, W / 2, H / 2 + 34, if tick % 40 < 28 { GOLD } else { PAPER });
+        }
+        if map {
+            self.map(r, W - 90, 8, 5, tick);
+        }
+        self.banner();
+        if let Some(cards) = &r.cards {
+            self.cards(r, cards, tick);
+        }
+    }
+
+    fn cross(&self, r: &Run) {
+        let (cx, cy) = (W / 2, H / 2);
+        let on = r.aim().1.is_some();
+        let c = if on { 0xFF9070F0 } else { 0xFFFFFFC0 };
+        let far = if r.hero.class == Class::Bow && r.arm.draw > 0.0 { 9 - (r.arm.draw * 6.0) as i32 } else if r.arm.act == Act::Ready { 3 } else { 5 };
+        for (x, y, w, h) in [(cx - far - 2, cy, 3, 1), (cx + far, cy, 3, 1), (cx, cy - far - 2, 1, 3), (cx, cy + far, 1, 3)] {
+            rectfill(x, y, w, h, c);
+        }
+        rectfill(cx, cy, 1, 1, c);
+        if r.hero.class == Class::Bow && r.arm.draw >= 1.0 {
+            rect(cx - 6, cy - 6, 13, 13, 0xFFE080B0);
+        }
+    }
+
+    fn over_foes(&self, r: &Run, scene: &Scene) {
+        for f in &r.foes {
+            if !f.awake || f.hp >= f.most || f.kind.boss() || (f.a.p - r.me.p).len() > 110.0 {
+                continue;
+            }
+            if let Some((x, y)) = scene.on_screen(f.a.p + V3::UP * (f.a.h + 4.0)) {
+                rectfill(x - 9, y, 18, 3, 0x000000A0);
+                rectfill(x - 8, y + 1, (16.0 * f.hp / f.most).ceil() as i32, 1, if f.kind == Kind::Guard { 0xA0B8D8FF } else { 0xFF6050FF });
+            }
+        }
+    }
+
+    /// Where the way down is.
+    fn way(&self, r: &Run, scene: &Scene, tick: u32) {
+        let to = r.layer.exit + V3::UP * 6.0;
+        if r.phase != Phase::Play || (to - r.me.p).flat().len() < 16.0 {
+            return;
+        }
+        let (rgb, s) = if r.sealed { (0xC890FF, "SEALED") } else { (GOLD, "DOWN") };
+        let bob = ((tick as f32 * 0.1).sin() * 2.0) as i32;
+        let at = scene.on_screen(to).filter(|p| (20..W - 20).contains(&p.0) && (40..H - 50).contains(&p.1));
+        match at {
+            Some((x, y)) => {
+                polyfill(&[[x - 4, y - 5 + bob], [x + 4, y - 5 + bob], [x, y + bob]], hexa(rgb, 200));
+                small_mid(&format!("{s} {:.0}", (to - r.me.p).len() / 7.0), x, y - 14 + bob, rgb);
+            }
+            None => {
+                let right = turn_to(r.yaw, (to - r.me.p).yaw()) > 0.0;
+                let x = if right { W - 12 } else { 12 };
+                let w = if right { 6 } else { -6 };
+                polyfill(&[[x, H / 2 - 5], [x + w, H / 2], [x, H / 2 + 5]], hexa(rgb, 200));
+                if right { small_right(s, x - 4, H / 2 - 3, rgb) } else { small(s, x + 5, H / 2 - 3, rgb); }
+            }
+        }
+    }
+
+    /// Both storeys, the one the player is on brighter.
+    fn map(&self, r: &Run, x: i32, y: i32, cell: i32, tick: u32) {
+        let up = r.me.p.y > 62.0;
+        let k = cell as f32 * 4.0 / 64.0;
+        let to = |p: V3| (x + (p.x * k) as i32, y + (p.z * k) as i32);
+        let wide = (256.0 * k) as i32;
+        rectfill(x - 3, y - 3, wide + 6, wide + 6, 0x14101CA0);
+        for (now, storey) in [(false, !up), (true, up)] {
+            for p in r.layer.rooms.iter().filter(|p| (p.f > 40) == storey) {
+                let (a, b) = (to(v3((p.cx - p.hx) as f32, 0.0, (p.cz - p.hz) as f32)), to(v3((p.cx + p.hx) as f32, 0.0, (p.cz + p.hz) as f32)));
+                let rgb = if p.kind == Room::Shrine && !r.drunk { 0x409070 } else { 0x686078 };
+                if now {
+                    rectfill(a.0, a.1, b.0 - a.0, b.1 - a.1, hex(rgb));
+                } else {
+                    rect(a.0, a.1, b.0 - a.0, b.1 - a.1, 0x50486060);
+                }
+            }
+            if now {
+                for &(a, b) in &r.layer.ways {
+                    let (Some(a), Some(b)) = (r.layer.rooms.get(a), r.layer.rooms.get(b)) else { continue };
+                    if (a.f > 40) == storey || (b.f > 40) == storey {
+                        let (a, b) = (to(a.mid()), to(b.mid()));
+                        line(a.0, a.1, b.0, b.1, 0x686078FF);
+                    }
+                }
+            }
+        }
+        for (p, open) in &r.chests {
+            if !open && (p.y > 62.0) == up {
+                let (x, y) = to(*p);
+                rectfill(x - 1, y - 1, 2, 2, hex(GOLD));
+            }
+        }
+        if !up || tick % 60 < 30 {
+            let (x, y) = to(r.layer.exit);
+            circ(x, y, 3, if r.sealed { 0xC890FFFF } else { 0xFFFFFFFF });
+        }
+        let (mx, my) = to(r.me.p);
+        let d = V3::looking(r.yaw, 0.0);
+        let at = |a: V3| [mx + a.x.round() as i32, my + a.z.round() as i32];
+        let s = v3(-d.z, 0.0, d.x);
+        polyfill(&[at(d * 5.0), at(s * 2.5 - d * 2.0), at(s * -2.5 - d * 2.0)], hex(PAPER));
+        small_mid(if up { "UPPER FLOOR" } else { "LOWER FLOOR" }, x + wide / 2, y + wide + 5, DIM);
+    }
+
+    fn cards(&self, r: &Run, cards: &[Boon; 3], tick: u32) {
+        rectfill(0, 0, W, H, 0x100C1890);
+        big("CHOOSE A BOON", W / 2, 44, 2, PAPER);
+        for (i, &b) in cards.iter().enumerate() {
+            let (x, y, w, h) = boon_card(i);
+            let (name, what, most) = b.text();
+            let has = r.hero.boons[b as usize];
+            let on = self.chosen == i;
+            panel(x, y, w, h);
+            rectfill(x + 1, y + 1, w - 2, 4, hex(tint(b)));
+            if on {
+                rect(x - 1, y - 1, w + 2, h + 2, hex(if tick % 30 < 20 { GOLD } else { PAPER }));
+            }
+            big(name, x + w / 2, y + 14, 1, tint(b));
+            let end = lines(what, x + w / 2, y + 30, w - 12, PAPER);
+            let y2 = (end + 5).max(y + 62);
+            if has > 0 {
+                small_mid(&format!("NOW {}", b.comes_to(has)), x + w / 2, y2, DIM);
+            }
+            small_mid(&b.comes_to(has + 1), x + w / 2, y2 + 11, GOLD);
+            for k in 0..most as i32 {
+                let c = if k < has as i32 { tint(b) } else if k == has as i32 { GOLD } else { 0x504858 };
+                rectfill(x + w / 2 - most as i32 * 4 + k * 8, y + h - 20, 6, 3, hex(c));
+            }
+            small_mid(&format!("{}", i + 1), x + w / 2, y + h - 11, DIM);
+        }
+        small_mid("1, 2, 3 OR ARROWS AND ENTER. TIME STANDS STILL", W / 2, 206, DIM);
+    }
+
+    pub fn hint(&self, s: &str) {
+        font(FONT_MICRO, 1);
+        let w = text_width(s);
+        rectfill(W / 2 - w / 2 - 6, H - 52, w + 12, 13, 0x14101CB0);
+        small_mid(s, W / 2, H - 49, PAPER);
+    }
+
+    pub fn title(&self, tick: u32, items: &[String], hover: usize, kept: &Kept) {
+        gradient(0, 0, W, 130, 0x100C18C0, 0x100C1800, true);
+        gradient(0, 140, W, 130, 0x100C1800, 0x100C18D0, true);
+        let word = "RUBBLE";
+        for (i, c) in word.chars().enumerate() {
+            let k = i as i32 - 3;
+            let lean = ((tick as f32 * 0.02 + i as f32 * 0.7).sin() * 1.5) as i32;
+            let (x, y) = (W / 2 + k * 42 + 21 - 34, 28 + lean + [0, 3, 1, 4, 0, 2][i]);
+            block(x, y, c, mix(0xB05838, 0xE8A050, i as f32 / 5.0));
+        }
+        big("3D", W / 2 + 134, 36, 4, 0x90D8F0);
+        small_mid("EVERYTHING BREAKS. DIG, BURN AND FLOOD YOUR WAY DOWN", W / 2, 84, PAPER);
+        menu(items, hover, 150, tick);
+        if kept.best > 0 {
+            let won = if kept.wins > 0 { format!(". THE HOLLOW KING FELL {} TIME{}", kept.wins, if kept.wins == 1 { "" } else { "S" }) } else { String::new() };
+            small_mid(&format!("DEEPEST LAYER: {}{won}", kept.best), W / 2, H - 26, GOLD);
+        }
+        small_mid("MOUSE OR ARROWS, CLICK OR ENTER", W / 2, H - 14, DIM);
+    }
+
+    pub fn classes(&self, hover: usize, tick: u32) {
+        rectfill(0, 0, W, H, 0x100C18B0);
+        big("WHO GOES DOWN?", W / 2, 20, 2, PAPER);
+        for (i, c) in CLASSES.iter().enumerate() {
+            let (x, y, w, h) = class_card(i);
+            let s = c.stats();
+            let on = i == hover;
+            panel(x, y, w, h);
+            if on {
+                rectfill(x + 1, y + 1, w - 2, h - 2, 0xF4ECDC18);
+                rect(x - 1, y - 1, w + 2, h + 2, hex(if tick % 30 < 20 { GOLD } else { PAPER }));
+            }
+            big(s.name, x + w / 2, y + 7, 1, if on { 0xFFFFFF } else { DIM });
+            weapon(*c, x + w / 2, y + 37, if on { 1.0 } else { 0.55 });
+            for (k, (v, most, rgb)) in [(s.hp, 95.0, 0xE85850), (s.speed - 40.0, 44.0, 0xE8E080), (s.damage / (s.windup + s.swing + s.recover) as f32, 0.75, 0xFFA060)].into_iter().enumerate() {
+                small(["LIFE", "PACE", "HARM"][k], x + 8, y + 58 + k as i32 * 8, DIM);
+                bar(x + 32, y + 60 + k as i32 * 8, w - 42, 2, v / most, rgb);
+            }
+        }
+        let s = CLASSES[hover].stats();
+        small_mid(s.blurb, W / 2, 226, PAPER);
+        small_mid(s.special, W / 2, 238, GOLD);
+        small_mid("ENTER OR CLICK TO GO DOWN, ESC TO GO BACK", W / 2, H - 14, DIM);
+    }
+
+    pub fn pause(&self, r: &Run, items: &[String], hover: usize, tick: u32) {
+        rectfill(0, 0, W, H, 0x100C18B8);
+        big("PAUSED", W / 2, 14, 2, PAPER);
+        menu(items, hover, 40, tick);
+        self.map(r, 14, 20, 6, tick);
+        // What one has so far, and what it comes to.
+        let mut y = 20;
+        for b in BOONS {
+            let n = r.hero.boons[b as usize];
+            if n > 0 {
+                small_right(b.text().0, W - 84, y, tint(b));
+                small(&b.comes_to(n), W - 80, y, PAPER);
+                y += 9;
+            }
+        }
+        let keys = [
+            ("W A S D, MOUSE", "RUN AND LOOK"), ("SPACE", "JUMP, OFF WALLS TOO"), ("SHIFT", "DODGE: NOTHING HITS YOU"),
+            ("LEFT CLICK", r.hero.class.stats().blurb), ("RIGHT CLICK", r.hero.class.stats().special), ("Q / E", "BOMB / OPEN, DRINK, CHOOSE BOONS"), ("V / TAB", "THROUGH YOUR OWN EYES / MAP"),
+        ];
+        for (i, (a, b)) in keys.iter().enumerate() {
+            let y = 172 + i as i32 * 10;
+            small_right(a, 150, y, GOLD);
+            small(b, 160, y, PAPER);
+        }
+        small_mid(&format!("{}, LEVEL {}, {} KILLS, {}", r.hero.class.stats().name, r.hero.level, r.hero.kills, clock(r.hero.time)), W / 2, H - 14, DIM);
+    }
+
+    pub fn dead(&self, r: &Run, t: u32) {
+        let k = (t as f32 / 60.0).min(1.0);
+        rectfill(0, 0, W, H, 0x20080800 | (k * 130.0) as u32);
+        if t > 40 {
+            big("YOU ARE RUBBLE", W / 2, 84, 3, RED);
+            small_mid(&format!("{} DID IT, ON LAYER {}, {}", r.why, r.depth, biome(r.depth).name), W / 2, 120, PAPER);
+            small_mid(&format!("{}, LEVEL {}, {} KILLS, {}", r.hero.class.stats().name, r.hero.level, r.hero.kills, clock(r.hero.time)), W / 2, 132, DIM);
+        }
+        if t > 80 {
+            small_mid("ENTER OR CLICK TO START AGAIN, ESC FOR THE TITLE", W / 2, 156, GOLD);
+        }
+    }
+
+    pub fn won(&self, r: &Run, t: u32) {
+        if t < 90 {
+            return;
+        }
+        rectfill(0, 0, W, H, 0x100C1800 | ((t - 90).min(50) * 3));
+        big("THE COURT IS EMPTY", W / 2, 62, 2, GOLD);
+        small_mid("THE HOLLOW KING IS A HEAP OF BONES, AND ALL ABOVE HIM IS RUBBLE", W / 2, 92, PAPER);
+        small_mid(&format!("{}, LEVEL {}, {} KILLS, {}", r.hero.class.stats().name, r.hero.level, r.hero.kills, clock(r.hero.time)), W / 2, 106, DIM);
+        if t > 150 {
+            small_mid("ENTER: LEAVE WITH THE CROWN", W / 2, 134, GOLD);
+            small_mid(&format!("E: GO DEEPER. BELOW LAYER {LAST} IT NEVER ENDS"), W / 2, 146, 0xC890FF);
+        }
+    }
+
+    pub fn curtain(&self, k: f32, depth: u32, tick: u32) {
+        rectfill(0, 0, W, H, 0x0C0A1200 | (k.clamp(0.0, 1.0) * 255.0) as u32);
+        if k > 0.6 {
+            big(&format!("LAYER {depth}"), W / 2, H / 2 - 24, 3, PAPER);
+            small_mid(biome(depth).name, W / 2, H / 2 + 8, GOLD);
+            for i in 0..3 {
+                let on = tick / 12 % 3 == i;
+                rectfill(W / 2 - 10 + i as i32 * 8, H / 2 + 24, 4, 4, if on { 0xFFD060FF } else { 0x504858FF });
+            }
+        }
+    }
+}
+
+fn hexa(rgb: u32, a: u32) -> u32 {
+    rgb << 8 | a
+}
+
+/// A letter on a block with a piece missing.
+fn block(x: i32, y: i32, c: char, rgb: u32) {
+    rectfill(x - 16, y - 1, 37, 40, 0x00000070);
+    rectfill(x - 18, y - 4, 37, 40, hex(rgb));
+    for k in 0..12i32 {
+        let h = hash(k, c as i32, 3);
+        let (a, b) = ((h & 31) as i32 / 4 * 4, (h >> 8 & 31) as i32 / 4 * 4);
+        rectfill(x - 18 + a + 2, y - 4 + b + 2, 4, 4, hex(mix(rgb, if h & 0x10000 == 0 { 0 } else { 0xFFFFFF }, 0.14)));
+    }
+    rect(x - 18, y - 4, 37, 40, 0xFFF0D080);
+    font(FONT_8X8, 4);
+    text(&c.to_string(), x - 14, y + 2, 0x281410FF);
+}
+
+/// A weapon, large enough to be known by.
+fn weapon(c: Class, x: i32, y: i32, k: f32) {
+    let p = |a: i32, b: i32, w: i32, h: i32, rgb: u32| rectfill(x + a, y + b, w, h, hex(mix(0x202028, rgb, k)));
+    match c {
+        Class::Sword => {
+            for i in 0..10 {
+                p(-4 + i * 2, 8 - i * 2 - 2, 3, 3, 0xD8E4F0);
+            }
+            p(-9, 2, 3, 3, 0xD8A840);
+            p(-6, 5, 3, 3, 0xD8A840);
+            p(-3, 8, 3, 3, 0xD8A840);
+            p(-9, 8, 4, 4, 0x8A5A30);
+        }
+        Class::Dagger => {
+            for i in 0..5 {
+                p(-1 + i * 2, 2 - i * 2, 3, 3, 0xD8E4F0);
+            }
+            p(-5, 1, 3, 3, 0x9060C0);
+            p(-2, 4, 3, 3, 0x9060C0);
+            p(-7, 6, 4, 4, 0x6A4A30);
+        }
+        Class::Hammer => {
+            for i in 0..9 {
+                p(-9 + i * 2, 9 - i * 2, 3, 3, 0x9C6838);
+            }
+            p(1, -14, 13, 6, 0xA0A8B8);
+            p(8, -8, 6, 6, 0x788090);
+        }
+        Class::Bow => {
+            for (i, w) in [0, 3, 5, 6, 6, 5, 3, 0].into_iter().enumerate() {
+                p(-4 + w, -12 + i as i32 * 3, 3, 3, 0x9C6838);
+            }
+            p(-4, -12, 1, 24, 0xE8E0D0);
+            p(-10, -1, 18, 1, 0xE8E0D0);
+        }
+        Class::Staff => {
+            for i in 0..9 {
+                p(-9 + i * 2, 9 - i * 2, 3, 3, 0x7A5A8A);
+            }
+            p(7, -13, 7, 7, 0xFF8030);
+            p(9, -11, 3, 3, 0xFFF0C0);
+        }
+        Class::Pick => {
+            for i in 0..9 {
+                p(-9 + i * 2, 9 - i * 2, 3, 3, 0x9C6838);
+            }
+            for (i, d) in [(-6, 0), (-3, -2), (0, -3), (3, -3), (6, -2), (9, 1), (11, 4)] {
+                p(i, -8 + d, 4, 3, 0xB0B8C8);
+            }
+        }
+    }
+}
+
+fn menu(items: &[String], hover: usize, top: i32, tick: u32) {
+    for (i, s) in items.iter().enumerate() {
+        let y = top + i as i32 * MENU;
+        let on = i == hover;
+        if on {
+            rectfill(W / 2 - 96, y - 4, 192, MENU - 1, 0xF4ECDC30);
+            let k = (tick / 12 % 2) as i32;
+            polyfill(&[[W / 2 - 90 + k, y - 1], [W / 2 - 85 + k, y + 3], [W / 2 - 90 + k, y + 7]], hex(GOLD));
+        }
+        big(s, W / 2, y, 1, if on { 0xFFFFFF } else { DIM });
+    }
+}
+
+/// Which line of a menu is here.
+pub fn menu_at(x: i32, y: i32, top: i32, n: usize) -> Option<usize> {
+    let k = (y - top + 4).div_euclid(MENU);
+    ((W / 2 - 96..W / 2 + 96).contains(&x) && k >= 0 && (k as usize) < n).then_some(k as usize)
+}
+
+type Area = (i32, i32, i32, i32);
+
+pub fn within((x, y, w, h): Area, p: (i32, i32)) -> bool {
+    (x..x + w).contains(&p.0) && (y..y + h).contains(&p.1)
+}
+pub fn class_card(n: usize) -> Area {
+    (31 + (n as i32 % 3) * 142, 44 + (n as i32 / 3) * 90, 134, 84)
+}
+pub fn boon_card(n: usize) -> Area {
+    (54 + n as i32 * 127, 72, 118, 124)
+}

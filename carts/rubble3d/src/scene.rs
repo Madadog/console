@@ -1,0 +1,916 @@
+//! Draws the layer, who is in it, and what flies about.
+
+use crate::arms::*;
+use crate::art::{self, mix};
+use crate::bodies::*;
+use crate::cells::*;
+use crate::figure::{self, Figure, Role};
+use crate::foes::{Kind, Move, State, KINDS};
+use crate::gen::biome;
+use crate::light::*;
+use crate::maths::*;
+use crate::mesh;
+use crate::player::Act;
+use crate::run::*;
+use crate::shots::*;
+use crate::site::*;
+use crate::stuff::*;
+use amigo_sdk::d3::{Corner, Mat4, Place, Stamp};
+use amigo_sdk::*;
+use std::collections::HashMap;
+
+pub const W: i32 = 480;
+pub const H: i32 = 270;
+/// How much of the height is seen at a distance of 1.
+const LENS: f32 = 0.74;
+/// Beyond this all is fog.
+const FAR: f32 = 176.0;
+
+struct Kept {
+    corners: Vec<Corner>,
+    version: u32,
+}
+
+impl Kept {
+    fn new(corners: Vec<Corner>) -> Kept {
+        Kept { corners, version: d3::fresh() }
+    }
+    fn draw(&self, flags: u32) {
+        if !self.corners.is_empty() {
+            d3::mesh(&self.corners, self.version, flags);
+        }
+    }
+    fn draw_at(&self, places: &[Place], flags: u32) {
+        if !self.corners.is_empty() && !places.is_empty() {
+            d3::meshes(&self.corners, self.version, places, flags);
+        }
+    }
+}
+
+/// A figure, and a mesh for each of its parts.
+struct Cast {
+    figure: Figure,
+    parts: Vec<Kept>,
+}
+
+impl Cast {
+    fn new(figure: Figure) -> Cast {
+        let parts = figure.parts.iter().map(|p| {
+            let [nx, ny, nz] = p.size;
+            let mut out = Vec::new();
+            let at = |x: i32, y: i32, z: i32| p.vox[(y as usize * nz + z as usize) * nx + x as usize];
+            mesh::inked([nx, ny, nz], at, [0; 3], &mut out);
+            Kept::new(out)
+        }).collect();
+        Cast { figure, parts }
+    }
+}
+
+/// Dust, smoke and light: a soft round picture that turns to the eye.
+struct Puff {
+    p: V3,
+    v: V3,
+    size: f32,
+    grow: f32,
+    rgb: u32,
+    life: f32,
+    whole: f32,
+    kind: usize,
+}
+
+struct Chip {
+    p: V3,
+    v: V3,
+    size: f32,
+    rgb: u32,
+    life: f32,
+    fall: f32,
+}
+
+struct Flash {
+    p: V3,
+    rgb: u32,
+    power: f32,
+    reach: f32,
+}
+
+/// A number that rises from whoever was hit.
+pub struct Pop {
+    pub p: V3,
+    pub n: f32,
+    pub t: u32,
+    pub twice: bool,
+}
+
+pub struct Scene {
+    atlas: Vec<u8>,
+    atlas_version: u32,
+    hard: Vec<Kept>,
+    clear: Vec<Kept>,
+    /// Chunks to be made again: 1 for their light, 2 because they changed.
+    due: Vec<u8>,
+    /// Bodies by number, with how many cells they had.
+    bodies: HashMap<u32, (usize, Kept)>,
+    light: Light,
+    heroes: Vec<Cast>,
+    foes: Vec<Cast>,
+    chest: Kept,
+    lid: Kept,
+    heart: Kept,
+    arrow: Kept,
+    bomb: Kept,
+    bone: Kept,
+    chips: Vec<Chip>,
+    puffs: Vec<Puff>,
+    flashes: Vec<Flash>,
+    pub pops: Vec<Pop>,
+    soft: Vec<Corner>,
+    stamps: Vec<Stamp>,
+    haze: Vec<Stamp>,
+    view: Mat4,
+    eye: V3,
+    right: V3,
+    up: V3,
+    ahead: V3,
+    tick: u32,
+    rng: Rng,
+    /// How much of the layer has been made, 0 to 1.
+    pub ready: f32,
+}
+
+fn v(a: V3) -> [f32; 3] {
+    a.arr()
+}
+
+fn boxes(all: &[([f32; 3], [f32; 3], u32)]) -> Kept {
+    let mut o = Vec::new();
+    for &(lo, size, rgb) in all {
+        let mut one = Vec::new();
+        mesh::inked([1, 1, 1], |_, _, _| rgb | 1 << 24, [0; 3], &mut one);
+        for c in &mut one {
+            for k in 0..3 {
+                c.at[k] = c.at[k] * size[k] + lo[k];
+            }
+        }
+        o.extend(one);
+    }
+    Kept::new(o)
+}
+
+/// Of rows of letters: a layer of cells each.
+fn heart() -> Kept {
+    let rows = ["..#.#..", ".#####.", ".#####.", "..###..", "...#..."];
+    let at = |x: i32, y: i32, _: i32| {
+        let c = rows[4 - y as usize].as_bytes()[x as usize];
+        if c == b'#' { if x == 2 && y == 3 { 0xFFFFB0B0 } else { 0x1E83848 } } else { 0 }
+    };
+    let mut o = Vec::new();
+    mesh::inked([7, 5, 2], |x, y, z| at(x, y, z) & 0x1FFFFFF, [0; 3], &mut o);
+    for c in &mut o {
+        c.at = [c.at[0] - 3.5, c.at[1] - 2.0, c.at[2] - 1.0];
+    }
+    Kept::new(o)
+}
+
+fn place(m: &M3, at: V3, rgba: u32) -> Place {
+    Place { x: v(m.0[0]), y: v(m.0[1]), z: v(m.0[2]), at: v(at), rgba }
+}
+
+/// Axes of something that points along `d`, its own -z.
+fn along(d: V3, k: f32) -> M3 {
+    let r = d.cross(if d.y.abs() > 0.99 { v3(1.0, 0.0, 0.0) } else { V3::UP }).unit();
+    M3([r * k, r.cross(d) * k, d * -k])
+}
+
+impl Scene {
+    pub fn new() -> Scene {
+        Scene {
+            atlas: art::atlas(),
+            atlas_version: d3::fresh(),
+            hard: Vec::new(),
+            clear: Vec::new(),
+            due: Vec::new(),
+            bodies: HashMap::new(),
+            light: Light::new(),
+            heroes: CLASSES.iter().map(|&c| Cast::new(figure::hero(c))).collect(),
+            foes: KINDS.iter().map(|&k| Cast::new(figure::foe(k))).collect(),
+            chest: boxes(&[
+                ([-4.0, 0.0, -3.0], [8.0, 4.0, 6.0], 0x8A5A30), ([-4.3, 0.0, -3.3], [1.2, 4.2, 6.6], 0xD8A840), ([3.1, 0.0, -3.3], [1.2, 4.2, 6.6], 0xD8A840),
+                ([-3.0, 3.0, -2.0], [6.0, 1.1, 4.0], 0x2A1A10),
+            ]),
+            lid: boxes(&[
+                ([-4.0, 0.0, -6.0], [8.0, 2.4, 6.0], 0x9C6838), ([-4.3, 0.0, -6.3], [1.2, 2.7, 6.6], 0xE8B848), ([3.1, 0.0, -6.3], [1.2, 2.7, 6.6], 0xE8B848),
+                ([-0.8, -1.0, -6.6], [1.6, 2.2, 1.0], 0xFFE080),
+            ]),
+            heart: heart(),
+            arrow: boxes(&[([-0.25, -0.25, -1.0], [0.5, 0.5, 8.0], 0xC8A878), ([-0.5, -0.5, -2.4], [1.0, 1.0, 1.6], 0xD8E0E8), ([-0.8, -0.1, 5.4], [1.6, 0.2, 1.8], 0xE84848), ([-0.1, -0.8, 5.4], [0.2, 1.6, 1.8], 0xE84848)]),
+            bomb: boxes(&[([-1.5, -1.5, -1.5], [3.0, 3.0, 3.0], 0x302C38), ([-0.5, 1.5, -0.5], [1.0, 1.0, 1.0], 0xC8A060), ([-1.6, -0.5, -1.6], [3.2, 0.8, 3.2], 0xC03A28)]),
+            bone: boxes(&[([-0.6, -0.6, -2.5], [1.2, 1.2, 5.0], 0xEAE3CC), ([-1.2, -0.7, -3.4], [2.4, 1.4, 1.4], 0xEAE3CC), ([-1.2, -0.7, 2.0], [2.4, 1.4, 1.4], 0xEAE3CC)]),
+            chips: Vec::new(),
+            puffs: Vec::new(),
+            flashes: Vec::new(),
+            pops: Vec::new(),
+            soft: Vec::new(),
+            stamps: Vec::new(),
+            haze: Vec::new(),
+            view: Mat4::IDENTITY,
+            eye: V3::ZERO,
+            right: V3::ZERO,
+            up: V3::UP,
+            ahead: V3::ZERO,
+            tick: 0,
+            rng: Rng::new(11),
+            ready: 0.0,
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.hard = (0..CHUNKS).map(|_| Kept::new(Vec::new())).collect();
+        self.clear = (0..CHUNKS).map(|_| Kept::new(Vec::new())).collect();
+        self.due = vec![2; CHUNKS];
+        self.bodies.clear();
+        self.light = Light::new();
+        self.chips.clear();
+        self.puffs.clear();
+        self.flashes.clear();
+        self.pops.clear();
+        self.ready = 0.0;
+    }
+
+    /// Makes the meshes of what has changed, the nearest first. True once all of
+    /// the layer has been made for the first time.
+    pub fn refresh(&mut self, r: &mut Run) -> bool {
+        let w = &mut r.site.w;
+        if self.ready < 1.0 {
+            // At first nobody sees it: so much a tick as fits in one.
+            let n = (self.ready * 100.0).round() as usize;
+            let part = |n: usize, of: usize| n * CHUNKS / of..(n + 1) * CHUNKS / of;
+            match n {
+                0..=9 => part(n, 10).for_each(|k| self.light.look(w, k)),
+                10..=29 => {
+                    self.light.work(24);
+                    if !self.light.settled() {
+                        self.ready = (self.ready + 0.01).min(0.28);
+                        return false;
+                    }
+                    self.ready = 0.3;
+                    return false;
+                }
+                _ => {
+                    let mut left = 90_000i32;
+                    for k in 0..CHUNKS {
+                        if self.due[k] != 0 && left > 0 {
+                            left -= 1500 + self.make(w, k) as i32 * 2;
+                        }
+                    }
+                    let still = self.due.iter().filter(|&&d| d != 0).count();
+                    self.ready = 0.3 + 0.69 * (1.0 - still as f32 / CHUNKS as f32);
+                    if still == 0 {
+                        self.ready = 1.0;
+                        w.dirty.fill(false);
+                    }
+                    return still == 0;
+                }
+            }
+            self.ready = ((n + 1) as f32 * 0.01).max(self.ready);
+            return false;
+        }
+        for k in 0..CHUNKS {
+            if w.dirty[k] {
+                self.due[k] = 2;
+            }
+        }
+        for k in self.light.work(10) {
+            self.due[k] = self.due[k].max(1);
+        }
+        let eye = self.eye;
+        let far = |k: usize| (low(chunk_at(k)) + v3(8.0, 8.0, 8.0) - eye).len();
+        // Whatever broke is made at once, if it is near. What is merely lit
+        // another way can wait.
+        let mut todo: Vec<(f32, usize)> = (0..CHUNKS).filter(|&k| self.due[k] != 0).map(|k| (far(k) + if self.due[k] == 1 { 90.0 } else { 0.0 }, k)).collect();
+        todo.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut left = 26_000i32;
+        for (d, k) in todo {
+            if left <= 0 && d > 40.0 || left < -50_000 {
+                break;
+            }
+            // Sand that runs a long way off is made anew now and then.
+            if d > 70.0 && self.due[k] == 2 && (self.tick as usize + k) % (d as usize / 16) != 0 {
+                continue;
+            }
+            if self.due[k] == 2 {
+                self.light.look(w, k);
+                w.dirty[k] = false;
+            }
+            left -= 1500 + self.make(w, k) as i32 * 2;
+        }
+        let list = &r.site.bodies.list;
+        self.bodies.retain(|id, _| list.iter().any(|b| b.id == *id));
+        for b in list {
+            let n = b.cells.len();
+            if self.bodies.get(&b.id).is_none_or(|k| k.0 != n) {
+                self.bodies.insert(b.id, (n, Kept::new(mesh::body(b))));
+            }
+        }
+        false
+    }
+
+    fn make(&mut self, w: &Cells, k: usize) -> usize {
+        self.due[k] = 0;
+        let (hard, clear) = mesh::chunk(w, &self.light, k);
+        let n = hard.len() + clear.len();
+        self.hard[k] = Kept::new(hard);
+        self.clear[k] = Kept::new(clear);
+        n
+    }
+
+    // ---------------------------------------------------------- what flies about
+
+    fn puff(&mut self, p: V3, v: V3, size: f32, grow: f32, rgb: u32, life: f32, kind: usize) {
+        if self.puffs.len() < 260 {
+            let v = v + self.rng.ball() * size * 0.5;
+            self.puffs.push(Puff { p, v, size, grow, rgb, life, whole: life, kind });
+        }
+    }
+
+    fn burst(&mut self, p: V3, n: u32, rgb: u32, speed: f32, size: f32) {
+        for _ in 0..n {
+            let v = self.rng.ball() * speed + V3::UP * speed * 0.4;
+            let size = size * self.rng.between(0.6, 1.2);
+            self.chips.push(Chip { p, v, size, rgb, life: self.rng.between(0.35, 0.9), fall: GRAVITY });
+        }
+    }
+
+    pub fn tick(&mut self, r: &mut Run) {
+        self.tick += 1;
+        for (m, p, v) in std::mem::take(&mut r.site.crumbs) {
+            if self.chips.len() > 500 || (p - self.eye).len() > 170.0 {
+                continue;
+            }
+            let k = self.rng.f();
+            let rgb = mix(info(m).dark, info(m).light, k);
+            let (v, size) = (v + self.rng.ball() * 16.0, self.rng.between(0.3, 0.6));
+            self.chips.push(Chip { p, v, size, rgb, life: 1.3, fall: GRAVITY });
+            if self.rng.chance(0.12) {
+                self.puff(p, v * 0.1, 2.0, 6.0, mix(rgb, 0xB0A8A0, 0.5), 0.7, art::SMOKY);
+            }
+        }
+        let w = &r.site.w;
+        for b in &mut self.chips {
+            b.life -= DT;
+            b.v.y -= b.fall * DT;
+            let to = b.p + b.v * DT;
+            if b.fall > 0.0 && w.solid(to) {
+                b.v = v3(b.v.x * 0.5, b.v.y.abs() * 0.3, b.v.z * 0.5);
+                b.life -= 0.04;
+            } else {
+                b.p = to;
+            }
+        }
+        self.chips.retain(|b| b.life > 0.0);
+        for p in &mut self.puffs {
+            p.life -= DT;
+            p.p += p.v * DT;
+            p.v = p.v * 0.96;
+            p.size += p.grow * DT;
+        }
+        self.puffs.retain(|p| p.life > 0.0);
+        self.flashes.iter_mut().for_each(|f| f.power *= 0.86);
+        self.flashes.retain(|f| f.power > 0.1);
+        for p in &mut self.pops {
+            p.t += 1;
+            p.p.y += 0.22 / (1.0 + p.t as f32 * 0.06);
+        }
+        self.pops.retain(|p| p.t < 45);
+        for i in 0..r.shots.len() {
+            let s = &r.shots[i];
+            if s.stuck.is_some() || self.puffs.len() > 200 {
+                continue;
+            }
+            let (p, v) = (s.p, s.v * -0.05);
+            match s.kind {
+                Shell::Bolt(e) => {
+                    self.puff(p, v, 2.2, -4.0, e.rgb(), 0.3, art::GLOW);
+                    if self.tick % 2 == 0 {
+                        self.burst(p, 1, e.rgb(), 8.0, 0.35);
+                    }
+                }
+                Shell::Fire | Shell::Slag => self.puff(p, v, 2.6, -4.0, 0xFF8030, 0.35, art::GLOW),
+                Shell::Bomb if s.age % 5 == 0 => self.burst(p + V3::UP * 2.5, 1, 0xFFE080, 14.0, 0.25),
+                Shell::Arrow if s.lit => self.puff(p, v, 1.6, -3.0, 0xFF9030, 0.25, art::GLOW),
+                _ => {}
+            }
+        }
+        for f in &r.foes {
+            if f.burn > 0 && self.tick % 5 == 0 {
+                let p = f.a.mid() + self.rng.ball() * f.a.r;
+                self.puffs.push(Puff { p, v: V3::UP * 14.0, size: 2.2, grow: -2.5, rgb: 0xFF7020, life: 0.5, whole: 0.5, kind: art::GLOW });
+            }
+            if f.chill > 0 && self.tick % 9 == 0 {
+                let p = f.a.mid() + self.rng.ball() * f.a.r;
+                self.puffs.push(Puff { p, v: V3::UP * -5.0, size: 1.4, grow: -1.0, rgb: 0xA0E0FF, life: 0.6, whole: 0.6, kind: art::GLOW });
+            }
+        }
+        if r.arm.burn > 0 && self.tick % 4 == 0 {
+            let p = r.me.mid() + self.rng.ball() * 3.0;
+            self.puff(p, V3::UP * 14.0, 1.8, -2.0, 0xFF7020, 0.45, art::GLOW);
+        }
+        // Where the ceiling comes down soon.
+        for o in &r.omens {
+            if self.tick % 2 == 0 {
+                let p = o.p + V3::UP * self.rng.between(10.0, 40.0) + self.rng.ball().flat() * 3.0;
+                self.chips.push(Chip { p, v: V3::ZERO, size: 0.35, rgb: 0xA8A0A0, life: 0.8, fall: GRAVITY });
+            }
+        }
+        // The spring, until it has been drunk from.
+        if let (Some(p), false, 0) = (r.layer.shrine, r.drunk, self.tick % 9) {
+            let p = p + self.rng.ball() * 6.0 + V3::UP * 4.0;
+            self.puff(p, V3::UP * 9.0, 0.9, -0.5, 0x80FFC0, 1.2, art::GLOW);
+        }
+        if r.phase == Phase::Play && !r.sealed && self.tick % 6 == 0 {
+            // And the way down breathes.
+            let a = self.rng.between(0.0, 6.28);
+            let p = r.layer.exit + v3(a.cos(), 0.0, a.sin()) * 10.0;
+            if (p - self.eye).len() < 170.0 {
+                self.puff(p, V3::UP * 12.0, 1.6, -0.8, 0xB070FF, 1.2, art::GLOW);
+            }
+        }
+    }
+
+    pub fn cue(&mut self, r: &Run, c: &Cue) {
+        match *c {
+            Cue::Stir(Stir::Blast(p, k)) => {
+                self.flashes.push(Flash { p: p + V3::UP * 2.0, rgb: 0xFFB060, power: 14.0, reach: k * 5.0 });
+                self.puff(p, V3::ZERO, k * 1.1, 30.0, 0xFFE0A0, 0.2, art::GLOW);
+                self.puff(p, V3::ZERO, k * 0.4, 110.0, 0xFFD0A0, 0.3, art::RING);
+                for _ in 0..10 {
+                    let d = self.rng.ball();
+                    let rgb = if self.rng.chance(0.4) { 0xFF9040 } else { 0x504840 };
+                    self.puff(p + d * k * 0.4, d * 30.0 + V3::UP * 8.0, k * 0.36, 9.0, rgb, 0.9, art::SMOKY);
+                }
+                self.burst(p, 22, 0xFFB040, k * 7.0, 0.5);
+            }
+            Cue::Stir(Stir::Thud(p, m, speed, _)) => {
+                let n = ((m * speed / 9000.0).cbrt() * 1.6) as u32;
+                for _ in 0..n.min(9) {
+                    let d = self.rng.ball().flat();
+                    self.puff(p + d * (n as f32 * 1.3), d * 14.0, 2.0 + n as f32 * 0.5, 8.0, 0x908880, 0.9, art::SMOKY);
+                }
+            }
+            Cue::Stir(Stir::Loose(p, n)) => {
+                for _ in 0..(n / 160).clamp(1, 12) {
+                    let d = self.rng.ball() * (n as f32).cbrt() * 0.6;
+                    self.puff(p + d, V3::ZERO, 3.0, 7.0, 0x988F88, 1.0, art::SMOKY);
+                }
+            }
+            Cue::Stir(Stir::Broke(p, m, n)) if n > 40 => {
+                let rgb = mix(info(m).light, 0xA0A0A0, 0.4);
+                for _ in 0..(n / 60).clamp(1, 6) {
+                    let d = self.rng.ball() * 4.0;
+                    self.puff(p + d, d, 3.0, 8.0, rgb, 0.7, art::SMOKY);
+                }
+            }
+            Cue::Hit(p, n, twice) => {
+                self.burst(p, if twice { 12 } else { 7 }, if twice { 0xFFE060 } else { 0xFFF0D0 }, 45.0, 0.4);
+                self.puff(p, V3::ZERO, 3.5, 8.0, 0xFFF8E0, 0.12, art::GLOW);
+                if self.pops.len() < 40 {
+                    self.pops.push(Pop { p: p + V3::UP * 6.0 + self.rng.ball() * 3.0, n, t: 0, twice });
+                }
+            }
+            Cue::Clang(p) => {
+                self.burst(p, 9, 0xFFF0A0, 60.0, 0.3);
+                self.puff(p, V3::ZERO, 2.5, 6.0, 0xFFFFFF, 0.1, art::GLOW);
+            }
+            Cue::Slain(p, k) => {
+                let k = k.kit().r;
+                self.burst(p, 20, 0xFFE8C0, 60.0, 0.5);
+                self.puff(p, V3::ZERO, k, 40.0, 0xFFFFFF, 0.25, art::RING);
+                self.puff(p, V3::UP * 10.0, k, 8.0, 0xB090D0, 0.6, art::SMOKY);
+            }
+            Cue::Slam(p) => {
+                self.puff(p, V3::ZERO, 4.0, 70.0, 0xFFF0D0, 0.25, art::RING);
+                for _ in 0..5 {
+                    let d = self.rng.ball().flat() * 20.0;
+                    self.puff(p, d, 3.0, 8.0, 0x988F88, 0.7, art::SMOKY);
+                }
+            }
+            Cue::Dash => {
+                for k in 0..4 {
+                    self.puff(r.me.p + V3::UP * (2.0 + 3.0 * k as f32), V3::ZERO, 2.4, 3.0, 0xC8C0D0, 0.35, art::SMOKY);
+                }
+            }
+            Cue::Land(v) if v > 60.0 => {
+                for _ in 0..4 {
+                    let d = self.rng.ball().flat() * 18.0;
+                    self.puff(r.me.p, d, 1.6, 5.0, 0x989088, 0.5, art::SMOKY);
+                }
+            }
+            Cue::Chest(p) => {
+                self.burst(p + V3::UP * 5.0, 26, 0xFFD060, 50.0, 0.4);
+                self.flashes.push(Flash { p: p + V3::UP * 8.0, rgb: 0xFFE080, power: 6.0, reach: 60.0 });
+            }
+            Cue::Level => {
+                self.puff(r.me.mid(), V3::ZERO, 5.0, 60.0, 0xFFE080, 0.4, art::RING);
+                self.flashes.push(Flash { p: r.me.mid(), rgb: 0xFFE080, power: 5.0, reach: 60.0 });
+            }
+            Cue::Heal(_) | Cue::Drink => {
+                for _ in 0..7 {
+                    let p = r.me.mid() + self.rng.ball() * 5.0;
+                    self.puff(p, V3::UP * 14.0, 1.2, -1.0, 0x70FF90, 0.7, art::GLOW);
+                }
+            }
+            Cue::Wake(p, k) => self.puff(p + V3::UP * k.kit().h, V3::UP * 6.0, 1.6, 2.0, 0xFF5040, 0.5, art::GLOW),
+            Cue::Fizz(p) => self.puff(p, V3::ZERO, 2.0, 7.0, 0xD8D0E0, 0.25, art::GLOW),
+            Cue::Unsealed => {
+                let p = r.layer.exit;
+                self.puff(p, V3::ZERO, 8.0, 90.0, 0xC070FF, 0.6, art::RING);
+                self.burst(p, 60, 0xC890FF, 70.0, 0.6);
+            }
+            _ => {}
+        }
+        self.chips.truncate(800);
+    }
+
+    pub fn on_screen(&self, p: V3) -> Option<(i32, i32)> {
+        let c = self.view.apply(v(p));
+        (c[3] > 0.3).then(|| ((W as f32 * 0.5 * (1.0 + c[0] / c[3])) as i32, (H as f32 * 0.5 * (1.0 - c[1] / c[3])) as i32))
+    }
+
+    // ------------------------------------------------------------------ drawing
+
+    /// What something there is multiplied by to be lit as its surroundings are.
+    fn shade(&self, p: V3) -> u32 {
+        // Never so bright that a lantern on top of it is too much.
+        let c = self.light.on(p, V3::UP) * 1.1 + v3(0.06, 0.06, 0.07);
+        let most = c.x.max(c.y).max(c.z);
+        colour(c * (0.72 / most.max(0.72)), 255)
+    }
+
+    pub fn draw(&mut self, r: &Run) {
+        let fog = mix(biome(r.depth).fog, 0, 0.35);
+        cls(hex(fog));
+        if self.ready < 1.0 {
+            return;
+        }
+        let t = self.tick as f32;
+        let shake = |a: f32, b: f32| ((t * a).sin() + (t * b).sin()) * r.shake;
+        self.eye = r.eye() + v3(shake(1.9, 2.7), shake(2.3, 3.1), shake(2.1, 1.7)) * 0.28;
+        let (mut yaw, mut pitch) = (r.yaw + shake(2.2, 1.3) * 0.004, r.pitch + shake(1.7, 2.9) * 0.004);
+        if let Phase::Dead(t) = r.phase {
+            // From above, on what is left.
+            let k = (t as f32 / 60.0).min(1.0);
+            self.eye = r.me.p + V3::UP * (12.0 + 26.0 * k) - V3::looking(r.yaw, 0.0) * (30.0 - 8.0 * k);
+            if let Some(h) = r.site.w.cast(r.me.mid(), (self.eye - r.me.mid()).unit(), (self.eye - r.me.mid()).len()) {
+                self.eye = r.me.mid() + (self.eye - r.me.mid()).unit() * (h.t - 1.0).max(0.0);
+            }
+            let d = r.me.mid() - self.eye;
+            (yaw, pitch) = (d.yaw(), d.unit().y.asin());
+        }
+        let lens = Mat4::perspective(LENS, W as f32 / H as f32, 0.7, 420.0);
+        self.view = lens.then_first(&Mat4::eye(v(self.eye), yaw, pitch));
+        self.right = V3::looking(yaw + std::f32::consts::FRAC_PI_2, 0.0);
+        self.ahead = V3::looking(yaw, pitch);
+        self.up = self.right.cross(self.ahead);
+        d3::image(&Image::new(&self.atlas, 32, art::SIDE as i32, art::SIDE as i32), self.atlas_version);
+        d3::view(&self.view);
+        d3::ambient(0xFFFFFF, 0xFFFFFF);
+        d3::fog(fog, 50.0, FAR);
+        d3::model(&Mat4::IDENTITY);
+        self.lights(r);
+        let row = |i: usize| v3(self.view.0[i], self.view.0[4 + i], self.view.0[8 + i]);
+        let edges = [row(3) + row(0), row(3) - row(0), row(3) + row(1), row(3) - row(1)].map(V3::unit);
+        let (eye, ahead) = (self.eye, self.ahead);
+        let seen = |mid: V3, r: f32| {
+            let to = mid - eye;
+            to.dot(ahead) > -r && to.len2() < (FAR + r) * (FAR + r) && edges.iter().all(|e| to.dot(*e) > -r)
+        };
+        let mut near: Vec<(f32, usize)> = (0..CHUNKS)
+            .filter(|&k| !self.hard[k].corners.is_empty() || !self.clear[k].corners.is_empty())
+            .map(|k| (low(chunk_at(k)) + v3(8.0, 8.0, 8.0), k))
+            .filter(|&(mid, _)| seen(mid, 13.9))
+            .map(|(mid, k)| ((mid - eye).len2(), k))
+            .collect();
+        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for &(_, k) in &near {
+            self.hard[k].draw(0);
+        }
+        for b in &r.site.bodies.list {
+            let Some((_, m)) = self.bodies.get(&b.id) else { continue };
+            if seen(b.pos, b.radius) {
+                m.draw_at(&[place(&b.rot, b.pos - b.rot.apply(b.com), self.shade(b.pos + V3::UP * 2.0))], 0);
+            }
+        }
+        self.folk(r, &seen);
+        self.things(r);
+        self.little(r);
+        for &(_, k) in near.iter().rev() {
+            self.clear[k].draw(d3::GHOST);
+        }
+        self.see_through(r);
+    }
+
+    fn lights(&mut self, r: &Run) {
+        // The lantern everybody carries down here.
+        let flick = 1.0 + (self.tick as f32 * 0.13).sin() * 0.04 + (self.tick as f32 * 0.31).sin() * 0.03;
+        // It hangs back a little, or the nearest wall would be all there is.
+        let p = r.head() + (self.eye - r.head()) * 0.45 + V3::UP * 2.0;
+        d3::light(0, v(p), 92.0, 0xFFD8A0, 1.9 * flick);
+        let mut all: Vec<(f32, V3, u32, f32, f32)> = Vec::new();
+        let far = |p: V3| (p - self.eye).len();
+        for f in &self.flashes {
+            all.push((far(f.p) - 60.0, f.p, f.rgb, f.power, f.reach));
+        }
+        // Flames, a few of the many.
+        let gas = &r.site.w.gas;
+        let mut fires: Vec<(V3, f32)> = Vec::new();
+        for &i in gas.iter().step_by(gas.len() / 260 + 1) {
+            if r.site.w.mat[i as usize] == FIRE {
+                let p = middle(crate::cells::place(i as usize));
+                match fires.iter_mut().find(|f| (f.0 - p).len2() < 200.0) {
+                    Some(f) => f.1 += 1.0,
+                    None => fires.push((p, 1.0)),
+                }
+            }
+        }
+        for (p, n) in fires {
+            let k = (n * 0.5).min(3.0) + (self.tick as f32 * 0.41 + p.x).sin() * 0.3;
+            all.push((far(p), p + V3::UP * 2.0, 0xFF8030, 1.5 + k, 34.0 + n.min(10.0)));
+        }
+        for s in r.shots.iter().filter(|s| s.stuck.is_none()) {
+            let (rgb, k) = match s.kind {
+                Shell::Bolt(e) => (e.rgb(), 4.0),
+                Shell::Fire | Shell::Slag => (0xFF8030, 4.0),
+                Shell::Crescent => (0xA0E0FF, 4.0),
+                Shell::Bomb => (0xFFC060, 2.0 + (s.age as f32 * 0.6).sin()),
+                Shell::Arrow if s.lit => (0xFF9040, 3.0),
+                _ => continue,
+            };
+            all.push((far(s.p), s.p, rgb, k, 42.0));
+        }
+        for f in r.foes.iter() {
+            match f.kind {
+                Kind::Smelter => all.push((far(f.a.mid()), f.a.mid() + V3::looking(f.yaw, 0.0) * 9.0, 0xFF7020, 4.0, 60.0)),
+                Kind::King => all.push((far(f.a.mid()), f.a.mid() + V3::looking(f.yaw, 0.0) * 8.0, 0xA060FF, 3.0, 55.0)),
+                Kind::Bomber if matches!(f.state, State::Wind(_)) => all.push((far(f.a.mid()), f.a.mid(), 0xFF6040, 3.0 + 2.0 * (f.t as f32 * 0.8).sin(), 40.0)),
+                _ => {}
+            }
+        }
+        all.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for i in 1..d3::LIGHTS as usize {
+            match all.get(i - 1) {
+                Some(l) => d3::light(i as i32, v(l.1), l.4, l.2, l.3),
+                None => d3::light(i as i32, [0.0; 3], 0.0, 0, 0.0),
+            }
+        }
+    }
+
+    fn folk(&mut self, r: &Run, seen: &dyn Fn(V3, f32) -> bool) {
+        for (n, cast) in self.foes.iter().enumerate() {
+            let mut places: Vec<Vec<Place>> = vec![Vec::new(); cast.parts.len()];
+            for f in r.foes.iter().filter(|f| f.kind as usize == n && seen(f.a.mid(), f.a.h)) {
+                let rgba = if f.flash > 3 {
+                    !0
+                } else if f.chill > 0 {
+                    0x90C0FFFF
+                } else if f.state == State::Wind(Move::Fuse) && f.t % 8 < 4 {
+                    0xFF9080FF
+                } else {
+                    self.shade(f.a.mid())
+                };
+                for (k, (m, at)) in cast.figure.stand(&f.pose()).into_iter().enumerate() {
+                    places[k].push(place(&m, at, rgba));
+                }
+            }
+            for (k, p) in places.iter().enumerate() {
+                cast.parts[k].draw_at(p, if cast.figure.mat == SLIME { 0 } else { 0 });
+            }
+        }
+        if matches!(r.phase, Phase::Dead(_)) {
+            return;
+        }
+        let cast = &self.heroes[r.hero.class as usize];
+        let close = r.first;
+        if !close && (self.eye - r.head()).len() < 11.0 {
+            return;
+        }
+        let blink = r.arm.safe > 0 && r.arm.flash == 0 && r.arm.safe % 6 < 2;
+        if blink {
+            return;
+        }
+        let rgba = if r.arm.flash > 8 { 0xFF8070FF } else { self.shade(r.me.mid()) };
+        for (k, (m, at)) in cast.figure.stand(&r.stance()).into_iter().enumerate() {
+            // Through one's own eyes: only what is in hand.
+            if close && !matches!(cast.figure.parts[k].role, Role::ArmR | Role::Held | Role::Shield) {
+                continue;
+            }
+            cast.parts[k].draw_at(&[place(&m, at, rgba)], 0);
+        }
+    }
+
+    fn things(&mut self, r: &Run) {
+        for (p, open) in &r.chests {
+            let rgba = self.shade(*p + V3::UP * 5.0);
+            // Its front to the middle of the room, more or less: to whoever comes.
+            let m = along(V3::looking((p.x * 0.37).sin() * 0.4, 0.0), 1.0);
+            self.chest.draw_at(&[place(&m, *p, rgba)], 0);
+            let (s, c) = (if *open { -1.75f32 } else { 0.0 }).sin_cos();
+            let lid = M3([m.0[0], m.0[1] * c - m.0[2] * s, m.0[1] * s + m.0[2] * c]);
+            self.lid.draw_at(&[place(&lid, *p + m.apply(v3(0.0, 4.0, 3.0)), rgba)], 0);
+        }
+        let turn = self.tick as f32 * 0.06;
+        let hearts: Vec<Place> = r.hearts.iter().filter(|h| h.age < 3300 || h.age % 10 < 6).map(|h| {
+            let bob = (h.age as f32 * 0.08).sin() * 0.5;
+            place(&along(V3::looking(turn + h.p.x, 0.0), 0.75), h.p + V3::UP * (2.6 + bob), !0)
+        }).collect();
+        self.heart.draw_at(&hearts, d3::UNLIT);
+        let (mut arrows, mut bombs, mut bones) = (Vec::new(), Vec::new(), Vec::new());
+        for s in &r.shots {
+            let rgba = self.shade(s.p);
+            match s.kind {
+                Shell::Arrow => arrows.push(place(&along(s.v.unit(), 0.9), s.p, rgba)),
+                Shell::Bomb => {
+                    let hot = s.age > 60 && s.age % 8 < 4;
+                    let k = s.age.min(40) as f32 * 0.2;
+                    bombs.push(place(&along(V3::looking(k, k), 1.0), s.p + V3::UP * 1.2, if hot { 0xFFA090FF } else { rgba | 0x30303000 }));
+                }
+                Shell::Bone => bones.push(place(&along(V3::looking(s.age as f32 * 0.5, 0.3), 1.0), s.p, 0xE8D8FFFF)),
+                _ => {}
+            }
+        }
+        self.arrow.draw_at(&arrows, 0);
+        self.bomb.draw_at(&bombs, 0);
+        self.bone.draw_at(&bones, 0);
+    }
+
+    fn little(&mut self, r: &Run) {
+        self.stamps.clear();
+        self.haze.clear();
+        for b in &self.chips {
+            let lit = b.rgb & 0xFF0000 == 0xFF0000;
+            let rgba = if lit { b.rgb << 8 | 255 } else { colour(rgb3(b.rgb) * 0.75, 255) };
+            self.stamps.push(Stamp::new(v(b.p), b.size * (b.life * 3.0).min(1.0), rgba));
+        }
+        let w = &r.site.w;
+        let step = w.gas.len() / 5000 + 1;
+        for &i in w.gas.iter().skip(self.tick as usize % step).step_by(step) {
+            let (m, life) = (w.mat[i as usize], w.aux[i as usize] & 127);
+            let p = middle(crate::cells::place(i as usize));
+            if (p - self.eye).len2() > FAR * FAR || (p - self.eye).dot(self.ahead) < 0.0 {
+                continue;
+            }
+            let h = hash(i as i32, self.tick as i32 / 3, 5);
+            match m {
+                FIRE => {
+                    let k = (life as f32 / 34.0).min(1.0);
+                    let rgb = mix(mix(0xC02808, 0xFF8018, (k * 2.0).min(1.0)), 0xFFE890, (k * 2.0 - 1.0).max(0.0) * (h & 255) as f32 / 255.0);
+                    self.stamps.push(Stamp::new(v(p), 0.32 + k * 0.28, rgb << 8 | 255));
+                }
+                SMOKE | STEAM => {
+                    let k = (life as f32 / 60.0).min(1.0);
+                    let rgb = if m == SMOKE { 0x383438 } else { 0xB0C0D0 };
+                    self.haze.push(Stamp::new(v(p), 0.75, rgb << 8 | (20.0 + 60.0 * k) as u32));
+                }
+                _ => {}
+            }
+        }
+        for s in &r.shots {
+            match s.kind {
+                Shell::Bolt(e) => self.stamps.push(Stamp::new(v(s.p), 1.1, mix(e.rgb(), 0xFFFFFF, 0.5) << 8 | 255)),
+                Shell::Fire | Shell::Slag => self.stamps.push(Stamp::new(v(s.p), 1.3, 0xFFD070FF)),
+                _ => {}
+            }
+        }
+        d3::shapes(&d3::CUBE, &self.stamps, d3::UNLIT);
+        d3::shapes(&d3::CUBE, &self.haze, d3::GHOST | d3::UNLIT);
+    }
+
+    /// A picture that turns to the eye. `at` is its left top in the atlas.
+    fn card(out: &mut Vec<Corner>, p: V3, r: V3, u: V3, (l, t): (f32, f32), wide: f32, rgba: u32) {
+        let c = |a: f32, b: f32| Corner::new(v(p + r * a + u * b), l + 0.05 + (a * 0.5 + 0.5) * (wide - 0.1), t + 0.05 + (0.5 - b * 0.5) * (wide - 0.1), rgba);
+        let q = [c(-1.0, -1.0), c(1.0, -1.0), c(1.0, 1.0), c(-1.0, 1.0)];
+        out.extend([q[0], q[1], q[2], q[0], q[2], q[3]]);
+    }
+
+    /// The trail of a blade: a piece of a ring about `p`, in the plane of `a` and
+    /// `b`, from one angle to another, fading towards the first.
+    fn arc(out: &mut Vec<Corner>, p: V3, a: V3, b: V3, (from, to): (f32, f32), (r0, r1): (f32, f32), rgb: u32, alpha: f32) {
+        let (l, t) = art::soft(art::GLOW);
+        let n = 9;
+        let at = |k: usize, r: f32| {
+            let f = k as f32 / n as f32;
+            let (s, c) = (from + (to - from) * f).sin_cos();
+            // The brightest spot of the soft picture, so that it is plain.
+            Corner::new(v(p + (a * c + b * s) * r), l + 32.0, t + 32.0, rgb << 8 | (alpha * f * f * if r == r0 { 0.15 } else { 1.0 } * 255.0) as u32)
+        };
+        for k in 0..n {
+            let q = [at(k, r0), at(k, r1), at(k + 1, r1), at(k + 1, r0)];
+            out.extend([q[0], q[1], q[2], q[0], q[2], q[3]]);
+        }
+    }
+
+    fn see_through(&mut self, r: &Run) {
+        let mut o = std::mem::take(&mut self.soft);
+        o.clear();
+        let (right, up) = (self.right, self.up);
+        let glow = art::soft(art::GLOW);
+        let s = r.hero.class.stats();
+        if r.arm.act == Act::Swing || r.arm.act == Act::Recover && r.arm.t < 5 {
+            let k = if r.arm.act == Act::Swing { (r.arm.t as f32 / s.swing as f32).min(1.0) } else { 1.0 };
+            let fade = if r.arm.act == Act::Swing { 0.75 } else { 0.75 - r.arm.t as f32 * 0.15 };
+            let d = V3::looking(r.yaw, r.pitch);
+            let side = V3::looking(r.yaw + std::f32::consts::FRAC_PI_2, 0.0);
+            let p = r.me.p + V3::UP * 9.0;
+            let rgb = match r.hero.class {
+                Class::Hammer => 0xFFD890,
+                Class::Pick => 0xE8D8B0,
+                _ => 0xD8F0FF,
+            };
+            if matches!(r.hero.class, Class::Hammer | Class::Pick) {
+                // Over the head and down.
+                Scene::arc(&mut o, p, d, side.cross(d), (1.9, 1.9 - 2.3 * k), (s.reach * 0.55, s.reach * 0.95), rgb, fade);
+            } else if !r.hero.class.shoots() {
+                let lean = if r.arm.back { 0.35 } else { -0.35 };
+                let across = (side + side.cross(d) * lean).unit() * if r.arm.back { 1.0 } else { -1.0 };
+                Scene::arc(&mut o, p, d, across, (-s.arc * 1.2, -s.arc * 1.2 + s.arc * 2.4 * k), (s.reach * 0.45, s.reach), rgb, fade);
+            }
+        }
+        for f in &r.foes {
+            let to = V3::looking(f.yaw, 0.0);
+            if let State::Do(m @ (Move::Hit | Move::Cut(_))) = f.state {
+                let k = (f.t as f32 / f.lasts.max(1) as f32).min(1.0);
+                let side = V3::looking(f.yaw + std::f32::consts::FRAC_PI_2, 0.0);
+                let reach = f.kind.kit().reach;
+                let p = f.a.p + V3::UP * (f.a.h * 0.55);
+                let rgb = if matches!(m, Move::Cut(_)) { 0xC070FF } else { 0xFF8060 };
+                if f.kind.boss() {
+                    Scene::arc(&mut o, p, to, side, (1.4, 1.4 - 2.8 * k), (reach * 0.5, reach * 1.05), rgb, 0.8);
+                } else {
+                    Scene::arc(&mut o, p, to, V3::UP, (1.8, 1.8 - 2.2 * k), (reach * 0.55, reach), rgb, 0.6);
+                }
+            }
+            // A blow that is on its way: a spark over the one who deals it.
+            if let State::Wind(m) = f.state {
+                let left = f.lasts.saturating_sub(f.t);
+                if left < 15 && m != Move::Hop {
+                    let k = 1.0 + (15 - left) as f32 * 0.16 * (f.a.h / 14.0);
+                    let p = f.a.p + V3::UP * (f.a.h * 1.08) - self.ahead * 2.0;
+                    Scene::card(&mut o, p, right * (k * 2.4), up * (k * 0.45), glow, 64.0, 0xFF503000 | 235);
+                    Scene::card(&mut o, p, right * (k * 0.45), up * (k * 2.4), glow, 64.0, 0xFF503000 | 235);
+                }
+            }
+        }
+        for s in &r.shots {
+            match s.kind {
+                Shell::Crescent => {
+                    let d = s.v.unit();
+                    let side = d.cross(V3::UP).unit();
+                    let fade = 1.0 - s.age as f32 / 30.0;
+                    for (k, r0) in [(1.0, 6.0), (0.5, 2.0)] {
+                        Scene::arc(&mut o, s.p - d * 9.0, d, side, (0.0, 1.05), (r0, 11.0), 0xB0E8FF, fade * k);
+                        Scene::arc(&mut o, s.p - d * 9.0, d, side, (0.0, -1.05), (r0, 11.0), 0xB0E8FF, fade * k);
+                    }
+                    Scene::card(&mut o, s.p, right * 6.0, up * 2.5, glow, 64.0, 0xC0F0FF00 | (fade * 150.0) as u32);
+                }
+                Shell::Bolt(e) => Scene::card(&mut o, s.p, right * 4.0, up * 4.0, glow, 64.0, e.rgb() << 8 | 200),
+                Shell::Fire | Shell::Slag => Scene::card(&mut o, s.p, right * 4.4, up * 4.4, glow, 64.0, 0xFF8030C8),
+                Shell::Bone => Scene::card(&mut o, s.p, right * 4.0, up * 4.0, glow, 64.0, 0xA050FF90),
+                _ => {}
+            }
+        }
+        for q in &r.omens {
+            let k = 9.0 - q.t.min(40) as f32 * 0.1;
+            let Some(h) = r.site.w.cast(q.p + V3::UP * 3.0, -V3::UP, 40.0) else { continue };
+            Scene::card(&mut o, q.p + V3::UP * (3.4 - h.t), v3(k, 0.0, 0.0), v3(0.0, 0.0, -k), art::soft(art::RING), 64.0, 0xFF503000 | (230 - q.t.min(60) * 3));
+        }
+        for (p, open) in &r.chests {
+            if !open {
+                let k = 9.0 + (self.tick as f32 * 0.07 + p.x).sin() * 1.5;
+                Scene::card(&mut o, *p + V3::UP * 4.0, right * k, up * k, glow, 64.0, 0xFFD06048);
+            }
+        }
+        for h in &r.hearts {
+            Scene::card(&mut o, h.p + V3::UP * 2.6, right * 4.0, up * 4.0, glow, 64.0, 0xFF405050);
+        }
+        let mut far: Vec<(f32, &Puff)> = self.puffs.iter().map(|p| ((p.p - self.eye).len2(), p)).collect();
+        far.sort_by(|a, b| b.0.total_cmp(&a.0));
+        for (d, p) in far {
+            // Not in one's face.
+            let close = ((d.sqrt() - 5.0) / 12.0).clamp(0.0, 1.0);
+            let k = (p.life / p.whole).min(1.0) * close;
+            let s = p.size.max(0.1);
+            let rgba = if p.kind == art::SMOKY {
+                let lit = rgb3(p.rgb).mix(rgb3(p.rgb) * 0.5, 0.6);
+                colour(lit, (k * 130.0) as u32)
+            } else {
+                p.rgb << 8 | (k * 225.0) as u32
+            };
+            if k > 0.02 {
+                Scene::card(&mut o, p.p, right * s, up * s, art::soft(p.kind), 64.0, rgba);
+            }
+        }
+        if !o.is_empty() {
+            d3::mesh(&o, 0, d3::UNLIT | d3::GHOST | d3::TWO_SIDED);
+        }
+        self.soft = o;
+    }
+}
