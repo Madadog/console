@@ -396,6 +396,7 @@ impl Run {
             if !self.world.grid.inside(a.x as i32, a.y as i32) {
                 return true;
             }
+            self.face_near(a.x, a.y);
             a.settle(&mut self.world);
             a.fall(self.world.floor.gravity());
             a.go(&self.world, false);

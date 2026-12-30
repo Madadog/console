@@ -73,6 +73,8 @@ both at any time:
 * **Input:** a 10-button virtual pad (keyboard or gamepad), raw keyboard, and mouse (position,
   buttons, presses and releases, wheel, a hideable pointer, and a pointer grab
   with raw motion for mouse-look).
+* **Playing together:** in the browser, up to four people can play one cart by
+  [opening a link](#playing-together). There is no server and nothing to set up.
 * **Emulator comforts:** pause and frame step, fast forward, four save-state
   slots per cart, and screen shaders (sharp pixels, scanlines, LCD grid, CRT).
 * **Backends chosen at compile time:** an OpenGL window (miniquad) that scales
@@ -391,6 +393,38 @@ has to be added to `web/src/lib.rs` as well, and a new cart to
 `web/site/carts.js`; the build fails if either is missing. Whatever lands on
 `main` is published by `.github/workflows/pages.yml`.
 
+### Playing together
+
+Press **Play together** under a cart that allows it (RUBBLE so far), and send the
+link to a friend. Whoever opens it joins the game that is on. The link works for as
+long as your page is open, and it is your game: it is saved in your browser, and
+ends when you close the page.
+
+There is no server. The browsers talk to each other over WebRTC, and to find each
+other they leave a note, sealed with the code in the link, on public relays: a few of
+the [Nostr](https://nostr.com) network's and a few BitTorrent trackers.
+[Trystero](https://github.com/dmotz/trystero) does that part, and
+`web/trystero.sh` fetches it. A few things follow from this:
+
+* Two networks that both hide their computers well (some offices, some mobile
+  networks) can't be connected this way. That takes a relay for all of the traffic,
+  a TURN server, and nobody lends those for free.
+* Everyone with the link can find out the internet addresses of those who play.
+* Four can play, the host among them. The host's computer sends each of them about
+  10 KB a second.
+
+Everyone's browser runs the whole cart, and all that is sent is what each player
+presses. The host says which presses belong to which frame, and never waits. Each
+guest runs the frames as they come, so their own presses take a trip there and back,
+and a few frames more, before they see them. Whoever joins gets a copy of the
+cart's memory as it is at that moment, packed, about a megabyte for RUBBLE. Once a
+second the copies are compared, and one that has gone another way is replaced.
+
+A cart needs a little for this: see [the calls](#playing-together-1). All of it is in
+`web/site/together.js`, and `web/site/link.js` finds the others.
+`web/together-check.mjs` tries it with real browsers and the real relays, which
+`.github/workflows/together.yml` does whenever these files change.
+
 ## Writing a cart in Rust
 
 ```toml
@@ -468,6 +502,28 @@ current blend mode.
 | `trace(ptr, len)` | Log line (stderr and error screen) |
 | `save(ptr, len) -> i32`, `load(ptr, cap) -> i32` | Up to 64 KiB in `<cart>.sav`. `load` returns bytes read, or -1 if there is no save |
 | `quit()` | |
+
+### Playing together
+By a link, [in the browser](#in-the-browser). On the desktop everyone is alone:
+`net_seats` is always 0. In Rust these are in `amigo_sdk::net`.
+
+| Function | Notes |
+|---|---|
+| `net_open(open)` | Whether others may join now. Say so in every `update`. While it is 0, those who came wait, and the cart plays alone |
+| `net_seats() -> i32` | Who is here, one bit for each seat from 0, the host's, to 3. Bit 8 means that somebody is on their way. 0 while playing alone |
+| `net_me() -> i32` | The seat of whoever is at this computer |
+| `net_token(seat) -> i32` | A number that stays the same when somebody comes back |
+| `net_send(ptr, len) -> i32` | Sends up to 64 bytes to everyone, this player too. -1 if that is not possible |
+| `net_read(seat, ptr, cap) -> i32` | What came from a seat for this frame, one packet after the other. Returns how many bytes. Give it room for 2000 |
+| `net_check(hash)` | A number made of what everyone shares, now and then, to tell whether the copies still agree |
+
+While `net_seats` isn't 0, `update` has to do the same on every computer, so it may
+only go by what `net_read` returns: no buttons, no `random`, no `time`. A cart sends
+what is pressed, and acts on it when it comes back. What only one player sees, like
+the camera, can go by anything. When somebody joins, their cart goes on with a
+copy of the host's memory, and `net_me` says something else than it did a frame ago.
+Packets come from other people's computers, so check what is in them. `save` does
+nothing for guests.
 
 ### Draw state
 | Function | Notes |
@@ -856,6 +912,7 @@ carts/    example carts: showcase, plasma, dodge, sixfold, loopbox, relay, glean
   rubble/src/world.rs    chunk streaming, rigid bodies, breaking (native-testable)
   rubble/src/chains.rs   chains and bridges made of joined links
   rubble/src/bot.rs      the bot of the title's demo and the balance tests
+  rubble/src/party.rs    several players in one run, with `wire.rs` and `together.rs`
   rubble/src/relics.rs   relics that change the rules, won in `trial.rs`
   rubble/src/specials.rs how each class's special grows with levels
   rubble/src/atlas.rs    where everything in RUBBLE's world is

@@ -151,6 +151,17 @@ footer { padding-top: 8px; padding-bottom: 32px; color: var(--quiet); font-size:
 .tools button:hover:enabled, .tools button[aria-pressed="true"] { background: var(--blue); }
 .tools button:disabled { color: var(--quiet); opacity: 0.6; cursor: default; }
 
+.veil { position: absolute; inset: 0; display: grid; place-content: center; margin: 0; padding: 24px; max-width: none; background: #1a1c2ce6; text-align: center; text-wrap: balance; pointer-events: none; }
+
+.party { padding: 16px 20px; margin-bottom: 12px; background: var(--panel); }
+.party p { margin: 12px 0 0; }
+.party .link { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; align-items: center; max-width: 720px; }
+.party label { grid-column: 1 / -1; }
+.party input { min-width: 0; height: 52px; padding: 0 12px; border: 1px solid var(--edge); background: var(--night); color: var(--text); font: 16px ui-monospace, monospace; }
+.plain { padding: 8px 0; border: 0; background: none; color: var(--sky); font: inherit; text-decoration: underline; text-underline-offset: 0.2em; cursor: pointer; }
+.plain:hover { color: var(--gold); }
+.stage:fullscreen .party { display: none; }
+
 .stage:fullscreen { display: flex; flex-direction: column; padding: 0; background: #000; }
 .stage:fullscreen .screen { flex: 1; height: auto; min-height: 0; }
 .stage:fullscreen .tools { justify-content: center; padding: 6px; }

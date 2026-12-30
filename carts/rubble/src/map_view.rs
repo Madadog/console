@@ -127,6 +127,12 @@ impl Game {
                 circ(x, y, 5 + (self.t / 10 % 2) as i32, PAPER);
             }
         }
+        for (seat, p) in crate::together::others(run) {
+            let (px, py) = p.a.cell();
+            let (x, y) = s.spot(px, py);
+            rectfill(x - 1, y - 1, 3, 3, 0x140E1CFF);
+            rectfill(x - 1, y - 1, 2, 2, crate::together::SEAT[seat]);
+        }
         // The player.
         let (px, py) = run.p.a.cell();
         let (x, y) = s.spot(px, py);

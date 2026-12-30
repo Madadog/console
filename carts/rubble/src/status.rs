@@ -75,6 +75,11 @@ impl Status {
     }
 }
 
+/// What poison and bleeding cost in a second.
+fn seeping(s: &Status, vx: f32, venom: f32, cut: f32) -> f32 {
+    (s.poison > 0) as i32 as f32 * 5.0 * venom + (s.bleed > 0) as i32 as f32 * if vx.abs() > 20.0 { 9.0 } else { 4.0 } * cut
+}
+
 /// Whether a foe shrugs an effect off.
 pub fn immune(f: Foe, e: Effect) -> bool {
     match e {
@@ -105,9 +110,13 @@ impl Run {
 
     /// Fire, lava, acid, spores and cold.
     pub(crate) fn hazards(&mut self) {
+        self.hazards_of_player();
+        self.hazards_of_foes();
+    }
+
+    pub(crate) fn hazards_of_player(&mut self) {
         // A staff's own stuff is easier on whoever carries one.
         let ward = worth::WARD.powi(self.p.has(Boon::Ward)) * if self.p.class == Class::Staff { 0.35 } else { 1.0 };
-        let (burning, sour) = (self.p.blight(Mod::Flaming), self.p.blight(Mod::Caustic));
         let p = &self.p;
         if p.a.hot > 0 && p.dodge == 0 && p.step == 0 {
             self.afflict_player(Effect::Burn, if self.p.a.hot > 12 { 90 } else { 40 });
@@ -142,6 +151,10 @@ impl Run {
             let used = if p.fit(Mod::Caustic) > 0 { 0.4 } else { 1.0 };
             p.hp -= 5.0 * used * ward * DT * (p.a.sour as f32 / 20.0).clamp(0.4, 2.0);
         }
+    }
+
+    pub(crate) fn hazards_of_foes(&mut self) {
+        let (burning, sour) = (self.blight(Mod::Flaming), self.blight(Mod::Caustic));
         let scale = ruin(self.depth);
         for i in 0..self.mobs.len() {
             let m = &self.mobs[i];
@@ -171,19 +184,30 @@ impl Run {
 
     /// Runs the effects that are not fire.
     pub(crate) fn afflictions(&mut self) {
-        let hurt = |s: &Status, vx: f32, venom: f32, cut: f32| {
-            (s.poison > 0) as i32 as f32 * 5.0 * venom + (s.bleed > 0) as i32 as f32 * if vx.abs() > 20.0 { 9.0 } else { 4.0 } * cut
-        };
+        self.ail_player();
+        self.ail_foes();
+    }
+
+    pub(crate) fn ail_player(&mut self) {
         let p = &mut self.p;
-        p.hp -= hurt(&p.status, p.a.vx, 1.0, 1.0) * 0.6 * DT;
+        p.hp -= seeping(&p.status, p.a.vx, 1.0, 1.0) * 0.6 * DT;
         p.status.tick();
-        let (fire, venom, cut) = (p.blight(Mod::Flaming), p.blight(Mod::Venom), p.blight(Mod::Serrated));
+    }
+
+    /// How much worse some mod makes what ails the foes: whoever has the most of
+    /// it counts.
+    fn blight(&self, m: Mod) -> f32 {
+        self.turns().map(|t| self.whereabouts(t).0.blight(m)).fold(1.0, f32::max)
+    }
+
+    pub(crate) fn ail_foes(&mut self) {
+        let (fire, venom, cut) = (self.blight(Mod::Flaming), self.blight(Mod::Venom), self.blight(Mod::Serrated));
         // Twice a second, say what it all comes to.
         let tell = self.ticks.is_multiple_of(30);
         let scale = ruin(self.depth);
         for m in &mut self.mobs {
             let k = scale * if m.kind.is_boss() { 1.5 } else { 1.0 };
-            m.hp -= hurt(&m.status, m.a.vx, venom, cut) * k * DT;
+            m.hp -= seeping(&m.status, m.a.vx, venom, cut) * k * DT;
             if tell {
                 let s = m.status;
                 let (n, harm) = if s.burn > 0 { (4.0 * fire, Harm::Fire) } else if s.poison > 0 { (2.5 * venom, Harm::Poison) } else if s.bleed > 0 { (2.0 * cut, Harm::Bleed) } else { (0.0, Harm::Plain) };

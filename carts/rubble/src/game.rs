@@ -10,7 +10,6 @@ use crate::feel::Feel;
 use crate::gen::{Floor, Prop, Route, SiteKind, Theme, Works, BIOMES, FOES, ROOM_H, ROOM_W, TWISTS};
 use crate::sfx::{self, Sfx};
 use crate::hud::*;
-use crate::ladder::{listed_at, read_on};
 use crate::map_view::Sheet;
 use crate::land_art::LandArt;
 use crate::room_art::RoomArt;
@@ -20,6 +19,7 @@ use crate::sim::*;
 use crate::sky::*;
 use crate::sky_view::{SkyView, READY};
 use crate::tape::{Move, Tape};
+use crate::together::{Hands, Table};
 use crate::world::World;
 use amigo_sdk::*;
 
@@ -81,6 +81,8 @@ pub struct Game {
     pub dawn: Option<Box<World>>,
     /// The card it is about to take.
     want: Choice,
+    /// Who else is here, when there is anyone.
+    pub(crate) table: Table,
     pub t: u32,
     pub cam: (f32, f32),
     pub shake: f32,
@@ -130,7 +132,7 @@ pub struct Game {
     opening: Option<Opener>,
     /// Whether the run is being written down, to be left.
     pub leaving: bool,
-    diary: Diary,
+    pub(crate) diary: Diary,
     /// Damage numbers in the air.
     pub pops: Vec<Pop>,
     /// Sparks and blasts still fading.
@@ -221,6 +223,7 @@ impl Game {
             dawn: None,
             air: [0.3; 3],
             want: Choice::Leave,
+            table: Table::default(),
             t: 0,
             cam: (0.0, 0.0),
             shake: 0.0,
@@ -276,10 +279,13 @@ impl Game {
         self.hear_weather();
         let click = mouse_pressed() & MOUSE_LEFT != 0;
         self.watch_hands();
-        let ok = btnp(BTN_A) || btnp(START) || keyp(keys::ENTER) || keyp(b'J' as u32);
-        let left = btnp(LEFT_PAD) || keyp(b'A' as u32);
-        let right = btnp(RIGHT_PAD) || keyp(b'D' as u32);
+        let hands = Hands::now();
+        let Hands { ok, .. } = hands;
         let mut next = None;
+        if self.is_shared() {
+            return self.update_together(hands);
+        }
+        self.alone_again();
         // A run about to start waits for its file, then for the place it starts
         // in.
         if let Some(o) = &mut self.opening {
@@ -337,21 +343,7 @@ impl Game {
         match &mut self.screen {
             Screen::Title => {
                 self.sand_rain();
-                let over = tile_at(mouse());
-                let n = CLASSES.len();
-                let old = self.pick;
-                if left {
-                    self.pick = (self.pick + n - 1) % n;
-                }
-                if right {
-                    self.pick = (self.pick + 1) % n;
-                }
-                if let Some(i) = over.filter(|_| mouse_delta() != (0.0, 0.0) || click) {
-                    self.pick = i;
-                }
-                if old != self.pick {
-                    self.sfx.play(2, sfx::MOVE);
-                }
+                let over = self.pick_class(hands);
                 let watch = keyp(b'B' as u32) || btnp(SELECT) || (click && on_watch(mouse()));
                 let again = keyp(b'C' as u32) || (self.pad && btnp(BTN_X)) || (click && on_again(mouse()));
                 if let Some(k) = self.kept.clone().filter(|_| again) {
@@ -381,23 +373,11 @@ impl Game {
                     (self.leaving, next) = (false, Some(Screen::Title));
                 }
             }
-            Screen::Run(run) => {
-                let shut = self.map && (keyp(b'E' as u32) || btnp(BTN_B) || mouse_pressed() & MOUSE_RIGHT != 0);
-                if run.state == State::Play && !self.paused && self.demo.is_none() && (keyp(b'M' as u32) || btnp(SELECT) || shut) {
-                    (self.map, self.sheet, self.shake) = (!self.map, Sheet::on(run.tract()), 0.0);
-                    self.sfx.play(2, sfx::MOVE);
+            Screen::Run(_) => {
+                if self.unfold() {
                     return;
                 }
-                // START on a pad uses what is there, and otherwise pauses.
-                let idle = run.near_site().is_none() && !(run.at_exit() && run.is_last());
-                let start = self.pad && btnp(START) && (idle || self.paused);
-                if (keyp(b'P' as u32) || start) && run.state == State::Play {
-                    (self.paused, self.sure, self.shake, self.read) = (!self.paused, false, 0.0, None);
-                    self.sfx.play(2, sfx::MOVE);
-                    if start {
-                        return;
-                    }
-                }
+                let Screen::Run(run) = &mut self.screen else { return };
                 match run.state {
                     State::Choose(_) | State::Map if let Some(Hand::Tape(tape)) = &mut self.demo => {
                         self.over += 1;
@@ -421,26 +401,6 @@ impl Game {
                     State::Map if self.demo.is_some() => {
                         run.leave();
                     }
-                    State::Map => {
-                        self.over += 1;
-                        let ways = [(left, (-1, 0)), (right, (1, 0)), (btnp(UP_PAD) || keyp(b'W' as u32), (0, -1)), (btnp(DOWN_PAD) || keyp(b'S' as u32), (0, 1))];
-                        for (_, d) in ways.iter().filter(|w| w.0) {
-                            let went = self.sheet.step(run, *d);
-                            self.sfx.play(2, if went { sfx::MOVE } else { sfx::NO });
-                        }
-                        let over = self.sheet.under(run, mouse());
-                        if let Some(t) = over.filter(|t| *t != self.sheet.pick && (mouse_delta() != (0.0, 0.0) || click)) {
-                            self.sheet.pick = t;
-                            self.sfx.play(2, sfx::MOVE);
-                        }
-                        let out = keyp(b'E' as u32) || btnp(BTN_B) || mouse_pressed() & MOUSE_RIGHT != 0;
-                        if self.over > 8 && out && run.leave() {
-                            self.sfx.play(2, sfx::MOVE);
-                        } else if self.over > 20 && (ok || (click && over.is_some())) {
-                            let go = self.sheet.pick != run.tract() && run.travel(self.sheet.pick);
-                            self.sfx.play(2, if go { sfx::PICK } else { sfx::NO });
-                        }
-                    }
                     State::Choose(_) if let Some(Hand::Bot(bot)) = &mut self.demo => {
                         self.over += 1;
                         // Time to read the cards, then to see which it takes.
@@ -458,39 +418,11 @@ impl Game {
                             (self.over, self.choice) = (0, 0);
                         }
                     }
-                    State::Choose(pick) => {
-                        self.over += 1;
-                        let n = slots(&pick) as usize;
-                        let over = card_at(mouse(), n as i32);
-                        let old = self.choice;
-                        if left {
-                            self.choice = (self.choice + n - 1) % n;
-                        }
-                        if right {
-                            self.choice = (self.choice + 1) % n;
-                        }
-                        if let Some(i) = over.filter(|_| mouse_delta() != (0.0, 0.0) || click) {
-                            self.choice = i;
-                        }
-                        if old != self.choice {
-                            self.sfx.play(2, sfx::MOVE);
-                        }
-                        let site = matches!(pick.why, Why::Site(_));
-                        if keyp(b'H' as u32) || (btnp(BTN_B) && !site) {
-                            let bought = run.buy_draught();
-                            self.sfx.play(2, if bought { sfx::HEAL } else { sfx::NO });
-                        }
-                        // A moment's pause, so a held attack doesn't choose.
-                        let out = keyp(b'E' as u32) || (btnp(BTN_B) && site) || mouse_pressed() & MOUSE_RIGHT != 0;
-                        if self.over > 8 && out && run.leave() {
-                            self.sfx.play(2, sfx::MOVE);
-                        } else if self.over > 20 && (ok || (click && over.is_some())) {
-                            if run.choose(self.choice) {
-                                self.sfx.play(2, sfx::PICK);
-                                self.over = 0;
-                            } else {
-                                self.sfx.play(2, sfx::NO);
-                            }
+                    State::Choose(_) | State::Map => {
+                        if let Some(deed) = self.menus(hands) {
+                            let Screen::Run(run) = &mut self.screen else { return };
+                            let done = run.make(deed);
+                            self.answer(deed, done);
                         }
                     }
                     State::Down => {
@@ -533,19 +465,8 @@ impl Game {
                     }
                     State::Play if self.map => return,
                     State::Play if self.paused => {
-                        let n = run.p.carried().len();
-                        let up = btnp(UP_PAD) || keyp(b'W' as u32);
-                        let down = btnp(DOWN_PAD) || keyp(b'S' as u32);
-                        let old = self.read;
-                        for (_, d) in [(left, (-1, 0)), (right, (1, 0)), (up, (0, -1)), (down, (0, 1))].iter().filter(|w| w.0) {
-                            self.read = read_on(self.read, n, *d);
-                        }
-                        if mouse_delta() != (0.0, 0.0) || click {
-                            self.read = listed_at((mouse().0 - W / 2, mouse().1), n);
-                        }
-                        if old != self.read && self.read.is_some() {
-                            self.sfx.play(2, sfx::MOVE);
-                        }
+                        self.leaf(hands);
+                        let Screen::Run(run) = &mut self.screen else { return };
                         let later = keyp(b'L' as u32) || (self.pad && btnp(BTN_Y));
                         if later && !self.sure && waits(&self.kept, run) && self.demo.is_none() {
                             self.leaving = true;
@@ -617,27 +538,10 @@ impl Game {
                             }
                             self.diary.tick(run, &self.best, &mut self.kept);
                         }
-                        let want = air(run);
-                        for (a, b) in self.air.iter_mut().zip(want) {
-                            *a += (b - *a) * 0.03;
-                        }
-                        // Look a little ahead of the player, towards the aim.
-                        let (x, y) = run.p.a.mid();
-                        let look = match inp.aim {
-                            Some((ax, ay)) => ((ax - x).clamp(-150.0, 150.0) * 0.13, (ay - y).clamp(-100.0, 100.0) * 0.13),
-                            None => (run.p.a.face * 14.0, 0.0),
-                        };
-                        let to = frame_on(run, x + look.0, y + look.1);
-                        self.cam.0 += (to.0 - self.cam.0) * 0.14;
-                        self.cam.1 += (to.1 - self.cam.1) * 0.14;
+                        self.look_ahead(inp.aim);
                     }
                 }
-                self.react();
-                // Said once: nothing clears these while the game waits.
-                if let Screen::Run(run) = &mut self.screen {
-                    run.cues.clear();
-                    run.fx.clear();
-                }
+                self.tell_all();
             }
         }
         if let Some(s) = next {
@@ -648,7 +552,7 @@ impl Game {
     /// What there is to hear.
     fn around(&self) -> Option<Place> {
         let Screen::Run(run) = &self.screen else { return None };
-        if self.paused || matches!(run.state, State::Dead | State::Won) {
+        if self.paused && !self.is_shared() || run.is_lost() || run.state == State::Won {
             return None;
         }
         let t = run.tract();
@@ -763,8 +667,10 @@ impl Game {
                 self.draw_mob(m, t);
             }
         }
+        self.draw_others();
+        let Screen::Run(run) = &self.screen else { return };
         self.draw_tricks(run);
-        if run.state != State::Dead {
+        if run.state != State::Dead && self.is_playing(run) {
             self.draw_player(run);
         }
         let mut dots = [Point::default(); 128];
@@ -807,7 +713,7 @@ impl Game {
         for y in 0..LH as i32 {
             for x in 0..LW as i32 {
                 let i = y as usize * LW + x as usize;
-                let b = ((by + y).rem_euclid(BLOCKS) * BLOCKS + (bx + x).rem_euclid(BLOCKS)) as usize;
+                let b = g.block_at((bx + x) * BLOCK, (by + y) * BLOCK);
                 let hot = (g.glow[0][b] as f32 * 0.02).min(1.1);
                 let cold = (g.glow[1][b] as f32 * 0.02).min(0.8);
                 self.light[i] = [hot + cold * 0.35, hot * 0.6 + cold * 0.75, hot * 0.25 + cold];
@@ -832,6 +738,10 @@ impl Game {
         };
         let (px, py) = run.p.a.mid();
         add(px, py, [0.92, 0.86, 0.8]);
+        for t in run.turns().filter(|t| run.is_up(*t)) {
+            let (x, y) = run.whereabouts(t).0.a.mid();
+            add(x, y, [0.92, 0.86, 0.8]);
+        }
         for (i, &(x, y)) in run.torches.iter().enumerate() {
             let k = 1.0 + 0.07 * math::sin(self.t as f32 * 0.21 + i as f32 * 2.0);
             add(x as f32, y as f32, [1.25 * k, 0.86 * k, 0.5 * k]);
@@ -913,6 +823,7 @@ impl Game {
             }
         }
         self.draw_tags(run, cx, cy);
+        self.draw_pals(run, cx, cy);
         self.draw_prompt(run);
         self.draw_speech(run);
     }
@@ -933,7 +844,7 @@ fn note(run: &Run, said: &mut Vec<String>) {
 }
 
 /// The light there is without any lamp where the player is.
-fn air(run: &Run) -> [f32; 3] {
+pub(crate) fn air(run: &Run) -> [f32; 3] {
     if run.theme() == Theme::Open { SOIL_LIGHT } else { ambient(run.route) }
 }
 
@@ -943,12 +854,12 @@ fn same_run(kept: &Option<Filed>, run: &Run) -> bool {
 }
 
 /// Whether there is something to go on from later.
-fn waits(kept: &Option<Filed>, run: &Run) -> bool {
+pub(crate) fn waits(kept: &Option<Filed>, run: &Run) -> bool {
     run.at_peace() || same_run(kept, run)
 }
 
 /// A run is over: it counts, and can't be gone on with.
-fn finish(best: &mut Best, kept: &mut Option<Filed>, run: &Run) {
+pub(crate) fn finish(best: &mut Best, kept: &mut Option<Filed>, run: &Run) {
     best.count(run);
     if same_run(kept, run) {
         *kept = None;
@@ -989,16 +900,16 @@ fn first_floor() -> Works {
     }
 }
 
-const LEFT_PAD: u32 = amigo_sdk::LEFT;
-const RIGHT_PAD: u32 = amigo_sdk::RIGHT;
-const UP_PAD: u32 = amigo_sdk::UP;
-const DOWN_PAD: u32 = amigo_sdk::DOWN;
+pub(crate) const LEFT_PAD: u32 = amigo_sdk::LEFT;
+pub(crate) const RIGHT_PAD: u32 = amigo_sdk::RIGHT;
+pub(crate) const UP_PAD: u32 = amigo_sdk::UP;
+pub(crate) const DOWN_PAD: u32 = amigo_sdk::DOWN;
 
 /// Reads the controls: WASD and the mouse, or arrows and J K L, or the pad:
 /// A jumps, B strikes, X is the special and Y dodges; with down held, X uses
 /// a tool and Y takes out the next. The keys that stand in for X and Y on the
 /// pad mean something else here, so those only count without them.
-fn read_input(cam: (f32, f32), with_mouse: bool) -> Input {
+pub(crate) fn read_input(cam: (f32, f32), with_mouse: bool) -> Input {
     let k = |c: u8| key(c as u32);
     let p = |c: u8| keyp(c as u32);
     let left = k(b'A') || btn(LEFT_PAD);
@@ -1016,6 +927,7 @@ fn read_input(cam: (f32, f32), with_mouse: bool) -> Input {
         attack: mouse_buttons() & MOUSE_LEFT != 0 || k(b'J') || btn(BTN_B),
         special: click(MOUSE_RIGHT) || p(b'K') || p(b'C') || p(b'Q') || (pad_x && !down),
         dodge: keyp(keys::SHIFT) || p(b'L') || p(b'V') || (pad_y && !down),
+        hold: k(b'E') || key(keys::ENTER) || btn(START),
         enter: p(b'E') || keyp(keys::ENTER) || btnp(START),
         up: k(b'W') || btn(amigo_sdk::UP),
         tool: p(b'F') || p(b'I') || click(MOUSE_MIDDLE) || (pad_x && down),
@@ -1025,7 +937,7 @@ fn read_input(cam: (f32, f32), with_mouse: bool) -> Input {
 }
 
 /// The screen's corner for a view centred on a point, kept in the world.
-fn frame_on(run: &Run, x: f32, y: f32) -> (f32, f32) {
+pub(crate) fn frame_on(run: &Run, x: f32, y: f32) -> (f32, f32) {
     let f = &run.world.floor;
     let (w, h) = if f.lay.lone { (f.w * ROOM_W, f.h * ROOM_H) } else { (LANDS * WIDE * ROOM_W, i32::MAX) };
     ((x - W as f32 / 2.0).clamp(0.0, (w - W) as f32), (y - 8.0 - H as f32 / 2.0).clamp(0.0, (h - H) as f32))
@@ -1034,9 +946,9 @@ fn frame_on(run: &Run, x: f32, y: f32) -> (f32, f32) {
 /// Copies part of the grid's window to the screen. The window wraps, so this
 /// can take up to four blits.
 pub fn blit_window(g: &Grid, wx: i32, wy: i32, dx: i32, dy: i32, w: i32, h: i32) {
-    let img = Image::new(bytes(g.pixels()), 32, N, N);
-    let (sx, sy) = (wx & (N - 1), wy & (N - 1));
-    let (w0, h0) = (w.min(N - sx), h.min(N - sy));
+    let img = Image::new(bytes(g.pixels()), 32, RING, RING);
+    let (sx, sy) = (wx & (g.n - 1), wy & (g.n - 1));
+    let (w0, h0) = (w.min(g.n - sx), h.min(g.n - sy));
     for (x, ox, pw) in [(sx, 0, w0), (0, w0, w - w0)] {
         for (y, oy, ph) in [(sy, 0, h0), (0, h0, h - h0)] {
             if pw > 0 && ph > 0 {

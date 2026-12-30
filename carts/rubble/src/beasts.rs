@@ -505,7 +505,7 @@ impl Run {
         }
         if n > 0 {
             self.cues.push(Cue::Coin);
-            self.cues.push(Cue::Say(m.if_great("THE VULTURE HAS YOUR GOLD", "THE CROW HAS YOUR GOLD")));
+            self.cues.push(Cue::Own(m.if_great("THE VULTURE HAS YOUR GOLD", "THE CROW HAS YOUR GOLD")));
         }
     }
 

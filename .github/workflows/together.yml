@@ -1,0 +1,28 @@
+# Plays RUBBLE together in two real browsers that find each other over the
+# public relays (web/together-check.mjs). Those are other people's, so a run may
+# fail through no fault of ours.
+name: Playing together
+
+on:
+  pull_request:
+    paths: [web/site/link.js, web/site/together.js, web/site/trystero.js, web/site/player.js, web/together-check.mjs, .github/workflows/together.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    # Playwright has browsers for this one.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup target add wasm32-unknown-unknown
+      - run: web/build.sh
+      - run: npm install --no-save --prefix web playwright@1.56.1 && cd web && npx playwright install --with-deps chromium firefox
+      - run: node web/together-check.mjs chromium chromium
+      - if: always()
+        run: node web/together-check.mjs chromium firefox
+      - if: always()
+        run: node web/together-check.mjs firefox chromium

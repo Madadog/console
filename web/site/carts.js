@@ -1,14 +1,15 @@
 // What the pages say about each cart in carts/.
 // `pad`: plays with the ten-button pad alone, so buttons on a touch screen do.
+// `together`: how many can play it together, by a link.
 
 const REPO = "https://github.com/Madadog/console";
 
 export const CARTS = [
   {
-    id: "rubble", title: "RUBBLE", kind: "game", shot: "rubble-village.png", pad: true, size: [384, 216],
+    id: "rubble", title: "RUBBLE", kind: "game", shot: "rubble-village.png", pad: true, together: 4, size: [384, 216],
     line: "A falling-sand world where every pixel is a material",
-    about: "Seven lands side by side, with a dungeon under each. Sand pours, water levels out, fire spreads along beams, and anything solid can be broken off and becomes a rigid body. Pick one of nine classes and dig. Runs are kept as you play.",
-    keys: [["A D or arrows", "Walk"], ["Space, W or up", "Jump, and again off a wall"], ["Left / right click, or J / K", "Strike / special"], ["Shift or L", "Dodge"], ["F / R", "Use a tool / take out the next"], ["E", "Talk, shops, waystones"], ["M / P", "Map / pause"], ["B on the title screen", "Watch a bot play"]],
+    about: "Seven lands side by side, with a dungeon under each. Sand pours, water levels out, fire spreads along beams, and anything solid can be broken off and becomes a rigid body. Pick one of nine classes and dig, alone or with up to three friends. Runs are kept as you play.",
+    keys: [["A D or arrows", "Walk"], ["Space, W or up", "Jump, and again off a wall"], ["Left / right click, or J / K", "Strike / special"], ["Shift or L", "Dodge"], ["F / R", "Use a tool / take out the next"], ["E", "Talk, shops, waystones"], ["E, held", "Bring back a fallen friend"], ["M / P", "Map / pause"], ["B on the title screen", "Watch a bot play"]],
   },
   {
     id: "topple", title: "TOPPLE", kind: "game", shot: "topple-falling.png", pad: true, size: [480, 270],

@@ -206,13 +206,13 @@ impl Run {
     /// left behind; notices where the player has got to.
     pub(crate) fn roam(&mut self) {
         let (x, y) = self.p.a.mid();
-        if self.world.cross(x as i32, y as i32) {
+        if self.world.cross(x as i32, y as i32) || self.strayed() {
             self.enter();
         }
         let g = &self.world.grid;
         let (x0, y0) = (g.x0, g.y0);
         if !self.world.floor.lay.lone {
-            let off = |t: Tract| t.off(x0, y0, x0 + crate::cells::N, y0 + crate::cells::N);
+            let off = |t: Tract| t.off(x0, y0, x0 + g.n, y0 + g.n);
             let wakes = self.world.floors().map(|f| f.lay.tract).find(|t| !self.live.contains(t) && off(*t) <= WAKE);
             let sleeps = self.live.iter().copied().find(|t| off(*t) > AWAY);
             if let Some(t) = sleeps {
@@ -226,6 +226,15 @@ impl Run {
             self.mind_gate();
             self.mind_chart();
         }
+        self.look_about();
+    }
+
+    /// Notes the room the player is in, and the part of the world.
+    pub(crate) fn look_about(&mut self) {
+        if self.strayed() {
+            self.enter();
+        }
+        let (x, y) = self.p.a.mid();
         if let Some(i) = self.world.floor.room_at(x as i32, y as i32) {
             if let Some(c) = self.charts.get_mut(&self.world.floor.lay.tract) {
                 let new = !std::mem::replace(&mut c.plots[i].seen, true);
@@ -256,9 +265,11 @@ impl Run {
         (self.tricks.clock, self.tricks.poured) = (0, 0);
         // Further down than ever: that is worth a boon.
         if t.depth > self.deepest {
-            self.p.picks += t.depth - self.deepest.max(1);
+            let n = t.depth - self.deepest.max(1);
+            self.each(|r| r.p.picks += n);
             self.deepest = t.depth;
         }
+        self.note_place();
         self.cues.push(Cue::Enter);
     }
 
@@ -395,7 +406,7 @@ impl Run {
         // What is left behind first, so that nobody is anywhere twice.
         for t in self.live.clone() {
             let g = &self.world.grid;
-            if t.off(g.x0, g.y0, g.x0 + crate::cells::N, g.y0 + crate::cells::N) > WAKE {
+            if t.off(g.x0, g.y0, g.x0 + g.n, g.y0 + g.n) > WAKE {
                 self.lull(t);
             }
         }

@@ -1,26 +1,28 @@
 //! The falling-sand grid: one material per pixel, simulated by rules that only
 //! look at a cell's neighbours.
 //!
-//! The grid holds an `N`x`N` window of the world. Cells are stored at their
-//! world position modulo `N`, so the window can slide along with the player
+//! The grid holds a square window of the world, `n` cells wide: `N`, or `RING`
+//! when several people play. Cells are stored at their world position modulo `n`, so the window can slide along with the player
 //! without moving anything: chunks that fall off one side are saved and their
 //! slots reused for the ones that come in on the other.
 
-/// Cells along each side of the loaded window.
+/// Cells along each side of the loaded window, for one player.
 pub const N: i32 = 512;
+/// The same for several, and what there is room for.
+pub const RING: i32 = 1024;
 /// Cells along each side of a chunk.
 pub const CHUNK: i32 = 64;
-/// Chunks along each side of the window.
-pub const SLOTS: i32 = N / CHUNK;
+/// Chunks along each side of the widest window.
+pub const SLOTS: i32 = RING / CHUNK;
 /// Colliders are built per tile of this size.
 pub const TILE: i32 = 32;
-/// Tiles along each side of the window.
-pub const TILES: i32 = N / TILE;
+/// Tiles along each side of the widest window.
+pub const TILES: i32 = RING / TILE;
 /// Light and shadow are counted per block of this size.
 pub const BLOCK: i32 = 8;
-/// Blocks along each side of the window.
-pub const BLOCKS: i32 = N / BLOCK;
-const AREA: usize = (N * N) as usize;
+/// Blocks along each side of the widest window.
+pub const BLOCKS: i32 = RING / BLOCK;
+const AREA: usize = (RING * RING) as usize;
 /// Rules reach at most this far, so cells this close to the window's edge rest.
 const EDGE: i32 = 9;
 
@@ -330,7 +332,8 @@ pub struct Grid {
     /// cells per block.
     pub glow: [Box<[u16; (BLOCKS * BLOCKS) as usize]>; 2],
     pub dens: Box<[u8; (BLOCKS * BLOCKS) as usize]>,
-    /// The window's top-left corner.
+    /// Cells along each side of the window, and its top-left corner.
+    pub n: i32,
     pub x0: i32,
     pub y0: i32,
     pub tick: u32,
@@ -364,20 +367,6 @@ fn zeroed<T: Copy + Default, const K: usize>() -> Box<[T; K]> {
     vec![T::default(); K].into_boxed_slice().try_into().ok().unwrap()
 }
 
-#[inline(always)]
-pub fn index(x: i32, y: i32) -> usize {
-    ((y & (N - 1)) * N + (x & (N - 1))) as usize
-}
-
-#[inline(always)]
-fn slot(x: i32, y: i32) -> usize {
-    ((y & (N - 1)) / CHUNK * SLOTS + (x & (N - 1)) / CHUNK) as usize
-}
-
-pub fn tile(x: i32, y: i32) -> usize {
-    ((y & (N - 1)) / TILE * TILES + (x & (N - 1)) / TILE) as usize
-}
-
 impl Default for Grid {
     fn default() -> Self {
         Self::new()
@@ -395,6 +384,7 @@ impl Grid {
             stale: [true; (TILES * TILES) as usize],
             glow: [zeroed(), zeroed()],
             dens: zeroed(),
+            n: N,
             x0: 0,
             y0: 0,
             tick: 0,
@@ -409,6 +399,33 @@ impl Grid {
             stamp: 0,
             wind: (0, 0),
         }
+    }
+
+    // Where a place's cell, chunk, tile and block are kept. Rows are as long as
+    // in the widest window, whatever the width.
+
+    #[inline(always)]
+    pub fn index(&self, x: i32, y: i32) -> usize {
+        let m = self.n - 1;
+        ((y & m) * RING + (x & m)) as usize & (AREA - 1)
+    }
+
+    #[inline(always)]
+    pub(crate) fn slot(&self, x: i32, y: i32) -> usize {
+        let m = self.n - 1;
+        ((y & m) / CHUNK * SLOTS + (x & m) / CHUNK) as usize
+    }
+
+    pub fn tile(&self, x: i32, y: i32) -> usize {
+        let m = self.n - 1;
+        ((y & m) / TILE * TILES + (x & m) / TILE) as usize
+    }
+
+    /// The place in `glow` and `dens`.
+    #[inline(always)]
+    pub fn block_at(&self, x: i32, y: i32) -> usize {
+        let m = self.n - 1;
+        ((y & m) / BLOCK * BLOCKS + (x & m) / BLOCK) as usize
     }
 
     #[inline(always)]
@@ -426,8 +443,13 @@ impl Grid {
         self.rand().is_multiple_of(one_in)
     }
 
+    /// Chunks along each side of the window.
+    pub fn slots(&self) -> i32 {
+        self.n / CHUNK
+    }
+
     pub fn inside(&self, x: i32, y: i32) -> bool {
-        x >= self.x0 && y >= self.y0 && x < self.x0 + N && y < self.y0 + N
+        x >= self.x0 && y >= self.y0 && x < self.x0 + self.n && y < self.y0 + self.n
     }
 
     /// Like `inside`, for a box with `m` cells to spare.
@@ -439,7 +461,7 @@ impl Grid {
     #[inline(always)]
     pub fn raw(&self, x: i32, y: i32) -> u16 {
         if self.inside(x, y) {
-            self.cells[index(x, y)]
+            self.cells[self.index(x, y)]
         } else {
             cell(BEDROCK, 0)
         }
@@ -543,7 +565,12 @@ impl Grid {
         if last & MOVED != 0 && self.kind(x, y + n) != Kind::Solid { 0 } else { n }
     }
 
-    /// The window's pixels, `N` wide, at world position modulo `N`.
+    /// Nothing is loaded, and nothing goes on.
+    pub(crate) fn forget(&mut self) {
+        (self.now, self.next) = ([NONE; (SLOTS * SLOTS) as usize], [NONE; (SLOTS * SLOTS) as usize]);
+    }
+
+    /// The window's pixels, `RING` wide, at world position modulo `n`.
     pub fn pixels(&self) -> &[u32] {
         &self.px[..]
     }
@@ -551,7 +578,7 @@ impl Grid {
     /// Writes a cell and everything kept in step with it.
     #[inline(always)]
     fn put(&mut self, x: i32, y: i32, c: u16) {
-        let i = index(x, y);
+        let i = self.index(x, y);
         let old = self.cells[i];
         self.cells[i] = c;
         let (om, nm) = ((old >> 8) as usize, (c >> 8) as usize);
@@ -559,13 +586,13 @@ impl Grid {
         if om != nm {
             let solid = (FACTS[om & 255] ^ FACTS[nm & 255]) & F_SOLID != 0;
             if solid || GLOW[om & 255] != GLOW[nm & 255] {
-                let b = ((y & (N - 1)) / BLOCK * BLOCKS + (x & (N - 1)) / BLOCK) as usize;
+                let b = self.block_at(x, y);
                 let (was, is) = (&mut self.glow[is_cold(om as Mat)][b], GLOW[om & 255] as u16);
                 *was = was.wrapping_sub(is);
                 let (was, is) = (&mut self.glow[is_cold(nm as Mat)][b], GLOW[nm & 255] as u16);
                 *was = was.wrapping_add(is);
                 if solid {
-                    self.stale[tile(x, y)] = true;
+                    self.stale[self.tile(x, y)] = true;
                     let d = if FACTS[nm & 255] & F_SOLID != 0 { 1 } else { u8::MAX };
                     self.dens[b] = self.dens[b].wrapping_add(d);
                 }
@@ -577,7 +604,7 @@ impl Grid {
     /// Schedules a cell and its neighbours for the next tick.
     #[inline(always)]
     pub fn wake(&mut self, x: i32, y: i32) {
-        let s = slot(x, y);
+        let s = self.slot(x, y);
         let (cx, cy) = (x & (CHUNK - 1), y & (CHUNK - 1));
         let n = &mut self.next[s];
         n.x0 = n.x0.min((cx - 1).max(0));
@@ -592,10 +619,10 @@ impl Grid {
 
     #[inline(never)]
     fn wake_across(&mut self, x: i32, y: i32) {
-        let home = slot(x, y);
+        let home = self.slot(x, y);
         for (dx, dy) in [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)] {
             let (x, y) = (x + dx, y + dy);
-            let s = slot(x, y);
+            let s = self.slot(x, y);
             if s != home {
                 let (cx, cy) = (x & (CHUNK - 1), y & (CHUNK - 1));
                 let n = &mut self.next[s];
@@ -631,10 +658,10 @@ impl Grid {
     /// Fills a chunk without waking it, except its loose cells.
     pub fn load_chunk(&mut self, cx: i32, cy: i32, src: &[u16; (CHUNK * CHUNK) as usize]) {
         let (x0, y0) = (cx * CHUNK, cy * CHUNK);
-        let s = slot(x0, y0);
+        let s = self.slot(x0, y0);
         for y in 0..CHUNK {
             // A chunk's rows never wrap round the window's edge.
-            let (to, from) = (index(x0, y0 + y), (y * CHUNK) as usize);
+            let (to, from) = (self.index(x0, y0 + y), (y * CHUNK) as usize);
             let row = &src[from..from + CHUNK as usize];
             self.cells[to..to + CHUNK as usize].copy_from_slice(row);
             for (p, &c) in self.px[to..to + CHUNK as usize].iter_mut().zip(row) {
@@ -651,14 +678,14 @@ impl Grid {
                         dens += FACTS[m] & F_SOLID;
                     }
                 }
-                let b = (((y0 + by) & (N - 1)) / BLOCK * BLOCKS + ((x0 + bx) & (N - 1)) / BLOCK) as usize;
+                let b = self.block_at(x0 + bx, y0 + by);
                 (self.glow[0][b], self.glow[1][b]) = (glow[0], glow[1]);
                 self.dens[b] = dens;
             }
         }
         for ty in 0..CHUNK / TILE {
             for tx in 0..CHUNK / TILE {
-                self.stale[tile(x0 + tx * TILE, y0 + ty * TILE)] = true;
+                self.stale[self.tile(x0 + tx * TILE, y0 + ty * TILE)] = true;
             }
         }
         self.touched[s] = false;
@@ -692,7 +719,7 @@ impl Grid {
     }
 
     pub fn is_touched(&self, cx: i32, cy: i32) -> bool {
-        self.touched[slot(cx * CHUNK, cy * CHUNK)]
+        self.touched[self.slot(cx * CHUNK, cy * CHUNK)]
     }
 
     // ------------------------------------------------------------ simulation
@@ -703,16 +730,17 @@ impl Grid {
         self.next = [NONE; (SLOTS * SLOTS) as usize];
         self.visited = 0;
         let flip = self.tick & 1 == 0;
-        let (lo_x, hi_x) = (self.x0 + EDGE, self.x0 + N - 1 - EDGE);
-        let (lo_y, hi_y) = (self.y0 + EDGE, self.y0 + N - 1 - EDGE);
+        let (lo_x, hi_x) = (self.x0 + EDGE, self.x0 + self.n - 1 - EDGE);
+        let (lo_y, hi_y) = (self.y0 + EDGE, self.y0 + self.n - 1 - EDGE);
         // Start from a different column each tick, so a tick that runs out of
         // budget doesn't always starve the same side.
-        let shift = self.tick as i32 % SLOTS;
-        for row in (0..SLOTS).rev() {
-            for k in 0..SLOTS {
-                let col = (k + shift) % SLOTS;
+        let slots = self.slots();
+        let shift = self.tick as i32 % slots;
+        for row in (0..slots).rev() {
+            for k in 0..slots {
+                let col = (k + shift) % slots;
                 let (ox, oy) = (self.x0 + col * CHUNK, self.y0 + row * CHUNK);
-                let s = slot(ox, oy);
+                let s = self.slot(ox, oy);
                 let r = self.now[s];
                 if r.x1 < r.x0 {
                     continue;
@@ -746,12 +774,12 @@ impl Grid {
 
     #[inline(always)]
     fn facts(&self, x: i32, y: i32) -> u8 {
-        FACTS[(self.cells[index(x, y)] >> 8) as usize & 255]
+        FACTS[(self.cells[self.index(x, y)] >> 8) as usize & 255]
     }
 
     #[inline(always)]
     fn update(&mut self, x: i32, y: i32) {
-        let c = self.cells[index(x, y)];
+        let c = self.cells[self.index(x, y)];
         let f = FACTS[(c >> 8) as usize & 255];
         if f & F_ACTIVE == 0 {
             return;
@@ -759,7 +787,7 @@ impl Grid {
         // Already moved this tick; or the mark is an old one, so wipe it and
         // look again next tick.
         if c & self.mark() != 0 {
-            self.cells[index(x, y)] = c & !MOVED;
+            self.cells[self.index(x, y)] = c & !MOVED;
             return self.wake(x, y);
         }
         if f & F_POWDER != 0 {
@@ -776,7 +804,7 @@ impl Grid {
     /// Moves cell `c` from one place to another, swapping what was there.
     #[inline(always)]
     fn go(&mut self, x: i32, y: i32, nx: i32, ny: i32, c: u16) {
-        let there = self.cells[index(nx, ny)];
+        let there = self.cells[self.index(nx, ny)];
         let mark = self.mark();
         self.put(nx, ny, (c & !MOVED) | mark);
         self.put(x, y, if there >> 8 == 0 { 0 } else { (there & !MOVED) | mark });
@@ -796,8 +824,8 @@ impl Grid {
             ny += 1;
         }
         // Loose stuff drops through gratings, all but coins.
-        if ny == y && (self.cells[index(x, y + 1)] >> 8) as Mat == GRATE && (c >> 8) as Mat != COIN {
-            let under = (2..6).find(|i| (self.cells[index(x, y + i)] >> 8) as Mat != GRATE).unwrap_or(6);
+        if ny == y && (self.cells[self.index(x, y + 1)] >> 8) as Mat == GRATE && (c >> 8) as Mat != COIN {
+            let under = (2..6).find(|i| (self.cells[self.index(x, y + i)] >> 8) as Mat != GRATE).unwrap_or(6);
             if self.facts(x, y + under) & F_OPEN != 0 {
                 ny = y + under;
             }
@@ -811,7 +839,7 @@ impl Grid {
     /// Makes a note of a loose cell that lies on a belt.
     #[inline(always)]
     fn ride(&mut self, x: i32, y: i32) {
-        let way = belt((self.cells[index(x, y + 1)] >> 8) as Mat);
+        let way = belt((self.cells[self.index(x, y + 1)] >> 8) as Mat);
         if way != 0 {
             self.note_ride(x, y, way);
         }
@@ -849,7 +877,7 @@ impl Grid {
                         if !loose(self, x, y) || self.facts(x + r.way, y) & gives == 0 {
                             break;
                         }
-                        let (c, there) = (self.cells[index(x, y)], self.cells[index(x + r.way, y)]);
+                        let (c, there) = (self.cells[self.index(x, y)], self.cells[self.index(x + r.way, y)]);
                         self.put(x + r.way, y, c & !MOVED);
                         self.put(x, y, there & !MOVED);
                     }
@@ -919,7 +947,7 @@ impl Grid {
         }
         let r = self.rand();
         // Sink through anything lighter.
-        let under = (self.cells[index(x, y + 1)] >> 8) as Mat;
+        let under = (self.cells[self.index(x, y + 1)] >> 8) as Mat;
         if FACTS[under as usize] & F_LIQUID != 0 && info(under).density < info(m).density {
             if r & 1 == 0 {
                 return self.go(x, y, x, y + 1, c);
@@ -958,7 +986,7 @@ impl Grid {
     /// is left settles as ordinary sand. Returns whether the cell changed.
     fn thin(&mut self, x: i32, y: i32) -> bool {
         for (dx, dy) in [(0, -1), (1, 0), (-1, 0), (0, 1)] {
-            if (self.cells[index(x + dx, y + dy)] >> 8) as Mat != WATER {
+            if (self.cells[self.index(x + dx, y + dy)] >> 8) as Mat != WATER {
                 continue;
             }
             self.wake(x, y);
@@ -977,7 +1005,7 @@ impl Grid {
     fn react_lava(&mut self, x: i32, y: i32) -> bool {
         for (dx, dy) in [(0, -1), (1, 0), (-1, 0), (0, 1)] {
             let (nx, ny) = (x + dx, y + dy);
-            let n = self.cells[index(nx, ny)];
+            let n = self.cells[self.index(nx, ny)];
             match (n >> 8) as Mat {
                 WATER => {
                     self.set_mat(nx, ny, STEAM);
@@ -1011,7 +1039,7 @@ impl Grid {
     fn react_acid(&mut self, x: i32, y: i32) -> bool {
         for (dx, dy) in [(0, 1), (1, 0), (-1, 0), (0, -1)] {
             let (nx, ny) = (x + dx, y + dy);
-            let n = self.cells[index(nx, ny)];
+            let n = self.cells[self.index(nx, ny)];
             let m = (n >> 8) as Mat;
             if m == BODY {
                 self.wake(x, y);
@@ -1062,14 +1090,14 @@ impl Grid {
     /// Methane rises, spreads out under whatever stops it, and rests there.
     fn methane(&mut self, x: i32, y: i32, c: u16) {
         let r = self.rand();
-        let open = |g: &Grid, x: i32, y: i32| g.cells[index(x, y)] >> 8 == 0;
+        let open = |g: &Grid, x: i32, y: i32| g.cells[g.index(x, y)] >> 8 == 0;
         let d = if r & 16 == 0 { 1 } else { -1 };
         let to = if open(self, x, y - 1) {
             Some((x, y - 1))
         } else {
             // Along the ceiling to somewhere higher; or, pressed from below,
             // out of the way.
-            let pressed = (self.cells[index(x, y + 1)] >> 8) as Mat == METHANE;
+            let pressed = (self.cells[self.index(x, y + 1)] >> 8) as Mat == METHANE;
             [d, -d].into_iter().find_map(|d| {
                 let n = (1..=24).take_while(|i| open(self, x + d * i, y)).count() as i32;
                 match (1..=n).find(|i| open(self, x + d * i, y - 1)) {
@@ -1095,7 +1123,7 @@ impl Grid {
         if m == FIRE {
             for (i, (dx, dy)) in [(0, 1), (1, 0), (-1, 0), (0, -1)].into_iter().enumerate() {
                 let (nx, ny) = (x + dx, y + dy);
-                let n = self.cells[index(nx, ny)];
+                let n = self.cells[self.index(nx, ny)];
                 let nm = (n >> 8) as Mat;
                 let roll = (r >> (i * 5)) & 255;
                 if nm == WATER || nm == BLOOD {
@@ -1126,7 +1154,7 @@ impl Grid {
             // Spores hang about: they drift any way, a little more down than up.
             if m == SPORE {
                 let (nx, ny) = [(x, y + 1), (x + 1, y), (x - 1, y), (x, y - 1), (x + 1, y + 1), (x - 1, y + 1), (x, y), (x, y)][(r >> 16) as usize & 7];
-                if self.cells[index(nx, ny)] >> 8 == 0 {
+                if self.cells[self.index(nx, ny)] >> 8 == 0 {
                     return self.go(x, y, nx, ny, c);
                 }
                 return self.wake(x, y);
@@ -1135,7 +1163,7 @@ impl Grid {
         let blown = y < self.wind.1 && r >> 24 & 7 < self.wind.0.unsigned_abs();
         let d = if blown { self.wind.0.signum() } else { ((r >> 16) % 3) as i32 - 1 };
         for (nx, ny) in [(x + d, y - 1), (x, y - 1), (x + d, y)] {
-            if (nx, ny) != (x, y) && self.cells[index(nx, ny)] >> 8 == 0 {
+            if (nx, ny) != (x, y) && self.cells[self.index(nx, ny)] >> 8 == 0 {
                 // Flames flicker: a fresh shade as they climb.
                 let c = if m == FIRE { cell(m, (r >> 20) as u8 & 15) } else { c };
                 return self.go(x, y, nx, ny, c);
@@ -1149,7 +1177,7 @@ impl Grid {
         let r = self.rand();
         let (dx, dy) = [(0, -1), (1, 0), (-1, 0), (0, 1)][(r & 3) as usize];
         let (nx, ny) = (x + dx, y + dy);
-        let n = (self.cells[index(nx, ny)] >> 8) as Mat;
+        let n = (self.cells[self.index(nx, ny)] >> 8) as Mat;
         if n == WATER || (r >> 8).is_multiple_of(260) {
             let to = if n == WATER || r & 0x30 == 0 { ASH } else { EMPTY };
             self.set_mat(x, y, to);
@@ -1173,7 +1201,7 @@ impl Grid {
         let mut rng = crate::gen::Rng(self.tick.wrapping_mul(0x9E37_79B9) | 1);
         for _ in 0..12 {
             let r = rng.next() >> 4;
-            let (x, y) = (self.x0 + 16 + (r & 511) as i32 * (N - 32) / 512, self.y0 + 16 + (r >> 9 & 511) as i32 * (N - 32) / 512);
+            let (x, y) = (self.x0 + 16 + (r & 511) as i32 * (self.n - 32) / 512, self.y0 + 16 + (r >> 9 & 511) as i32 * (self.n - 32) / 512);
             match self.mat(x, y) {
                 VINE if self.mat(x, y + 1) == EMPTY => {
                     let long = (1..70).all(|i| self.mat(x, y - i) == VINE);
@@ -1195,15 +1223,15 @@ impl Grid {
         let Some(start) = start else { return Vec::new() };
         self.begin_search();
         let mut cells = vec![start];
-        self.seen[index(start.0, start.1)] = self.stamp;
+        self.seen[self.index(start.0, start.1)] = self.stamp;
         let (mut i, mut metal) = (0, 0);
         while i < cells.len() && cells.len() < max {
             let (x, y) = cells[i];
             i += 1;
             for (nx, ny) in [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)] {
                 let m = self.mat(nx, ny);
-                if conducts(m) && self.seen[index(nx, ny)] != self.stamp && (metal < METAL || !is_metal(m)) {
-                    self.seen[index(nx, ny)] = self.stamp;
+                if conducts(m) && self.seen[self.index(nx, ny)] != self.stamp && (metal < METAL || !is_metal(m)) {
+                    self.seen[self.index(nx, ny)] = self.stamp;
                     metal += is_metal(m) as usize;
                     cells.push((nx, ny));
                 }
@@ -1229,7 +1257,7 @@ impl Grid {
     /// or if they have been looked at.
     pub(crate) fn patch(&mut self, x: i32, y: i32, max: usize, of: impl Fn(Mat) -> bool, holds: impl Fn(Mat) -> bool) -> Option<Vec<(i32, i32)>> {
         let held = self.stamp + 3;
-        if self.seen[index(x, y)] == held || !self.claim(x, y) {
+        if self.seen[self.index(x, y)] == held || !self.claim(x, y) {
             return None;
         }
         let mut cells = vec![(x, y)];
@@ -1239,7 +1267,7 @@ impl Grid {
             i += 1;
             for (nx, ny) in [(cx, cy + 1), (cx + 1, cy), (cx - 1, cy), (cx, cy - 1)] {
                 let m = self.mat(nx, ny);
-                if of(m) && self.seen[index(nx, ny)] != held {
+                if of(m) && self.seen[self.index(nx, ny)] != held {
                     if self.claim(nx, ny) {
                         cells.push((nx, ny));
                     }
@@ -1251,14 +1279,14 @@ impl Grid {
         if i < usize::MAX && cells.len() <= max {
             return Some(cells);
         }
-        cells.iter().for_each(|&(x, y)| self.seen[index(x, y)] = held);
+        cells.iter().for_each(|&(x, y)| self.seen[self.index(x, y)] = held);
         None
     }
 
     /// Notes that a cell belongs to what is being gathered. `false` if it did
     /// already.
     pub(crate) fn claim(&mut self, x: i32, y: i32) -> bool {
-        let i = index(x, y);
+        let i = self.index(x, y);
         let new = self.seen[i] != self.stamp + 2;
         self.seen[i] = self.stamp + 2;
         new
@@ -1270,11 +1298,11 @@ impl Grid {
     pub fn island(&mut self, x: i32, y: i32, max: usize, span: i32) -> Option<Vec<(i32, i32)>> {
         let (found, anchored) = (self.stamp, self.stamp + 1);
         let solid = |g: &Grid, x, y| FACTS[g.mat(x, y) as usize] & F_SOLID != 0;
-        if !solid(self, x, y) || self.seen[index(x, y)] >= found {
+        if !solid(self, x, y) || self.seen[self.index(x, y)] >= found {
             return None;
         }
         let mut cells = vec![(x, y)];
-        self.seen[index(x, y)] = found;
+        self.seen[self.index(x, y)] = found;
         let (mut bx, mut by) = ((x, x), (y, y));
         let mut i = 0;
         let mut held = false;
@@ -1285,14 +1313,14 @@ impl Grid {
                 if !solid(self, nx, ny) {
                     continue;
                 }
-                if self.mat(nx, ny) == BEDROCK || self.seen[index(nx, ny)] == anchored {
+                if self.mat(nx, ny) == BEDROCK || self.seen[self.index(nx, ny)] == anchored {
                     held = true;
                     break 'search;
                 }
-                if self.seen[index(nx, ny)] == found {
+                if self.seen[self.index(nx, ny)] == found {
                     continue;
                 }
-                self.seen[index(nx, ny)] = found;
+                self.seen[self.index(nx, ny)] = found;
                 cells.push((nx, ny));
                 bx = (bx.0.min(nx), bx.1.max(nx));
                 by = (by.0.min(ny), by.1.max(ny));
@@ -1304,7 +1332,7 @@ impl Grid {
         }
         if held {
             for &(x, y) in &cells {
-                self.seen[index(x, y)] = anchored;
+                self.seen[self.index(x, y)] = anchored;
             }
             return None;
         }
@@ -1314,7 +1342,7 @@ impl Grid {
     /// The solid cells of a collider tile, one bit per cell, a word per row.
     pub fn tile_mask(&self, tx: i32, ty: i32) -> [u32; TILE as usize] {
         std::array::from_fn(|y| {
-            let start = index(tx * TILE, ty * TILE + y as i32);
+            let start = self.index(tx * TILE, ty * TILE + y as i32);
             let row = &self.cells[start..start + TILE as usize];
             row.iter().rev().fold(0, |m, c| m << 1 | (FACTS[(c >> 8) as usize & 255] & F_FIRM != 0) as u32)
         })

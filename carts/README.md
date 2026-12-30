@@ -732,12 +732,36 @@ three waves of foes come. The prize is one of 13 relics, each of which changes a
 rule: the killed turn to gold, lava sets underfoot, walking into rock digs
 through it, or specials cost health and not time.
 
+**Together.** On the [web site](https://madadog.github.io/console/play.html?cart=rubble),
+up to four can play one run: press *Play together* and send the link. A friend who
+opens it picks a class and stands next to you, at your level and with the boons still to
+choose. What foes leave goes to whoever takes it, everyone learns from every kill,
+and a site can be used once, by one of you. Someone who chooses a card doesn't hold up
+the others, and can't be hurt.
+
+When a player dies, a friend can bring them back: stand by what is left of them and
+hold E (START on a pad) for two seconds. They get up with two fifths of their health. A blow
+makes you let go. Only when nobody is left standing is the run over.
+
+![](../docs/rubble-together.png)
+
+You can't lose each other. Whoever gets some 250 pixels away from the middle of the
+group is held back, and if they keep pulling, or fall, the others are drawn after them. A
+waystone takes everyone along, the fallen too. Someone who leaves and opens the link
+again has everything they had. The run belongs to whoever sent the link: only they can
+leave it for later or give it up, and it is saved with them, without the others.
+
 How it works:
 
 * **Cells** (`cells.rs`): a 512x512 window of the world, one byte of material
   and one of shade per pixel. It wraps, so moving the window copies nothing.
   Only the dirty rectangle of each 64x64 chunk is visited, so a settled room
-  costs nothing.
+  costs nothing. With others it is 1024x1024, so that everyone is in it.
+* **Several players** (`party.rs`): the rules know of one, `Run::p`. The others trade
+  places with that one when it is their turn, and when a foe or a shot is after them.
+  `wire.rs` is what is sent, and `together.rs` which part of a tick is the same for
+  everyone and which is about one screen. Seven tests and an ignored one, `outing`, are in
+  `tests_party.rs`; one plays two copies of a run and compares them at every tick.
 * **Chunks** (`world.rs`): only the 8x8 chunks around the screen are loaded.
   They are painted from the plan of that part of the world when they come near:
   `gen.rs` for dungeon layers (`dens.rs` has the kinds of dungeon, `rares.rs` the

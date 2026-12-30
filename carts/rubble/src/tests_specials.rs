@@ -44,7 +44,7 @@ fn tiers_come_with_levels_and_are_told() {
         r.cues.clear();
         let was = r.p.tier();
         r.learn(need(r.p.level));
-        let said: Vec<_> = r.cues.iter().filter_map(|c| if let Cue::Say(s) = c { Some(*s) } else { None }).collect();
+        let said: Vec<_> = r.cues.iter().filter_map(|c| if let Cue::Say(s) | Cue::Own(s) = c { Some(*s) } else { None }).collect();
         assert_eq!(said.len(), r.p.tier() - was, "level {}", r.p.level);
         told.extend(said);
     }

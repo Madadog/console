@@ -24,6 +24,7 @@
     <div class="screen" id="screen">
       <canvas id="canvas" width="320" height="180" aria-label="The cart's screen"></canvas>
       <p class="hint" id="hint" hidden>Click the screen to use the mouse</p>
+      <p class="veil" id="veil" role="status" hidden></p>
       <div class="cover" id="cover">
         <button class="button" id="go" disabled>Loading</button>
         <div id="trouble" hidden>
@@ -55,6 +56,17 @@
       <button id="restart" disabled>Restart</button>
       <button id="mute" aria-pressed="false">Mute</button>
       <button id="full">Full screen</button>
+      <button id="invite" aria-expanded="false" aria-controls="party" hidden>Play together</button>
+    </div>
+    <div class="party" id="party" hidden>
+      <div class="link" id="sharing">
+        <label for="link">Send this link to a friend. Whoever opens it joins your game.</label>
+        <input id="link" readonly>
+        <button class="button" id="copy">Copy link</button>
+      </div>
+      <p id="who" role="status"></p>
+      <p class="small" id="terms">Your game goes on only while this page is open. You connect to each other directly, so everyone with the link can find out your internet address.</p>
+      <p><button class="plain" id="end">Stop sharing</button></p>
     </div>
   </div>
 

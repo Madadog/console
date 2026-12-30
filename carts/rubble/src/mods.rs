@@ -490,14 +490,15 @@ impl Run {
             p.shine = 60;
             self.cues.push(Cue::Level);
             if let Some(k) = TIERS.iter().position(|l| *l == p.level) {
-                self.cues.push(Cue::Say(p.class.tiers()[k]));
+                self.cues.push(Cue::Own(p.class.tiers()[k]));
             }
         }
     }
 
     /// A foe died: growing stronger, and what follows from boons and mods.
     pub(crate) fn fell(&mut self, m: &Mob) {
-        self.learn(self.worth(m).round() as u32);
+        // Everyone learns from it.
+        self.each(|r| r.learn(r.worth(m).round() as u32));
         let (x, y) = m.a.mid();
         let p = &mut self.p;
         p.streak = ((p.streak.0 + 1).min(worth::STREAK.1), 360);

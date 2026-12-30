@@ -8,6 +8,7 @@ use crate::ladder::{listed, CW, LIST, READ_Y, STEP};
 use crate::icons::{rarity_color, Icon, GOLDEN};
 use crate::sim::*;
 use crate::specials::*;
+use crate::together::{others, SEAT};
 use core::fmt::Write;
 use amigo_sdk::*;
 
@@ -76,6 +77,20 @@ impl Game {
         } else {
             text_centered("A DUNGEON MADE OF SAND, WATER, FIRE AND THINGS THAT FALL", W / 2, 88, DIM);
         }
+        self.draw_classes();
+        if self.pad {
+            text_centered("LEFT RIGHT: CHOOSE    A: GO DOWN    SELECT: WATCH A BOT PLAY", W / 2, 199, DIM);
+        } else {
+            text(HELP, W / 2 - (HELP.len() + WATCH.len()) as i32 * 2, 199, DIM);
+            text(WATCH, watch_x(), 199, if on_watch(mouse()) { GOLD } else { SKY });
+        }
+        if self.best.depth > 0 {
+            centered!(W / 2, 207, GOLD, "DEEPEST: LAYER {}   MOST GOLD: {}   ESCAPES: {}", self.best.depth, self.best.gold, self.best.wins);
+        }
+    }
+
+    /// All the classes in a row, and the one in hand in detail.
+    pub(crate) fn draw_classes(&self) {
         for (i, c) in CLASSES.iter().enumerate() {
             let on = i == self.pick;
             let (x, y) = tile(i);
@@ -111,22 +126,13 @@ impl Game {
         let y = 153 + 8 * text_wrapped(s.blurb, 110, 153, 64, PAPER);
         let y = y + 3 + 8 * text_wrapped(s.special, 110, y + 3, 64, SKY);
         text!(110, y, DIM, "GROWS STRONGER AT LEVELS {}, {} AND {}", TIERS[1], TIERS[2], TIERS[3]);
-        if self.pad {
-            text_centered("LEFT RIGHT: CHOOSE    A: GO DOWN    SELECT: WATCH A BOT PLAY", W / 2, 199, DIM);
-        } else {
-            text(HELP, W / 2 - (HELP.len() + WATCH.len()) as i32 * 2, 199, DIM);
-            text(WATCH, watch_x(), 199, if on_watch(mouse()) { GOLD } else { SKY });
-        }
-        if self.best.depth > 0 {
-            centered!(W / 2, 207, GOLD, "DEEPEST: LAYER {}   MOST GOLD: {}   ESCAPES: {}", self.best.depth, self.best.gold, self.best.wins);
-        }
     }
 
     /// Hides the game while the place it goes on at is made.
     pub(crate) fn draw_curtain(&self) {
         let at = match &self.screen {
             _ if self.works.is_some() || self.dawn.is_some() => self.going.as_ref().map_or(Tract::START, |k| k.tract),
-            Screen::Run(run) if run.state == State::Down => run.heading(),
+            Screen::Run(run) if run.bound.is_some() => run.heading(),
             _ => return,
         };
         cls(0x0A0612FF);
@@ -155,6 +161,15 @@ impl Game {
         let Screen::Run(run) = &self.screen else { return };
         let p = &run.p;
         font(FONT_MICRO, 1);
+        if run.is_lost() || run.is_won() {
+            return self.draw_end(run);
+        }
+        if run.bound.is_some() {
+            return;
+        }
+        if !self.is_playing(run) {
+            return self.draw_welcome(run);
+        }
         match run.state {
             State::Play if self.paused => {
                 rectfill(0, 0, W, H, 0x08040CD0);
@@ -165,7 +180,7 @@ impl Game {
             State::Play if self.map => return self.draw_sheet(run),
             State::Play => {}
             State::Choose(pick) => return self.draw_pick(run, &pick),
-            State::Dead | State::Won => return self.draw_end(run),
+            State::Dead | State::Won => return self.draw_down(run),
         }
         // Health, and what ails the player.
         let w = (p.max_hp * 0.9).clamp(50.0, 150.0) as i32;
@@ -273,7 +288,7 @@ impl Game {
     fn draw_pause(&self, run: &Run) {
         let (p, secs) = (&run.p, run.ticks / 60);
         font(FONT_8X8, 1);
-        text_centered(if self.leaving { "WRITING IT ALL DOWN" } else { "PAUSED" }, W / 2, 16, PAPER);
+        text_centered(if self.leaving { "WRITING IT ALL DOWN" } else if run.party.is_on() { "THE OTHERS PLAY ON" } else { "PAUSED" }, W / 2, 16, PAPER);
         font(FONT_MICRO, 1);
         centered!(W / 2, 28, DIM, "{}, LEVEL {}   {}: {}   {} KILLS   {}:{:02}", p.class.stats().name, p.level, run.tract().place().name(), depth_name(run.tract().depth).as_str(), run.kills, secs / 60, secs % 60);
         let special = p.class.tiers()[p.tier()];
@@ -295,6 +310,8 @@ impl Game {
         };
         if self.sure {
             centered!(W / 2, 204, BLOOD_RED, "{up} AGAIN: GIVE THIS RUN UP    {on}: GO ON");
+        } else if net::me() > 0 {
+            centered!(W / 2, 204, PAPER, "{on}: GO ON    CLOSE THE PAGE TO LEAVE{read}");
         } else if self.can_wait(run) {
             centered!(W / 2, 204, PAPER, "{on}: GO ON    {later}: LEAVE, AND GO ON LATER    {up}: GIVE UP{read}");
         } else {
@@ -410,6 +427,8 @@ impl Game {
             let c = if self.t / 20 % 3 > 0 { PAPER } else { DIM };
             if let Some(Hand::Bot(_)) = self.demo {
                 centered!(W / 2, 203, c, "NEXT: {}", CLASSES[(self.pick + 1) % CLASSES.len()].stats().name);
+            } else if net::me() > 0 {
+                text_centered("P1 GOES ON FROM HERE", W / 2, 203, c);
             } else if self.demo.is_none() {
                 text_centered(if self.pad { "A: GO ON" } else { "CLICK OR ENTER: GO ON" }, W / 2, 203, c);
             }
@@ -561,7 +580,12 @@ impl Game {
             rectfill(x - half, y - 2, half * 2, 9, 0x140E1CC0);
             shaded_centered(s.as_str(), x, y);
         };
-        if let Some(s) = run.near_site().map(|i| &run.sites[i]) {
+        if let Some(t) = run.fallen() {
+            let (x, y) = run.whereabouts(t).0.a.mid();
+            let help = run.help_of(t);
+            let (x, y) = (x as i32, y as i32 - 38);
+            say(x, y, "", if help > 0 { "HOLD ON" } else if self.pad { "HOLD START: BRING THEM BACK" } else { "HOLD E: BRING THEM BACK" });
+        } else if let Some(s) = run.near_site().map(|i| &run.sites[i]) {
             let (key, what) = match s.kind {
                 SiteKind::Armory => (key, "FIT A WEAPON MOD"),
                 SiteKind::Shrine => (key, "KNEEL"),
@@ -611,6 +635,12 @@ impl Game {
             for (d, dx, dy, w, h) in [(LEFT, -1, 2, 1, 2), (RIGHT, cw, 2, 1, 2), (UP, 4, -1, 2, 1), (DOWN, 4, ch, 2, 1)] {
                 if r.doors & d != 0 {
                     rectfill(x + dx, y + dy, w, h, c);
+                }
+            }
+            for (seat, p) in others(run) {
+                let (px, py) = p.a.cell();
+                if f.room_at(px, py) == Some(i) {
+                    rectfill(x + 1 + seat as i32 * 2, y + 4, 2, 2, SEAT[seat]);
                 }
             }
             if here == Some((r.x, r.y)) && self.t / 16 % 3 > 0 {
@@ -726,7 +756,7 @@ pub(crate) fn shaded(s: &str, x: i32, y: i32, c: u32) {
     text(s, x, y, c);
 }
 
-fn shaded_centered(s: &str, x: i32, y: i32) {
+pub(crate) fn shaded_centered(s: &str, x: i32, y: i32) {
     shaded(s, x - text_width(s) / 2, y, PAPER);
 }
 

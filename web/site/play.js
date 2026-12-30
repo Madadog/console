@@ -25,6 +25,7 @@ const touch = matchMedia("(pointer: coarse)").matches;
 const player = new Player(canvas, {
   name: cart.id,
   onpause(paused) {
+    player.together?.paused(paused);
     $("pause").textContent = paused ? "Resume" : "Pause";
     cover(paused ? "Resume" : null);
   },
@@ -63,7 +64,8 @@ async function begin() {
   $("go").disabled = true;
   $("go").textContent = "Loading";
   try {
-    await player.start(file);
+    if (joining) await join();
+    else await player.start(file);
   } catch (e) {
     $("go").disabled = false;
     return cover("Try again", `it could not be loaded (${e.message})`);
@@ -71,7 +73,8 @@ async function begin() {
   $("go").disabled = false;
   if (!player.running) return;
   $("cover").style.backgroundImage = "none";
-  $("pause").disabled = $("restart").disabled = false;
+  $("pause").disabled = $("restart").disabled = !!player.together?.guest;
+  $("invite").disabled = false;
   cover(null);
 }
 
@@ -109,8 +112,118 @@ for (const name of ["fullscreenchange", "webkitfullscreenchange"]) {
   });
 }
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden && player.running) player.setPaused(true);
+  // Others may be playing on.
+  if (document.hidden && player.running && !player.together) player.setPaused(true);
+  if (document.hidden) player.letGo();
 });
+
+// ------------------------------------------------------------ playing together
+
+const COLOURS = ["yellow", "blue", "green", "pink"];
+let link = null;
+
+/** Lets others in by a link. The same one for as long as the page is open. */
+async function invite() {
+  const [{ Host }, { Link, newCode }] = await Promise.all([import("./together.js"), import("./link.js")]);
+  const code = newCode();
+  const host = new Host(player);
+  link = new Link(code, (peer) => host.meet(peer));
+  host.onchange = showGuests;
+  player.playUnseen(true);
+  const at = new URL(location.pathname, location.href);
+  at.search = `?cart=${cart.id}`;
+  at.hash = `join=${code}`;
+  $("link").value = at.href;
+  showGuests();
+}
+
+function showGuests() {
+  const guests = [...(player.together?.guests?.values() ?? [])].sort((a, b) => a.seat - b.seat);
+  const say = guests.map((g) => `P${g.seat + 1} (${COLOURS[g.seat]}) ${g.state === "in" ? "is here" : player.door ? "is on the way" : "is waiting for you to start"}`);
+  $("who").textContent = say.length ? `${say.join(". ")}.` : "Nobody has joined yet.";
+  $("invite").textContent = guests.length ? `Playing together: ${guests.length + 1}` : "Play together";
+}
+
+async function copyLink() {
+  $("link").select();
+  try {
+    await navigator.clipboard.writeText($("link").value);
+  } catch {
+    if (!document.execCommand("copy")) return;
+  }
+  $("copy").textContent = "Copied";
+  setTimeout(() => ($("copy").textContent = "Copy link"), 2000);
+}
+
+function endSharing() {
+  player.together?.close();
+  link?.close();
+  link = null;
+  player.playUnseen(false);
+  $("party").hidden = true;
+  $("invite").setAttribute("aria-expanded", "false");
+  $("invite").textContent = "Play together";
+}
+
+const joining = cart.together ? new URLSearchParams(location.hash.slice(1)).get("join") : null;
+addEventListener("hashchange", () => location.reload());
+// Says goodbye, so that nobody waits for this page.
+addEventListener("pagehide", () => player.together?.close());
+
+const NEWS = {
+  looking: "Looking for your friend's game",
+  waiting: "Your friend is choosing what to play. You join as soon as they start.",
+  copying: "Getting the game as it is now",
+  paused: "Your friend has paused the game",
+  gone: "The connection to your friend is gone. If they still have the game open, this comes back by itself.",
+  full: "This game is full. Four can play at a time.",
+  version: "Your friend has another version of this game open. Ask them to reload their page and send you a new link.",
+};
+
+/** Joins somebody else's game. */
+async function join() {
+  const [{ Guest }, { Link, isCode }] = await Promise.all([import("./together.js"), import("./link.js")]);
+  if (!isCode(joining)) throw new Error("the link is not complete");
+  const guest = new Guest(player);
+  const veil = (text) => {
+    $("veil").hidden = !text;
+    $("veil").textContent = text ?? "";
+  };
+  guest.onchange = () => {
+    const c = guest.coming;
+    veil(guest.state === "copying" && c ? `${NEWS.copying}: ${Math.floor((c.got / c.packed) * 100)}%` : NEWS[guest.state]);
+    if (guest.state === "playing") canvas.focus({ preventScroll: true });
+  };
+  guest.onchange();
+  setTimeout(() => {
+    if (guest.state === "looking") veil("Still looking. Is your friend's page open, and is this the newest link? Some networks, such as those of offices and a few mobile ones, don't let two browsers connect.");
+  }, 25000);
+  // Only once there is a cart to compare with the host's.
+  await player.start(file);
+  link ??= new Link(joining, (peer) => guest.meet(peer));
+  player.playUnseen(true);
+}
+
+if (cart.together && !joining && window.RTCPeerConnection && crypto.subtle) {
+  $("invite").hidden = false;
+  $("invite").disabled = true;
+}
+$("invite").addEventListener("click", async () => {
+  const show = $("party").hidden;
+  if (show && !link) {
+    try {
+      await invite();
+    } catch (e) {
+      console.error(e);
+      return;
+    }
+  }
+  $("party").hidden = !show;
+  $("invite").setAttribute("aria-expanded", show);
+  if (show) copyLink();
+});
+$("copy").addEventListener("click", copyLink);
+$("end").addEventListener("click", endSharing);
 
 // ------------------------------------------------------------- touch screens
 
@@ -161,7 +274,7 @@ function fit() {
 new ResizeObserver(fit).observe($("screen"));
 
 $("go").disabled = false;
-$("go").textContent = "Play";
+$("go").textContent = joining ? "Join the game" : "Play";
 $("go").focus({ preventScroll: true });
 // For web/check.mjs, and for looking around in the browser's console.
 window.player = player;

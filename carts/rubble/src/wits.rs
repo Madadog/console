@@ -110,7 +110,7 @@ impl Run {
             Some(Elite::Frosted) => COLD,
             _ => 0,
         };
-        self.shots.push(Shot { kind, x, y, vx, vy, life, id, foe: true, dmg: dmg * m.bite() * self.sting() });
+        self.shots.push(Shot { kind, x, y, vx, vy, life, id, foe: true, dmg: dmg * m.bite() * self.sting(), by: self.party.seat });
         self.cues.push(Cue::Shoot);
     }
 

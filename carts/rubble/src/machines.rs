@@ -142,6 +142,12 @@ impl Run {
         let (px, py) = self.p.a.mid();
         let mut all = std::mem::take(&mut self.machines);
         all.retain_mut(|m| {
+            let (px, py) = if self.party.is_on() {
+                self.face_near(m.x as f32, m.y as f32);
+                self.p.a.mid()
+            } else {
+                (px, py)
+            };
             let (dx, dy) = (px - m.x as f32, py - m.y as f32);
             let near = dx.abs() < 230.0 && dy.abs() < 170.0;
             let (x0, y0, x1, y1) = m.reach();
@@ -523,7 +529,7 @@ impl Run {
                 m.turn_to(Beat::Rest);
                 m.out -= 1;
                 let v = 330.0;
-                self.shots.push(Shot { kind: ShotKind::Dart, x, y, vx: dir as f32 * v, vy: -6.0, life: 220, id: WILD, foe: true, dmg: 9.0 * self.sting() });
+                self.shots.push(Shot { kind: ShotKind::Dart, x, y, vx: dir as f32 * v, vy: -6.0, life: 220, id: WILD, foe: true, dmg: 9.0 * self.sting(), by: self.party.seat });
                 self.cues.push(Cue::Shoot);
             }
             _ => {}

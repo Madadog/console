@@ -33,6 +33,15 @@ AMIGO_IMPORT(trace)      void    trace(const char *s, int32_t len);
 AMIGO_IMPORT(save)       int32_t save(const void *data, int32_t len);
 AMIGO_IMPORT(load)       int32_t load(void *buf, int32_t cap);
 
+/* playing together by a link; see "Playing together" in the README */
+AMIGO_IMPORT(net_open)   void    net_open(int32_t open);
+AMIGO_IMPORT(net_seats)  int32_t net_seats(void);
+AMIGO_IMPORT(net_me)     int32_t net_me(void);
+AMIGO_IMPORT(net_token)  int32_t net_token(int32_t seat);
+AMIGO_IMPORT(net_send)   int32_t net_send(const void *data, int32_t len);
+AMIGO_IMPORT(net_read)   int32_t net_read(int32_t seat, void *buf, int32_t cap);
+AMIGO_IMPORT(net_check)  void    net_check(int32_t hash);
+
 /* draw state */
 AMIGO_IMPORT(cls)           void cls(uint32_t c);
 AMIGO_IMPORT(clip)          void clip(int32_t x, int32_t y, int32_t w, int32_t h);

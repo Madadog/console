@@ -284,7 +284,7 @@ fn shots_batted_back_hurt_their_shooters() {
         r.mobs[i].stun = 200;
         let hp = r.mobs[i].hp;
         let (x, y) = r.p.a.mid();
-        r.shots.push(Shot { kind, x: x + 24.0, y, vx: -30.0, vy: 0.0, life: 200, id: 0, foe: true, dmg: 8.0 });
+        r.shots.push(Shot { kind, x: x + 24.0, y, vx: -30.0, vy: 0.0, life: 200, id: 0, foe: true, dmg: 8.0, by: 0 });
         let mine = r.p.hp;
         for t in 0..90 {
             r.tick(&Input { attack: t == 0, aim: Some((x + 100.0, y)), ..Default::default() });

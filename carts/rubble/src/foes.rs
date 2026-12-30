@@ -248,6 +248,8 @@ pub struct Mob {
     pub load: Vec<u16>,
     /// Whether it is on its feet: see `limp.rs`.
     pub limp: Limp,
+    /// The seat of whoever struck it last.
+    pub by: usize,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -453,6 +455,7 @@ fn blank() -> Mob {
         thrall: false,
         load: Vec::new(),
         limp: Limp::default(),
+        by: 0,
     }
 }
 
@@ -462,7 +465,14 @@ impl Run {
     pub(crate) fn foes(&mut self) {
         let (px, py) = self.quarry();
         let big = self.mobs.iter().filter(|m| m.awake && m.a.h > 16).map(|m| m.if_great(m.a.h, 0)).max();
-        self.hunt.nav.tick(&self.world.grid, px, py + 7.0, big);
+        if self.party.is_on() {
+            self.each(|r| {
+                let (px, py) = r.quarry();
+                r.hunt.nav.tick(&r.world.grid, px, py + 7.0, big);
+            });
+        } else {
+            self.hunt.nav.tick(&self.world.grid, px, py + 7.0, big);
+        }
         self.hunt.winding = self.mobs.iter().filter(|m| m.act == Act::Wind).count() as i32;
         self.portents();
         if self.ticks.is_multiple_of(60) {
@@ -476,6 +486,13 @@ impl Run {
             if self.mobs[i].link() || self.lies(i) {
                 continue;
             }
+            let (px, py) = if self.party.is_on() {
+                let (x, y) = self.mobs[i].a.mid();
+                self.face_near(x, y);
+                self.quarry()
+            } else {
+                (px, py)
+            };
             let a = &self.mobs[i].a;
             // Only foes in loaded chunks are up and about.
             if !self.world.grid.holds(a.x as i32, a.y as i32, a.x as i32 + a.w, a.y as i32 + a.h, 14) {
@@ -593,7 +610,7 @@ impl Run {
             // It stays in the loaded part of the floor the player is on.
             let (g, (fx, fy, w, h)) = (&self.world.grid, self.world.floor.bounds());
             let (x0, y0) = (g.x0.max(fx) + 16, g.y0.max(fy) + 16);
-            let (x1, y1) = ((g.x0 + N).min(fx + w) - 16 - m.a.w, (g.y0 + N).min(fy + h) - 10 - m.a.h);
+            let (x1, y1) = ((g.x0 + g.n).min(fx + w) - 16 - m.a.w, (g.y0 + g.n).min(fy + h) - 10 - m.a.h);
             m.a.x = (m.a.x + m.a.vx * DT).clamp(x0 as f32, x1 as f32);
             m.a.y = (m.a.y + m.a.vy * DT).clamp(y0 as f32, y1 as f32);
         } else {
@@ -894,7 +911,9 @@ impl Run {
     pub(crate) fn wound_by(&mut self, i: usize, mut dmg: f32, vx: f32, vy: f32, how: Blow) {
         let (py, power) = (self.p.a.mid().1, self.p.power());
         let scale = brunt(self.depth);
+        let seat = self.party.seat;
         let m = &mut self.mobs[i];
+        m.by = seat;
         if m.hidden() && how != Blow::Boom {
             return;
         }
@@ -1132,6 +1151,7 @@ impl Run {
             if *t > 0 {
                 return true;
             }
+            self.face_near(*x, *y);
             match *o {
                 Omen::Burst(r) => self.world.explode(*x, *y, r),
                 Omen::Fall => self.cave_in(*x, *y),

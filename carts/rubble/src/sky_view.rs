@@ -416,7 +416,7 @@ impl SkyView {
                 if s < 0.02 {
                     break;
                 }
-                let d = g.dens[((y.rem_euclid(BLOCKS)) * BLOCKS + (bx + x).rem_euclid(BLOCKS)) as usize];
+                let d = g.dens[g.block_at((bx + x) * BLOCK, y * BLOCK)];
                 if y >= by {
                     let l = &mut light[(y - by) as usize * LW + x as usize];
                     *l = std::array::from_fn(|i| l[i].max(sun[i] * s));
@@ -428,10 +428,10 @@ impl SkyView {
             }
         }
         self.beam = shaft(run).map(|x| {
-            let solid = |y: &i32| g.dens[(y.rem_euclid(BLOCKS) * BLOCKS + (x / BLOCK).rem_euclid(BLOCKS)) as usize] > 40;
+            let solid = |y: &i32| g.dens[g.block_at(x, y * BLOCK)] > 40;
             let top = self.top(x);
             let from = (top.max(g.y0) / BLOCK) + 2;
-            let end = g.y0 / BLOCK + BLOCKS;
+            let end = (g.y0 + g.n) / BLOCK;
             let foot = (from..end).find(solid).unwrap_or(end);
             Beam { x, top, foot: foot * BLOCK, light: sun }
         });

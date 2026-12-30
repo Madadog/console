@@ -154,7 +154,7 @@ fn a_pact_trades_health_for_specials_but_never_kills() {
 
 fn dart(r: &mut Run, dx: f32) {
     let (x, y) = r.p.a.mid();
-    r.shots.push(Shot { kind: ShotKind::Dart, x: x + dx, y: y - 1.0, vx: -dx.signum() * 190.0, vy: 0.0, life: 90, id: 0, foe: true, dmg: 5.0 });
+    r.shots.push(Shot { kind: ShotKind::Dart, x: x + dx, y: y - 1.0, vx: -dx.signum() * 190.0, vy: 0.0, life: 90, id: 0, foe: true, dmg: 5.0, by: 0 });
 }
 
 #[test]

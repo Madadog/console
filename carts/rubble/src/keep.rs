@@ -107,10 +107,11 @@ impl World {
         if self.jot_stale() {
             return false;
         }
-        while self.scars.at < SLOTS * SLOTS {
+        let slots = self.grid.slots();
+        while self.scars.at < slots * slots {
             let i = self.scars.at;
             self.scars.at += 1;
-            let at = (self.grid.x0 / CHUNK + i % SLOTS, self.grid.y0 / CHUNK + i / SLOTS);
+            let at = (self.grid.x0 / CHUNK + i % slots, self.grid.y0 / CHUNK + i / slots);
             if self.is_held(at) && self.grid.is_touched(at.0, at.1) {
                 self.scar(at);
                 return false;
