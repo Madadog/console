@@ -1101,7 +1101,8 @@ impl Run {
             self.hunt.omens.clear();
             self.hunt.eggs.clear();
             self.shots.retain(|s| !s.foe);
-            for o in self.mobs.iter_mut().filter(|o| o.thrall) {
+            // The worm's tail goes with the worm, and with nobody else.
+            for o in self.mobs.iter_mut().filter(|o| o.thrall && o.link() == (m.kind == Foe::Worm)) {
                 o.hp = 0.0;
             }
         }

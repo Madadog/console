@@ -267,7 +267,7 @@ impl Run {
         let haste = if late { 0.8 } else { 1.0 };
         let after = |t: f32| m.t as f32 > t * haste;
         let (x, y) = m.a.mid();
-        let brood = self.hunt.eggs.len() + self.mobs.iter().filter(|o| o.thrall && o.hp > 0.0).count();
+        let brood = self.hunt.eggs.len() + self.mobs.iter().filter(|o| o.thrall && !o.link() && o.hp > 0.0).count();
         match m.act {
             Act::Roam => {
                 m.a.face = l.toward;
@@ -510,7 +510,7 @@ impl Run {
             Act::Roam => {
                 m.a.face = l.toward;
                 if after(40.0) && m.a.ground {
-                    let bones = self.mobs.iter().filter(|o| o.thrall && o.hp > 0.0).count();
+                    let bones = self.mobs.iter().filter(|o| o.thrall && !o.link() && o.hp > 0.0).count();
                     let n = if m.phase >= 2 && m.wait == 0 {
                         m.wait = 420;
                         if (self.rng.next() >> 4).is_multiple_of(2) { RAIN } else { RINGS }

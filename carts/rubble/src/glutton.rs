@@ -278,7 +278,7 @@ impl Run {
             !near
         });
         // Its young go back where they came from.
-        for o in self.mobs.iter_mut().filter(|o| o.thrall && o.hp > 0.0) {
+        for o in self.mobs.iter_mut().filter(|o| o.thrall && !o.link() && o.hp > 0.0) {
             let (ox, oy) = o.a.mid();
             let d = (ox - x).hypot(oy - y);
             if (ox - x) * f > -8.0 && d < 100.0 && (oy - y).abs() < 30.0 {
