@@ -161,5 +161,6 @@ fn whatever_is_carried_can_be_read_about() {
     assert_eq!(read_on(None, 0, (1, 0)), None);
     let mut r = lab(Class::Sword);
     (r.p.mods, r.p.boons) = (vec![Mod::Keen, Mod::Frost, Mod::Keen], vec![Boon::Edge; 3]);
-    assert_eq!(r.p.carried().len(), 3);
+    assert_eq!(r.p.carried().len(), 4);
+    assert_eq!(r.p.carried()[0], Carried::Special);
 }
