@@ -703,6 +703,8 @@ impl Scene {
             if close && !matches!(cast.figure.parts[k].role, Role::ArmR | Role::Held | Role::Shield) {
                 continue;
             }
+            // And that further out, or it would fill half the view.
+            let at = if close { at + V3::looking(r.yaw, r.pitch) * 8.0 + V3::looking(r.yaw + std::f32::consts::FRAC_PI_2, 0.0) * 1.5 - V3::UP * 3.0 } else { at };
             cast.parts[k].draw_at(&[place(&m, at, rgba)], 0);
         }
     }

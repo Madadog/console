@@ -79,6 +79,14 @@ impl Nav {
         }
     }
 
+    /// Looks over the `k`th sixteenth of the world, so that it isn't all to be
+    /// done in the first search.
+    pub fn learn(&mut self, w: &Cells, k: usize) {
+        for z in k * N / 16..(k + 1) * N / 16 {
+            (0..N).for_each(|x| self.look(w, x, z));
+        }
+    }
+
     /// Looks for the ways to `goal`, from as far as `most` steps away.
     pub fn flood(&mut self, w: &Cells, goal: V3, most: u16) {
         for c in &mut self.cols {

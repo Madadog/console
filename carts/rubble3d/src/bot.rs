@@ -26,6 +26,8 @@ pub struct Bot {
     /// Ticks for which it just goes somewhere, hacking away.
     wild: u32,
     whim: f32,
+    /// How much of the layer it has looked over.
+    woken: usize,
 }
 
 impl Bot {
@@ -37,6 +39,11 @@ impl Bot {
             return i;
         }
         if r.phase != Phase::Play {
+            return i;
+        }
+        if self.woken < 16 {
+            self.nav.learn(&r.site.w, self.woken);
+            self.woken += 1;
             return i;
         }
         let full = r.hero.hp / r.hero.most();
