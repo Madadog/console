@@ -53,6 +53,7 @@ pub enum Press {
     Jam(i32),
 }
 
+#[derive(Clone)]
 pub struct Arm {
     pub x: i32,
     /// Where the foot of its head is when it is up, how far below that it is,
@@ -70,7 +71,7 @@ impl Arm {
 }
 
 /// What the engine has built into its hall.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Plant {
     pub arms: Vec<Arm>,
     /// Flames in the floor: where, and ticks until they burn, or below 0,

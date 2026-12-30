@@ -198,6 +198,7 @@ impl Elite {
 
 // ------------------------------------------------------------------ the bodies
 
+#[derive(Clone)]
 pub struct Mob {
     pub kind: Foe,
     pub a: Actor,
@@ -305,7 +306,7 @@ pub enum Gleam {
 }
 
 /// What foes share: the way to the player, and things they have set going.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Hunt {
     pub nav: Nav,
     /// Lit kegs: the body, and ticks to go.

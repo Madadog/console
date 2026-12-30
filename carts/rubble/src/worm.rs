@@ -45,7 +45,7 @@ struct Home {
     roof: f32,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Worm {
     /// Where its head has been, the latest first.
     trail: VecDeque<(f32, f32)>,

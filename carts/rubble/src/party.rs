@@ -32,6 +32,7 @@ const KEPT: usize = 8;
 
 /// One of the others, or whatever of the first player's is in the way while
 /// another takes their turn.
+#[derive(Clone)]
 pub struct Pal {
     pub seat: usize,
     /// Tells whoever comes back from someone new.
@@ -53,7 +54,7 @@ pub struct Pal {
     strain: i32,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Party {
     pub rest: Vec<Pal>,
     gone: Vec<Pal>,
@@ -144,6 +145,11 @@ impl Run {
         Some(if k + 1 == self.party.turn { 0 } else { k + 1 })
     }
 
+    #[cfg(test)]
+    pub(crate) fn party_turn(&self) -> usize {
+        self.party.turn
+    }
+
     pub fn turns(&self) -> std::ops::RangeInclusive<usize> {
         0..=self.party.rest.len()
     }
@@ -155,6 +161,25 @@ impl Run {
             _ if turn == own => (&self.p, self.state),
             0 => (&self.party.rest[own - 1].p, self.party.rest[own - 1].state),
             _ => (&self.party.rest[turn - 1].p, self.party.rest[turn - 1].state),
+        }
+    }
+
+    /// Trades somebody's body and what they are at with another copy of the run,
+    /// for a drawing.
+    pub(crate) fn swap_pal(&mut self, o: &mut Run, seat: usize) {
+        fn of(r: &mut Run, seat: usize) -> Option<(&mut Player, &mut Tricks, &mut State)> {
+            let (t, own) = (r.turn_of(seat)?, r.party.turn);
+            if t == own {
+                return Some((&mut r.p, &mut r.tricks, &mut r.state));
+            }
+            let k = if t == 0 { own } else { t } - 1;
+            let o = &mut r.party.rest[k];
+            Some((&mut o.p, &mut o.tricks, &mut o.state))
+        }
+        if let (Some(a), Some(b)) = (of(self, seat), of(o, seat)) {
+            std::mem::swap(a.0, b.0);
+            std::mem::swap(a.1, b.1);
+            std::mem::swap(a.2, b.2);
         }
     }
 

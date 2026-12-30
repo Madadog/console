@@ -110,6 +110,7 @@ pub enum State {
     Won,
 }
 
+#[derive(Clone)]
 pub struct Run {
     pub world: World,
     /// Makes the way to another waystone bit by bit, with `dig`, and not all at

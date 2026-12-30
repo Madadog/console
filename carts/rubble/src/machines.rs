@@ -22,6 +22,7 @@ pub enum Beat {
     Back,
 }
 
+#[derive(Clone)]
 pub struct Machine {
     pub what: Gadget,
     /// Where it is fixed: see `Gadget`.

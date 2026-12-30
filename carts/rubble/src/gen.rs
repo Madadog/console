@@ -555,6 +555,7 @@ pub struct Secret {
     pub h: i32,
 }
 
+#[derive(Clone)]
 pub struct Floor {
     pub route: Route,
     /// What kind of dungeon it is.
@@ -602,6 +603,7 @@ fn back(d: u8) -> u8 {
 }
 
 /// How the cells of a floor hang together, before anything is in them.
+#[derive(Clone)]
 pub(crate) struct Plan {
     pub(crate) w: i32,
     pub(crate) h: i32,
@@ -789,6 +791,7 @@ impl Plan {
 
 /// A floor on its way: laid out, but with rooms yet to be settled. That takes a
 /// while, so it is done over many ticks.
+#[derive(Clone)]
 pub struct Works {
     floor: Floor,
     rng: Rng,

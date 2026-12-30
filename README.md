@@ -522,14 +522,15 @@ By a link, [in the browser](#in-the-browser). On the desktop everyone is alone:
 | `net_send(ptr, len) -> i32` | Sends up to 64 bytes to everyone, this player too. -1 if that is not possible |
 | `net_read(seat, ptr, cap) -> i32` | What came from a seat for this frame, one packet after the other. Returns how many bytes. Give it room for 2000 |
 | `net_pending() -> i32` | How many of the packets this player sent haven't come back yet |
+| `net_spare() -> i32` | How much of this computer's time is left over, in percent. Only for what is shown on it |
 | `net_check(hash)` | A number made of what everyone shares, now and then, to tell whether the copies still agree |
 
 While `net_seats` isn't 0, `update` has to do the same on every computer, so it may
 only go by what `net_read` returns: no buttons, no `random`, no `time`. A cart sends
 what is pressed, and acts on it when it comes back. What only one player sees, like
 the camera, can go by anything. To answer to a key at once, a cart can keep the last
-`net_pending` packets, work out from a copy of the player where they lead, and draw the
-player there. When somebody joins, their cart goes on with a
+`net_pending` packets, work out from a copy of its state where they lead, and draw
+that. When somebody joins, their cart goes on with a
 copy of the host's memory, and `net_me` says something else than it did a frame ago.
 Packets come from other people's computers, so check what is in them. `save` does
 nothing for guests.

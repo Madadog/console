@@ -11,7 +11,7 @@ use crate::sim::*;
 use crate::worm::Worm;
 
 /// Who and what is in a part of the world, while the player is far away.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Nook {
     pub mobs: Vec<Mob>,
     pub loot: Vec<(Loot, Actor)>,

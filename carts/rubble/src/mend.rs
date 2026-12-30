@@ -87,7 +87,7 @@ enum Stroke {
 }
 
 /// What the village was made as, and where it is damaged.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Mend {
     plan: BTreeMap<Chunk, Box<[Mat; (CHUNK * CHUNK) as usize]>>,
     /// Where one can start, in each chunk that isn't as it was.

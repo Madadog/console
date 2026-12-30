@@ -43,7 +43,7 @@ const BESIDE: i32 = 14;
 const RISE: i32 = 3;
 
 /// What the mason has at work on this floor.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Yard {
     /// The block in hand.
     pub block: Option<Block>,
@@ -56,6 +56,7 @@ pub struct Yard {
 }
 
 /// A block torn out, and not yet thrown.
+#[derive(Clone)]
 pub struct Block {
     pub w: i32,
     pub h: i32,
@@ -71,6 +72,7 @@ pub struct Block {
 }
 
 /// A block on its way.
+#[derive(Clone)]
 pub struct Hurled {
     slot: usize,
     rb: RigidBodyHandle,
@@ -82,6 +84,7 @@ pub struct Hurled {
 }
 
 /// A wall raised out of the ground.
+#[derive(Clone)]
 pub struct Rampart {
     pub x: i32,
     /// The ground it stands on, how high it gets, and how high it is.

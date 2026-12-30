@@ -8,6 +8,7 @@
 //! still hold together. Solid cells work the other way round: a piece of the
 //! walls that nothing holds up any more is lifted out as a new body.
 
+use crate::fork::Physics;
 use crate::atlas::Tract;
 use crate::cells::*;
 use crate::chains::*;
@@ -47,6 +48,7 @@ const RUB: f32 = 0.12;
 pub const BELT: f32 = 42.0;
 const PULL: f32 = 15.0;
 
+#[derive(Clone)]
 pub struct Body {
     pub w: i32,
     pub h: i32,
@@ -98,6 +100,7 @@ pub(crate) struct Origin {
 }
 
 /// A chain or a bridge that was put up, and what it was then.
+#[derive(Clone)]
 pub(crate) struct Hung {
     pub what: (Thing, i32, i32),
     pub from: Origin,
@@ -197,6 +200,7 @@ fn is_solid(c: u16) -> bool {
 }
 
 /// A body outside the loaded window.
+#[derive(Clone)]
 pub(crate) struct Dormant {
     pub(crate) place: Place,
     pub(crate) w: i32,
@@ -258,6 +262,7 @@ struct TileState {
 
 /// What the world keeps of a player: a stand-in that bumps into things, the
 /// chain they hold, and what `hang.rs` has to remember.
+#[derive(Clone)]
 pub(crate) struct Stand {
     pub pawn: RigidBodyHandle,
     pub rider: Option<Rider>,
@@ -266,6 +271,7 @@ pub(crate) struct Stand {
     pub last_hp: f32,
 }
 
+#[derive(Clone)]
 pub struct World {
     pub grid: Grid,
     /// The part of the world the player is in, and those around it that are
@@ -286,7 +292,7 @@ pub struct World {
     pub(crate) scars: Scars,
     /// What is known from an earlier session of parts not been to in this one.
     pub(crate) past: Past,
-    pub phys: PhysicsWorld,
+    pub phys: Physics,
     tiles: Vec<TileState>,
     pub bodies: Vec<Option<Box<Body>>>,
     pub(crate) dormant: Vec<Dormant>,
@@ -355,7 +361,7 @@ impl World {
 
     /// The same, before any loose things are in it.
     pub(crate) fn bare(floor: Floor) -> World {
-        let mut phys = PhysicsWorld::new();
+        let mut phys = Physics(PhysicsWorld::new());
         phys.gravity = Vector::new(0.0, GRAVITY * floor.gravity());
         phys.integration_parameters.length_unit = 14.0;
         let pawn = new_pawn(&mut phys);
@@ -846,7 +852,8 @@ impl World {
         let tick = self.grid.tick;
         for (s, b) in self.bodies.iter_mut().enumerate() {
             let Some(b) = b else { continue };
-            let rb = &mut self.phys.bodies[b.rb];
+            let phys = &mut *self.phys;
+            let rb = &mut phys.bodies[b.rb];
             let asleep = rb.is_sleeping();
             if b.feelers.is_empty() || (asleep && !(tick + s as u32).is_multiple_of(8)) {
                 continue;
@@ -855,7 +862,7 @@ impl World {
             rb.reset_torques(false);
             let p = Place::of(rb);
             let n = b.feelers.len() as f32;
-            let g = rb.mass() * self.phys.gravity.y;
+            let g = rb.mass() * phys.gravity.y;
             let (mut touching, mut wet, mut lift, mut thick) = (0.0, 0.0, 0.0, 0.0);
             let mut hot = None;
             let mut ride = 0;
