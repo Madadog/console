@@ -92,7 +92,8 @@ fn wall(b: Biome) -> Pic {
                 let (joint, tone, lit) = course(16, 8);
                 grey(if joint { 28 } else { 44 + speck + tone + lit as i32 * 5 }, 100, 90, 120)
             }
-            Biome::Caverns => grey(32 + speck + n(x / 8, y / 6, 5, 15) + (n(x / 16, y / 11, 6, 5) == 0) as i32 * 9, 100, 100, 112),
+            // Well under the tone of `ROCK`, as there are no joints to tell it by.
+            Biome::Caverns => grey(20 + speck * 3 / 4 + n(x / 8, y / 6, 5, 11) + (n(x / 16, y / 11, 6, 5) == 0) as i32 * 7, 100, 100, 112),
             Biome::Sunken => {
                 let (joint, tone, lit) = course(32, 16);
                 // Damp runs down from the joints.

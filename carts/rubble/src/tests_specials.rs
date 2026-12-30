@@ -59,6 +59,33 @@ fn tiers_come_with_levels_and_are_told() {
 }
 
 #[test]
+fn what_a_tier_does_is_told_until_it_has_been_used() {
+    let mut l = Lesson::default();
+    let wait = |l: &mut Lesson, k: usize, n: i32| (0..n).for_each(|_| l.go_on(k, false));
+    // Using it at once does not take the words away before they can be read.
+    (0..5).for_each(|_| l.go_on(0, true));
+    assert!(l.is_on());
+    wait(&mut l, 0, 600);
+    assert!(!l.is_on());
+    // A new tier is told afresh, for as long as it takes to be tried.
+    wait(&mut l, 1, 1200);
+    assert!(l.is_on() && !l.is_news());
+    l.go_on(1, true);
+    l.go_on(1, true);
+    assert!(l.is_on());
+    l.go_on(1, true);
+    assert!(!l.is_on());
+    // But not for ever.
+    wait(&mut l, 2, 3601);
+    assert!(!l.is_on());
+    // Beside the bar, there is room for it as far as the map.
+    for (class, k) in CLASSES.into_iter().flat_map(|c| (0..4).map(move |k| (c, k))) {
+        let (name, what) = class.tier_text(k);
+        assert!(name.ends_with(NUMERALS[k]) && !what.is_empty() && class.tiers()[k].len() <= 60, "{name}: {what}");
+    }
+}
+
+#[test]
 fn every_tier_is_worth_more_than_the_last() {
     let mut bad = false;
     // A wall throws people about too much to tell: see below.

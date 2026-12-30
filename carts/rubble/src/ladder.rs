@@ -292,6 +292,8 @@ pub(crate) const READ_Y: i32 = 44;
 /// Something in the build.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Carried {
+    /// The class's special, at the tier it has reached.
+    Special,
     Relic(Relic),
     Mod(Mod),
     Boon(Boon),
@@ -302,7 +304,8 @@ impl Player {
     pub fn carried(&self) -> Vec<Carried> {
         let mods = MODS.into_iter().filter(|m| self.fit(*m) > 0).map(Carried::Mod);
         let boons = BOONS.into_iter().filter(|b| self.has(*b) > 0).map(Carried::Boon);
-        self.relics.iter().copied().map(Carried::Relic).chain(mods).chain(boons).collect()
+        let relics = self.relics.iter().copied().map(Carried::Relic);
+        std::iter::once(Carried::Special).chain(relics).chain(mods).chain(boons).collect()
     }
 }
 

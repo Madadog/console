@@ -627,7 +627,9 @@ ends for good.
 | **FLAIL** | 64 | Hold to spin an iron ball, let go to let it fly. At full spin it goes through stone | HAUL: the ball bites and yanks. Light foes come along; walls and heavy ones pull back |
 | **MASON** | 68 | Tears blocks out of walls and floors, and throws them. Hard stone hits hard | WALL: rises where you aim, throws up whoever stands there and stops shots |
 
-Specials start out modest and grow by themselves at levels 4, 8 and 13 (`specials.rs`):
+Specials start out modest and grow by themselves at levels 4, 8 and 13 (`specials.rs`). What
+yours does by now is written next to its bar until you have used it a few times, and the
+pause lists all four steps:
 
 | Special | I | II, level 4 | III, level 8 | IV, level 13 |
 |---|---|---|---|---|

@@ -162,6 +162,49 @@ impl Class {
     }
 }
 
+impl Class {
+    /// What its special is called at a tier, and what it does there that it did
+    /// not before.
+    pub fn tier_text(self, k: usize) -> (&'static str, &'static str) {
+        let s = self.tiers()[k];
+        s.split_once(": ").unwrap_or((s, ""))
+    }
+}
+
+/// Telling a player what their special does now: it stays next to the special's
+/// bar until they have used it a few times.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Lesson {
+    tier: usize,
+    uses: i32,
+    ticks: i32,
+}
+
+/// How often one has to use it, and how long the words stay at least and at
+/// most, in ticks.
+const USES: i32 = 3;
+const READ: (i32, i32) = (480, 3600);
+
+impl Lesson {
+    /// Another tick, at the end of which the special is at this tier.
+    pub fn go_on(&mut self, tier: usize, used: bool) {
+        if tier != self.tier {
+            *self = Lesson { tier, ..Lesson::default() };
+        }
+        self.ticks = (self.ticks + 1).min(READ.1);
+        self.uses += used as i32;
+    }
+
+    pub fn is_on(&self) -> bool {
+        self.ticks < READ.0 || self.uses < USES && self.ticks < READ.1
+    }
+
+    /// Whether it has only just begun.
+    pub fn is_news(&self) -> bool {
+        self.ticks < READ.0
+    }
+}
+
 impl Player {
     /// How far its special has come, from 0 to 3.
     pub fn tier(&self) -> usize {

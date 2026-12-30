@@ -7,6 +7,7 @@ use crate::hud::shaded;
 use crate::icons::Icon;
 use crate::sfx;
 use crate::sim::*;
+use crate::specials::Lesson;
 use crate::world::Fx;
 use amigo_sdk::*;
 use std::collections::VecDeque;
@@ -48,6 +49,8 @@ pub struct Feel {
     pub hurt: i32,
     pub ready: i32,
     waited: i32,
+    /// What the special does by now, until the player knows.
+    pub lesson: Lesson,
     /// The boss met on this floor, its phase, and whether it is reeling.
     boss: Option<(Foe, i32, bool)>,
     beaten: bool,
@@ -64,6 +67,11 @@ impl Feel {
     /// Arriving on a floor.
     pub fn on(run: &Run) -> Feel {
         Feel { hp: run.p.hp, lag: run.p.hp, waited: run.p.special_wait, banner: Some((Banner::Floor, 0)), ..Feel::default() }
+    }
+
+    /// With what was told of the special before.
+    pub fn knowing(self, lesson: Lesson) -> Feel {
+        Feel { lesson, ..self }
     }
 
     pub fn tell(&mut self, s: Say) {
@@ -274,6 +282,7 @@ impl Game {
             if p.special_wait == 0 && f.waited > 0 {
                 f.ready = 16;
             }
+            f.lesson.go_on(p.tier(), p.special_wait > f.waited);
             f.waited = p.special_wait;
         }
         f.hp = p.hp;
