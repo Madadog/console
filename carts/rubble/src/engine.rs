@@ -216,7 +216,7 @@ impl Run {
         if l.dx.abs() < m.a.w as f32 / 2.0 + RAM * 0.7 && l.dy.abs() < 40.0 && m.pick != STOKE {
             return STOKE;
         }
-        let crew = self.mobs.iter().filter(|o| o.thrall && o.hp > 0.0).count();
+        let crew = self.mobs.iter().filter(|o| o.thrall && !o.link() && o.hp > 0.0).count();
         let gears = self.world.bodies.iter().flatten().filter(|b| b.prop == Some(Prop::Gear)).count();
         let mut jobs = vec![PRESS, JETS];
         if gears < 5 {

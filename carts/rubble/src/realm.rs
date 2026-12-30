@@ -137,7 +137,12 @@ impl Run {
     /// Brings a part of the world to life: as it was left, or as it is made.
     pub(crate) fn rouse(&mut self, t: Tract) {
         let Some(f) = self.world.floors().find(|f| f.lay.tract == t) else { return };
-        let keeper = f.boss().is_some();
+        let keeper = f.boss();
+        // Two of a kind don't share a den: the one further off goes first.
+        if let Some(other) = self.live.iter().copied().find(|o| keeper.is_some() && o.keeper(self.world.seed) == keeper) {
+            self.lull(other);
+        }
+        let Some(f) = self.world.floors().find(|f| f.lay.tract == t) else { return };
         let mut n = match self.away.remove(&t) {
             Some(n) => n,
             None => {
@@ -145,9 +150,7 @@ impl Run {
                 self.remember(t, stock)
             }
         };
-        if keeper {
-            (self.hunt.belly, self.hunt.worm, self.hunt.plant) = n.lair.take().map_or_else(Default::default, |l| *l);
-        }
+        self.swap_den(keeper, &mut n.lair.take().unwrap_or_default());
         self.mobs.append(&mut n.mobs);
         self.loot.append(&mut n.loot);
         self.sites.append(&mut n.sites);
@@ -179,11 +182,24 @@ impl Run {
             }
         }
         if keeper.is_some() {
-            let h = &mut self.hunt;
-            n.lair = Some(Box::new((std::mem::take(&mut h.belly), std::mem::take(&mut h.worm), std::mem::take(&mut h.plant))));
+            let mut lair = Box::default();
+            self.swap_den(keeper, &mut lair);
+            n.lair = Some(lair);
         }
         self.away.insert(t, n);
         self.live.retain(|l| *l != t);
+    }
+
+    /// Changes what a keeper is up to for something else. Only its own: the
+    /// keeper next door may well be awake.
+    fn swap_den(&mut self, keeper: Option<Foe>, lair: &mut (Belly, Worm, Plant)) {
+        use std::mem::swap;
+        match keeper {
+            Some(Foe::Glutton) => swap(&mut self.hunt.belly, &mut lair.0),
+            Some(Foe::Worm) => swap(&mut self.hunt.worm, &mut lair.1),
+            Some(Foe::Engine) => swap(&mut self.hunt.plant, &mut lair.2),
+            _ => {}
+        }
     }
 
     /// Once a tick: wakes what the window comes near, and puts away what it
