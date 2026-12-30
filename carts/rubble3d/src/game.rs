@@ -1,0 +1,614 @@
+//! The game around a run: menus, keys, and what is kept.
+
+use crate::arms::*;
+use crate::bot::Bot;
+use crate::gen::Making;
+use crate::hud::*;
+use crate::maths::*;
+use crate::player::Hero;
+use crate::run::*;
+use crate::save::*;
+use crate::scene::*;
+use crate::sound::Sound;
+use amigo_sdk::*;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum State {
+    Title,
+    Classes,
+    Play,
+    Paused,
+    /// A bot plays, until somebody touches something.
+    Watch,
+}
+
+/// The console's own buttons, as far as they come from a pad: the same buttons
+/// are on keys that mean something else here.
+#[derive(Default, Clone, Copy)]
+struct Pad {
+    down: u32,
+    was: u32,
+}
+
+impl Pad {
+    fn look(&mut self) {
+        self.was = self.down;
+        self.down = 0;
+        let twins: [(u32, &[u32]); 6] = [
+            (BTN_A, &[b'Z' as u32, keys::SPACE]),
+            (BTN_B, &[b'X' as u32]),
+            (BTN_X, &[b'A' as u32]),
+            (BTN_Y, &[b'S' as u32]),
+            (START, &[keys::ENTER]),
+            (SELECT, &[keys::TAB]),
+        ];
+        for (b, k) in twins {
+            if btn(b) && !k.iter().any(|&k| key(k)) {
+                self.down |= 1 << b;
+            }
+        }
+    }
+    fn held(&self, b: u32) -> bool {
+        self.down >> b & 1 != 0
+    }
+    fn hit(&self, b: u32) -> bool {
+        self.held(b) && self.was >> b & 1 == 0
+    }
+}
+
+pub struct Game {
+    state: State,
+    age: u32,
+    tick: u32,
+    run: Run,
+    /// The next layer, who goes there, and its seed.
+    making: Option<(Making, Hero, u32)>,
+    kept: Kept,
+    scene: Scene,
+    hud: Hud,
+    sound: Sound,
+    bot: Bot,
+    pad: Pad,
+    yaw: f32,
+    pitch: f32,
+    hover: usize,
+    at: (i32, i32),
+    /// The button must be let go of first: it was for a menu.
+    held_off: bool,
+    grabbed: bool,
+    map: bool,
+    hint: usize,
+    /// Ticks since the layer could be seen.
+    seen: u32,
+    /// Falling out of the bottom of the last one.
+    falling: u32,
+    turn: f32,
+}
+
+fn letter(c: char) -> u32 {
+    c as u32
+}
+
+const HINTS: [&str; 9] = [
+    "THE ARROW MARKS THE PIT THAT LEADS DOWN. FIND IT, AND JUMP IN",
+    "LEFT CLICK STRIKES, RIGHT CLICK IS YOUR SPECIAL, SHIFT DODGES",
+    "Q THROWS A BOMB. NO WALL HAS TO BE WHERE IT IS",
+    "JUMP AT A WALL AND JUMP AGAIN. LEDGES YOU CLIMB BY YOURSELF",
+    "CUT WHAT HOLDS SOMETHING HEAVY, AND IT FALLS ON WHOEVER IS BELOW",
+    "KEGS GO OFF, OIL BURNS, WATER TURNS LAVA TO STONE",
+    "A SPARK OVER A FOE: ITS BLOW COMES NOW",
+    "GOLDEN CHESTS HOLD BOONS. SO DOES EVERY LEVEL: PRESS E TO CHOOSE",
+    "TAB SHOWS THE MAP, V LOOKS THROUGH YOUR OWN EYES",
+];
+
+impl Game {
+    pub fn new() -> Game {
+        let mut b = vec![0u8; 1024];
+        let kept = load(&mut b).and_then(|n| Kept::read(&b[..n.min(b.len())])).unwrap_or_default();
+        let mut g = Game {
+            state: State::Title,
+            age: 0,
+            tick: 0,
+            run: Run::nowhere(),
+            making: None,
+            kept,
+            scene: Scene::new(),
+            hud: Hud::new(),
+            sound: Sound::new(),
+            bot: Bot::default(),
+            pad: Pad::default(),
+            yaw: 0.0,
+            pitch: 0.0,
+            hover: 0,
+            at: (0, 0),
+            held_off: false,
+            grabbed: false,
+            map: true,
+            hint: 0,
+            seen: 0,
+            falling: 0,
+            turn: 0.0,
+        };
+        g.demo(None);
+        g
+    }
+
+    fn demo(&mut self, depth: Option<u32>) {
+        let seed = random() as u32;
+        let depth = depth.unwrap_or(1 + (seed >> 20) % 5);
+        let mut h = Hero::new(CLASSES[(seed >> 8) as usize % 6]);
+        // As strong as one is by then.
+        h.level = 1 + (depth - 1) * 3;
+        let mut rng = Rng::new(seed as u64);
+        for _ in 0..(depth - 1) * 5 {
+            let b = rng.pick(&BOONS);
+            if h.boons[b as usize] < b.text().2 {
+                h.boons[b as usize] += 1;
+            }
+        }
+        h.hp = h.most();
+        self.make(h, depth, seed & 0xFFFF);
+    }
+
+    /// Begins to make a layer. Until it is there one looks at a curtain.
+    fn make(&mut self, hero: Hero, depth: u32, seed: u32) {
+        self.making = Some((Making::new(depth, seed), hero, seed));
+        self.scene.ready = 0.0;
+        self.falling = 0;
+        self.seen = 0;
+    }
+
+    /// Goes on with whatever has to be there before anything is seen.
+    fn prepare(&mut self) {
+        self.held_off = true;
+        let Some((m, _, _)) = &mut self.making else {
+            self.scene.refresh(&mut self.run);
+            return;
+        };
+        if let Some(made) = m.go_on() {
+            let (m, hero, seed) = self.making.take().unwrap();
+            self.run = Run::within(hero, m.depth, seed, made);
+            self.run.first = self.kept.first && self.state == State::Play;
+            self.enter();
+        }
+    }
+
+    /// A run was put in place: everything that follows it starts afresh.
+    fn enter(&mut self) {
+        (self.yaw, self.pitch) = (self.run.yaw, self.run.pitch);
+        self.scene.reset();
+        self.hud.clear();
+        self.bot = Bot::default();
+        self.seen = 0;
+        self.falling = 0;
+    }
+
+    fn go(&mut self, s: State) {
+        self.state = s;
+        self.age = 0;
+        self.hover = 0;
+        self.held_off = true;
+        mouse_grab(s == State::Play);
+        self.grabbed = false;
+        if s != State::Play {
+            (0..snd::CHANNELS).for_each(snd::off);
+        }
+    }
+
+    fn keep(&mut self) {
+        save(&self.kept.write());
+    }
+
+    fn start(&mut self, hero: Hero, depth: u32, seed: u32) {
+        self.kept.best = self.kept.best.max(depth);
+        self.kept.class = hero.class as u32;
+        self.kept.run = Some((seed, depth, hero.clone()));
+        self.keep();
+        self.go(State::Play);
+        self.make(hero, depth, seed);
+    }
+
+    fn anew(&mut self, class: Class) {
+        self.hint = 0;
+        self.start(Hero::new(class), 1, random() as u32 & 0xFF_FFFF);
+    }
+
+    // ------------------------------------------------------------------ keys
+
+    fn confirm_key(&self) -> bool {
+        keyp(keys::ENTER) || keyp(keys::SPACE) || keyp(letter('Z')) || self.pad.hit(BTN_A) || self.pad.hit(START)
+    }
+    fn confirm(&self) -> bool {
+        mouse_pressed() & MOUSE_LEFT != 0 || self.confirm_key()
+    }
+    fn back(&self) -> bool {
+        keyp(keys::ESCAPE) || keyp(letter('P')) || self.pad.hit(BTN_B)
+    }
+
+    /// Steps through a list, by keys or by pointing. True if one was picked.
+    /// With `wide`, that many stand side by side.
+    fn pick(&mut self, n: usize, wide: usize, over: impl Fn((i32, i32)) -> Option<usize>) -> bool {
+        let was = self.hover;
+        let less = |b: u32, c: char| btnp(b) || keyp(letter(c));
+        let row = if wide > 1 { wide } else { 1 };
+        if less(UP, 'W') {
+            self.hover = (self.hover + n - row) % n;
+        }
+        if less(DOWN, 'S') {
+            self.hover = (self.hover + row) % n;
+        }
+        if wide > 1 && less(LEFT, 'A') {
+            self.hover = (self.hover + n - 1) % n;
+        }
+        if wide > 1 && less(RIGHT, 'D') {
+            self.hover = (self.hover + 1) % n;
+        }
+        let at = mouse();
+        let on = over(at);
+        if at != self.at {
+            self.hover = on.unwrap_or(self.hover);
+        }
+        self.at = at;
+        if self.hover != was {
+            self.sound.menu(false);
+        }
+        let clicked = mouse_pressed() & MOUSE_LEFT != 0 && on.is_some();
+        if clicked {
+            self.hover = on.unwrap_or(0);
+        }
+        let yes = self.age > 8 && (clicked || self.confirm_key());
+        if yes {
+            self.sound.menu(true);
+        }
+        yes
+    }
+
+    fn play_input(&mut self) -> Input {
+        let p = self.pad;
+        if mouse_grabbed() {
+            let (dx, dy) = mouse_delta();
+            // A bow that is drawn is aimed with a steadier hand.
+            let k = 0.0024 * self.kept.speed * (1.0 - 0.35 * self.run.arm.draw);
+            self.yaw += dx * k;
+            self.pitch += dy * k * if self.kept.upside { 1.0 } else { -1.0 };
+        }
+        // Without a mouse: the arrows turn, and with Y held they look up and down.
+        let look = p.held(BTN_Y) || key(keys::CTRL);
+        let axis = |a: bool, b: bool| b as i32 as f32 - a as i32 as f32;
+        let to = axis(btn(LEFT), btn(RIGHT));
+        self.turn += (to * 0.055 - self.turn) * 0.3;
+        self.yaw += self.turn;
+        let tilt = axis(btn(DOWN), btn(UP));
+        if look {
+            self.pitch += tilt * 0.035;
+        }
+        self.pitch = self.pitch.clamp(-1.45, 1.4);
+        let (click, pressed) = if mouse_grabbed() { (mouse_buttons(), mouse_pressed()) } else { (0, 0) };
+        let mut i = Input {
+            ahead: (axis(key(letter('S')), key(letter('W'))) + if look { 0.0 } else { tilt }).clamp(-1.0, 1.0),
+            side: axis(key(letter('A')), key(letter('D'))),
+            yaw: self.yaw,
+            pitch: self.pitch,
+            jump: key(keys::SPACE) || p.held(BTN_A),
+            dodge: key(keys::SHIFT) || key(letter('C')) || !look && p.held(BTN_B),
+            strike: click & MOUSE_LEFT != 0 || key(letter('Z')) || !look && p.held(BTN_X),
+            special: click & MOUSE_RIGHT != 0 || key(letter('X')) || look && p.held(BTN_X),
+            bomb: keyp(letter('Q')) || keyp(letter('G')) || pressed & MOUSE_MIDDLE != 0 || p.hit(SELECT),
+            take: keyp(letter('E')) || keyp(letter('F')) || look && p.hit(BTN_B),
+            pick: None,
+        };
+        if self.held_off {
+            self.held_off = i.strike || i.jump || i.special;
+            (i.strike, i.jump, i.special) = (false, false, false);
+        }
+        i
+    }
+
+    // ---------------------------------------------------------------- a tick
+
+    pub fn update(&mut self) {
+        self.tick += 1;
+        self.age += 1;
+        self.pad.look();
+        self.sound.music = self.kept.music;
+        // While a layer is made there is nothing to do but wait.
+        if self.scene.ready < 1.0 {
+            self.prepare();
+        }
+        match self.state {
+            State::Title => self.title(),
+            State::Classes => self.classes(),
+            State::Paused => self.paused(),
+            State::Watch => {
+                if self.age > 20 && (self.confirm() || self.back() || self.pad.down != 0) {
+                    return self.go(State::Title);
+                }
+                self.watched();
+            }
+            State::Play => self.play(),
+        }
+        let r = &self.run;
+        let heat = r.foes.iter().filter(|f| f.awake).map(|f| if f.kind.boss() { 1.0 } else { 0.22 }).sum::<f32>().min(1.0);
+        self.sound.tick(r.depth, if self.state == State::Paused { 0.0 } else { heat }, r.boss().is_some());
+    }
+
+    fn step(&mut self, i: &Input) {
+        if self.scene.ready < 1.0 {
+            return;
+        }
+        self.seen += 1;
+        self.run.tick(i);
+        let loud = matches!(self.state, State::Play | State::Watch);
+        for c in &std::mem::take(&mut self.run.cues) {
+            self.scene.cue(&self.run, c);
+            if loud {
+                self.sound.cue(&self.run, c);
+                self.hud.cue(c);
+            }
+        }
+        self.scene.tick(&mut self.run);
+        self.hud.tick(&self.run);
+        self.scene.refresh(&mut self.run);
+    }
+
+    /// Lets the bot play on.
+    fn watched(&mut self) {
+        if self.scene.ready < 1.0 {
+            return;
+        }
+        let i = self.bot.play(&mut self.run);
+        self.step(&i);
+        (self.yaw, self.pitch) = (self.run.yaw, self.run.pitch);
+        let next = match self.run.phase {
+            Phase::Dead(t) => t > 200,
+            Phase::Won(t) => t > 400,
+            Phase::Down => true,
+            Phase::Play => self.run.tick > 60 * 240,
+        };
+        if next {
+            self.demo(None);
+        }
+    }
+
+    fn title_items(&self) -> Vec<String> {
+        let mut all = Vec::new();
+        if let Some((_, depth, h)) = &self.kept.run {
+            all.push(format!("GO ON: {}, LAYER {depth}", h.class.stats().name));
+        }
+        all.extend(["GO DOWN".into(), "WATCH A BOT".into()]);
+        all
+    }
+
+    fn title(&mut self) {
+        self.watched();
+        let n = self.title_items().len();
+        let yes = self.pick(n, 1, |p| menu_at(p.0, p.1, 150, n));
+        // A look round one of the layers, or a run that begins there.
+        if let Some(d) = (1..=9u32).find(|d| keyp(letter('0') + d)) {
+            self.go(State::Watch);
+            return self.demo(Some(d));
+        }
+        if keyp(letter('B')) || yes && self.hover == n - 1 {
+            return self.go(State::Watch);
+        }
+        if yes {
+            if self.hover == n - 2 {
+                self.go(State::Classes);
+                self.hover = self.kept.class as usize;
+            } else if let Some((seed, depth, h)) = self.kept.run.clone() {
+                self.hint = if depth > 1 { HINTS.len() } else { 0 };
+                self.start(h, depth, seed);
+            }
+        }
+    }
+
+    fn classes(&mut self) {
+        self.watched();
+        let yes = self.pick(6, 3, |p| (0..6).find(|&n| within(class_card(n), p)));
+        if self.back() {
+            return self.go(State::Title);
+        }
+        if yes {
+            self.anew(CLASSES[self.hover]);
+        }
+    }
+
+    fn pause_items(&self) -> Vec<String> {
+        let k = &self.kept;
+        vec![
+            "GO ON".into(),
+            format!("MOUSE SPEED {:.1}", k.speed),
+            format!("UP AND DOWN: {}", if k.upside { "FLIPPED" } else { "AS USUAL" }),
+            format!("SEEN FROM: {}", if self.run.first { "OWN EYES" } else { "BEHIND" }),
+            format!("MUSIC: {}", if k.music { "ON" } else { "OFF" }),
+            "GIVE UP THIS RUN".into(),
+            "TO THE TITLE".into(),
+        ]
+    }
+
+    fn eyes(&mut self) {
+        self.run.first = !self.run.first;
+        self.kept.first = self.run.first;
+        self.keep();
+    }
+
+    fn paused(&mut self) {
+        let yes = self.pick(7, 1, |p| menu_at(p.0, p.1, 40, 7));
+        let by = (btnp(RIGHT) as i32 - btnp(LEFT) as i32) as f32 * 0.1;
+        let turned = by != 0.0 || yes;
+        match self.hover {
+            0 if yes => return self.go(State::Play),
+            1 if turned => {
+                let s = &mut self.kept.speed;
+                *s = if yes { if *s >= 2.95 { 0.2 } else { *s + 0.1 } } else { (*s + by).clamp(0.2, 3.0) };
+                self.keep();
+            }
+            2 if turned => {
+                self.kept.upside = !self.kept.upside;
+                self.keep();
+            }
+            3 if turned => self.eyes(),
+            4 if turned => {
+                self.kept.music = !self.kept.music;
+                self.keep();
+            }
+            5 if yes => {
+                self.kept.run = None;
+                self.keep();
+                return self.go(State::Title);
+            }
+            // The run is there again from the start of this layer.
+            6 if yes => return self.go(State::Title),
+            _ => {}
+        }
+        if self.age > 8 && self.back() {
+            self.go(State::Play);
+        }
+    }
+
+    fn play(&mut self) {
+        if self.scene.ready < 1.0 {
+            return;
+        }
+        // Esc lets go of the mouse, and that is a pause.
+        let lost = self.grabbed && !mouse_grabbed();
+        self.grabbed = mouse_grabbed();
+        let mut i = Input { yaw: self.yaw, pitch: self.pitch, ..Input::default() };
+        match self.run.phase {
+            Phase::Play => {
+                if lost || keyp(keys::ESCAPE) || keyp(letter('P')) || self.pad.hit(START) || keyp(keys::ENTER) && self.run.cards.is_none() {
+                    return self.go(State::Paused);
+                }
+                if self.run.cards.is_some() {
+                    i.pick = self.choose();
+                } else {
+                    i = self.play_input();
+                    if keyp(letter('V')) {
+                        self.eyes();
+                    }
+                    if keyp(keys::TAB) || keyp(letter('M')) {
+                        self.map = !self.map;
+                    }
+                }
+                if self.seen % 420 == 419 && self.hint < HINTS.len() {
+                    self.hint += 1;
+                }
+            }
+            Phase::Down => {
+                self.falling += 1;
+                if self.falling == 24 {
+                    let r = &self.run;
+                    let mut h = r.hero.clone();
+                    // A breather between two layers.
+                    h.hp = (h.hp + h.most() * 0.25).min(h.most());
+                    let (depth, seed) = (r.depth + 1, r.seed);
+                    return self.start(h, depth, seed);
+                }
+            }
+            Phase::Dead(t) => {
+                if t == 0 {
+                    self.kept.run = None;
+                    self.keep();
+                }
+                if t > 80 && self.confirm() {
+                    let class = self.run.hero.class;
+                    return self.anew(class);
+                }
+                if t > 20 && self.back() {
+                    return self.go(State::Title);
+                }
+            }
+            Phase::Won(t) => {
+                if t == 0 {
+                    self.kept.wins += 1;
+                    self.kept.run = None;
+                    self.keep();
+                }
+                if t > 150 && (keyp(letter('E')) || self.pad.hit(BTN_B)) {
+                    self.run.phase = Phase::Play;
+                } else if t > 150 && self.confirm_key() {
+                    return self.go(State::Title);
+                }
+            }
+        }
+        self.step(&i);
+        if self.run.phase != Phase::Play {
+            (self.yaw, self.pitch) = (self.run.yaw, self.run.pitch);
+        }
+    }
+
+    /// Which card, once one is taken. The mouse is held just now, so it moves a
+    /// choice and doesn't point.
+    fn choose(&mut self) -> Option<usize> {
+        let c = &mut self.hud.chosen;
+        *c = (*c).min(2);
+        let was = *c;
+        if btnp(LEFT) || keyp(letter('A')) {
+            *c = (*c + 2) % 3;
+        }
+        if btnp(RIGHT) || keyp(letter('D')) {
+            *c = (*c + 1) % 3;
+        }
+        if mouse_grabbed() {
+            self.turn += mouse_delta().0;
+            if self.turn.abs() > 46.0 {
+                *c = if self.turn > 0.0 { (*c + 1).min(2) } else { c.saturating_sub(1) };
+                self.turn = 0.0;
+            }
+        }
+        if *c != was {
+            self.sound.menu(false);
+        }
+        let c = *c;
+        let direct = (0..3).find(|&k| keyp(letter('1') + k as u32));
+        let clicked = mouse_grabbed() && mouse_pressed() & MOUSE_LEFT != 0;
+        let yes = direct.or((clicked || self.confirm_key()).then_some(c));
+        if yes.is_some() {
+            self.sound.menu(true);
+            self.turn = 0.0;
+            self.held_off = true;
+            self.hud.chosen = 1;
+        }
+        yes
+    }
+
+    pub fn draw(&mut self) {
+        self.scene.draw(&self.run);
+        let waits = self.scene.ready < 1.0;
+        match self.state {
+            State::Title => {
+                let items = self.title_items();
+                return self.hud.title(self.tick, &items, self.hover, &self.kept);
+            }
+            State::Classes => return self.hud.classes(self.hover, self.tick),
+            State::Paused => {
+                let items = self.pause_items();
+                return self.hud.pause(&self.run, &items, self.hover, self.tick);
+            }
+            _ => {}
+        }
+        if waits {
+            let depth = self.making.as_ref().map_or(self.run.depth, |m| m.0.depth);
+            return self.hud.curtain(1.0, depth, self.tick);
+        }
+        match self.run.phase {
+            Phase::Play | Phase::Down => {
+                self.hud.play(&self.run, &self.scene, self.tick, self.map);
+                if self.state == State::Watch && self.age < 240 {
+                    self.hud.hint("A BOT IS PLAYING. PRESS SOMETHING TO GO BACK");
+                } else if self.state == State::Play && self.run.cards.is_none() && self.seen > 40 {
+                    if let Some(h) = HINTS.get(self.hint) {
+                        self.hud.hint(h);
+                    }
+                }
+            }
+            Phase::Dead(t) => self.hud.dead(&self.run, t),
+            Phase::Won(t) => self.hud.won(&self.run, t),
+        }
+        if self.falling > 0 {
+            self.hud.curtain(self.falling as f32 / 24.0, self.run.depth + 1, self.tick);
+        } else if self.seen < 30 {
+            self.hud.curtain(1.0 - self.seen as f32 / 30.0, self.run.depth, self.tick);
+        }
+    }
+}

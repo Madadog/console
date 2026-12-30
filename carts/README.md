@@ -17,6 +17,7 @@ single file) that builds to a WebAssembly module.
 | [`rubble/`](#rubble-the-falling-sand-dungeon) | A falling-sand world and the dungeons under it, with rigid bodies |
 | [`octave/`](#octave-the-dungeon-in-3d) | A 3D dungeon of seven floors in which every cell can be broken |
 | [`topple/`](#topple-down-before-it-falls) | A tower to get down from while it is brought down: parkour, and stone that bears weight |
+| [`rubble3d/`](#rubble-3d-the-falling-sand-dungeon-from-inside) | RUBBLE in three dimensions: small voxels that pour, burn and break off, six classes, six layers |
 | `c/hello.c` | The same ABI from C, through `sdk/amigo.h` |
 | `wat/bounce.wat` | The raw ABI in WebAssembly text; Amigo loads `.wat` files as they are |
 
@@ -989,3 +990,65 @@ SEEDS=8 cargo test -p topple --release --target x86_64-unknown-linux-gnu survey 
 The tests cover that all forms are closed and fit together, that new towers stand and can be walked down,
 that a mesh mended bit by bit is the same as a new one, that pieces keep their light, that one cut on one side falls to that side and one eaten away comes down, each way of moving, riding
 on what falls, what is saved, and that a bot gets out of the first tower.
+
+## RUBBLE 3D: the falling-sand dungeon, from inside
+
+`rubble3d/` is [RUBBLE](#rubble-the-falling-sand-dungeon) with one more dimension. You go down through six layers, seen
+over your shoulder or through your own eyes, and everything on the way can be broken. The voxels are small: you are
+fourteen of them tall, a crate is eight wide, and a layer has 256 by 128 by 256.
+
+| | |
+|---|---|
+| ![](../docs/rubble3d-warden.png) | ![](../docs/rubble3d-boulder.png) |
+| ![](../docs/rubble3d-caverns.png) | ![](../docs/rubble3d-court.png) |
+
+Each layer has two storeys of rooms, laid out anew every time. An arrow points to the pit that leads down; the stairs lead to it,
+and so does a hole of your own. On every second layer a boss guards the pit, which is sealed until it is dead. After the sixth
+layer you can leave with the crown or go on, and below that it never ends.
+
+**What it is made of.** Sand and gravel pour and heap up, water and acid find their level, oil floats and burns, lava sets where water
+meets it, fire climbs along beams and vines. What is cut off from everything else falls as one piece: it tumbles, breaks, settles and becomes
+part of the ground. Hoppers of sand, tanks of water, boulders on stands and weights on chains hang where foes walk. Only what
+comes at you by itself hurts you, not what you walk into or jump on.
+
+| Class | | Special |
+|---|---|---|
+| Sword | Slices crates, beams and chains clean through | A flying cut |
+| Dagger | Quick, hits hard from behind, jumps twice | A step through foes that dazes them |
+| Hammer | Slow, cracks stone and sends boulders flying | Shatters the ground all round |
+| Bow | Hold to draw. Arrows drop, cut chains and catch fire | Arrows rain where you aim |
+| Staff | Bolts of fire, frost, acid or sand, which stay behind | Pours a stream of it, then changes to the next |
+| Pick | Weak, but eats through rock, and has more bombs | A dash through rock and foes |
+
+There are nine kinds of foe, from bats to golems, and three bosses: the Warden, the Smelter and the Hollow King. Each level gives
+a choice of three boons out of twenty. Chests have more, a shrine in each layer heals once, and a run is kept at the top of the layer it is in.
+
+| | Keyboard and mouse | Pad |
+|---|---|---|
+| Look, run | Mouse, `W A S D` | D-pad or stick (with Y held, look) |
+| Jump, also off walls | `Space` | A |
+| Dodge | `Shift` or `C` | B |
+| Strike / special | Left click or `Z` / right click or `X` | X / Y + X |
+| Bomb | `Q`, `G` or middle click | Select |
+| Open, drink, choose a boon | `E` or `F` | Y + B |
+| Own eyes / map | `V` / `Tab` or `M` | |
+| Pause | `Esc` or `P` | Start |
+
+`B` on the title screen has a bot play, and `1` to `9` there show it on that layer.
+
+**How it is built.** `cells.rs` is the grid and what happens in it by itself: only chunks in which something moves are looked at. `bodies.rs` has the
+pieces that came loose, `site.rs` runs the two together with blasts and finds what hangs on nothing. `gen.rs` makes a layer a bit
+at a time, so that no frame takes too long. `actor.rs` is how anyone moves, `foes.rs`, `shots.rs` and `player.rs` how they fight,
+`nav.rs` how they find the way, `run.rs` the rules and `bot.rs` plays. None of these call the console. `mesh.rs` turns chunks
+into triangles, `light.rs` works out the light that is painted on them, `figure.rs` builds everybody out of boxes, and `scene.rs` draws it all in GL mode.
+
+```sh
+cargo test -p rubble3d --release --target x86_64-unknown-linux-gnu
+# How a bot of each class fares, and whether any doorway is stopped up:
+SEEDS=3 cargo test -p rubble3d --release --target x86_64-unknown-linux-gnu survey -- --ignored --nocapture
+SEEDS=8 cargo test -p rubble3d --release --target x86_64-unknown-linux-gnu blocked_ways -- --ignored --nocapture
+```
+
+The tests cover what pours and finds its level, what falls when it is cut off, walking over steps and rubble, jumping and
+climbing, that every layer can be walked from top to pit, that each class can win a fight, that nothing lodges in the way down, what is saved, and
+that a bot gets through the first layer.

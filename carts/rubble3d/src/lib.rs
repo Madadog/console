@@ -1,0 +1,63 @@
+//! RUBBLE 3D: down through six layers of a dungeon in which every cell can be
+//! broken, burnt, melted or brought down on somebody. One cell is a fourteenth
+//! as tall as the player.
+//!
+//! The game's rules are plain Rust and make no calls to the console, so they are
+//! built and tested natively. What draws and sounds is only built for the cart.
+
+pub mod actor;
+pub mod arms;
+pub mod bodies;
+pub mod bot;
+pub mod cells;
+pub mod figure;
+pub mod foes;
+pub mod gen;
+pub mod light;
+pub mod maths;
+pub mod nav;
+pub mod player;
+pub mod run;
+pub mod save;
+pub mod shots;
+pub mod site;
+pub mod stuff;
+
+pub mod art;
+pub mod mesh;
+
+#[cfg(target_arch = "wasm32")]
+mod game;
+#[cfg(target_arch = "wasm32")]
+mod hud;
+#[cfg(target_arch = "wasm32")]
+mod scene;
+#[cfg(target_arch = "wasm32")]
+mod sound;
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(target_arch = "wasm32")]
+mod cart {
+    use crate::game::Game;
+    use crate::scene::{H, W};
+    use amigo_sdk::*;
+
+    struct Rubble(Game);
+
+    impl Cart for Rubble {
+        fn init() -> Self {
+            set_mode(W, H, Mode::Gl);
+            Rubble(Game::new())
+        }
+        fn update(&mut self) {
+            self.0.update();
+        }
+        fn draw(&mut self) {
+            self.0.draw();
+        }
+    }
+
+    cart!(Rubble);
+}
