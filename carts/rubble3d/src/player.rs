@@ -241,7 +241,9 @@ impl Run {
     /// What lava, fire and acid do, and what heals by itself.
     fn suffer(&mut self) {
         let ward = worth::WARD.powi(self.hero.boons[Boon::Ward as usize] as i32);
-        let k = sting(self.depth).sqrt() * ward;
+        // Whoever throws the stuff about is used to it.
+        let used = if self.hero.class == Class::Staff { 0.4 } else { 1.0 };
+        let k = sting(self.depth).sqrt() * ward * used;
         let (mut fire, mut acid) = (0, 0);
         for y in 0..5 {
             for (x, z) in [(0.0, 0.0), (0.9, 0.9), (-0.9, 0.9), (0.9, -0.9), (-0.9, -0.9)] {

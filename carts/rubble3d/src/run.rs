@@ -306,6 +306,7 @@ impl Run {
         self.shots_fly();
         self.gather(i);
         self.omens();
+        self.keep_open();
         for s in std::mem::take(&mut self.site.stirs) {
             if let Stir::Blast(p, r) = s {
                 self.shake += (1.0 - (p - self.me.p).len() / 160.0).max(0.0) * r * 0.16;
@@ -319,6 +320,25 @@ impl Run {
         // Out through the bottom.
         if self.me.p.y < -6.0 && self.phase == Phase::Play {
             self.phase = Phase::Down;
+        }
+    }
+
+    /// Nothing lodges in the way down: what comes to rest there crumbles.
+    fn keep_open(&mut self) {
+        let e = self.layer.exit;
+        if self.sealed || self.tick % 30 != 0 || (e - self.me.p).len() > 60.0 {
+            return;
+        }
+        let c = cell(e);
+        for y in 1..c[1] + 12 {
+            for z in -9..=9i32 {
+                for x in -9..=9i32 {
+                    let i = index([c[0] + x, y, c[2] + z]);
+                    if x * x + z * z <= 90 && firm(self.site.w.mat[i]) {
+                        self.site.w.put(i, AIR, 0);
+                    }
+                }
+            }
         }
     }
 

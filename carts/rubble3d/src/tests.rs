@@ -152,7 +152,7 @@ fn jumps_and_climbs_ledges() {
 #[test]
 fn layers_can_be_walked() {
     for depth in 1..=7 {
-        for seed in 0..5 {
+        for seed in 0..8 {
             let (mut w, l) = build(depth, seed);
             assert!(!w.solid(l.spawn + V3::UP), "layer {depth} seed {seed}: spawns in a wall");
             // As it is once everything has settled.
@@ -167,7 +167,7 @@ fn layers_can_be_walked() {
             nav.flood(&s.w, l.exit, 2000);
             let spawn = s.w.cast(l.spawn + V3::UP * 2.0, -V3::UP, 100.0).map(|h| l.spawn + V3::UP * (2.1 - h.t)).unwrap();
             let far = (0..9).filter_map(|k| nav.far_here(spawn + v3((k % 3 * 4 - 4) as f32, 3.0, (k / 3 * 4 - 4) as f32))).min();
-            assert!(far.is_some(), "layer {depth} seed {seed}: no way from {:?} to {:?}, {}", spawn, l.exit, nav.around(spawn));
+            assert!(far.is_some(), "layer {depth} seed {seed}: no way from {:?} to {:?}", spawn, l.exit);
             let got = l.chests.iter().filter(|&&c| nav.far(c + V3::UP).is_some()).count();
             eprintln!("layer {depth} seed {seed}: {} steps, {} foes, {got} of {} chests, {fell} fell, {} awake", far.unwrap(), l.foes.len(), l.chests.len(), s.w.awake());
         }
@@ -321,7 +321,7 @@ fn survey() {
                             break;
                         }
                         Phase::Play => {
-                            out += &format!(" STUCK at {:?}, exit {:?}", r.me.p, r.layer.exit);
+                            out += &format!(" STUCK at {:?}, seed {seed}, goal {:?}", r.me.p, bot.goal);
                             break;
                         }
                         _ => {}
@@ -338,64 +338,74 @@ fn survey() {
     });
 }
 
+/// Every way between two rooms that can't be gone, over many layers.
 #[test]
 #[ignore]
-fn look_at_bot() {
+fn blocked_ways() {
     let get = |k: &str, d: u32| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
-    let class = CLASSES[get("CLASS", 0) as usize];
-    let mut r = Run::at(Hero::new(class), get("DEPTH", 1), get("SEED", 100));
-    let mut bot = crate::bot::Bot::default();
-    for t in 0..get("TICKS", 6000) {
-        let i = bot.play(&mut r);
-        r.tick(&i);
-        if t % get("EVERY", 120) == 0 {
-            eprintln!("{t}: {:?} goal {:?} next {:?} far {:?} still {} ahead {:.1} jump {} ground {} bump {:?} hp {:.0}", r.me.p, bot.goal, bot.nav.next(r.me.p), bot.nav.far(r.me.p), bot.still, i.ahead, i.jump, r.me.ground, r.me.bumped.is_some(), r.hero.hp);
+    for depth in get("DEPTH", 1)..=get("DEPTH", 7) {
+        for seed in get("FROM", 0)..get("FROM", 0) + get("SEEDS", 5) {
+            let (w, l) = build(depth, seed);
+            let mut s = Site::new(w, 1);
+            for _ in 0..60 {
+                s.tick();
+            }
+            let mut nav = Nav::default();
+            nav.flood(&s.w, l.exit, 5000);
+            let far: Vec<bool> = l.rooms.iter().map(|p| (0..200).any(|k| nav.far_here(v3((p.cx + k % 14 * 3 - 21) as f32, p.f as f32 + 1.0, (p.cz + k / 14 * 3 - 21) as f32)).is_some())).collect();
+            for &(a, b) in &l.ways {
+                if far[a] != far[b] {
+                    let (p, q) = (l.rooms[a], l.rooms[b]);
+                    let mid = (p.mid() + q.mid()) * 0.5;
+                    eprintln!("BLOCKED {depth} {seed}: {a} {:?} {} to {b} {:?} {} at {},{},{}", p.kind, far[a], q.kind, far[b], mid.x, mid.y, mid.z);
+                }
+            }
         }
-    }
-    for b in &r.site.bodies.list {
-        eprintln!("999 body {} of {} at {:?} v {:?} spin {:?} age {} still {} r {} met {}", b.cells.len(), info(b.mostly()).name, b.pos, b.vel, b.spin, b.age, b.still, b.radius, b.met);
-    }
-    eprintln!("{}", bot.nav.around(r.me.p));
-    let c = cell(r.me.p);
-    for y in (c[1] - 14..c[1] + 20).rev() {
-        let row: String = (c[0] - 20..c[0] + 20).map(|x| if firm(r.site.w.get([x, y, c[2]])) { (b'A' + r.site.w.get([x, y, c[2]]) % 26) as char } else { '.' }).collect();
-        let row2: String = (c[2] - 20..c[2] + 20).map(|z| if firm(r.site.w.get([c[0], y, z])) { (b'A' + r.site.w.get([c[0], y, z]) % 26) as char } else { '.' }).collect();
-        eprintln!("{y:3} {row}  {row2}");
     }
 }
 
 #[test]
-#[ignore]
-fn look_at_ways() {
-    let get = |k: &str, d: u32| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
-    let (w, l) = build(get("DEPTH", 2), get("SEED", 0));
-    let mut site = Site::new(w, 1);
-    for _ in 0..get("TICKS", 120) {
-        site.tick();
+fn a_bot_gets_through_the_first_layer() {
+    for class in [Class::Sword, Class::Pick] {
+        let mut r = Run::at(Hero::new(class), 1, 102);
+        let mut bot = crate::bot::Bot::default();
+        while r.phase == Phase::Play && r.tick < 60 * 240 {
+            let i = bot.play(&mut r);
+            r.tick(&i);
+        }
+        assert!(r.phase == Phase::Down, "{} after {} s: {:?} {}", class.stats().name, r.tick / 60, r.phase, r.why);
+        assert!(r.hero.kills > 0 && r.hero.level > 0);
     }
-    let w = site.w;
-    let mut nav = Nav::default();
-    nav.flood(&w, l.exit, 5000);
-    for (i, p) in l.rooms.iter().enumerate() {
-        let far = (0..200).filter_map(|k| nav.far_here(v3((p.cx + k % 14 * 3 - 21) as f32, p.f as f32 + 1.0, (p.cz + k / 14 * 3 - 21) as f32))).min();
-        eprintln!("{i:2} {:?} {},{} cave {} far {far:?} ways {:?}", p.kind, p.cx, p.cz, p.cave, l.ways.iter().filter(|w| w.0 == i || w.1 == i).map(|w| w.0 + w.1 - i).collect::<Vec<_>>());
+}
+
+#[test]
+fn nothing_lodges_in_the_way_down() {
+    let mut r = Run::at(Hero::new(Class::Sword), 1, 3);
+    let e = r.layer.exit;
+    r.me.p = e + v3(20.0, 2.0, 0.0);
+    let c = cell(e);
+    for z in -14..14 {
+        for x in -14..14 {
+            r.site.w.put(index([c[0] + x, c[1] + 2, c[2] + z]), WOOD, 0);
+        }
     }
-    let door: Vec<i32> = std::env::var("DOOR").unwrap_or("192,70,160".into()).split(',').map(|v| v.parse().unwrap()).collect();
-    for dz in -5..=5 {
-        let row: String = (-12..=12).map(|dx| nav.far_here(v3((door[0] + dx * 4) as f32, door[1] as f32 + 1.0, (door[2] + dz * 4) as f32)).map_or("  .".into(), |f| format!("{f:3}"))).collect::<Vec<_>>().join(" ");
-        eprintln!("D {row}");
+    r.sealed = false;
+    for _ in 0..40 {
+        r.tick(&Input::default());
     }
-    eprintln!("around {}", nav.around(v3(door[0] as f32, door[1] as f32, door[2] as f32)));
-    for y in (door[1] - 4..door[1] + 26).rev() {
-        let row: Vec<String> = (-12..=12).map(|d| format!("{:3}", w.get([door[0] + d * 2, y, door[2]]))).collect();
-        eprintln!("S {y} {}", row.join(""));
-    }
-    for z in (-24..24).step_by(1) {
-        let p = &l.rooms[get("ROOM", 0) as usize];
-        let row: String = (-28..28).map(|x| {
-            let h = w.cast(v3((p.cx + x) as f32 + 0.5, p.f as f32 + get("UP", 12) as f32 + 0.5, (p.cz + z) as f32 + 0.5), -V3::UP, 60.0).map_or(-1, |h| p.f as i32 + get("UP", 12) as i32 - h.t as i32 - p.f as i32 + 1);
-            if h == 0 { '.' } else if h < 0 { char::from_digit((-h).min(35) as u32, 36).unwrap() } else { (b'A' + h as u8 - 1) as char }
-        }).collect();
-        eprintln!("{row}");
+    assert!(!firm(r.site.w.get([c[0], c[1] + 2, c[2]])) && !firm(r.site.w.get([c[0] + 6, c[1] + 2, c[2] - 6])));
+}
+
+#[test]
+fn what_is_kept_comes_back() {
+    let mut h = Hero::new(Class::Staff);
+    (h.level, h.bombs, h.kills, h.hp) = (4, 3, 21, 12.5);
+    h.boons[2] = 2;
+    let k = crate::save::Kept { speed: 1.4, upside: true, best: 5, wins: 1, class: 4, run: Some((99, 4, h)), ..Default::default() };
+    let b = k.write();
+    assert_eq!(crate::save::Kept::read(&b).as_ref(), Some(&k));
+    // Cut short anywhere, it is no save or one without a run, and no crash.
+    for n in 0..b.len() {
+        assert!(crate::save::Kept::read(&b[..n]).is_none_or(|k| k.run.is_none()));
     }
 }

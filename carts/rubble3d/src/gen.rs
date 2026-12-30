@@ -256,11 +256,13 @@ impl Mason<'_> {
     /// Places on the floor in a loose grid, away from the ways through.
     fn lots(&mut self, p: &Place, step: i32, margin: i32) -> Vec<(i32, i32)> {
         let mut out = Vec::new();
-        let (nx, nz) = ((p.hx - margin) / step, (p.hz - margin) / step);
+        // Where the room is too small for a second row, that goes by the wall.
+        let (sx, sz) = (step.min(p.hx - margin), step.min(p.hz - margin));
+        let (nx, nz) = ((p.hx - margin) / sx, (p.hz - margin) / sz);
         for j in -nz..=nz {
             for i in -nx..=nx {
-                let (x, z) = (i * step + self.rng.int(-2, 3), j * step + self.rng.int(-2, 3));
-                if x.abs() > 9 && z.abs() > 9 {
+                let (x, z) = (i * sx + self.rng.int(-1, 2), j * sz + self.rng.int(-1, 2));
+                if x.abs().min(z.abs()) > margin + 2 {
                     out.push((p.cx + x, p.cz + z));
                 }
             }
@@ -447,7 +449,7 @@ impl Mason<'_> {
             }
             Tank => {
                 for (x, z) in self.lots(p, 28, 12).into_iter().take(2) {
-                    let up = f + 13;
+                    let up = f + 17;
                     for (a, c) in [(-9, -9), (6, -9), (-9, 6), (6, 6)] {
                         self.fill([x + a, f, z + c], [x + a + 3, up, z + c + 3], b.trim);
                     }
@@ -539,7 +541,7 @@ impl Mason<'_> {
                 for (k, (x, z)) in self.lots(p, 13, 9).into_iter().take(9).enumerate() {
                     let Some(y) = (f - 4..f + 8).find(|&y| self.at(x, y, z) == AIR && self.at(x, y - 1, z) != AIR) else { continue };
                     if k < 6 {
-                        let (high, wide) = (self.rng.int(12, 26), self.rng.between(6.0, 10.0));
+                        let (high, wide) = (self.rng.int(20, 29), self.rng.between(6.0, 10.0));
                         let m = if self.rng.chance(0.3) { GLOWCAP } else { FUNGUS };
                         self.mushroom(x, y, z, high, wide, m);
                     } else {
@@ -550,7 +552,9 @@ impl Mason<'_> {
                     let (x, z) = (cx + self.rng.int(-p.hx + 5, p.hx - 5), cz + self.rng.int(-p.hz + 5, p.hz - 5));
                     let long = self.rng.int(6, 22);
                     let Some(top) = (f + 12..f + h + 3).find(|&y| self.at(x, y, z) != AIR) else { continue };
-                    self.fill([x, top - long, z], [x + 1, top, z + 1], VINE);
+                    // Not down into the ways through.
+                    let low = if (x - cx).abs().min((z - cz).abs()) < 9 { (top - long).max(f + 18) } else { top - long };
+                    self.fill([x, low, z], [x + 1, top, z + 1], VINE);
                 }
             }
             Crystals => {
@@ -750,9 +754,10 @@ struct Plan {
 /// them and to let what pours run.
 const FILL: usize = 6;
 const CARVE: usize = 11;
+const HOLD: usize = 4;
 const FURNISH: usize = 4;
 const POUR: usize = 15;
-const STEPS: usize = 1 + FILL + CARVE + FURNISH + POUR + 1;
+const STEPS: usize = 1 + FILL + CARVE + HOLD + FURNISH + POUR + 1;
 
 /// The `k`th of `n` parts of 32 rooms.
 fn some(k: usize, n: usize) -> std::ops::Range<usize> {
@@ -792,6 +797,11 @@ impl Making {
             return None;
         }
         k -= CARVE;
+        if k < HOLD {
+            self.hold(k * NY / HOLD..(k + 1) * NY / HOLD);
+            return None;
+        }
+        k -= HOLD;
         if k < FURNISH {
             self.furnish(some(k, FURNISH), k == FURNISH - 1);
             return None;
@@ -869,6 +879,24 @@ impl Making {
             }
         }
         (self.hands, self.prizes) = (m.rng, m.prizes);
+    }
+
+    /// What would trickle out of the walls and ceilings and stop up the ways is
+    /// rock where it shows. Dig behind that and it still does.
+    fn hold(&mut self, ys: std::ops::Range<usize>) {
+        let b = biome(self.depth);
+        let loose = |m: Mat| b.pockets.contains(&m) && is(m, F_POWDER | F_LIQUID);
+        let (loose, m): (Vec<bool>, _) = ((0..=255).map(|m| (m as usize) < INFO.len() && loose(m)).collect(), &mut self.w.mat);
+        for y in ys.start.max(1)..ys.end {
+            for z in 1..NZ - 1 {
+                let row = (y * NZ + z) * NX;
+                for i in row + 1..row + NX - 1 {
+                    if loose[m[i] as usize] && (m[i - NX * NZ] == AIR || m[i - 1] == AIR || m[i + 1] == AIR || m[i - NX] == AIR || m[i + NX] == AIR) {
+                        m[i] = b.rock;
+                    }
+                }
+            }
+        }
     }
 
     fn furnish(&mut self, part: std::ops::Range<usize>, last: bool) {
@@ -1057,6 +1085,8 @@ fn plan(depth: u32, rng: &mut Rng) -> Plan {
         for i in [i, i + 16] {
             rooms[i].kind = Stairs;
             rooms[i].cave = false;
+            // Room to walk around them, whichever side one comes in from.
+            (rooms[i].hx, rooms[i].hz) = (29, 29);
         }
         rooms[i].h = 40;
     }
@@ -1074,6 +1104,12 @@ fn plan(depth: u32, rng: &mut Rng) -> Plan {
     for k in 1..free.len() {
         if rooms[free[k]].kind == rooms[free[k - 1]].kind {
             rooms[free[k]].kind = rng.pick(b.rooms);
+        }
+    }
+    // What is large needs a large room, to be out of the way.
+    for p in &mut rooms {
+        if matches!(p.kind, Tank | Hopper | Boulders | Weights | Crypt | Grove) {
+            (p.hx, p.hz) = (28.max(p.hx), 28.max(p.hz));
         }
     }
     // The hall takes the place of its four rooms.

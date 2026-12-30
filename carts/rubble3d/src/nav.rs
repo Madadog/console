@@ -125,12 +125,6 @@ impl Nav {
         }
     }
 
-    #[cfg(test)]
-    pub fn around(&self, p: V3) -> String {
-        let (x, z) = at(p);
-        (-1..=1).flat_map(|dz| (-1..=1).map(move |dx| (dx, dz))).map(|(dx, dz)| format!("({dx},{dz}) {:?}\n", self.cols[((z + dz) * N as i32 + x + dx) as usize].floors)).collect()
-    }
-
     /// The same, but only for where feet are now.
     #[cfg(test)]
     pub fn far_here(&self, p: V3) -> Option<u16> {
