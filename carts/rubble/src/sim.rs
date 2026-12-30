@@ -24,6 +24,8 @@ pub struct Input {
     pub special: bool,
     pub dodge: bool,
     pub enter: bool,
+    /// Still holding that: raises a fallen friend.
+    pub hold: bool,
     /// Holding up: climb, or take hold of a chain.
     pub up: bool,
     /// Use the tool in hand; take out the next one.
@@ -81,6 +83,8 @@ pub enum Cue {
     Empty,
     /// Something the player should know.
     Say(&'static str),
+    /// The same, but it is nobody else's business.
+    Own(&'static str),
     /// Steam, a trap or a spring being wound, and a charge building up.
     Hiss(f32, f32),
     Click(f32, f32),
@@ -156,6 +160,8 @@ pub struct Run {
     /// Those of the village, and what is kept of their business.
     pub folk: crate::folk::Folk,
     pub town: crate::town::Town,
+    /// Whoever else is playing.
+    pub party: crate::party::Party,
 }
 
 
@@ -216,6 +222,7 @@ impl Run {
             laid: None,
             folk: Default::default(),
             town: Default::default(),
+            party: Default::default(),
         }
     }
 
@@ -306,14 +313,24 @@ impl Run {
         self.bury();
         self.settle();
         if self.p.hp <= 0.0 && !self.second_wind() {
-            self.p.hp = 0.0;
-            self.state = State::Dead;
-            self.cues.push(Cue::Die);
-            self.drop_ball();
-            self.drop_block();
-            self.fall();
-        } else if inp.enter && (self.use_site() || self.talk()) {
-        } else if inp.enter && self.at_exit() && self.exit_open() && self.is_last() {
+            self.die();
+        } else if inp.enter {
+            self.use_what_is_here();
+        }
+    }
+
+    pub(crate) fn die(&mut self) {
+        self.p.hp = 0.0;
+        self.state = State::Dead;
+        self.cues.push(Cue::Die);
+        self.drop_ball();
+        self.drop_block();
+        self.fall();
+    }
+
+    /// A place, someone to talk to, or the way out.
+    pub(crate) fn use_what_is_here(&mut self) {
+        if !self.use_site() && !self.talk() && self.at_exit() && self.exit_open() && self.is_last() {
             self.threshold();
         }
     }
@@ -333,6 +350,8 @@ impl Run {
                 continue;
             }
             let m = self.mobs.swap_remove(i);
+            // It counts for whoever struck it last.
+            self.face_seat(m.by);
             let Some(m) = self.slump(m).and_then(|m| self.regrave(m)) else { continue };
             if m.link() {
                 self.burst_link(&m);
@@ -420,42 +439,49 @@ impl Run {
 
     /// Rubble hurts whoever it lands on.
     pub(crate) fn crush(&mut self) {
-        // The heaviest blow a body moving through or against `a` deals it.
-        let blow = |w: &World, a: &Actor, spare_thrown: bool| -> Option<(f32, u8, f32, f32)> {
-            let (x0, y0) = a.cell();
-            let mut best: Option<(f32, u8, f32, f32)> = None;
-            let mut last = None;
-            for y in y0 - 2..y0 + a.h + 1 {
-                for x in x0 - 1..=x0 + a.w {
-                    let Some(s) = w.grid.body(x, y) else { continue };
-                    if last == Some(s) {
-                        continue;
-                    }
-                    last = Some(s);
-                    if spare_thrown && w.bodies[s as usize].as_ref().is_none_or(|b| b.thrown > 0 || b.limb.soft()) {
-                        continue;
-                    }
-                    let (mut vx, mut vy) = w.velocity(s as usize);
-                    // What lands on the player has been stopped by now: go by
-                    // how fast it came.
-                    if let Some(v) = w.bodies[s as usize].as_ref().map(|b| b.before).filter(|v| spare_thrown && v.length() > vx.hypot(vy)) {
-                        (vx, vy) = (v.x, v.y);
-                    }
-                    let (rx, ry) = (vx - a.vx, vy - a.vy);
-                    // Only what is moving towards them counts, and not what they run into.
-                    let (cx, cy) = a.mid();
-                    let toward = rx * (cx - x as f32) + ry * (cy - y as f32) > 0.0;
-                    let speed = vx.hypot(vy).min(rx.hypot(ry));
-                    if toward && speed > 95.0 {
-                        let d = (speed - 75.0) * 0.17 * w.mass(s as usize).sqrt().min(2.6);
-                        if best.is_none_or(|b| d > b.0) {
-                            best = Some((d, s, vx, vy));
-                        }
+        self.crush_foes();
+        self.crush_player();
+    }
+
+    /// The heaviest blow a body moving through or against `a` deals it: how
+    /// hard, the body, and how fast it was.
+    fn blow(w: &World, a: &Actor, spare_thrown: bool) -> Option<(f32, u8, f32, f32)> {
+        let (x0, y0) = a.cell();
+        let mut best: Option<(f32, u8, f32, f32)> = None;
+        let mut last = None;
+        for y in y0 - 2..y0 + a.h + 1 {
+            for x in x0 - 1..=x0 + a.w {
+                let Some(s) = w.grid.body(x, y) else { continue };
+                if last == Some(s) {
+                    continue;
+                }
+                last = Some(s);
+                if spare_thrown && w.bodies[s as usize].as_ref().is_none_or(|b| b.thrown > 0 || b.limb.soft()) {
+                    continue;
+                }
+                let (mut vx, mut vy) = w.velocity(s as usize);
+                // What lands on the player has been stopped by now: go by
+                // how fast it came.
+                if let Some(v) = w.bodies[s as usize].as_ref().map(|b| b.before).filter(|v| spare_thrown && v.length() > vx.hypot(vy)) {
+                    (vx, vy) = (v.x, v.y);
+                }
+                let (rx, ry) = (vx - a.vx, vy - a.vy);
+                // Only what is moving towards them counts, and not what they run into.
+                let (cx, cy) = a.mid();
+                let toward = rx * (cx - x as f32) + ry * (cy - y as f32) > 0.0;
+                let speed = vx.hypot(vy).min(rx.hypot(ry));
+                if toward && speed > 95.0 {
+                    let d = (speed - 75.0) * 0.17 * w.mass(s as usize).sqrt().min(2.6);
+                    if best.is_none_or(|b| d > b.0) {
+                        best = Some((d, s, vx, vy));
                     }
                 }
             }
-            best.filter(|b| b.0 > 2.0)
-        };
+        }
+        best.filter(|b| b.0 > 2.0)
+    }
+
+    pub(crate) fn crush_foes(&mut self) {
         for i in 0..self.mobs.len() {
             let a = self.mobs[i].a;
             let away = self.mobs[i].ghost() && (self.mobs[i].kind != Foe::Worm || self.hunt.worm.covers(a.mid().1));
@@ -463,7 +489,7 @@ impl Run {
                 continue;
             }
             // The warden shrugs off its own boulders.
-            if let Some((d, s, vx, vy)) = blow(&self.world, &a, false) {
+            if let Some((d, s, vx, vy)) = Run::blow(&self.world, &a, false) {
                 if self.mobs[i].kind == Foe::Warden && self.world.bodies[s as usize].as_ref().is_some_and(|b| b.thrown == 0 && b.prop == Some(Prop::Boulder)) {
                     continue;
                 }
@@ -472,8 +498,11 @@ impl Run {
                 self.world.shove(s as usize, a.mid().0, a.mid().1, -vx * 0.4, -vy * 0.4);
             }
         }
+    }
+
+    pub(crate) fn crush_player(&mut self) {
         if self.p.safe == 0 {
-            if let Some((d, s, vx, vy)) = blow(&self.world, &self.p.a, true) {
+            if let Some((d, s, vx, vy)) = Run::blow(&self.world, &self.p.a, true) {
                 self.hurt(d.min(40.0), vx.clamp(-160.0, 160.0), -60.0);
                 self.world.shove(s as usize, self.p.a.mid().0, self.p.a.mid().1, -vx * 0.4, -vy * 0.4);
             }
@@ -481,6 +510,11 @@ impl Run {
     }
 
     pub(crate) fn blast(&mut self, x: f32, y: f32, r: f32) {
+        self.blast_foes(x, y, r);
+        self.blast_player(x, y, r);
+    }
+
+    pub(crate) fn blast_foes(&mut self, x: f32, y: f32, r: f32) {
         for i in 0..self.mobs.len() {
             let (mx, my) = self.mobs[i].a.mid();
             let d = (mx - x).hypot(my - y);
@@ -489,6 +523,9 @@ impl Run {
                 self.wound_by(i, 45.0 * k * self.p.might() * ruin(self.depth), (mx - x).signum() * 220.0 * k, -200.0 * k, Blow::Boom);
             }
         }
+    }
+
+    pub(crate) fn blast_player(&mut self, x: f32, y: f32, r: f32) {
         let (px, py) = self.p.a.mid();
         let d = (px - x).hypot(py - y);
         if d < r * 1.3 {

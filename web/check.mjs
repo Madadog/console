@@ -19,6 +19,8 @@ const playerCode = ["player.js", "card.js"].map((f) => readFileSync(at(`site/${f
 for (const name of Object.keys(page)) if (!playerCode.includes(`${name}: `)) problems.push(`the page has no \`${name}\``);
 const con = new WebAssembly.Instance(web, { page }).exports;
 const api = { trace: nothing, save: nothing, load: nothing };
+// Those that the page has for carts, by name.
+for (const [, name] of playerCode.matchAll(/^    api\.(net_\w+) = /gm)) api[name] = nothing;
 for (const [name, f] of Object.entries(con)) if (typeof f === "function" && !name.startsWith("player_")) api[name] = f;
 for (const name of abi) if (!api[name]) problems.push(`the web console has no \`${name}\``);
 

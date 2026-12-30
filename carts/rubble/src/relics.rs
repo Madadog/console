@@ -124,7 +124,7 @@ impl Run {
 
     /// Whether foes and what they shoot skip this tick.
     pub(crate) fn lags(&self) -> bool {
-        self.p.wonders.slow > 0 && !self.ticks.is_multiple_of(3)
+        self.turns().any(|t| self.whereabouts(t).0.wonders.slow > 0) && !self.ticks.is_multiple_of(3)
     }
 
     /// Before the player moves: what lies underfoot, in the way, and around.

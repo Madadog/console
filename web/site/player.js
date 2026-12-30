@@ -31,13 +31,24 @@ const STICK_OFF = 0.35;
 
 const MAX_SAVE = 64 * 1024;
 const LOG_LINES = 12;
+/** The most `net_send` takes. */
+const MAX_PACKET = 64;
 
-const consoleModule = compile(new URL("amigo_web.wasm", import.meta.url));
+const consoleModule = fetchBytes(new URL("amigo_web.wasm", import.meta.url)).then((b) => WebAssembly.compile(b));
 
-async function compile(url) {
+async function fetchBytes(url) {
   const response = await fetch(url);
   if (!response.ok) throw new Error(`${response.status} for ${url}`);
-  return WebAssembly.compile(await response.arrayBuffer());
+  return response.arrayBuffer();
+}
+
+/** Tells one version of a cart from another. */
+async function hashOf(bytes) {
+  // Only pages from https or this computer may do this, and only those can
+  // play together.
+  if (!crypto.subtle) return "";
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return Array.from(hash.subarray(0, 12), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 class Halt extends Error {}
@@ -65,6 +76,10 @@ export class Player {
     this.escapeFrames = 0;
     this.log = [];
     this.generation = 0;
+    /** The others, while there are any: a Host or a Guest of together.js. */
+    this.together = null;
+    /** Whether the cart would let others join now. */
+    this.door = false;
     if (this.options.interactive) this.listen();
   }
 
@@ -72,7 +87,8 @@ export class Player {
   async start(url) {
     const generation = ++this.generation;
     this.running = false;
-    this.cartModule = await compile(url);
+    const bytes = await fetchBytes(url);
+    [this.cartModule, this.cartHash] = await Promise.all([WebAssembly.compile(bytes), hashOf(bytes)]);
     const consoleCode = await consoleModule;
     if (generation !== this.generation) return;
     this.boot(consoleCode);
@@ -88,6 +104,8 @@ export class Player {
   boot(consoleCode) {
     this.log = [];
     this.memory = null;
+    this.door = false;
+    this.together?.reset();
     // Pages may only have a few cards, so this one is for every cart.
     this.card ??= new Card();
     this.con = new WebAssembly.Instance(consoleCode, { page: this.pageImports() }).exports;
@@ -97,14 +115,7 @@ export class Player {
     this.due = 0;
     this.last = undefined;
     this.setPaused(false);
-    this.guarded(() => {
-      const cart = new WebAssembly.Instance(this.cartModule, this.cartImports()).exports;
-      this.memory = cart.memory ?? null;
-      this.update = cart.update ?? (() => {});
-      this.draw = cart.draw ?? (() => {});
-      cart._initialize?.();
-      cart.init?.();
-    });
+    this.guarded(() => this.insert());
     const generation = this.generation;
     const loop = (now) => {
       if (generation !== this.generation || !this.running) return;
@@ -112,6 +123,50 @@ export class Player {
       requestAnimationFrame(loop);
     };
     requestAnimationFrame(loop);
+  }
+
+  insert() {
+    const cart = new WebAssembly.Instance(this.cartModule, this.cartImports()).exports;
+    this.memory = cart.memory ?? null;
+    this.update = cart.update ?? (() => {});
+    this.draw = cart.draw ?? (() => {});
+    cart._initialize?.();
+    cart.init?.();
+  }
+
+  /** All the cart remembers. */
+  cartMemory() {
+    return new Uint8Array(this.memory.buffer).slice();
+  }
+
+  /** Starts the cart afresh, with what it remembers on another computer. */
+  adopt(bytes) {
+    this.guarded(() => {
+      this.insert();
+      const more = Math.ceil((bytes.length - this.memory.buffer.byteLength) / 65536);
+      if (more > 0) this.memory.grow(more);
+      const all = new Uint8Array(this.memory.buffer);
+      all.set(bytes);
+      all.fill(0, bytes.length);
+    });
+    this.due = 0;
+    return this.running;
+  }
+
+  /** Goes on while nobody looks at the page, for the sake of the others. */
+  playUnseen(on) {
+    if (on === !!this.metronome) return;
+    if (!on) {
+      this.metronome.terminate();
+      this.metronome = null;
+      return;
+    }
+    // Pages that aren't looked at get no frames and few timers. Workers do.
+    const code = new Blob(["setInterval(() => postMessage(0), 1000 / 60)"], { type: "text/javascript" });
+    const url = URL.createObjectURL(code);
+    this.metronome = new Worker(url);
+    URL.revokeObjectURL(url);
+    this.metronome.onmessage = () => document.hidden && this.running && this.tick(performance.now());
   }
 
   stop() {
@@ -169,7 +224,7 @@ export class Player {
     };
   }
 
-  /** What carts import: the console's functions as they are, and three more. */
+  /** What carts import: the console's functions as they are, and a few more. */
   cartImports() {
     const api = {};
     for (const [name, value] of Object.entries(this.con)) {
@@ -183,7 +238,8 @@ export class Player {
     api.trace = (ptr, len) => this.note(new TextDecoder().decode(at(ptr, len)));
     api.save = (ptr, len) => {
       const data = at(ptr, len);
-      return data.length <= MAX_SAVE && this.writeSave(data) ? 0 : -1;
+      // A guest's game is somebody else's, and kept there.
+      return data.length <= MAX_SAVE && !this.together?.guest && this.writeSave(data) ? 0 : -1;
     };
     api.load = (ptr, cap) => {
       const room = at(ptr, cap);
@@ -193,6 +249,18 @@ export class Player {
       room.set(data.subarray(0, n));
       return n;
     };
+    api.net_open = (open) => void (this.door = !!open);
+    api.net_seats = () => this.together?.seats() ?? 0;
+    api.net_me = () => this.together?.seat ?? 0;
+    api.net_token = (seat) => this.together?.tokenOf(seat) ?? 0;
+    api.net_send = (ptr, len) => {
+      const data = at(ptr, len);
+      if (!this.together || data.length > MAX_PACKET) return -1;
+      this.together.send(data.slice());
+      return 0;
+    };
+    api.net_read = (seat, ptr, cap) => this.together?.read(seat, at(ptr, cap)) ?? 0;
+    api.net_check = (hash) => void this.together?.checked(hash);
     // Carts from when the console was called Lumen ask for the old name.
     return { amigo: api, lumen: api };
   }
@@ -250,13 +318,19 @@ export class Player {
     // As host/src/frontend.rs does: a 60 fps cart on a 60 Hz screen runs one
     // frame a refresh, whatever the jitter, and nobody catches up for long.
     if (Math.abs(dt * fps - 1) < 0.06) dt = 1 / fps;
-    this.due += dt * fps;
+    this.due += dt * fps * (this.together?.pace() ?? 1);
     const whole = Math.floor(this.due);
     this.due -= whole;
-    const frames = Math.min(whole, 3);
+    const frames = this.together ? this.together.frames(whole) : Math.min(whole, 3);
     if (!frames) return;
     this.guarded(() => {
-      for (let i = 0; i < frames; i++) this.frame(i === 0);
+      const from = performance.now();
+      for (let i = 0; i < frames; i++) {
+        // Whoever has far to catch up does it a little at a time, unseen.
+        const last = i === frames - 1 || performance.now() - from > 30;
+        this.frame(i === 0, last || frames <= 3);
+        if (last) break;
+      }
       this.show();
     });
     if (this.running && this.con.player_quit()) {
@@ -265,7 +339,7 @@ export class Player {
     }
   }
 
-  frame(first) {
+  frame(first, drawn = true) {
     const m = this.mouse;
     const keys = this.bytes(this.con.player_keys(), 256);
     keys.fill(0);
@@ -283,8 +357,10 @@ export class Player {
     );
     this.touchTapped = 0;
     m.tapped = m.wheel = m.dx = m.dy = 0;
+    this.together?.before();
     this.update();
-    this.draw();
+    if (drawn) this.draw();
+    this.together?.after();
     this.con.player_end_frame();
     this.sendSound();
   }

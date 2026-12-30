@@ -489,7 +489,7 @@ impl World {
                 self.phys.wake_up(b.rb, true);
             }
         }
-        if let Some(r) = self.rider.as_mut().filter(|r| r.chain == old) {
+        for r in riders(&mut self.rider, &mut self.others).filter(|r| r.chain == old) {
             if r.at >= cut.1 && !lower.links.is_empty() {
                 (r.chain, r.at, r.link) = (id, r.at - cut.1, r.link.saturating_sub(to));
             } else if r.at > cut.0 || cut.0 == 0.0 {
@@ -532,7 +532,7 @@ impl World {
                     (l.slot, l.rb) = (Some(new), b.rb);
                     (l.a, l.b) = ((ax - b.cx, ay - b.cy), (bx - b.cx, by - b.cy));
                     self.make_plank(new as usize);
-                    if let Some(r) = self.rider.as_mut().filter(|r| r.chain == id) {
+                    for r in riders(&mut self.rider, &mut self.others).filter(|r| r.chain == id) {
                         r.link = usize::MAX;
                     }
                 }
@@ -707,7 +707,8 @@ impl World {
                     continue;
                 }
             }
-            let ridden = self.rider.as_ref().is_some_and(|r| !r.lost && r.chain == self.chains[ci].id);
+            let id = self.chains[ci].id;
+            let ridden = riders(&mut self.rider, &mut self.others).any(|r| !r.lost && r.chain == id);
             let c = &mut self.chains[ci];
             if !c.held() && !ridden {
                 c.life = c.life.saturating_sub(1);
@@ -781,7 +782,7 @@ impl World {
                 let r = b.w.max(b.h) as f32;
                 grow(b.pose.x - r, b.pose.y - r, b.pose.x + r, b.pose.y + r);
             }
-            if lo.0 > hi.0 || touches(lo, hi, nx, ny) {
+            if lo.0 > hi.0 || touches(lo, hi, nx, ny, self.grid.n) {
                 continue;
             }
             let mut set = Kin { bodies: Vec::new(), chains: Vec::new(), lo, hi };
@@ -817,7 +818,7 @@ impl World {
         while i < self.kin.len() {
             let k = &self.kin[i];
             let room = self.bodies.iter().filter(|b| b.is_none()).count();
-            if !touches(k.lo, k.hi, self.grid.x0, self.grid.y0) || room < k.bodies.len() {
+            if !touches(k.lo, k.hi, self.grid.x0, self.grid.y0, self.grid.n) || room < k.bodies.len() {
                 i += 1;
                 continue;
             }
@@ -944,7 +945,11 @@ impl World {
 
     /// The rider's middle and speed.
     pub(crate) fn rider_at(&self) -> Option<(f32, f32, f32, f32)> {
-        let rb = self.phys.bodies.get(self.rider.as_ref()?.rb)?;
+        self.at_rider(self.rider.as_ref()?)
+    }
+
+    pub(crate) fn at_rider(&self, r: &Rider) -> Option<(f32, f32, f32, f32)> {
+        let rb = self.phys.bodies.get(r.rb)?;
         let (p, v) = (rb.translation(), rb.linvel());
         Some((p.x, p.y, v.x, v.y))
     }
@@ -1015,9 +1020,14 @@ impl World {
     }
 }
 
+/// Everyone who holds on to a chain.
+fn riders<'a>(first: &'a mut Option<Rider>, others: &'a mut [Stand]) -> impl Iterator<Item = &'a mut Rider> {
+    first.iter_mut().chain(others.iter_mut().filter_map(|o| o.rider.as_mut()))
+}
+
 /// Whether a box reaches into the window at (`nx`, `ny`).
-fn touches(lo: (f32, f32), hi: (f32, f32), nx: i32, ny: i32) -> bool {
-    let n = N as f32;
+fn touches(lo: (f32, f32), hi: (f32, f32), nx: i32, ny: i32, n: i32) -> bool {
+    let n = n as f32;
     hi.0 > nx as f32 && lo.0 < nx as f32 + n && hi.1 > ny as f32 && lo.1 < ny as f32 + n
 }
 

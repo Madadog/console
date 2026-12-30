@@ -19,6 +19,7 @@
 //! village, and `sky.rs` and `showers.rs` the weather. `limp.rs` and `ragdoll.rs`
 //! are what becomes of the dead. `relics.rs` bends the rules for those who win a
 //! `trial.rs`. `save.rs` turns a run into bytes, and `keep.rs` the world.
+//! `party.rs` lets several people into a run.
 //! `ladder.rs` has what mods come to at each level, and says it of boons too.
 //! None of them call the console, so they build natively and are tested.
 //! `game.rs` draws and plays, and `feel.rs` says back what happened.
@@ -74,6 +75,7 @@ pub mod mods;
 mod mouths;
 mod ops;
 mod parts;
+pub mod party;
 mod people;
 mod plants;
 pub mod player;
@@ -102,6 +104,7 @@ mod streams;
 pub mod tape;
 mod town;
 mod wilds;
+pub mod wire;
 pub mod wits;
 pub mod tools;
 pub mod trial;
@@ -127,6 +130,8 @@ mod chain_view;
 mod class_view;
 #[cfg(target_arch = "wasm32")]
 mod clock_view;
+#[cfg(target_arch = "wasm32")]
+mod together;
 #[cfg(target_arch = "wasm32")]
 mod diary;
 #[cfg(target_arch = "wasm32")]
@@ -195,6 +200,8 @@ mod tests_lands;
 #[cfg(test)]
 mod tests_mend;
 #[cfg(test)]
+mod tests_party;
+#[cfg(test)]
 mod tests_ragdoll;
 #[cfg(test)]
 mod tests_realm;
@@ -235,6 +242,7 @@ mod cart {
         }
         fn update(&mut self) {
             self.0.update();
+            self.0.open_the_door();
         }
         fn draw(&mut self) {
             self.0.draw();

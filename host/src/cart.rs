@@ -749,6 +749,15 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
         Ok(n as i32)
     })?;
 
+    // Playing together goes by a link to the web site. Here everyone is alone.
+    con!(l, "net_open", |_c, _open: i32| ());
+    con!(l, "net_seats", |_c| 0);
+    con!(l, "net_me", |_c| 0);
+    con!(l, "net_token", |_c, _seat: i32| 0);
+    con!(l, "net_send", |_c, _ptr: i32, _len: i32| -1);
+    con!(l, "net_read", |_c, _seat: i32, _ptr: i32, _cap: i32| 0);
+    con!(l, "net_check", |_c, _hash: i32| ());
+
     // ---------------------------------------------------------- draw state
     still!(l, "cls", |g, c: i32| g.cls(c as u32));
     still!(l, "clip", |g, x: i32, y: i32, w: i32, h: i32| g.clip(x, y, w, h));

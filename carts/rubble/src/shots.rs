@@ -44,6 +44,8 @@ pub struct Shot {
     /// Shot by a foe, at the player.
     pub foe: bool,
     pub dmg: f32,
+    /// The seat of whoever let it fly, if no foe did.
+    pub by: usize,
 }
 
 impl Run {
@@ -53,6 +55,11 @@ impl Run {
             if s.foe && self.lags() {
                 self.shots.push(s);
                 continue;
+            }
+            if s.foe {
+                self.face_near(s.x, s.y);
+            } else {
+                self.face_seat(s.by);
             }
             s.life -= 1;
             let mut gone = s.life <= 0;

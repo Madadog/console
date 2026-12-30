@@ -51,6 +51,14 @@ pub mod sys {
         pub fn save(ptr: *const u8, len: i32) -> i32;
         pub fn load(ptr: *mut u8, cap: i32) -> i32;
 
+        pub fn net_open(open: i32);
+        pub fn net_seats() -> i32;
+        pub fn net_me() -> i32;
+        pub fn net_token(seat: i32) -> i32;
+        pub fn net_send(ptr: *const u8, len: i32) -> i32;
+        pub fn net_read(seat: i32, ptr: *mut u8, cap: i32) -> i32;
+        pub fn net_check(hash: i32);
+
         pub fn cls(c: u32);
         pub fn clip(x: i32, y: i32, w: i32, h: i32);
         pub fn noclip();
@@ -342,6 +350,43 @@ pub fn save(data: &[u8]) -> bool { unsafe { sys::save(data.as_ptr(), data.len() 
 pub fn load(buf: &mut [u8]) -> Option<usize> {
     let n = unsafe { sys::load(buf.as_mut_ptr(), buf.len() as i32) };
     (n >= 0).then_some(n as usize)
+}
+
+/// Playing together, each on their own computer, by a link (in the browser
+/// only; on the desktop everyone plays alone).
+///
+/// Everyone runs the whole cart, and only what each of them presses is sent.
+/// Frames go by for everyone in the same order, with the same packets in them,
+/// and whoever joins gets a copy of the cart's memory as it is then. So
+/// `update` has to do the same for everyone: what is shared may only depend on
+/// what [`read`] returns, never on the local buttons, `time()` or `random()`.
+/// What only one player sees, such as the camera, is free to differ.
+pub mod net {
+    use crate::sys;
+
+    /// Whether others may join, and be here at all: say so in every `update`.
+    /// While this is false, everyone who came waits and the cart plays alone.
+    pub fn open(yes: bool) { unsafe { sys::net_open(yes as i32) } }
+    /// Who is here, one bit for each seat, or 0 while playing alone. Seat 0 is
+    /// whoever's game it is.
+    pub fn seats() -> u32 { unsafe { sys::net_seats() as u32 } }
+    /// This player's seat. It can change from one frame to the next, when the
+    /// memory is somebody else's.
+    pub fn me() -> usize { unsafe { sys::net_me() as usize } }
+    /// Tells whoever comes back from somebody new. Never 0.
+    pub fn token(seat: usize) -> u32 { unsafe { sys::net_token(seat as i32) as u32 } }
+    /// Sends up to 64 bytes to everyone, this player too. They come out of
+    /// [`read`] some frames later.
+    pub fn send(data: &[u8]) -> bool { unsafe { sys::net_send(data.as_ptr(), data.len() as i32) == 0 } }
+    /// Everything that came from a seat for this frame, one packet after the
+    /// other. Often nothing, and sometimes several. Don't trust it: it is from
+    /// somebody else's computer.
+    pub fn read(seat: usize, buf: &mut [u8]) -> usize {
+        unsafe { sys::net_read(seat as i32, buf.as_mut_ptr(), buf.len() as i32) }.max(0) as usize
+    }
+    /// A number made of the state that is shared, every now and then: whoever
+    /// has another one than seat 0 gets a new copy of the memory.
+    pub fn check(hash: u32) { unsafe { sys::net_check(hash as i32) } }
 }
 
 pub fn cls(c: u32) { unsafe { sys::cls(c) } }

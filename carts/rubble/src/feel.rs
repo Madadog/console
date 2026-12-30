@@ -92,9 +92,18 @@ impl Game {
         self.sky.tick();
         let mid = self.cam.0 + W as f32 / 2.0;
         let pan = |x: f32| ((x - mid) / 220.0).clamp(-0.8, 0.8);
-        let class = run.p.class as usize;
+        let me = run.party.seat;
         let mut harm = Harm::Plain;
-        for c in &run.cues {
+        for (i, c) in run.cues.iter().enumerate() {
+            let who = run.party.whose(i);
+            if who != me {
+                match c {
+                    Cue::Die => self.feel.tell(Say::Text(crate::together::IS_DOWN[who])),
+                    c if is_private(c) => continue,
+                    _ => {}
+                }
+            }
+            let class = run.turn_of(who).map_or(run.p.class, |t| run.whereabouts(t).0.class) as usize;
             match *c {
                 Cue::Swing => self.sfx.play(0, sfx::SWINGS[class]),
                 Cue::As(h) => harm = h,
@@ -187,7 +196,7 @@ impl Game {
                 Cue::Tool(Tool::Blink) => self.sfx.play(0, sfx::WARP),
                 Cue::Tool(_) => self.sfx.play(0, sfx::TOSS),
                 Cue::Empty => self.sfx.play(2, sfx::NO),
-                Cue::Say(s) => {
+                Cue::Say(s) | Cue::Own(s) => {
                     self.sfx.play(2, sfx::REEL);
                     self.feel.tell(Say::Text(s));
                 }
@@ -376,7 +385,7 @@ impl Game {
     /// Banners, messages, and a red edge when it is going badly.
     pub(crate) fn draw_feel(&self, run: &Run) {
         let (p, f) = (&run.p, &self.feel);
-        let low = p.hp < p.max_hp * 0.25;
+        let low = p.hp < p.max_hp * 0.25 && run.state != State::Dead;
         if low || f.hurt > 0 {
             let pulse = 45.0 + 35.0 * math::sin(self.t as f32 * 0.125);
             let a = (f.hurt as f32 * 12.0).max(if low { pulse } else { 0.0 });
@@ -442,6 +451,12 @@ impl Game {
             }
         }
     }
+}
+
+/// Whether it means nothing to anyone but the player it happened to.
+fn is_private(c: &Cue) -> bool {
+    use Cue::*;
+    matches!(c, Hurt | Level | Found(_) | Own(_) | Empty | Clink | Swap | Coin | Heal | Jump | Land | Dodge | Enter | Stone)
 }
 
 /// The picture of something by its name, and what it does.

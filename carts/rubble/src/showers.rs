@@ -91,7 +91,7 @@ impl Run {
 
     /// Some column of the window.
     fn any_column(&self, salt: i32) -> i32 {
-        self.world.grid.x0 + REST + (self.sky_luck(salt) % (N - 2 * REST) as u32) as i32
+        self.world.grid.x0 + REST + (self.sky_luck(salt) % (self.world.grid.n - 2 * REST) as u32) as i32
     }
 
     /// What something that falls from the sky comes upon first in a column.
@@ -102,7 +102,7 @@ impl Run {
         if y0 > top - REST {
             return None;
         }
-        (y0..(top + HOLE).min(g.y0 + N - REST)).find(|&y| !matches!(g.kind(x, y), Kind::Empty | Kind::Gas) || g.mat(x, y) == FIRE)
+        (y0..(top + HOLE).min(g.y0 + g.n - REST)).find(|&y| !matches!(g.kind(x, y), Kind::Empty | Kind::Gas) || g.mat(x, y) == FIRE)
     }
 
     /// Whether nothing is between a place and the sky.
@@ -116,8 +116,8 @@ impl Run {
     /// weather has left there: the sooner, the less there is more of it to come.
     fn clear_away(&mut self, now: &Weather) {
         let g = &mut self.world.grid;
-        let y = g.y0 + (self.ticks % N as u32) as i32;
-        for x in g.x0..g.x0 + N {
+        let y = g.y0 + (self.ticks % g.n as u32) as i32;
+        for x in g.x0..g.x0 + g.n {
             let c = g.raw(x, y);
             let m = (c >> 8) as Mat;
             if c & FLEETING == 0 || m == BODY {
@@ -162,16 +162,20 @@ impl Run {
         }
         // Whoever burns out there is soon put out.
         if k > 0.2 {
-            let (x, y) = self.p.a.mid();
-            if self.p.status.burn > 0 && self.exposed(x, y) {
-                self.p.status.burn = self.damp(x, y, self.p.status.burn);
-            }
+            self.each_up(|r| r.rained_on());
             for i in 0..self.mobs.len() {
                 let (x, y) = self.mobs[i].a.mid();
                 if self.mobs[i].status.burn > 0 && self.exposed(x, y) {
                     self.mobs[i].status.burn = self.damp(x, y, self.mobs[i].status.burn);
                 }
             }
+        }
+    }
+
+    fn rained_on(&mut self) {
+        let (x, y) = self.p.a.mid();
+        if self.p.status.burn > 0 && self.exposed(x, y) {
+            self.p.status.burn = self.damp(x, y, self.p.status.burn);
         }
     }
 
@@ -193,12 +197,14 @@ impl Run {
     /// Rain finds what burns under the open sky, some blocks of the window at a
     /// time.
     fn quench(&mut self, k: f32) {
-        let share = (BLOCKS * BLOCKS) as u32 / TURN;
-        let from = self.ticks % TURN * share;
         let g = &self.world.grid;
-        let hot: Vec<i32> = (from..from + share).filter(|&b| g.glow[0][b as usize] > 0).map(|b| b as i32).take(LOOKS).collect();
+        let wide = g.n / BLOCK;
+        let share = (wide * wide) as u32 / TURN;
+        let from = self.ticks % TURN * share;
+        let glows = |b: &i32| g.glow[0][g.block_at(b % wide * BLOCK, b / wide * BLOCK)] > 0;
+        let hot: Vec<i32> = (from as i32..(from + share) as i32).filter(glows).take(LOOKS).collect();
         for b in hot {
-            let x = self.world.grid.x0 + (b % BLOCKS * BLOCK - self.world.grid.x0).rem_euclid(N);
+            let x = self.world.grid.x0 + (b % wide * BLOCK - self.world.grid.x0).rem_euclid(wide * BLOCK);
             for n in 0..3 {
                 let r = self.sky_luck(b * 4 + n);
                 let x = x + (r % BLOCK as u32) as i32;

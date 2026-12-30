@@ -238,6 +238,7 @@ impl Run {
                 id: self.blows,
                 foe: false,
                 dmg: CRESCENT[tier].dmg,
+                by: self.party.seat,
             }),
             Class::Dagger => {
                 p.step = SHADOWSTEP[tier].ticks;

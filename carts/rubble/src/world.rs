@@ -256,6 +256,16 @@ struct TileState {
     collider: Option<ColliderHandle>,
 }
 
+/// What the world keeps of a player: a stand-in that bumps into things, the
+/// chain they hold, and what `hang.rs` has to remember.
+pub(crate) struct Stand {
+    pub pawn: RigidBodyHandle,
+    pub rider: Option<Rider>,
+    pub no_grab: u8,
+    pub was_up: bool,
+    pub last_hp: f32,
+}
+
 pub struct World {
     pub grid: Grid,
     /// The part of the world the player is in, and those around it that are
@@ -294,6 +304,8 @@ pub struct World {
     pub(crate) kin: Vec<Kin>,
     /// Whoever holds on to a chain.
     pub rider: Option<Rider>,
+    /// The same of the other players: see `party.rs`.
+    pub(crate) others: Vec<Stand>,
     /// Where the middle of the body being broken up was, in its picture.
     pub(crate) broken: (f32, f32),
     /// Ticks before a chain can be caught again, whether W was down, and the
@@ -346,8 +358,7 @@ impl World {
         let mut phys = PhysicsWorld::new();
         phys.gravity = Vector::new(0.0, GRAVITY * floor.gravity());
         phys.integration_parameters.length_unit = 14.0;
-        let pawn = phys.insert_body(RigidBodyBuilder::kinematic_position_based());
-        phys.insert_collider(ColliderBuilder::capsule_y(2.0, 2.5).friction(0.0).collision_groups(groups(PAWN, BODIES)), Some(pawn));
+        let pawn = new_pawn(&mut phys);
         let post = phys.insert_body(RigidBodyBuilder::fixed());
         let mut w = World {
             grid: Grid::new(),
@@ -374,6 +385,7 @@ impl World {
             post,
             kin: Vec::new(),
             rider: None,
+            others: Vec::new(),
             broken: (0.0, 0.0),
             no_grab: 0,
             was_up: false,
@@ -400,14 +412,15 @@ impl World {
 
     /// Slides the loaded window so that it surrounds (`x`, `y`).
     pub fn focus(&mut self, x: f32, y: f32) {
-        let (nx, ny) = (corner(x, self.grid.x0), corner(y, self.grid.y0));
-        let first = self.held[0].is_none();
+        let (nx, ny) = self.corner_for(x, y);
+        let first = self.held.iter().all(|h| h.is_none());
         let was = std::mem::replace(&mut self.eye, (x, y));
         if (nx, ny) == (self.grid.x0, self.grid.y0) && !first {
             return self.foresee(x - was.0, y - was.1);
         }
         self.ready_around(nx, ny);
-        let inside = |x0: i32, y0: i32, x1: i32, y1: i32| x0 >= nx && y0 >= ny && x1 < nx + N && y1 < ny + N;
+        let (n, slots) = (self.grid.n, self.grid.slots());
+        let inside = |x0: i32, y0: i32, x1: i32, y1: i32| x0 >= nx && y0 >= ny && x1 < nx + n && y1 < ny + n;
         // Bodies leave first, so their cells don't get saved with a chunk.
         self.rest_dolls(nx, ny);
         for s in 0..self.bodies.len() {
@@ -421,10 +434,10 @@ impl World {
             }
         }
         self.rest_chains(nx, ny);
-        for cy in 0..SLOTS {
-            for cx in 0..SLOTS {
+        for cy in 0..slots {
+            for cx in 0..slots {
                 let at = (nx / CHUNK + cx, ny / CHUNK + cy);
-                let slot = (at.1.rem_euclid(SLOTS) * SLOTS + at.0.rem_euclid(SLOTS)) as usize;
+                let slot = self.grid.slot(at.0 * CHUNK, at.1 * CHUNK);
                 if self.held[slot] == Some(at) {
                     continue;
                 }
@@ -453,7 +466,7 @@ impl World {
                 Thing::Bridge(w) => (w, 8, 24, World::planks_for(w)),
                 _ => continue,
             };
-            let apart = x + w + 20 < nx || x - 20 >= nx + N || y + h < ny || y - up >= ny + N;
+            let apart = x + w + 20 < nx || x - 20 >= nx + n || y + h < ny || y - up >= ny + n;
             if apart || self.bodies.iter().filter(|b| b.is_none()).count() < bodies {
                 self.unhung.push((t, x, y, from));
                 continue;
@@ -468,7 +481,7 @@ impl World {
             }
         }
         // Those left far behind are of no more use.
-        let near = |c: i32, n: i32| c >= n / CHUNK - 3 && c < n / CHUNK + SLOTS + 3;
+        let near = |c: i32, n: i32| c >= n / CHUNK - 3 && c < n / CHUNK + slots + 3;
         self.peeked.get_mut().retain(|p| near(p.0 .0, nx) && near(p.0 .1, ny));
         self.rouse_chains();
         self.pin_far();
@@ -489,8 +502,9 @@ impl World {
     /// Gets one chunk ready that the window will want if it goes on the way
     /// it is going, so that they needn't all be painted on the same tick.
     fn foresee(&mut self, dx: f32, dy: f32) {
+        let (half, slots) = (self.grid.n / 2, self.grid.slots());
         let next = |v: f32, d: f32, at: i32| {
-            let off = v as i32 - N / 2 - at;
+            let off = v as i32 - half - at;
             // It has a third of the way to go, or more, when this starts.
             if d > 0.0 && off > -8 { CHUNK } else if d < 0.0 && off < 8 { -CHUNK } else { 0 }
         };
@@ -501,9 +515,9 @@ impl World {
                 continue;
             }
             let (cx, cy) = ((x0 + sx) / CHUNK, (y0 + sy) / CHUNK);
-            for i in 0..SLOTS * SLOTS {
-                let at = (cx + i % SLOTS, cy + i / SLOTS);
-                let here = at.0 >= x0 / CHUNK && at.0 < x0 / CHUNK + SLOTS && at.1 >= y0 / CHUNK && at.1 < y0 / CHUNK + SLOTS;
+            for i in 0..slots * slots {
+                let at = (cx + i % slots, cy + i / slots);
+                let here = at.0 >= x0 / CHUNK && at.0 < x0 / CHUNK + slots && at.1 >= y0 / CHUNK && at.1 < y0 / CHUNK + slots;
                 if !here && !self.peeked.get_mut().iter().any(|p| p.0 == at) {
                     let cells = Box::new(self.fetch(at.0, at.1));
                     return self.peeked.get_mut().push((at, cells));
@@ -512,8 +526,13 @@ impl World {
         }
     }
 
+    /// Where the window should start to surround a place.
+    pub(crate) fn corner_for(&self, x: f32, y: f32) -> (i32, i32) {
+        (corner(x, self.grid.x0, self.grid.n), corner(y, self.grid.y0, self.grid.n))
+    }
+
     pub(crate) fn is_held(&self, at: (i32, i32)) -> bool {
-        self.held[(at.1.rem_euclid(SLOTS) * SLOTS + at.0.rem_euclid(SLOTS)) as usize] == Some(at)
+        self.held[self.grid.slot(at.0 * CHUNK, at.1 * CHUNK)] == Some(at)
     }
 
     /// Takes a body out of the world, to be brought back later.
@@ -533,6 +552,17 @@ impl World {
         Some(s)
     }
 
+    /// Puts every chunk away, for a window of another width.
+    pub(crate) fn unload_all(&mut self, n: i32) {
+        for slot in 0..self.held.len() {
+            if let Some(old) = self.held[slot].take() {
+                self.unload(old);
+            }
+        }
+        self.grid.n = n;
+        self.grid.forget();
+    }
+
     fn unload(&mut self, (cx, cy): (i32, i32)) {
         if self.grid.is_touched(cx, cy) && self.floor_at(cx * CHUNK, cy * CHUNK).is_some() {
             self.saved.insert((cx, cy), self.grid.pack_chunk(cx, cy));
@@ -540,7 +570,7 @@ impl World {
         }
         for ty in 0..CHUNK / TILE {
             for tx in 0..CHUNK / TILE {
-                let t = &mut self.tiles[tile(cx * CHUNK + tx * TILE, cy * CHUNK + ty * TILE)];
+                let t = &mut self.tiles[self.grid.tile(cx * CHUNK + tx * TILE, cy * CHUNK + ty * TILE)];
                 let old = std::mem::take(t);
                 if let Some(c) = old.collider {
                     self.phys.remove_collider(c);
@@ -706,6 +736,32 @@ impl World {
         if let Some(b) = self.bodies[slot].as_mut().filter(|b| !b.dirty) {
             b.cool = b.cool.max(2);
         }
+    }
+
+    /// Room in the world for one more player.
+    pub(crate) fn seat_other(&mut self) {
+        let pawn = new_pawn(&mut self.phys);
+        self.others.push(Stand { pawn, rider: None, no_grab: 0, was_up: false, last_hp: 0.0 });
+    }
+
+    /// Takes the `k`th of the others out of the world.
+    pub(crate) fn unseat_other(&mut self, k: usize) {
+        self.swap_stand(k);
+        self.let_go();
+        self.swap_stand(k);
+        let o = self.others.remove(k);
+        self.phys.remove_body(o.pawn);
+    }
+
+    /// Trades places between the player and the `k`th of the others.
+    pub(crate) fn swap_stand(&mut self, k: usize) {
+        use std::mem::swap;
+        let o = &mut self.others[k];
+        swap(&mut self.pawn, &mut o.pawn);
+        swap(&mut self.rider, &mut o.rider);
+        swap(&mut self.no_grab, &mut o.no_grab);
+        swap(&mut self.was_up, &mut o.was_up);
+        swap(&mut self.last_hp, &mut o.last_hp);
     }
 
     pub fn set_pawn(&mut self, x: f32, y: f32) {
@@ -931,7 +987,9 @@ impl World {
                 self.cover(p.x, p.y, v.x.abs() + 5.0, v.y.abs() + 5.0, asleep);
             }
         }
-        if let Some((x, y, vx, vy)) = self.rider_at() {
+        for k in 0..=self.others.len() {
+            let rider = if k == 0 { &self.rider } else { &self.others[k - 1].rider };
+            let Some((x, y, vx, vy)) = rider.as_ref().and_then(|r| self.at_rider(r)) else { continue };
             self.cover(x, y, (vx * DT).abs() + 6.0, (vy * DT).abs() + 6.0, false);
         }
     }
@@ -944,7 +1002,7 @@ impl World {
                 if !self.grid.inside(tx * TILE, ty * TILE) {
                     continue;
                 }
-                let i = tile(tx * TILE, ty * TILE);
+                let i = self.grid.tile(tx * TILE, ty * TILE);
                 let known = self.tiles[i].built;
                 if (self.grid.stale[i] && known) || (!known && !asleep) {
                     self.build_tile(tx, ty, i);
@@ -1657,11 +1715,18 @@ impl Place {
     }
 }
 
-/// Where the window should start, along one axis, to surround `v`, given where
-/// it does now.
-pub(crate) fn corner(v: f32, at: i32) -> i32 {
+/// A stand-in for a player.
+fn new_pawn(phys: &mut PhysicsWorld) -> RigidBodyHandle {
+    let pawn = phys.insert_body(RigidBodyBuilder::kinematic_position_based());
+    phys.insert_collider(ColliderBuilder::capsule_y(2.0, 2.5).friction(0.0).collision_groups(groups(PAWN, BODIES)), Some(pawn));
+    pawn
+}
+
+/// Where a window of `n` cells should start, along one axis, to surround `v`,
+/// given where it does now.
+pub(crate) fn corner(v: f32, at: i32, n: i32) -> i32 {
     // A little slack, so pacing over a border doesn't reload it.
-    let c = v as i32 - N / 2;
+    let c = v as i32 - n / 2;
     if (c - at).abs() > CHUNK / 2 + 8 { (c + CHUNK / 2).div_euclid(CHUNK) * CHUNK } else { at }
 }
 

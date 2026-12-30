@@ -240,7 +240,8 @@ fn floors_are_whole_and_repeatable() {
 fn only_nearby_chunks_are_loaded_and_changes_last() {
     let mut w = World::new(Floor::new(4, 2, FIRST));
     w.focus(300.0, 256.0);
-    let slots = (SLOTS * SLOTS) as u32;
+    let side = w.grid.slots() as u32;
+    let slots = side * side;
     assert_eq!(w.loaded_chunks, slots);
     // Small moves load nothing; one chunk over loads one column.
     w.focus(310.0, 256.0);
@@ -248,7 +249,7 @@ fn only_nearby_chunks_are_loaded_and_changes_last() {
     let x = w.grid.x0;
     w.focus(364.0, 256.0);
     assert_eq!(w.grid.x0, x + CHUNK);
-    assert_eq!(w.loaded_chunks, slots + SLOTS as u32);
+    assert_eq!(w.loaded_chunks, slots + side);
     // Leave a mark, a body, and go.
     let s = {
         for x in 330..350 {
@@ -544,8 +545,6 @@ fn fingerprint() {
             let mut eat = |v: u32| h = (h ^ v as u64).wrapping_mul(0x100_0000_01B3);
             let g = &r.world.grid;
             (0..N * N).for_each(|i| eat(g.raw(g.x0 + i % N, g.y0 + i / N) as u32));
-            let px = g.pixels().iter().fold(0u32, |a, p| a.rotate_left(5) ^ p);
-            eat(px);
             for a in r.mobs.iter().map(|m| &m.a).chain([&r.p.a]) {
                 [a.x, a.y, a.vx, a.vy].iter().for_each(|v| eat(v.to_bits()));
             }

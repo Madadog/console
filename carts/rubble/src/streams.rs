@@ -98,7 +98,8 @@ impl World {
         if self.floor.lay.lone {
             return Vec::new();
         }
-        near(nx + N / 2, ny + N / 2).filter(|t| t.off(nx, ny, nx + N, ny + N) <= MARGIN).collect()
+        let n = self.grid.n;
+        near(nx + n / 2, ny + n / 2).filter(|t| t.off(nx, ny, nx + n, ny + n) <= MARGIN).collect()
     }
 
     /// Before the window moves there: everything around it is made, if it
@@ -112,7 +113,7 @@ impl World {
     /// Whether the window can move to surround a place. If it can't yet, this
     /// gets on with what is missing, and `late` says whether that can wait.
     pub(crate) fn ready_for(&mut self, x: f32, y: f32) -> bool {
-        let (nx, ny) = (corner(x, self.grid.x0), corner(y, self.grid.y0));
+        let (nx, ny) = self.corner_for(x, y);
         self.late = false;
         if (nx, ny) == (self.grid.x0, self.grid.y0) {
             return true;
@@ -123,7 +124,7 @@ impl World {
             self.further(t);
         }
         let ready = missing(self).is_empty();
-        let half = N as f32 / 2.0;
+        let half = self.grid.n as f32 / 2.0;
         let off = (x - self.grid.x0 as f32 - half, y - self.grid.y0 as f32 - half);
         self.late = !ready && (off.0.abs() > SLACK.0 || off.1.abs() > SLACK.1);
         ready
@@ -132,14 +133,16 @@ impl World {
     /// Gets a place ready bit by bit: what is around it, then the picture of
     /// it. `true` once the window can go there without a hitch.
     pub fn prepare(&mut self, x: f32, y: f32) -> bool {
-        let (nx, ny) = (corner(x, 0), corner(y, 0));
+        let n = self.grid.n;
+        let (nx, ny) = (corner(x, 0, n), corner(y, 0, n));
         if let Some(t) = self.touching(nx, ny).into_iter().find(|t| !self.has(*t)) {
             self.further(t);
             return false;
         }
         let mut left = 4;
-        for i in 0..SLOTS * SLOTS {
-            let at = (nx / CHUNK + i % SLOTS, ny / CHUNK + i / SLOTS);
+        let slots = self.grid.slots();
+        for i in 0..slots * slots {
+            let at = (nx / CHUNK + i % slots, ny / CHUNK + i / slots);
             if self.is_held(at) || self.peeked.get_mut().iter().any(|p| p.0 == at) {
                 continue;
             }
@@ -157,7 +160,8 @@ impl World {
     /// was begun, or else the closest.
     fn first_of(&self, missing: &[Tract], nx: i32, ny: i32) -> Option<Tract> {
         let begun = self.works.as_ref().map(|w| w.tract()).filter(|t| missing.contains(t));
-        begun.or_else(|| missing.iter().copied().min_by_key(|t| t.off(nx, ny, nx + N, ny + N)))
+        let n = self.grid.n;
+        begun.or_else(|| missing.iter().copied().min_by_key(|t| t.off(nx, ny, nx + n, ny + n)))
     }
 
     /// Goes on with a part: one more room, or whatever comes first.
@@ -181,7 +185,8 @@ impl World {
             return;
         }
         let (x0, y0) = (self.grid.x0, self.grid.y0);
-        let off = |t: &Tract| t.off(x0, y0, x0 + N, y0 + N);
+        let n = self.grid.n;
+        let off = |t: &Tract| t.off(x0, y0, x0 + n, y0 + n);
         let (x, y) = (self.eye.0 as i32, self.eye.1 as i32);
         let missing: Vec<Tract> = near(x, y).filter(|t| !self.has(*t)).collect();
         if let Some(t) = self.first_of(&missing, x0, y0) {

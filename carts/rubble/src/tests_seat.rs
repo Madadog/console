@@ -240,6 +240,7 @@ impl Seat {
             let aim = at.map(|(dx, dy)| (x + dx, y + dy)).or(self.foe().map(|f| (f.0, f.1)));
             let now = |c: char| k == 0 && has(c);
             self.step(&Input {
+                hold: false,
                 walk: has('R') as i32 - has('L') as i32,
                 up: has('U'),
                 down: has('D'),

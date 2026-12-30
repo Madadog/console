@@ -4,3 +4,4 @@ carts/out/
 *.sav
 replays/
 web/dist/
+web/node_modules/

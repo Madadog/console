@@ -450,7 +450,7 @@ fn a_wall_stops_shots() {
             wall(&mut r, 40.0, 0.0, 30);
         }
         let (x, y) = r.p.a.mid();
-        r.shots.push(Shot { kind: ShotKind::Dart, x: x + 100.0, y, vx: -240.0, vy: 0.0, life: 90, id: 0, foe: true, dmg: 10.0 });
+        r.shots.push(Shot { kind: ShotKind::Dart, x: x + 100.0, y, vx: -240.0, vy: 0.0, life: 90, id: 0, foe: true, dmg: 10.0, by: 0 });
         let hp = r.p.hp;
         idle(&mut r, 60);
         hp - r.p.hp

@@ -16,7 +16,7 @@ use std::collections::BinaryHeap;
 
 /// Cells to a column.
 pub const COL: i32 = 8;
-const COLS: usize = (N / COL) as usize;
+const COLS: usize = (RING / COL) as usize;
 /// Spots to a column, at most: grated shafts have a level every 24 cells.
 const DEEP: usize = 28;
 const ALL: usize = COLS * DEEP;
@@ -106,7 +106,9 @@ pub struct Nav {
     spots: Box<[Spot; ALL]>,
     fields: [Field; 2],
     clock: u32,
-    corner: (i32, i32),
+    corner: (i32, i32, i32),
+    /// Columns to the window as it is.
+    cols: i32,
     heap: BinaryHeap<Reverse<(u16, u16)>>,
 }
 
@@ -165,7 +167,8 @@ impl Default for Nav {
             spots: boxed(Spot::default()),
             fields: [field(14), field(TALL)],
             clock: 0,
-            corner: (i32::MIN, 0),
+            corner: (i32::MIN, 0, 0),
+            cols: COLS as i32,
             heap: BinaryHeap::with_capacity(ALL),
         }
     }
@@ -176,11 +179,14 @@ impl Nav {
     /// with feet at (`x`, `y`). `big`: how
     /// tall the tallest is of those who need the way for tall foes, if anyone does.
     pub fn tick(&mut self, g: &Grid, x: f32, y: f32, big: Option<i32>) {
-        let first = COLS / SLICE;
-        if self.corner != (g.x0, g.y0) {
+        self.cols = g.n / COL;
+        let cols = self.cols as usize;
+        let first = cols / SLICE;
+        if self.corner != (g.x0, g.y0, g.n) {
             // The window slid: start over at once.
-            self.corner = (g.x0, g.y0);
-            for i in 0..COLS {
+            self.corner = (g.x0, g.y0, g.n);
+            self.at = [i32::MIN; COLS];
+            for i in 0..cols {
                 self.look(g, i);
             }
             self.clock = first as u32;
@@ -201,7 +207,7 @@ impl Nav {
     /// Lists the spots of the window's `i`th column.
     fn look(&mut self, g: &Grid, i: usize) {
         let bx = g.x0 / COL + i as i32;
-        let slot = bx.rem_euclid(COLS as i32) as usize;
+        let slot = bx.rem_euclid(self.cols) as usize;
         self.at[slot] = bx;
         let xs = [1, 4, 6].map(|d| bx * COL + d);
         let mut n = 0;
@@ -210,8 +216,8 @@ impl Nav {
         // the grates between them.
         let (mut was_plat, mut was_hard) = ([false; 3], true);
         let (mut lava, mut acid, mut water, mut mire) = (0, 0, 0, 0);
-        for y in g.y0..=g.y0 + N {
-            let (mut hard, mut plat, mut now) = (y == g.y0 + N, false, [false; 3]);
+        for y in g.y0..=g.y0 + g.n {
+            let (mut hard, mut plat, mut now) = (y == g.y0 + g.n, false, [false; 3]);
             let cells = xs.map(|x| GROUND[g.mat(x, y) as usize]);
             // Most of a column is one or the other.
             if cells == [Ground::Open; 3] && !hard {
@@ -254,7 +260,7 @@ impl Nav {
 
     /// The spots of the world's column `bx`, with the index of the first.
     fn column(&self, bx: i32) -> (usize, &[Spot]) {
-        let slot = bx.rem_euclid(COLS as i32) as usize;
+        let slot = bx.rem_euclid(self.cols) as usize;
         let n = if self.at[slot] == bx { self.count[slot] as usize } else { 0 };
         (slot * DEEP, &self.spots[slot * DEEP..slot * DEEP + n])
     }
@@ -305,7 +311,7 @@ impl Nav {
             let bx = self.at[to / DEEP];
             for dc in -GAP..=GAP {
                 let ax = bx + dc;
-                let (base, n) = (ax.rem_euclid(COLS as i32) as usize * DEEP, self.column(ax).1.len());
+                let (base, n) = (ax.rem_euclid(self.cols) as usize * DEEP, self.column(ax).1.len());
                 let least = d + at_least(dc.abs());
                 for from in base..base + n {
                     // Most have a better way by now.
@@ -425,7 +431,7 @@ impl Nav {
             }
             let (s, ax) = (self.spots[from], self.at[from / DEEP]);
             for bx in ax - GAP - 2..=ax + GAP + 2 {
-                let (base, n) = (bx.rem_euclid(COLS as i32) as usize * DEEP, self.column(bx).1.len());
+                let (base, n) = (bx.rem_euclid(self.cols) as usize * DEEP, self.column(bx).1.len());
                 let least = d + at_least((bx - ax).abs());
                 for to in base..base + n {
                     if r.far[to] <= least {

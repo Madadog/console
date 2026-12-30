@@ -768,7 +768,7 @@ impl World {
             w.bodies[p.slot as usize].as_ref().is_some_and(|b| {
                 let (at, r) = (Place::of(&w.phys.bodies[b.rb]), b.w.max(b.h) + 4);
                 let (x, y) = (at.x as i32 - nx, at.y as i32 - ny);
-                x >= r && y >= r && x + r < N && y + r < N
+                x >= r && y >= r && x + r < w.grid.n && y + r < w.grid.n
             })
         };
         for d in (0..self.dolls.all.len()).rev() {

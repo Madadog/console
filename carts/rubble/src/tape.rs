@@ -137,6 +137,7 @@ impl Iterator for Tape<'_> {
         let on = |n: u16| word >> (n + 2) & 1 == 1;
         let m = match word & !(TAKE - 1) {
             0 => Move::Tick(Input {
+                hold: false,
                 walk: (word & 3) as i32 - 1,
                 down: on(0),
                 jump: on(1),

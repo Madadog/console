@@ -63,7 +63,7 @@ impl Run {
         self.blows += 1;
         let (x, y) = self.p.a.mid();
         let (c, s) = (angle.cos(), angle.sin());
-        self.shots.push(Shot { kind, x: x + c * 4.0, y: y - 1.0 + s * 4.0, vx: c * speed, vy: s * speed, life, id: self.blows, foe: false, dmg: k });
+        self.shots.push(Shot { kind, x: x + c * 4.0, y: y - 1.0 + s * 4.0, vx: c * speed, vy: s * speed, life, id: self.blows, foe: false, dmg: k, by: self.party.seat });
     }
 
     /// Shoots with a bow or a staff, drawn by `draw` out of 1.
@@ -367,7 +367,7 @@ impl Run {
             if self.world.grid.kind(x as i32, top + 1) == Kind::Solid {
                 continue;
             }
-            self.shots.push(Shot { kind, x, y: top as f32 + 1.0, vx: 0.0, vy: 150.0 / (1.0 + wait * 4.0), life: 150, id: self.blows, foe: false, dmg: 0.75 });
+            self.shots.push(Shot { kind, x, y: top as f32 + 1.0, vx: 0.0, vy: 150.0 / (1.0 + wait * 4.0), life: 150, id: self.blows, foe: false, dmg: 0.75, by: self.party.seat });
         }
     }
 
@@ -402,7 +402,7 @@ impl Run {
             }
         }
         self.blows += 1;
-        self.shots.push(Shot { kind: ShotKind::Recall, x: l.x, y: l.y, vx: 0.0, vy: 0.0, life: 60, id: self.blows, foe: false, dmg: THROW[tier].back });
+        self.shots.push(Shot { kind: ShotKind::Recall, x: l.x, y: l.y, vx: 0.0, vy: 0.0, life: 60, id: self.blows, foe: false, dmg: THROW[tier].back, by: self.party.seat });
         true
     }
 
