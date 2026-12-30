@@ -671,8 +671,9 @@ impl Game {
         let Screen::Run(run) = &self.screen else { return };
         self.draw_tricks(run);
         if run.state != State::Dead && self.is_playing(run) {
-            self.draw_player(run);
+            self.draw_mine();
         }
+        let Screen::Run(run) = &self.screen else { return };
         let mut dots = [Point::default(); 128];
         for some in run.world.parts.chunks(dots.len()) {
             for (d, p) in dots.iter_mut().zip(some) {
@@ -736,7 +737,7 @@ impl Game {
                 }
             }
         };
-        let (px, py) = run.p.a.mid();
+        let (px, py) = self.table.ahead.seen.as_ref().map_or(run.p.a, |p| p.a).mid();
         add(px, py, [0.92, 0.86, 0.8]);
         for t in run.turns().filter(|t| run.is_up(*t)) {
             let (x, y) = run.whereabouts(t).0.a.mid();
@@ -799,7 +800,7 @@ impl Game {
             }
         }
         if run.p.quake {
-            let (x, y) = run.p.a.mid();
+            let (x, y) = self.mine_at(run).mid();
             halo(x, y, 18.0, 0xFFA04080);
         }
         self.draw_sparks(run);

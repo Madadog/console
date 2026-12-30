@@ -1157,12 +1157,25 @@ fn composite(out: &mut [u32], src: &[u32], mode: Blend) {
                     *o = mul(24) | mul(16) | mul(8) | (*o & 0xFF);
                 }
             }
-            _ => {
-                for (o, &s) in o.iter_mut().zip(s) {
-                    *o = blend(mode, *o, s);
-                }
-            }
+            _ => blend_row(o, s, mode),
         }
+    }
+}
+
+/// `blend` for a few pixels, without a branch for each, so that the compiler
+/// can do several at once: the sums come out the same for clear and opaque ones.
+#[inline(always)]
+fn blend_row(out: &mut [u32], src: &[u32], mode: Blend) {
+    let each = out.iter_mut().zip(src);
+    match mode {
+        Blend::Replace => each.for_each(|(o, &s)| *o = s),
+        Blend::Alpha => each.for_each(|(o, &s)| {
+            let (d, sa) = (*o, s & 0xFF);
+            let mix = |k| div255_round(ch(s, k) * sa + ch(d, k) * (255 - sa));
+            *o = mix(24) << 24 | mix(16) << 16 | mix(8) << 8 | (sa + div255_round(ch(d, 0) * (255 - sa)));
+        }),
+        Blend::Add => each.for_each(|(o, &s)| *o = blend(Blend::Add, *o, s)),
+        Blend::Multiply => each.for_each(|(o, &s)| *o = blend(Blend::Multiply, *o, s)),
     }
 }
 

@@ -48,6 +48,7 @@ pub(crate) struct Table {
     asked: i32,
     /// Ticks since they fell.
     down: i32,
+    pub(crate) ahead: crate::ahead::Ahead,
 }
 
 /// The keys that work menus.
@@ -97,6 +98,7 @@ impl Game {
         for c in &mut self.table.chairs {
             c.taken = false;
         }
+        self.table.ahead = Default::default();
         if !std::mem::take(&mut self.table.on) {
             return;
         }
@@ -144,6 +146,7 @@ impl Game {
             net::check(run.imprint());
         }
         self.see_to_mine(hands);
+        self.look_on(still);
         self.tell_all();
     }
 
@@ -240,6 +243,7 @@ impl Game {
     fn sit_down(&mut self, me: usize) {
         let t = &mut self.table;
         (t.on, t.me, t.was, t.asked, t.down) = (true, me, None, 0, 0);
+        t.ahead = Default::default();
         if me == 0 {
             return;
         }
@@ -321,12 +325,14 @@ impl Game {
         }
         let away = self.map || self.paused;
         net::send(&Word::Keys(keys, away).pack());
+        self.table.ahead.said(Some(keys));
     }
 
     /// Asks for something that needs an answer.
     fn say(&mut self, w: Word) {
         self.table.asked = PATIENCE;
         net::send(&w.pack());
+        self.table.ahead.said(None);
     }
 
     /// The first player can end the run for everyone.
@@ -508,10 +514,11 @@ impl Game {
     pub(crate) fn look_ahead(&mut self, aim: Option<(f32, f32)>) {
         self.breathe();
         let Screen::Run(run) = &self.screen else { return };
-        let (x, y) = run.p.a.mid();
+        let a = self.mine_at(run);
+        let (x, y) = a.mid();
         let look = match aim {
             Some((ax, ay)) => ((ax - x).clamp(-150.0, 150.0) * 0.13, (ay - y).clamp(-100.0, 100.0) * 0.13),
-            None => (run.p.a.face * 14.0, 0.0),
+            None => (a.face * 14.0, 0.0),
         };
         let to = frame_on(run, x + look.0, y + look.1);
         self.cam.0 += (to.0 - self.cam.0) * 0.14;

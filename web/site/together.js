@@ -4,7 +4,7 @@
 // See "Playing together" in the README.
 
 /** Raise this when anything about the messages changes. */
-const VERSION = 1;
+const VERSION = 2;
 const SEATS = 4;
 /** In the seats a cart sees: somebody is on their way. */
 const COMING = 1 << 8;
@@ -55,48 +55,166 @@ function myToken() {
   }
 }
 
-/** One frame's presses, as everyone gets them. */
-function packFrame({ n, seats, tokens, words, check }) {
-  const size = 1 + 4 + 2 + SEATS * 4 + 9 + words.reduce((sum, w) => sum + 2 + w.length, 0);
+/** Bytes that surely go in one piece over any line. */
+const WHOLE = 1100;
+/** How many times something is said in quick succession, and how many of those
+ * go together in one message that can't get lost. */
+const TIMES = 5, BATCH = 6;
+
+/**
+ * Numbered packets to the other end, in order and none missing, without one
+ * that gets lost holding up the next: each goes out at once over the quick
+ * channel together with the few before it, and again a little later over the
+ * sure one.
+ */
+class Outbox {
+  constructor(peer, kind) {
+    this.peer = peer;
+    this.kind = kind;
+    this.recent = [];
+    this.unsure = 0;
+  }
+
+  /** `n` goes up by one each time. Whether it went, or will. */
+  put(n, bytes) {
+    // Those in one message follow each other.
+    if (this.recent.length && this.recent.at(-1).n !== n - 1) {
+      this.flush();
+      this.recent = [];
+    }
+    if (this.recent.push({ n, bytes }) > BATCH) this.recent.shift();
+    this.unsure++;
+    let size = 6, k = 0;
+    while (k < Math.min(TIMES, this.recent.length)) {
+      size += 2 + this.recent.at(-1 - k).bytes.length;
+      if (size > WHOLE) break;
+      k++;
+    }
+    const quick = k > 0 && this.peer.quick(this.pack(k));
+    if (!quick || this.unsure >= BATCH) return this.flush();
+    this.timer ??= setTimeout(() => this.flush(), 100);
+    return true;
+  }
+
+  flush() {
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    const k = this.unsure;
+    this.unsure = 0;
+    return !k || this.peer.send(this.pack(k));
+  }
+
+  /** The last `k`. */
+  pack(k) {
+    const some = this.recent.slice(-k);
+    const all = new Uint8Array(some.reduce((sum, p) => sum + 2 + p.bytes.length, 6));
+    const v = new DataView(all.buffer);
+    all[0] = this.kind;
+    v.setUint32(1, some[0].n);
+    all[5] = k;
+    let at = 6;
+    for (const { bytes } of some) {
+      v.setUint16(at, bytes.length);
+      all.set(bytes, at + 2);
+      at += 2 + bytes.length;
+    }
+    return all;
+  }
+}
+
+/** The other end of an `Outbox`. */
+class Inbox {
+  /** Starts with packet `next`, or keeps everything until `from` says. */
+  constructor(next = null) {
+    this.next = next;
+    this.early = new Map();
+  }
+
+  /** What can be used now, as `[n, bytes]`, in order. */
+  take(message) {
+    if (message.length < 6) return [];
+    const v = new DataView(message.buffer, message.byteOffset, message.length);
+    let at = 6;
+    for (let i = 0, n = v.getUint32(1); i < message[5] && at + 2 <= message.length; i++, n++) {
+      const end = at + 2 + v.getUint16(at);
+      if (end > message.length) break;
+      if ((this.next === null || n >= this.next) && !this.early.has(n) && this.early.size < 4000) this.early.set(n, message.slice(at + 2, end));
+      at = end;
+    }
+    return this.ready();
+  }
+
+  /** Nothing before packet `n` is wanted. */
+  from(n) {
+    this.next = Math.max(this.next ?? 0, n);
+    for (const k of this.early.keys()) if (k < this.next) this.early.delete(k);
+    return this.ready();
+  }
+
+  ready() {
+    const all = [];
+    while (this.next !== null && this.early.has(this.next)) {
+      all.push([this.next, this.early.get(this.next)]);
+      this.early.delete(this.next++);
+    }
+    return all;
+  }
+}
+
+const CHECK = 16, TOKENS = 32;
+
+/**
+ * One frame's presses, as everyone gets them: who is here, and from each of
+ * them the number of their last packet and what is new. Who they are is only
+ * said when it changes.
+ */
+function packFrame({ seats, tokens, words, acks, check }, named) {
+  const here = [0, 1, 2, 3].filter((s) => seats >> s & 1);
+  const size = 1 + (named ? SEATS * 4 : 0) + (check ? 8 : 0) + here.reduce((sum, s) => sum + 4 + words[s].length, 0);
   const bytes = new Uint8Array(size);
   const v = new DataView(bytes.buffer);
-  bytes[0] = FRAME;
-  v.setUint32(1, n);
-  v.setUint16(5, seats);
-  tokens.forEach((t, i) => v.setUint32(7 + i * 4, t));
-  let at = 7 + SEATS * 4;
-  v.setUint8(at, check ? 1 : 0);
-  v.setUint32(at + 1, check?.n ?? 0);
-  v.setInt32(at + 5, check?.hash ?? 0);
-  at += 9;
-  for (const w of words) {
-    v.setUint16(at, w.length);
-    bytes.set(w, at + 2);
-    at += 2 + w.length;
+  bytes[0] = (seats & 15) | (check ? CHECK : 0) | (named ? TOKENS : 0) | (seats & COMING ? 64 : 0);
+  let at = 1;
+  if (named) for (const t of tokens) v.setUint32(at, t), (at += 4);
+  if (check) {
+    v.setUint32(at, check.n);
+    v.setInt32(at + 4, check.hash);
+    at += 8;
+  }
+  for (const s of here) {
+    v.setUint16(at, acks[s]);
+    v.setUint16(at + 2, words[s].length);
+    bytes.set(words[s], at + 4);
+    at += 4 + words[s].length;
   }
   return bytes;
 }
 
-function unpackFrame(bytes) {
+/** `tokens` are those of the frame before. */
+function unpackFrame(n, bytes, tokens) {
   const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
-  let at = 7 + SEATS * 4;
-  const frame = {
-    n: v.getUint32(1),
-    seats: v.getUint16(5),
-    tokens: Array.from({ length: SEATS }, (_, i) => v.getUint32(7 + i * 4)),
-    check: v.getUint8(at) ? { n: v.getUint32(at + 1), hash: v.getInt32(at + 5) } : null,
-    words: [],
-  };
-  at += 9;
-  for (let i = 0; i < SEATS; i++) {
-    const len = v.getUint16(at);
-    frame.words.push(bytes.subarray(at + 2, at + 2 + len));
-    at += 2 + len;
+  const seats = (bytes[0] & 15) | (bytes[0] & 64 ? COMING : 0);
+  const frame = { n, seats, tokens, words: [], acks: [], check: null };
+  let at = 1;
+  if (bytes[0] & TOKENS) {
+    frame.tokens = [0, 4, 8, 12].map((k) => v.getUint32(at + k));
+    at += SEATS * 4;
+  }
+  if (bytes[0] & CHECK) {
+    frame.check = { n: v.getUint32(at), hash: v.getInt32(at + 4) };
+    at += 8;
+  }
+  for (let s = 0; s < SEATS; s++) {
+    if (!(seats >> s & 1)) continue;
+    frame.acks[s] = v.getUint16(at);
+    const len = v.getUint16(at + 2);
+    frame.words[s] = bytes.subarray(at + 4, at + 4 + len);
+    at += 4 + len;
   }
   return frame;
 }
 
-const NOBODY = { n: 0, seats: 0, tokens: [0, 0, 0, 0], words: [], check: null };
+const NOBODY = { n: 0, seats: 0, tokens: [0, 0, 0, 0], words: [], acks: [], check: null };
 
 /** What the cart hears, the same for the host and for guests. */
 class Side {
@@ -150,7 +268,9 @@ export class Host extends Side {
       case HELLO:
         return guest ? undefined : this.greet(peer, heard(bytes));
       case KEYS:
-        if (guest && bytes.length <= PACKET + 1 && guest.words.length < 600) guest.words.push(bytes.slice(1));
+        for (const [n, word] of guest?.inbox.take(bytes) ?? []) {
+          if (word.length <= PACKET && guest.words.length < 600) guest.words.push([n, word]);
+        }
         return;
       case READY:
         if (guest?.state === "copying") {
@@ -183,7 +303,7 @@ export class Host extends Side {
     const taken = [...this.guests.values()].map((g) => g.seat);
     const seat = [1, 2, 3].find((s) => !taken.includes(s));
     if (!seat) return refuse("full");
-    this.guests.set(peer, { seat, token, page: hello.page, seated: false, state: "waiting", words: [], last: performance.now(), copied: -Infinity });
+    this.guests.set(peer, { seat, token, page: hello.page, seated: false, state: "waiting", words: [], ack: 0, inbox: new Inbox(1), outbox: new Outbox(peer, FRAME), last: performance.now(), copied: -Infinity });
     peer.send(say(WELCOME, { seat, open: this.player.door }));
     this.onchange?.();
   }
@@ -193,22 +313,30 @@ export class Host extends Side {
     if (!this.live) return;
     const words = Array.from({ length: SEATS }, () => new Uint8Array(0));
     const tokens = [this.token, 0, 0, 0];
+    const acks = [0, 0, 0, 0];
     let seats = 1;
     words[0] = join(this.mine);
     for (const g of this.guests.values()) {
       if (!g.seated || performance.now() - g.last > SILENT) {
         seats |= COMING;
+        g.ack = g.words.at(-1)?.[0] ?? g.ack;
         g.words.length = 0;
         continue;
       }
       seats |= 1 << g.seat;
       tokens[g.seat] = g.token;
+      g.ack = g.words.at(-1)?.[0] ?? g.ack;
       words[g.seat] = join(g.words);
+      // Whatever had to stay behind.
+      if (g.words.length) g.ack = g.words[0][0] - 1;
+      acks[g.seat] = g.ack & 0xFFFF;
     }
-    this.now = { n: ++this.n, seats, tokens, words, check: this.check };
+    const named = this.unnamed || tokens.some((t, i) => t !== this.now.tokens[i]);
+    this.unnamed = false;
+    this.now = { n: ++this.n, seats, tokens, words, acks, check: this.check };
     this.check = null;
-    const bytes = packFrame(this.now);
-    for (const [p, g] of this.guests) if (g.state !== "waiting") p.send(bytes);
+    const bytes = packFrame(this.now, named);
+    for (const g of this.guests.values()) if (g.state !== "waiting") g.outbox.put(this.n, bytes);
   }
 
   /** After a frame: those who wait get a copy of how things stand. */
@@ -236,6 +364,7 @@ export class Host extends Side {
   async copy(waiting) {
     const memory = this.player.cartMemory();
     const n = this.n;
+    this.unnamed = true;
     for (const [, g] of waiting) Object.assign(g, { state: "copying", copied: performance.now(), astray: false });
     this.onchange?.();
     const packed = await through(new CompressionStream("gzip"), memory);
@@ -270,11 +399,15 @@ export class Host extends Side {
   }
 
   send(bytes) {
-    if (this.live) this.mine.push(bytes);
+    if (this.live) this.mine.push([0, bytes]);
   }
 
   checked(hash) {
     this.check = { n: this.n, hash };
+  }
+
+  pending() {
+    return this.mine.length;
   }
 
   pace() {
@@ -297,18 +430,78 @@ export class Host extends Side {
   }
 }
 
-/** Joins packets, but no more than the cart has room for; those stay. */
+/** Joins numbered packets, but no more than the cart has room for; those stay. */
 function join(words) {
   let size = 0;
   let n = 0;
-  while (n < words.length && size + words[n].length <= PER_FRAME) size += words[n++].length;
+  while (n < words.length && size + words[n][1].length <= PER_FRAME) size += words[n++][1].length;
   const all = new Uint8Array(size);
   let at = 0;
-  for (const w of words.splice(0, n)) {
+  for (const [, w] of words.splice(0, n)) {
     all.set(w, at);
     at += w.length;
   }
   return all;
+}
+
+/**
+ * When to run the host's frames. They come at uneven times, and no two clocks
+ * are quite the same. So each is run a little after it came, on average by as
+ * much as the latest of them are later than the rest, and this goes a little
+ * faster or slower to keep it so. All of it is counted in frames.
+ */
+class Clock {
+  constructor() {
+    this.start(0, 60);
+  }
+
+  start(n, fps) {
+    this.fps = fps;
+    /** The frame that ran last, how much of the next is due, and since when. */
+    this.at = n;
+    this.due = 0;
+    this.since = performance.now();
+    /** How long before its time each frame comes. */
+    this.lead = null;
+    /** How late the last few came, against `usual`. */
+    this.late = [];
+    this.usual = null;
+    /** What `lead` should be. */
+    this.want ??= 1.5;
+  }
+
+  time() {
+    return performance.now() * this.fps / 1000;
+  }
+
+  came(n) {
+    const lead = n - this.at - this.due - (performance.now() - this.since) * this.fps / 1000;
+    this.lead = this.lead === null ? lead : this.lead + (lead - this.lead) * 0.1;
+    const x = this.time() - n;
+    // The host's game stood still for a while, or this computer did.
+    if (this.usual === null || Math.abs(x - this.usual) > 30) {
+      this.usual = x;
+      this.late = [];
+    }
+    this.usual += (x - this.usual) * 0.05;
+    if (this.late.push(x - this.usual) > 240) this.late.shift();
+    if (n % 15 || this.late.length < 30) return;
+    // Two in 240 may come too late.
+    const sorted = [...this.late].sort((a, b) => b - a);
+    const mean = sorted.reduce((a, b) => a + b, 0) / sorted.length;
+    this.want = Math.min(8, sorted[Math.floor(sorted.length / 120)] - mean + 0.3);
+  }
+
+  pace() {
+    return this.lead === null ? 1 : 1 + Math.max(-0.05, Math.min(0.15, (this.lead - this.want) * 0.03));
+  }
+
+  /** Of `due` frames `run` were run, and `rest` of one is still due. */
+  ran(due, run, rest) {
+    this.due = rest;
+    this.since = performance.now();
+    if (this.lead !== null) this.lead += due - run;
+  }
 }
 
 /** For whoever opened the link. */
@@ -318,10 +511,13 @@ export class Guest extends Side {
     this.guest = true;
     this.host = null;
     this.queue = [];
-    /** Frames to keep in hand, against a line that stutters. */
-    this.spare = 2;
-    /** One's own packets on their way round: how long each is, and since when. */
+    this.inbox = new Inbox();
+    this.tokens = NOBODY.tokens;
+    this.clock = new Clock();
+    /** One's own packets on their way round: the number of each, and since when. */
     this.sent = [];
+    this.said = 0;
+    /** Milliseconds they take. */
     this.lag = 0;
     /** Frames since this copy was found wanting, for when a better one comes. */
     this.kept = null;
@@ -368,6 +564,10 @@ export class Guest extends Side {
     if (bytes[0] === WELCOME && !this.host) {
       this.host = peer;
       this.queue = [];
+      this.sent = [];
+      this.said = 0;
+      this.inbox = new Inbox();
+      this.outbox = new Outbox(peer, KEYS);
       return this.become(heard(bytes).open ? "copying" : "waiting");
     }
     if (peer !== this.host) return;
@@ -386,6 +586,8 @@ export class Guest extends Side {
         // Nobody gets to fill this computer's memory.
         if (!(size <= 512 * 2 ** 20 && packed <= size + 2 ** 20)) return;
         this.coming = { n, seat, size, packed, parts: [], got: 0 };
+        // Every frame after it comes, too.
+        this.queued(this.inbox.from(n + 1));
         if (!this.playing) this.become("copying");
         return;
       }
@@ -403,14 +605,20 @@ export class Guest extends Side {
         if (memory?.length !== c.size) return peer.close();
         return this.settle(c, memory);
       }
-      case FRAME: {
-        const frame = unpackFrame(bytes);
-        this.queue.push(frame);
-        this.kept?.push(frame);
-        return;
-      }
+      case FRAME:
+        return this.queued(this.inbox.take(bytes));
       case BYE:
         return peer.close();
+    }
+  }
+
+  queued(frames) {
+    for (const [n, bytes] of frames) {
+      const frame = unpackFrame(n, bytes, this.tokens);
+      this.tokens = frame.tokens;
+      this.queue.push(frame);
+      this.kept?.push(frame);
+      if (this.playing) this.clock.came(n);
     }
   }
 
@@ -420,43 +628,37 @@ export class Guest extends Side {
     this.kept = null;
     this.seat = seat;
     this.checks.clear();
-    this.sent = [];
     this.now = NOBODY;
+    this.clock.start(n, this.player.fps());
     if (!this.player.adopt(memory)) return this.host.close();
     this.playing = true;
     this.host.send(new Uint8Array([READY]));
     this.become("playing");
   }
 
-  // The line stutters, and no two clocks are quite the same. So there are a few
-  // frames in hand, and this goes a little faster or slower to keep it so.
-
   pace() {
-    return 1 + Math.max(-0.05, Math.min(0.15, (this.queue.length - this.spare) * 0.02));
+    return this.clock.pace();
   }
 
-  /** How many frames to run now. All but the last few go undrawn. */
-  frames(due) {
+  /** How many frames to run now. Only the last is drawn. */
+  frames(due, rest) {
     if (!this.playing) return 0;
     const have = this.queue.length;
-    if (!have) {
-      if (due && !this.dry) this.spare = Math.min(this.spare + 1, 10);
-      this.dry = true;
-      return 0;
-    }
-    this.dry = false;
-    this.spare = Math.max(1.5, this.spare - 0.002 * due);
     if (have > HOPELESS) this.stray();
-    return have > 20 ? have - Math.ceil(this.spare) : Math.min(due, have, 3);
+    const spare = Math.ceil(this.clock.want);
+    // After a gap it goes straight to where everyone else is.
+    const run = have > spare + 10 ? have - spare : Math.min(due, have, 3);
+    this.clock.ran(due, run, rest);
+    return run;
   }
 
   before() {
     this.now = this.queue.shift() ?? NOBODY;
+    this.clock.at = this.now.n;
     // How long one's own keys take to come round.
-    for (let left = this.now.words[this.seat]?.length ?? 0; left > 0 && this.sent.length; ) {
-      const [size, since] = this.sent.shift();
-      left -= size;
-      this.lag += (performance.now() - since - this.lag) * 0.05;
+    const ack = this.now.acks[this.seat] ?? 0;
+    while (this.sent.length && ((ack - this.sent[0][0]) & 0xFFFF) < 0x8000) {
+      this.lag += (performance.now() - this.sent.shift()[1] - this.lag) * 0.05;
     }
     const check = this.now.check;
     if (check && this.checks.has(check.n)) {
@@ -480,10 +682,13 @@ export class Guest extends Side {
   reset() {}
 
   send(bytes) {
-    const word = new Uint8Array(bytes.length + 1);
-    word[0] = KEYS;
-    word.set(bytes, 1);
-    if (this.host?.send(word) && this.sent.length < 600) this.sent.push([bytes.length, performance.now()]);
+    if (!this.host || !this.playing) return;
+    this.outbox.put(++this.said, bytes);
+    if (this.sent.push([this.said, performance.now()]) > 600) this.sent.shift();
+  }
+
+  pending() {
+    return this.sent.length;
   }
 
   checked(hash) {

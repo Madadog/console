@@ -632,6 +632,7 @@ pub struct Swing {
     pub id: u32,
 }
 
+#[derive(Clone)]
 pub struct Player {
     pub class: Class,
     pub a: Actor,

@@ -6,8 +6,9 @@
 import { byNostr, byTorrent } from "./trystero.js";
 
 const APP = "amigo-console";
-/** The channel's number, the same on both ends. */
-const CHANNEL = 42;
+/** The channels' numbers, the same on both ends. On the first nothing gets lost.
+ * On the second it may, but there nothing waits for what did. */
+const SURE = 42, QUICK = 43;
 /** Letters and digits that can't be taken for each other. */
 const LETTERS = "abcdefghjkmnpqrstuvwxyz23456789";
 
@@ -19,18 +20,21 @@ export const isCode = (code) => /^[a-z2-9]{14}$/.test(code ?? "");
 
 /** Somebody else's browser. */
 class Peer {
-  constructor(id, channel) {
+  constructor(id, connection) {
     this.id = id;
+    const channel = connection.createDataChannel("amigo", { negotiated: true, id: SURE });
+    const swift = connection.createDataChannel("amigo-quick", { negotiated: true, id: QUICK, ordered: false, maxRetransmits: 0 });
     this.channel = channel;
+    this.swift = swift;
     this.waiting = [];
     this.onmessage = null;
     this.onclose = null;
-    channel.binaryType = "arraybuffer";
+    channel.binaryType = swift.binaryType = "arraybuffer";
     channel.bufferedAmountLowThreshold = 256 * 1024;
     channel.onopen = () => {
       for (const m of this.waiting.splice(0)) this.send(m);
     };
-    channel.onmessage = (e) => e.data instanceof ArrayBuffer && this.onmessage?.(new Uint8Array(e.data));
+    channel.onmessage = swift.onmessage = (e) => e.data instanceof ArrayBuffer && this.onmessage?.(new Uint8Array(e.data));
     channel.onclose = () => this.close();
   }
 
@@ -41,6 +45,17 @@ class Peer {
     if (this.channel.readyState !== "open") return false;
     try {
       this.channel.send(bytes);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Now or never. Whether it left; it may still not arrive. */
+  quick(bytes) {
+    if (this.closed || this.swift.readyState !== "open" || this.swift.bufferedAmount > 32 * 1024) return false;
+    try {
+      this.swift.send(bytes);
       return true;
     } catch {
       return false;
@@ -65,6 +80,7 @@ class Peer {
     if (this.closed) return;
     this.closed = true;
     this.channel.close();
+    this.swift.close();
     this.onclose?.();
   }
 }
@@ -86,7 +102,7 @@ export class Link {
         if (!connection) return;
         const id = `${name}:${peerId}`;
         this.peers.get(id)?.close();
-        const peer = new Peer(id, connection.createDataChannel("amigo", { negotiated: true, id: CHANNEL }));
+        const peer = new Peer(id, connection);
         this.peers.set(id, peer);
         onpeer(peer);
       });

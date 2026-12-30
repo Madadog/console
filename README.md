@@ -410,15 +410,21 @@ the [Nostr](https://nostr.com) network's and a few BitTorrent trackers.
   networks) can't be connected this way. That takes a relay for all of the traffic,
   a TURN server, and nobody lends those for free.
 * Everyone with the link can find out the internet addresses of those who play.
-* Four can play, the host among them. The host's computer sends each of them about
-  10 KB a second.
+* Four can play, the host among them. The host's computer sends each of the others
+  up to 25 KB a second.
 
 Everyone's browser runs the whole cart, and all that is sent is what each player
 presses. The host says which presses belong to which frame, and never waits. Each
 guest runs the frames as they come, so their own presses take a trip there and back,
-and a few frames more, before they see them. Whoever joins gets a copy of the
+and a frame or two more, before they count. A cart can show what they will do before
+that; RUBBLE does. Whoever joins gets a copy of the
 cart's memory as it is at that moment, packed, about a megabyte for RUBBLE. Once a
 second the copies are compared, and one that has gone another way is replaced.
+
+Packets get lost, and waiting for one to be sent again takes longer than anything
+else. So everything goes out five times over in as many frames, on a channel that
+waits for nothing, and once more on one that loses nothing. How many frames a guest
+keeps in hand goes by how unevenly the last few hundred came.
 
 A cart needs a little for this: see [the calls](#playing-together-1). All of it is in
 `web/site/together.js`, and `web/site/link.js` finds the others.
@@ -515,12 +521,15 @@ By a link, [in the browser](#in-the-browser). On the desktop everyone is alone:
 | `net_token(seat) -> i32` | A number that stays the same when somebody comes back |
 | `net_send(ptr, len) -> i32` | Sends up to 64 bytes to everyone, this player too. -1 if that is not possible |
 | `net_read(seat, ptr, cap) -> i32` | What came from a seat for this frame, one packet after the other. Returns how many bytes. Give it room for 2000 |
+| `net_pending() -> i32` | How many of the packets this player sent haven't come back yet |
 | `net_check(hash)` | A number made of what everyone shares, now and then, to tell whether the copies still agree |
 
 While `net_seats` isn't 0, `update` has to do the same on every computer, so it may
 only go by what `net_read` returns: no buttons, no `random`, no `time`. A cart sends
 what is pressed, and acts on it when it comes back. What only one player sees, like
-the camera, can go by anything. When somebody joins, their cart goes on with a
+the camera, can go by anything. To answer to a key at once, a cart can keep the last
+`net_pending` packets, work out from a copy of the player where they lead, and draw the
+player there. When somebody joins, their cart goes on with a
 copy of the host's memory, and `net_me` says something else than it did a frame ago.
 Packets come from other people's computers, so check what is in them. `save` does
 nothing for guests.

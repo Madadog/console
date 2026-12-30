@@ -50,6 +50,8 @@ mod figures;
 mod felling;
 mod flail;
 mod folk;
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+mod foresee;
 pub mod foe_shots;
 pub mod foes;
 pub mod gen;
@@ -116,6 +118,8 @@ pub mod world;
 mod worm;
 mod yard;
 
+#[cfg(target_arch = "wasm32")]
+mod ahead;
 #[cfg(target_arch = "wasm32")]
 mod ambience;
 #[cfg(target_arch = "wasm32")]

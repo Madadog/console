@@ -8,16 +8,45 @@ use crate::world::*;
 /// Ticks of rest that each dodge asks for.
 const REST: i32 = 42;
 
-impl Run {
-    pub(crate) fn player(&mut self, inp: &Input) {
-        if self.hanging(inp) {
-            return;
-        }
-        let s = self.p.class.stats();
-        self.upkeep(inp);
-        self.wonders(inp);
-        let p = &mut self.p;
+/// What came of a tick's keys that can be heard.
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub(crate) struct Did {
+    pub jump: bool,
+    pub dodge: bool,
+    pub swing: bool,
+}
 
+/// How a body moves by the keys. Nothing in here changes the world, so it also
+/// serves to look ahead: see `foresee.rs`.
+impl Player {
+    /// Timers and aim, from where the body was.
+    pub(crate) fn heed(&mut self, inp: &Input, (mx, my): (f32, f32)) {
+        let p = self;
+        p.target = inp.aim;
+        for t in [&mut p.dodge_wait, &mut p.special_wait, &mut p.safe, &mut p.flash, &mut p.want_jump, &mut p.coyote, &mut p.drop, &mut p.landed, &mut p.combo.1] {
+            *t = (*t - 1).max(0);
+        }
+        if (p.swing.is_none() || p.class.shoots()) && p.step == 0 && p.dodge == 0 {
+            if let Some((ax, ay)) = inp.aim {
+                p.aim = (ay - my).atan2(ax - mx);
+                p.a.face = if ax < mx { -1.0 } else { 1.0 };
+            } else {
+                if inp.walk != 0 {
+                    p.a.face = inp.walk as f32;
+                }
+                let up = inp.down as i32 - (inp.jump_held && inp.walk == 0 && !p.a.ground) as i32;
+                p.aim = (up as f32 * 0.9).atan2(1.0);
+                if p.a.face < 0.0 {
+                    p.aim = std::f32::consts::PI - p.aim;
+                }
+            }
+        }
+    }
+
+    /// Walks, jumps and dodges.
+    pub(crate) fn stride(&mut self, inp: &Input) -> Did {
+        let (s, mut did) = (self.class.stats(), Did::default());
+        let p = self;
         // Walking.
         let swimming = p.a.wet > p.a.w * p.a.h / 3;
         let slow = match p.class {
@@ -66,7 +95,7 @@ impl Run {
             if jumped {
                 (p.want_jump, p.coyote) = (0, 0);
                 p.a.ground = false;
-                self.cues.push(Cue::Jump);
+                did.jump = true;
             }
         }
         if !inp.jump_held && p.a.vy < -90.0 && !swimming {
@@ -84,18 +113,21 @@ impl Run {
             let d = if inp.walk != 0 { inp.walk as f32 } else { p.a.face };
             p.a.face = d;
             p.step_dir = (d, 0.0);
-            self.cues.push(Cue::Dodge);
-            self.cast_shadow();
+            did.dodge = true;
         }
-        let p = &mut self.p;
-        if p.dodge > 0 {
-            p.dodge -= 1;
-            p.a.vx = p.step_dir.0 * 215.0;
+        did
+    }
+
+    pub(crate) fn dash(&mut self) {
+        if self.dodge > 0 {
+            self.dodge -= 1;
+            self.a.vx = self.step_dir.0 * 215.0;
         }
+    }
 
-        self.deeds(inp);
-
-        let p = &mut self.p;
+    /// Falls, or goes on with a shadowstep or the like. `true` if it was one.
+    pub(crate) fn sink_or_step(&mut self, inp: &Input, gravity: f32) -> bool {
+        let p = self;
         let stepping = p.step > 0;
         if stepping {
             p.step -= 1;
@@ -108,11 +140,87 @@ impl Run {
         } else {
             // Slide down walls slowly while pressing into them.
             let sliding = p.a.wall != 0 && p.a.wall == inp.walk && p.a.vy > 45.0 && p.a.push.is_none();
-            p.a.fall(self.world.floor.gravity());
+            p.a.fall(gravity);
             if sliding {
                 p.a.vy = p.a.vy.min(60.0);
             }
         }
+        stepping
+    }
+
+    /// Goes where all that takes it.
+    pub(crate) fn travel(&mut self, w: &World) {
+        if self.drop == 0 {
+            self.a.sink = false;
+        } else if self.a.ground && self.a.over_platform(&w.grid) {
+            self.a.sink = true;
+        }
+        self.a.go(w, self.drop > 0 || self.quake);
+        self.walk_t += self.a.vx.abs() * DT;
+    }
+
+    /// Those specials that are moves of the whole body.
+    pub(crate) fn throw_oneself(&mut self) {
+        let tier = self.tier();
+        let p = self;
+        match p.class {
+            Class::Dagger => {
+                p.step = SHADOWSTEP[tier].ticks;
+                p.safe = p.safe.max(p.step + 5);
+            }
+            Class::Pick => {
+                p.step = DRILL[tier].0;
+                p.safe = p.safe.max(p.step + 6);
+            }
+            Class::Hammer => {
+                p.quake = true;
+                p.safe = p.safe.max(10);
+                p.a.vy = if p.a.ground { -190.0 } else { p.a.vy.max(120.0) };
+                p.a.ground = false;
+            }
+            _ => return,
+        }
+        if p.step > 0 {
+            p.step_dir = (p.aim.cos(), p.aim.sin());
+        }
+        p.swing = None;
+    }
+
+    /// Whether a special would come of the button now.
+    pub(crate) fn has_special(&self) -> bool {
+        self.special_wait == 0 && self.dodge == 0 && self.step == 0 && self.pour == 0 && (self.class.shoots() || self.swing.is_none_or(|w| w.t > 4))
+    }
+
+    /// Begins a blow with the weapon.
+    pub(crate) fn begin_swing(&mut self, id: u32) {
+        let combo = if self.combo.1 > 0 { (self.combo.0 + 1) % 3 } else { 0 };
+        self.combo.0 = combo;
+        let side = if combo % 2 == 0 { self.a.face } else { -self.a.face };
+        self.swing = Some(Swing { t: 0, angle: self.aim, side, combo, id });
+    }
+}
+
+impl Run {
+    pub(crate) fn player(&mut self, inp: &Input) {
+        if self.hanging(inp) {
+            return;
+        }
+        self.upkeep(inp);
+        self.wonders(inp);
+        let did = self.p.stride(inp);
+        if did.jump {
+            self.cues.push(Cue::Jump);
+        }
+        if did.dodge {
+            self.cues.push(Cue::Dodge);
+            self.cast_shadow();
+        }
+        self.p.dash();
+
+        self.deeds(inp);
+
+        let stepping = self.p.sink_or_step(inp, self.world.floor.gravity());
+        let p = &self.p;
         if p.step > 0 && p.class == Class::Pick {
             // Room for the head as well as for the drill.
             let ((x, y), (c, s)) = (p.a.mid(), p.step_dir);
@@ -121,17 +229,11 @@ impl Run {
         let p = &mut self.p;
         let (vy, was) = (p.a.vy, p.a.ground);
         let shoving = p.a.vx;
-        if p.drop == 0 {
-            p.a.sink = false;
-        } else if p.a.ground && p.a.over_platform(&self.world.grid) {
-            p.a.sink = true;
-        }
-        p.a.go(&self.world, p.drop > 0 || p.quake);
+        p.travel(&self.world);
         if p.a.ground && !was && vy > 90.0 {
             p.landed = 8;
             self.cues.push(Cue::Land);
         }
-        p.walk_t += p.a.vx.abs() * DT;
         // Lean on whatever stands in the way.
         if let Some(b) = p.a.push {
             let (x, y) = p.a.mid();
@@ -152,33 +254,14 @@ impl Run {
 
     /// What goes on whether the player stands or hangs: coins, timers, aim.
     pub(crate) fn upkeep(&mut self, inp: &Input) {
-        let (mx, my) = self.p.a.mid();
+        let from = self.p.a.mid();
         let coins = self.gather();
         self.p.a.settle(&mut self.world);
         if coins > 0 {
             self.p.gold += coins;
             self.cues.push(Cue::Coin);
         }
-        let p = &mut self.p;
-        p.target = inp.aim;
-        for t in [&mut p.dodge_wait, &mut p.special_wait, &mut p.safe, &mut p.flash, &mut p.want_jump, &mut p.coyote, &mut p.drop, &mut p.landed, &mut p.combo.1] {
-            *t = (*t - 1).max(0);
-        }
-        if (p.swing.is_none() || p.class.shoots()) && p.step == 0 && p.dodge == 0 {
-            if let Some((ax, ay)) = inp.aim {
-                p.aim = (ay - my).atan2(ax - mx);
-                p.a.face = if ax < mx { -1.0 } else { 1.0 };
-            } else {
-                if inp.walk != 0 {
-                    p.a.face = inp.walk as f32;
-                }
-                let up = inp.down as i32 - (inp.jump_held && inp.walk == 0 && !p.a.ground) as i32;
-                p.aim = (up as f32 * 0.9).atan2(1.0);
-                if p.a.face < 0.0 {
-                    p.aim = std::f32::consts::PI - p.aim;
-                }
-            }
-        }
+        self.p.heed(inp, from);
     }
 
     /// Blows, specials and tools.
@@ -186,7 +269,7 @@ impl Run {
         let (p, stuck) = (&self.p, self.tricks.lance.is_some());
         if inp.special && stuck {
             self.recall();
-        } else if inp.special && p.special_wait == 0 && p.dodge == 0 && p.step == 0 && p.pour == 0 && (p.class.shoots() || p.swing.is_none_or(|w| w.t > 4)) && !self.spear_out() {
+        } else if inp.special && p.has_special() && !self.spear_out() {
             self.p.special_wait = self.p.special_cooldown();
             self.bleed_for_special();
             self.special(inp);
@@ -240,12 +323,7 @@ impl Run {
                 dmg: CRESCENT[tier].dmg,
                 by: self.party.seat,
             }),
-            Class::Dagger => {
-                p.step = SHADOWSTEP[tier].ticks;
-                p.step_dir = (c, s);
-                p.safe = p.safe.max(p.step + 5);
-                p.swing = None;
-            }
+            Class::Dagger | Class::Pick | Class::Hammer => p.throw_oneself(),
             Class::Spear => {
                 p.swing = None;
                 self.loose(ShotKind::Lance, self.p.aim - 0.03 * c.signum(), 430.0, THROW[tier].life, THROW[tier].dmg);
@@ -259,21 +337,8 @@ impl Run {
                 p.swing = None;
                 p.pour = POUR[tier].0;
             }
-            Class::Pick => {
-                p.step = DRILL[tier].0;
-                p.step_dir = (c, s);
-                p.safe = p.safe.max(p.step + 6);
-                p.swing = None;
-            }
             Class::Flail => self.haul(),
             Class::Mason => self.raise_wall(inp),
-            Class::Hammer => {
-                p.quake = true;
-                p.swing = None;
-                p.safe = p.safe.max(10);
-                p.a.vy = if p.a.ground { -190.0 } else { p.a.vy.max(120.0) };
-                p.a.ground = false;
-            }
         }
     }
 
@@ -387,11 +452,8 @@ impl Run {
         }
         let p = &mut self.p;
         if p.swing.is_none() && inp.attack {
-            let combo = if p.combo.1 > 0 { (p.combo.0 + 1) % 3 } else { 0 };
-            p.combo.0 = combo;
-            let side = if combo % 2 == 0 { p.a.face } else { -p.a.face };
             self.blows += 1;
-            p.swing = Some(Swing { t: 0, angle: p.aim, side, combo, id: self.blows });
+            p.begin_swing(self.blows);
         }
         let Some(mut sw) = p.swing else { return };
         sw.t += 1;

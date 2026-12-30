@@ -5,7 +5,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 carts/build.sh
 command -v clang >/dev/null || { echo "web/build.sh: the C example needs clang"; exit 1; }
-cargo build --release -p amigo-web --lib --target wasm32-unknown-unknown
+# Four pixels at a time, which every browser since early 2023 can do.
+RUSTFLAGS="${RUSTFLAGS:-} -C target-feature=+simd128" cargo build --release -p amigo-web --lib --target wasm32-unknown-unknown
 rm -rf web/dist
 mkdir -p web/dist/carts web/dist/docs
 cp -r web/site/. web/dist/
