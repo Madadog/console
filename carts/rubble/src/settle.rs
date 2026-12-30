@@ -25,6 +25,8 @@ const TURN: usize = 15;
 /// The highest a piece may lie, and the room above it that people need.
 const HIGH: i32 = 26;
 const ROOM: i32 = 22;
+/// Rows that anyone walks up over.
+const LOW: i32 = 5;
 /// Perches there can be at once, and ticks from one look at them to the next.
 const PERCHES: usize = 48;
 const LOOK: u32 = 4;
@@ -34,14 +36,14 @@ const MAX_PERCH: usize = MAX_PIECE / 3;
 /// What rubble may be made of. Metal grates are never to be cut loose again,
 /// platforms let people through, and what glows would light up the grid.
 fn plain(m: Mat) -> bool {
-    info(m).kind == Kind::Solid && info(m).glow == 0 && !is_platform(m) && !matches!(m, FLESH | SLIME | KEG | BEDROCK | LINEN)
+    info(m).kind == Kind::Solid && info(m).glow == 0 && (!is_platform(m) || m == LUMBER) && !matches!(m, FLESH | SLIME | KEG | BEDROCK | LINEN)
 }
 
 /// Whether what lies at a cell bears the weight of what is on it.
 fn bears(g: &Grid, x: i32, y: i32) -> bool {
     match g.kind(x, y) {
         // What lies on a belt goes on with it.
-        Kind::Solid => !is_platform(g.mat(x, y)) && belt(g.mat(x, y)) == 0,
+        Kind::Solid => (!is_platform(g.mat(x, y)) || g.mat(x, y) == LUMBER) && belt(g.mat(x, y)) == 0,
         // More rubble, which may settle later on, but nothing that has a use.
         Kind::Body => !g.lax[g.raw(x, y) as u8 as usize],
         Kind::Powder => g.depth(x, y, 3) == 3 || g.kind(x, y + 1) == Kind::Solid || g.kind(x, y + 2) == Kind::Solid,
@@ -100,6 +102,11 @@ impl World {
         if y1 - y0 >= HIGH || !g.holds(x0, y0, x1, y1, ROOM + 2) || !clear(x0, y0, x1 + 1, y1 + 1) {
             return None;
         }
+        // People pass through this, but wouldn't through a wall of the same.
+        let wood = b.cells.iter().filter(|c| is_wooden((**c >> 8) as Mat)).count() * 2 > b.count();
+        if g.yields(s as u8) && !wood && y1 - y0 >= LOW {
+            return None;
+        }
         let mine = |x: i32, y: i32| g.body(x, y) == Some(s as u8);
         // Where something bears it, and the walls it touches.
         let (mut from, mut to) = (i32::MAX, i32::MIN);
@@ -145,7 +152,7 @@ impl World {
             return None;
         }
         // Nobody drops or climbs through it, and there is room above.
-        let near = (x0 - 2..=x1 + 2).any(|x| (y0 - 3..=y1 + 3).any(|y| is_platform(g.mat(x, y)) && !is_plant(g.mat(x, y))));
+        let near = (x0 - 2..=x1 + 2).any(|x| (y0 - 3..=y1 + 3).any(|y| is_platform(g.mat(x, y)) && g.mat(x, y) != LUMBER && !is_plant(g.mat(x, y))));
         let low = (x0..=x1).any(|x| (y0 - ROOM..y0).any(|y| g.kind(x, y) == Kind::Solid));
         if near || low {
             return None;
@@ -159,7 +166,7 @@ impl World {
         let Some(b) = self.bodies[s].take() else { return };
         self.phys.remove_body(b.rb);
         for &(x, y, c) in cells {
-            self.grid.set(x, y, c);
+            self.grid.set(x, y, if (c >> 8) as Mat == WOOD { cell(LUMBER, c as u8) } else { c });
         }
         // A turned piece can leave a cell or two cut off at its corners.
         for &(x, y, _) in cells {

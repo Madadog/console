@@ -272,13 +272,13 @@ impl Game {
     fn draw_controls(&self, y: i32, c: u32) {
         let lines = if self.pad {
             [
-                "PAD: WALK   A: JUMP, AGAIN OFF WALLS   DOWN: DROP   UP: CLIMB   Y: DODGE",
+                "PAD: WALK   A: JUMP, HOLD TO CLIMB CHAINS   DOWN: DROP   Y: DODGE",
                 "B: STRIKE   X: SPECIAL   DOWN AND X: USE TOOL   DOWN AND Y: NEXT TOOL",
                 "START: TALK, USE PLACES, ELSEWHERE PAUSE   SELECT: MAP",
             ]
         } else {
             [
-                "A D: WALK   SPACE: JUMP, AGAIN OFF WALLS   S: DROP   W: CLIMB   SHIFT: DODGE",
+                "A D: WALK   SPACE: JUMP, HOLD TO CLIMB CHAINS   S: DROP   SHIFT: DODGE",
                 "LEFT MOUSE: STRIKE   RIGHT MOUSE OR Q: SPECIAL   F: USE TOOL   R: NEXT TOOL",
                 "E: TALK, USE PLACES   M: MAP   P: PAUSE",
             ]

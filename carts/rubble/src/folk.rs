@@ -77,7 +77,7 @@ pub struct Said {
 }
 
 /// Everyone in the village, while the player is around.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Folk {
     pub there: Vec<Villager>,
     pub said: Option<Said>,

@@ -594,6 +594,10 @@ impl Game {
     // ------------------------------------------------------------------ draw
 
     pub fn draw(&mut self) {
+        self.as_drawn(Game::draw_all);
+    }
+
+    fn draw_all(&mut self) {
         camera(0, 0);
         match &self.screen {
             Screen::Title => self.draw_title(),

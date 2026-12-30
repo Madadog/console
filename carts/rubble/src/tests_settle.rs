@@ -85,7 +85,7 @@ fn rubble_settles_on_sand_and_falls_when_that_runs_out() {
     piece(&mut w, 250, 262, 22, 10, WOOD, 0.0);
     run(&mut w, 900);
     assert_eq!((w.stats().0, w.perches.len()), (0, 1), "{:?}", w.bodies.iter().flatten().map(|b| (b.pose, b.support)).collect::<Vec<_>>());
-    let top = |w: &World| (0..300).find(|&y| (204..300).any(|x| w.grid.mat(x, y) == WOOD || w.grid.body(x, y).is_some())).unwrap();
+    let top = |w: &World| (0..300).find(|&y| (204..300).any(|x| w.grid.mat(x, y) == LUMBER || w.grid.body(x, y).is_some())).unwrap();
     let y = top(&w);
     // The sand is let out below, not where the piece is.
     for x in 204..300 {
@@ -97,7 +97,7 @@ fn rubble_settles_on_sand_and_falls_when_that_runs_out() {
     }
     run(&mut w, 400);
     assert!(top(&w) > y + 8, "from {y} to {}", top(&w));
-    assert_eq!(count(&w.grid, WOOD) + count(&w.grid, BODY) / 200 * 220, 220, "in one piece");
+    assert_eq!(count(&w.grid, LUMBER) + count(&w.grid, BODY) / 200 * 220, 220, "in one piece");
 }
 
 #[test]
@@ -203,6 +203,6 @@ fn a_slab_too_big_for_a_perch_does_not_come_and_go() {
     piece(&mut w, 250, 255, 44, 22, WOOD, 0.0);
     for t in 0..1200 {
         run(&mut w, 1);
-        assert_eq!(count(&w.grid, WOOD), 0, "settled on tick {t}");
+        assert_eq!(count(&w.grid, WOOD) + count(&w.grid, LUMBER), 0, "settled on tick {t}");
     }
 }

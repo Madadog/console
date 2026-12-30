@@ -2,7 +2,7 @@
 //! down, and what floats over its floor on chains. They stay that way
 //! wherever they end up, and so do their pieces.
 
-use crate::chains::{is_firm, End, LINK};
+use crate::chains::{is_firm, Chain, End, LINK};
 use crate::gen::*;
 use crate::props::prop_cells;
 use crate::world::*;
@@ -12,6 +12,13 @@ impl Body {
     /// Which way it is pulled: -1 if it falls upward.
     pub(crate) fn pull(&self) -> f32 {
         if self.aloft { -1.0 } else { 1.0 }
+    }
+}
+
+impl Chain {
+    /// Whether it stands up from the floor, `at` cells from where it is tied.
+    pub(crate) fn stands(&self, at: f32) -> bool {
+        self.aloft && self.point(at - 3.0).1 > self.point(at + 3.0).1
     }
 }
 

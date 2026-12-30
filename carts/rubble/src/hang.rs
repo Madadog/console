@@ -28,15 +28,19 @@ const THROW: i32 = 145;
 /// Bodies up to this mass are pulled in; heavier ones hold the hook.
 const LIGHT: f32 = 2.6;
 
+/// Whether a key is held that takes one up a chain: any that jumps.
+fn climbs(inp: &Input) -> bool {
+    inp.up || inp.jump_held
+}
+
 impl Run {
     /// Takes hold of chains, climbs and swings. Returns whether that is all
     /// the player does this tick.
     pub(crate) fn hanging(&mut self, inp: &Input) -> bool {
         self.stir();
         self.world.no_grab = self.world.no_grab.saturating_sub(1);
-        let fresh = inp.up && !self.world.was_up;
-        self.world.was_up = inp.up;
-        if self.p.hang.is_none() && !self.catch(inp) {
+        let caught = self.p.hang.is_none();
+        if caught && !self.catch(inp) {
             return false;
         }
         let p = &self.p;
@@ -59,14 +63,21 @@ impl Run {
             self.release();
             return true;
         }
-        // A press of W is a jump as well, so only Space, or a second press.
-        let leap = inp.jump && !(inp.up && fresh);
-        if leap || inp.dodge {
+        // Any key that jumps climbs while it is held. Pressed afresh along with
+        // a direction it is a leap that way, at the top one up, and with down
+        // held it lets go.
+        let press = inp.jump && !caught;
+        let top = self.world.rider.as_ref().is_some_and(|r| match self.world.chain(r.chain) {
+            Some(c) if c.stands(r.at) => r.at >= c.len() - TOP - 1.0,
+            _ => r.at <= TOP + 1.0,
+        });
+        let leap = press && !inp.down && (inp.walk != 0 || top);
+        if leap || inp.dodge || press && inp.down {
             let (vx, vy) = self.world.rider_at().map_or((self.p.a.vx, self.p.a.vy), |r| (r.2, r.3));
             self.release();
             let a = &mut self.p.a;
             a.vx = (vx * 1.15 + inp.walk as f32 * 80.0).clamp(-330.0, 330.0);
-            a.vy = (vy * 0.8).min(0.0) - if leap { 215.0 } else { 60.0 };
+            a.vy = if inp.down && !inp.dodge { vy.max(0.0) } else { (vy * 0.8).min(0.0) - if leap { 215.0 } else { 60.0 } };
             a.ground = false;
             self.p.want_jump = 0;
             self.world.no_grab = 16;
@@ -99,8 +110,11 @@ impl Run {
     /// Reaches for a chain or a vine.
     fn catch(&mut self, inp: &Input) -> bool {
         let p = &self.p;
-        // On the way up a jump goes past; at the top, a held W catches.
-        let ready = inp.up && !inp.down && self.world.no_grab == 0 && (p.a.ground || p.a.vy > -30.0);
+        // A press in the air takes hold of whatever is there. Whoever runs, or
+        // is on the way up, goes past with the key held; others catch on.
+        let press = !p.a.ground && (inp.jump || p.want_jump > 0);
+        let idle = climbs(inp) && inp.walk == 0 && (p.a.ground || p.a.vy > -30.0);
+        let ready = (press || idle) && !inp.down && self.world.no_grab == 0;
         if !ready || p.dodge > 0 || p.step > 0 || p.quake || p.status.frozen > 0 {
             return false;
         }
@@ -120,14 +134,9 @@ impl Run {
         true
     }
 
-    /// Cells of vine at the player's upper body. The rails of a shaft are as
-    /// good as any: whoever loses a grate can still climb out.
+    /// Cells of vine at the player's upper body.
     fn vines(&self) -> i32 {
         let (x, y) = self.p.a.cell();
-        let rail = |x: i32| (0..9).all(|k| self.world.grid.mat(x, y + k) == GRATE);
-        if (x - 3..x + self.p.a.w + 3).any(rail) {
-            return 11;
-        }
         (0..self.p.a.w * 9).filter(|i| self.world.grid.mat(x + i % self.p.a.w, y + i / self.p.a.w) == VINE).count() as i32
     }
 
@@ -141,13 +150,13 @@ impl Run {
         let Some(c) = self.world.chain(id) else { return false };
         let (len, hook) = (c.len(), c.hook);
         // On one that stands up from the floor, up is the other way.
-        let up = if c.aloft && c.point(at - 3.0).1 > c.point(at + 3.0).1 { -1.0 } else { 1.0 };
+        let up = if c.stands(at) { -1.0 } else { 1.0 };
         if inp.down {
             at += SLIDE * DT * up;
             if !(-3.0..=len + 3.0).contains(&at) || self.p.a.ground {
                 return false;
             }
-        } else if inp.up || (hook && self.p.a.ground) {
+        } else if climbs(inp) || (hook && self.p.a.ground) {
             at -= CLIMB * DT * up * if self.p.a.ground { 1.5 } else { 1.0 };
         }
         let r = self.world.rider.as_mut().unwrap();
@@ -183,17 +192,17 @@ impl Run {
         let v = self.world.rider_at().unwrap_or_default();
         (self.p.a.vx, self.p.a.vy) = (v.2, v.3);
         // Walking off a chain that reaches the ground.
-        !(self.p.a.ground && inp.walk != 0 && !inp.up && !hook)
+        !(self.p.a.ground && inp.walk != 0 && !climbs(inp) && !hook)
     }
 
     fn on_vine(&mut self, inp: &Input) -> bool {
-        let climb = inp.down as i32 as f32 * SLIDE - inp.up as i32 as f32 * CLIMB;
+        let climb = inp.down as i32 as f32 * SLIDE - (climbs(inp) && !inp.down) as i32 as f32 * CLIMB;
         let a = &mut self.p.a;
         (a.vx, a.vy) = (inp.walk as f32 * 48.0, climb);
         let was = *a;
         a.go(&self.world, true);
         if self.vines() < 4 {
-            if inp.up && self.p.a.y < was.y {
+            if climbs(inp) && self.p.a.y < was.y {
                 // The top of it.
                 self.p.a = was;
                 self.p.a.vy = 0.0;
@@ -202,7 +211,7 @@ impl Run {
             }
             return false;
         }
-        !(self.p.a.ground && (inp.down || (inp.walk != 0 && !inp.up)))
+        !(self.p.a.ground && (inp.down || (inp.walk != 0 && !climbs(inp))))
     }
 
     /// Everyone about brushes chains aside, and weighs on what they stand on.

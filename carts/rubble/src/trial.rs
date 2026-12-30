@@ -9,6 +9,7 @@ use crate::rooms::*;
 use crate::sim::*;
 
 /// A trial under way.
+#[derive(Clone)]
 pub struct Trial {
     /// Its plinth's place, and the corner of its room.
     site: (i32, i32),

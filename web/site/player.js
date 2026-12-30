@@ -78,6 +78,8 @@ export class Player {
     this.generation = 0;
     /** The others, while there are any: a Host or a Guest of together.js. */
     this.together = null;
+    /** The share of the time that frames take, on average. */
+    this.busy = 0.5;
     /** Whether the cart would let others join now. */
     this.door = false;
     if (this.options.interactive) this.listen();
@@ -261,6 +263,7 @@ export class Player {
     };
     api.net_read = (seat, ptr, cap) => this.together?.read(seat, at(ptr, cap)) ?? 0;
     api.net_pending = () => this.together?.pending() ?? 0;
+    api.net_spare = () => Math.round((1 - this.busy) * 100);
     api.net_check = (hash) => void this.together?.checked(hash);
     // Carts from when the console was called Lumen ask for the old name.
     return { amigo: api, lumen: api };
@@ -338,6 +341,8 @@ export class Player {
         if (last) break;
       }
       this.show();
+      const share = (performance.now() - from) / 1000 / Math.max(dt, 1 / fps);
+      this.busy += (Math.min(share, 1) - this.busy) * 0.05;
     });
     if (this.running && this.con.player_quit()) {
       this.stop();

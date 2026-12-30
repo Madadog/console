@@ -312,7 +312,7 @@ impl<'a> Draft<'a> {
 
     /// A platform on rods from the ceiling.
     pub(crate) fn slung(&mut self, x: i32, w: i32, y: i32, m: Mat) {
-        self.fill(x, y, w, 4, m);
+        self.fill(x, y, w, 4, deck(m));
         for x in [x + 3, x + w - 6] {
             self.fill(x, CEIL - 2, 3, y - CEIL + 2, BEAM);
         }
@@ -320,6 +320,7 @@ impl<'a> Draft<'a> {
 
     /// A shelf in the wall on one side of a cell, tapering to nothing.
     pub(crate) fn shelf(&mut self, x: i32, w: i32, y: i32, m: Mat) {
+        let m = deck(m);
         self.fill(x, y, w, 5, m);
         self.fill(x + 2, y + 5, w - 4, 2, m);
     }
@@ -1179,11 +1180,12 @@ impl<'a> Draft<'a> {
         let l = look(self.biome());
         let (left, right) = (self.at(0, 0).ways & LEFT != 0, self.at(0, 0).ways & RIGHT != 0);
         let high = self.at(0, 0).high;
-        self.fill(98, FLOOR, 60, 7, l.slab);
+        let floor = deck(l.slab);
+        self.fill(98, FLOOR, 60, 7, floor);
         for (side, x, to) in [(left, 0, 46), (right, 210, ROOM_W)] {
             if side {
-                self.rect(x, FLOOR, to - x, 9, l.slab);
-                self.fill(if x == 0 { 8 } else { 216 }, FLOOR + 9, 32, 6, l.slab);
+                self.rect(x, FLOOR, to - x, 9, floor);
+                self.fill(if x == 0 { 8 } else { 216 }, FLOOR + 9, 32, 6, floor);
             }
         }
         if left {

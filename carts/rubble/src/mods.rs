@@ -9,7 +9,7 @@ use crate::world::*;
 
 /// Things under way that belong to the player: what tools and mods left
 /// behind, and what is still flying back.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Tricks {
     pub lance: Option<Lance>,
     /// Arrows left sticking in things: see `stuck.rs`.
@@ -33,6 +33,7 @@ pub struct Tricks {
 }
 
 /// The spear, away from the hand and stuck in something.
+#[derive(Clone)]
 pub struct Lance {
     pub x: f32,
     pub y: f32,
@@ -53,6 +54,7 @@ pub struct Rift {
     pub t: i32,
 }
 
+#[derive(Clone)]
 pub struct Decoy {
     pub a: Actor,
     pub t: i32,

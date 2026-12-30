@@ -35,9 +35,8 @@ pub struct Bot {
     /// Which way that is, for when there is no telling how to get there.
     ahead: f32,
     place: Option<Tract>,
-    /// Ticks in the air, and left of climbing.
+    /// Ticks in the air.
     aloft: u32,
-    climb: u32,
     /// All awake foes' health when last a blow landed, and how long ago; then
     /// how long it still has no eye for them.
     bout: (f32, u32, u32),
@@ -52,7 +51,7 @@ pub enum Choice {
 
 impl Bot {
     pub fn new(sharp: bool) -> Bot {
-        Bot { sharp, deeper: false, told: None, t: 0, search: Search::default(), step: None, mark: (0.0, 0.0), stuck: 0, shut: Vec::new(), done: Vec::new(), errand: None, bound: None, ahead: 0.0, place: None, aloft: 0, climb: 0, bout: (0.0, 0, 0) }
+        Bot { sharp, deeper: false, told: None, t: 0, search: Search::default(), step: None, mark: (0.0, 0.0), stuck: 0, shut: Vec::new(), done: Vec::new(), errand: None, bound: None, ahead: 0.0, place: None, aloft: 0, bout: (0.0, 0, 0) }
     }
 
     /// What it is up to, in words.
@@ -92,6 +91,10 @@ impl Bot {
         if (r.p.a.hot > 0 || r.p.a.wet > 40) && self.t.is_multiple_of(9) {
             i.jump = true;
         }
+        // It has no use for chains, and lets go of those it catches.
+        if r.p.hang.is_some() {
+            (i.down, i.jump) = (true, true);
+        }
         i
     }
 
@@ -127,22 +130,6 @@ impl Bot {
             self.follow(r, s, i);
         }
         i.enter = self.t.is_multiple_of(6) && (r.at_exit() && r.exit_open() && r.is_last() && !self.deeper || r.near_site().is_some_and(|k| self.wants(r, k)));
-        // A grate is missing overhead: up by the rail.
-        let up = self.step.is_none_or(|s| s.how == How::Jump && s.y < y);
-        if self.climb == 0 && up && self.stuck % 160 == 60 {
-            self.climb = 100;
-        }
-        if self.climb > 0 {
-            self.climb -= 1;
-            let g = &r.world.grid;
-            let rail = |d: i32| (0..12).all(|k| g.mat(x as i32 + d, y as i32 - 6 + k) == GRATE);
-            if let Some(d) = (0..26).flat_map(|d| [d, -d]).find(|&d| rail(d)) {
-                *i = Input { walk: if d.abs() > 4 && r.p.hang.is_none() { d.signum() } else { 0 }, up: true, jump_held: true, ..Default::default() };
-                i.jump = self.climb == 1;
-                return;
-            }
-            self.climb = 0;
-        }
         // No way from here that it knows of, as on a heap of debris: just on.
         if self.step.is_none() && self.stuck > 30 && self.ahead.abs() > 6.0 {
             i.walk = self.ahead.signum() as i32;

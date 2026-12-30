@@ -71,6 +71,7 @@ impl Limb {
     }
 }
 
+#[derive(Clone)]
 struct Part {
     slot: u8,
     /// Tells the body from another one that took its slot.
@@ -91,6 +92,7 @@ struct Hinge {
     worn: u8,
 }
 
+#[derive(Clone)]
 pub(crate) struct Doll {
     pub(crate) id: u32,
     /// The trunk comes first.
@@ -106,6 +108,7 @@ pub(crate) struct Doll {
 }
 
 /// A doll outside the window.
+#[derive(Clone)]
 struct Away {
     id: u32,
     parts: Vec<(Dormant, Vec<u32>)>,
@@ -114,7 +117,7 @@ struct Away {
     age: u32,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Dolls {
     all: Vec<Doll>,
     away: Vec<Away>,
@@ -187,14 +190,16 @@ impl World {
     /// Makes a limb of a body.
     fn as_part(&mut self, s: usize, state: Limb, trunk: bool) -> Part {
         (self.grid.lax[s], self.grid.limp[s]) = (true, true);
+        (self.grid.thin[s], self.grid.slight[s]) = (false, false);
         let b = self.bodies[s].as_mut().unwrap();
         b.limb = state;
         b.thrown = 60;
         b.cool = b.cool.min(4);
-        let rb = &mut self.phys.bodies[b.rb];
+        let phys = &mut *self.phys;
+        let rb = &mut phys.bodies[b.rb];
         drowse(rb, false);
         rb.set_linear_damping(0.1);
-        if let Some(c) = self.phys.colliders.get_mut(b.collider) {
+        if let Some(c) = phys.colliders.get_mut(b.collider) {
             c.set_collision_groups(groups(LIMB, TERRAIN | BODIES | PLANKS));
             if !trunk {
                 // Heavier to turn than a sliver is, which keeps the solver calm.

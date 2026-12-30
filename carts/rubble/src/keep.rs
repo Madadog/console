@@ -34,7 +34,7 @@ const FINE: f32 = 16.0;
 const SAME: u8 = 255;
 
 /// How chunks differ from the way they were made.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Scars {
     pub of: BTreeMap<Chunk, Vec<u8>>,
     /// Chunks that were unloaded and not looked at since.
@@ -90,7 +90,7 @@ pub(crate) struct Note {
 
 /// Everything a file says of the world. Some of it waits until the part it is
 /// about is ready.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Past {
     pub(crate) notes: BTreeMap<Tract, Note>,
     opened: BTreeSet<Tract>,

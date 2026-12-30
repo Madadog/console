@@ -137,7 +137,7 @@ impl Draft<'_> {
     /// Ledges at the upper doors, and platforms under the upper shafts, with
     /// bridges from each to the next.
     fn storey(&mut self) {
-        let (wide, slab, frame) = (self.size.0 * ROOM_W, look(self.biome()).slab, self.frame());
+        let (wide, slab, frame) = (self.size.0 * ROOM_W, deck(look(self.biome()).slab), self.frame());
         // Where one can stand, from left to right.
         let mut stands = vec![(0, 48)];
         for cx in 0..self.size.0 {

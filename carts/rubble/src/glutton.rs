@@ -30,6 +30,7 @@ const DIGEST: i32 = 96;
 const BURST: f32 = 0.16;
 
 /// Something it has swallowed.
+#[derive(Clone)]
 pub struct Morsel {
     pub w: i32,
     pub h: i32,
@@ -41,7 +42,7 @@ pub struct Morsel {
     pub fuse: Option<i32>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Belly {
     pub lumps: Vec<Morsel>,
     /// Loose cells.
