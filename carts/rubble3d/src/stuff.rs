@@ -70,8 +70,11 @@ mats! {
     SANDROCK: Solid,  2.2,   3,   0,   0,        SAND,   0, 0xA87E40, 0xE6CA8C;
     ORE:      Solid,  3.0,   3,   0,   0,        GRAVEL, 0, 0x4A3A2A, 0xF2C24A;
     GOLD:     Solid,  5.0,   3,   0,   0,        AIR,    0, 0xB07818, 0xFFE070;
+    // What the killed turn to for whoever has the golden touch.
+    GILT:     Solid,  3.0,   1,   0,   0,        AIR,    0, 0xB07818, 0xFFE070;
     GLASS:    Solid,  2.0,   1,   0,   0,        SAND,   0, 0x6FA8B8, 0xD8FFFA;
     ICE:      Solid,  0.72,  2,   0,   0,        SNOW,   0, 0x5E93C4, 0xD8F4FF;
+    FIRN:     Solid,  0.5,   1,   0,   0,        SNOW,   0, 0x9CB8D4, 0xF0F8FF;
     VINE:     Solid,  0.4,   1,  90,   0,        AIR,    0, 0x1F4A26, 0x5FA83E;
     FUNGUS:   Solid,  0.8,   1,  20,   0,        AIR,    0, 0x6A3A74, 0xD28CC8;
     GLOWCAP:  Solid,  0.8,   1,  20,   0x58E0B0, AIR,    0, 0x3CA088, 0xB0FFE0;
@@ -97,17 +100,22 @@ mats! {
     ASH:      Powder, 0.6,   0,   0,   0,        ASH,    0, 0x3A3638, 0x6B6668;
     SPLINT:   Powder, 0.5,   0,  60,   0,        SPLINT, 0, 0x5E3E26, 0xB3814F;
     SNOW:     Powder, 0.5,   0,   0,   0,        SNOW,   0, 0xA8C4DC, 0xF6FCFF;
+    NITRE:    Powder, 1.4,   0, 235,   0,        NITRE,  0, 0x2A2A2E, 0x76767C;
     WATER:    Liquid, 1.0,   0,   0,   0,        WATER,  0, 0x2A62B8, 0x4E90E0;
     OIL:      Liquid, 0.8,   0, 150,   0,        OIL,    0, 0x1E1A20, 0x3A3038;
     BLOOD:    Liquid, 1.05,  0,   0,   0,        BLOOD,  0, 0x6E1220, 0x9E1F2C;
     ACID:     Liquid, 1.1,   0,   0,   0x90E040, ACID,   0, 0x59B82C, 0xB9F25A;
+    // Slow to run, and to wade through.
+    QUICKSAND: Liquid, 1.5,  0,   0,   0,        SAND,   0, 0x8A6A3C, 0xC29A5E;
     LAVA:     Liquid, 2.5,   0,   0,   0xFF6418, LAVA,   0, 0xD6420E, 0xFFB02E;
     FIRE:     Gas,    0.0,   0,   0,   0,        AIR,    0, 0xF0561A, 0xFFE27A;
     SMOKE:    Gas,    0.0,   0,   0,   0,        AIR,    0, 0x2A272C, 0x4A464C;
     STEAM:    Gas,    0.0,   0,   0,   0,        AIR,    0, 0x8C98A8, 0xC2CCD8;
+    // Stays where it is until something lights it.
+    METHANE:  Gas,    0.0,   0, 255,   0,        AIR,    0, 0x4E6A3A, 0x86A85A;
 }
 
-pub const KINDS: usize = STEAM as usize + 1;
+pub const KINDS: usize = METHANE as usize + 1;
 
 pub fn info(m: Mat) -> &'static Info {
     &INFO[m as usize]
@@ -159,5 +167,5 @@ pub fn sliced(m: Mat) -> bool {
 
 /// Goes up in one flame, and leaves nothing.
 pub fn flimsy(m: Mat) -> bool {
-    matches!(m, OIL | VINE | CLOTH | SPLINT)
+    matches!(m, OIL | VINE | CLOTH | SPLINT | NITRE | METHANE)
 }

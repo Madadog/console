@@ -61,8 +61,12 @@ impl Bot {
             if let (Some(p), true, false) = (r.layer.shrine, full < 0.45, r.drunk) {
                 goals.push(p);
             }
+            if let Some(t) = &r.trial {
+                // No way out until it is over.
+                goals.push(t.room.mid() + v3(24.0, 0.0, 0.0));
+            }
             let mut chests: Vec<V3> = r.chests.iter().filter(|c| !c.1).map(|c| c.0).collect();
-            chests.extend(r.stalls.iter().filter(|s| !s.used && (s.offer.is_none() || s.kind == StallKind::Armory) && (s.kind != StallKind::Shop || r.hero.gold > 60)).map(|s| s.p));
+            chests.extend(r.stalls.iter().filter(|s| !s.used && (s.offer.is_none() || matches!(s.kind, StallKind::Armory | StallKind::Trial)) && (s.kind != StallKind::Shop || r.hero.gold > 60)).map(|s| s.p));
             // The nearest, but once it goes for one it stays with that.
             let far = |p: V3| if self.goal == Some(p) { 0.0 } else { far(p) };
             chests.sort_by(|a, b| far(*a).total_cmp(&far(*b)));
@@ -76,13 +80,13 @@ impl Bot {
                 self.spent = 0;
                 (self.best, self.since) = (u16::MAX, 0);
             }
-            if self.spent > 2400 && goal != r.layer.exit {
+            if self.spent > 2400 && goal != r.layer.exit && r.trial.is_none() {
                 self.skip.push(goal);
             }
             self.goal = Some(goal);
             self.nav.flood_to(&r.site.w, goal, 4000, Some(me));
             self.side = if r.rng.chance(0.5) { 1.0 } else { -1.0 };
-            if self.nav.far(me).is_none() && r.me.ground && goal != r.layer.exit && self.spent > 90 {
+            if self.nav.far(me).is_none() && r.me.ground && goal != r.layer.exit && self.spent > 90 && r.trial.is_none() {
                 self.skip.push(goal);
             }
         }
@@ -108,7 +112,7 @@ impl Bot {
         if self.since > 420 {
             self.since = 0;
             self.best = u16::MAX;
-            if goal != r.layer.exit && r.foes.iter().all(|f| !f.kind.boss() || !f.awake) {
+            if goal != r.layer.exit && r.trial.is_none() && r.foes.iter().all(|f| !f.kind.boss() || !f.awake) {
                 self.skip.push(goal);
             }
             self.wild = 100;

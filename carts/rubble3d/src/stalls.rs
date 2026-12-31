@@ -2,9 +2,9 @@
 //! picked up.
 
 use crate::arms::*;
-use crate::bodies::GRAVITY;
 use crate::cells::Grid;
 use crate::maths::*;
+use crate::relics::{Relic, DRAWN};
 use crate::run::*;
 use crate::site::DT;
 
@@ -22,6 +22,8 @@ pub struct Drop {
     pub v: V3,
     pub age: u32,
     pub what: Loot,
+    /// It has been there all along, and stays.
+    pub lies: bool,
 }
 
 /// Something fixed that has cards on offer.
@@ -35,9 +37,11 @@ pub enum StallKind {
     Shop,
     /// One tool of three.
     Cache,
+    /// Three waves of foes, and then one relic of three.
+    Trial,
 }
 
-pub const STALLS: [StallKind; 4] = [StallKind::Armory, StallKind::Altar, StallKind::Shop, StallKind::Cache];
+pub const STALLS: [StallKind; 5] = [StallKind::Armory, StallKind::Altar, StallKind::Shop, StallKind::Cache, StallKind::Trial];
 
 impl StallKind {
     /// What it is, and what one does with it.
@@ -47,6 +51,7 @@ impl StallKind {
             StallKind::Altar => ("BLOOD ALTAR", "MAKE A BARGAIN"),
             StallKind::Shop => ("PEDLAR", "SEE THE GOODS"),
             StallKind::Cache => ("TOOL CACHE", "CHOOSE A TOOL"),
+            StallKind::Trial => ("TRIAL", "SHUT THE DOORS AND FIGHT FOR A RELIC"),
         }
     }
     pub fn rgb(self) -> u32 {
@@ -55,6 +60,7 @@ impl StallKind {
             StallKind::Altar => 0xFF5048,
             StallKind::Shop => 0xFFD060,
             StallKind::Cache => 0x90E090,
+            StallKind::Trial => 0xC8A0FF,
         }
     }
 }
@@ -73,6 +79,7 @@ pub enum Card {
     Boon(Boon),
     Mod(Mod),
     Tool(Tool),
+    Relic(Relic),
     /// Heals `DRAUGHT.1`.
     Draught,
 }
@@ -224,6 +231,7 @@ impl Run {
             }
             Card::Mod(m) => self.fit(m),
             Card::Tool(t) => self.give(t),
+            Card::Relic(r) => self.bestow(r),
             Card::Draught => self.heal(DRAUGHT.1),
         }
         self.cards = None;
@@ -265,6 +273,9 @@ impl Run {
             self.cards = Some(p);
             return;
         }
+        if self.stalls[s].kind == StallKind::Trial {
+            return self.begin_trial(s);
+        }
         let gold = |n: u32| Price::Gold(n);
         let mut mods = self.mod_pool();
         let (cards, prices) = match self.stalls[s].kind {
@@ -276,6 +287,7 @@ impl Run {
                 }
                 (cards, [Price::Free; 3])
             }
+            StallKind::Trial => return,
             StallKind::Altar => {
                 let mut boons = self.boon_pool();
                 let of = |b: Boon| b.rank().0;
@@ -305,7 +317,7 @@ impl Run {
     /// Leaves something lying about.
     pub fn spill(&mut self, p: V3, what: Loot) {
         let v = self.rng.ball().flat() * 26.0 + V3::UP * self.rng.between(38.0, 60.0);
-        self.drops.push(Drop { p, v, age: 0, what });
+        self.drops.push(Drop { p, v, age: 0, what, lies: false });
     }
     /// So many coins, in a few heaps.
     pub fn pay_out(&mut self, p: V3, n: u32) {
@@ -321,16 +333,18 @@ impl Run {
     pub fn drops_fall(&mut self) {
         let me = self.me.mid();
         let full = self.hero.hp >= self.hero.most();
+        let falls = self.falls();
+        let drawn = self.hero.owns(Relic::Lodestone);
         let (far, w) = (26.0 + self.pulls(), &self.site.w);
         let mut got = Vec::new();
         self.drops.retain_mut(|d| {
             d.age += 1;
             let to = me - d.p;
             let wanted = d.age > 24 && !(d.what == Loot::Heart && full);
-            if wanted && to.len() < far {
+            if wanted && to.len() < if drawn && matches!(d.what, Loot::Coins(_)) { far + DRAWN } else { far } {
                 d.v = to.unit() * 95.0;
             } else {
-                d.v.y -= GRAVITY * DT;
+                d.v.y -= falls * DT;
             }
             let p = d.p + d.v * DT;
             if w.solid(p) {
@@ -343,7 +357,7 @@ impl Run {
                 return false;
             }
             // Mods stay; one shouldn't lose those by being slow.
-            (d.age < 3600 || matches!(d.what, Loot::Mod(_))) && d.p.y > -10.0
+            (d.lies || d.age < 3600 || matches!(d.what, Loot::Mod(_))) && d.p.y > -10.0
         });
         for g in got {
             match g {

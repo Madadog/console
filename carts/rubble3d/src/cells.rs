@@ -353,6 +353,21 @@ impl Cells {
                 }
             }
             LAVA => self.lava(i),
+            METHANE => {
+                let r = self.roll();
+                self.gas.push(i as u32);
+                self.awake[chunk_of(i)] = AWAKE;
+                if r & 31 == 0 {
+                    self.rise(i, r >> 5 | 1);
+                }
+            }
+            QUICKSAND => {
+                if self.roll() & 7 == 0 {
+                    self.run(i, m);
+                } else {
+                    self.aux[i] = self.aux[i] & 127 | self.odd;
+                }
+            }
             _ => self.pour(i, m),
         }
     }
@@ -489,7 +504,11 @@ impl Cells {
             self.lit.push(i as u32);
         } else {
             let life = 30 + (self.roll() & 31) as u8;
-            if flimsy(m) {
+            if m == NITRE && i >= DY && is(self.mat[i - DY], F_SOLID) {
+                // On the floor it glows until the next grain has caught: a fuse.
+                self.take(i, EMBER);
+                self.aux[i] = 8 + life / 8 | self.odd;
+            } else if flimsy(m) {
                 self.take(i, FIRE);
                 self.aux[i] = life | self.odd;
             } else {
@@ -562,7 +581,7 @@ impl Cells {
                     self.put(n, FIRE, 12 + (r >> 16 & 15) as u8);
                 }
             } else {
-                self.ignite(n, 46);
+                self.ignite(n, if o == NITRE { 255 } else { 46 });
             }
         }
         if life <= 1 {
@@ -693,7 +712,7 @@ impl Cells {
                 continue;
             }
             gone += 1;
-            if matches!(m, GOLD | ORE) {
+            if matches!(m, GOLD | ORE | GILT) {
                 self.riches += if m == GOLD { 2 } else { 1 };
                 self.vein = q;
             }
@@ -728,7 +747,7 @@ impl Cells {
                 continue;
             }
             gone += 1;
-            if matches!(m, GOLD | ORE) {
+            if matches!(m, GOLD | ORE | GILT) {
                 self.riches += if m == GOLD { 2 } else { 1 };
                 self.vein = q;
             }

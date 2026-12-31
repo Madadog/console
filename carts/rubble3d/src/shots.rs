@@ -103,6 +103,9 @@ impl Run {
     }
 
     fn flies(&mut self, s: &mut Shot) -> bool {
+        if !s.mine && self.lags() {
+            return true;
+        }
         s.age += 1;
         if let Some(t) = &mut s.stuck {
             *t += 1;
@@ -116,7 +119,7 @@ impl Run {
         if s.age > s.lasts || s.p.y < -10.0 {
             return false;
         }
-        s.v.y -= GRAVITY * s.kind.falls() * DT;
+        s.v.y -= self.falls() * s.kind.falls() * DT;
         if s.kind == Shell::Orb {
             // It comes after you, but not round corners.
             let to = (self.prey().1 - s.p).unit() * s.v.len();

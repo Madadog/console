@@ -91,7 +91,8 @@ fn everybody_can_be_killed() {
         let mut r = hall(Class::Hammer);
         put(&mut r, kind, v3(100.0, if matches!(kind, Kind::Bat | Kind::Gazer) { 30.0 } else { 10.0 }, 60.0));
         let mut t = 0;
-        while r.hero.kills == 0 && t < 4000 {
+        // Those it calls up may well die first, and are worth nothing.
+        while (r.hero.kills == 0 || r.foes.iter().any(|f| f.kind == kind && !f.raised)) && t < 4000 {
             t += 1;
             r.hero.hp = 500.0;
             let i = r.foes.iter().position(|f| f.kind == kind && !f.hidden());
@@ -105,7 +106,7 @@ fn everybody_can_be_killed() {
             r.tick(&Input::default());
         }
         assert!(r.foes.iter().all(|f| !f.kind.thing()), "{kind:?} leaves pieces");
-        assert!(r.hero.xp > 0.0 || r.hero.level > 1);
+        assert!(r.hero.xp > 0.0 || r.hero.level > 1, "{kind:?} gives nothing: {} kills, {:?}", r.hero.kills, r.drops.iter().map(|d| d.what).collect::<Vec<_>>());
         assert!(!kind.boss() || r.drops.len() > 3, "{kind:?}");
     }
 }
@@ -295,6 +296,82 @@ fn portraits() {
     out.extend(pic);
     std::fs::write(std::env::var("OUT").unwrap(), out).unwrap();
 }
+/// Draws every kind of room from above, without its ceiling and two of its
+/// walls: `OUT` is a folder, `ONLY` some of them.
+#[test]
+#[ignore]
+fn rooms() {
+    use crate::gen::Room::*;
+    let only = std::env::var("ONLY").unwrap_or_default();
+    let seed: u32 = std::env::var("SEED").map_or(3, |v| v.parse().unwrap());
+    let all = [
+        Barracks, Gallows, Glacier, Nest, Works, Boiler, Dynamo, Tomb, Sinkhole, Colonnade, Gaol, Tower, Seam, Geode, Aqueduct, Sanctum, Silo, Caldera, Niches, Nave,
+        Crevasse, Court, Roots, Comb, Clock, Pyramid, Street, Hall, Store,
+    ];
+    let depth = std::env::var("DEPTH").map_or(1, |v| v.parse().unwrap());
+    let rares = crate::gen::RARES.map(|r| (Hall, Some(r)));
+    for (kind, rare) in all.map(|k| (k, None)).into_iter().chain(rares) {
+        let name = rare.map_or(format!("{kind:?}"), |r| format!("R{r:?}"));
+        if !only.is_empty() && !only.split(',').any(|o| o == name) {
+            continue;
+        }
+        let (w, p, extras) = crate::gen::show(depth, seed, kind, rare, std::env::var("CAVE").is_ok(), std::env::var("WELL").is_ok());
+        let (wide, high) = (560usize, 470usize);
+        let mut pic = vec![20u8; wide * high * 3];
+        // Every ray goes down and away, the same way for all.
+        let d = v3(0.55, -0.62, 0.56).unit();
+        let right = d.cross(V3::UP).unit();
+        let up = right.cross(d);
+        let mid = v3(p.cx as f32, p.f as f32 + 40.0, p.cz as f32);
+        for y in 0..high {
+            for x in 0..wide {
+                let q = mid + right * ((x as f32 - wide as f32 / 2.0) * 0.55) + up * ((high as f32 / 2.0 - y as f32) * 0.55) - d * 230.0;
+                let mut t = 0.0;
+                // Through the roof of a cave, and what grows from it.
+                let mut open = !p.cave;
+                while t < 460.0 {
+                    let r = q + d * t;
+                    let c = cell(r);
+                    let inn = c[0] > p.cx - p.hx && c[2] > p.cz - p.hz && c[1] < p.f + p.h - 8 && c[0] < p.cx + p.hx + 3 && c[2] < p.cz + p.hz + 3 && c[1] > 1;
+                    let m = if inn { w.get(c) } else { AIR };
+                    open |= inn && m == AIR && c[1] < p.f + 58;
+                    if m != AIR && open {
+                        let i = info(m);
+                        let h = (hash(c[0], c[1], c[2]) & 255) as f32 / 255.0;
+                        let rgb = crate::art::mix(i.dark, i.light, 0.3 + h * 0.4);
+                        // Lit by which side of the cell it came in at.
+                        let e = (r - low(c)).arr().map(|v| (v - 0.5).abs());
+                        let k = if e[1] > e[0] && e[1] > e[2] { 1.0 } else if e[0] > e[2] { 0.7 } else { 0.5 };
+                        for (n, s) in [16, 8, 0].into_iter().enumerate() {
+                            pic[(y * wide + x) * 3 + n] = ((rgb >> s & 255) as f32 * k) as u8;
+                        }
+                        break;
+                    }
+                    t += 0.33;
+                }
+            }
+        }
+        for (e, at) in &extras {
+            let o = *at + V3::UP * 4.0 - mid;
+            let (x, y) = ((o.dot(right) / 0.55 + wide as f32 / 2.0) as usize, (high as f32 / 2.0 - o.dot(up) / 0.55) as usize);
+            let c = match e {
+                crate::gen::Extra::Foe(_) | crate::gen::Extra::Elite(..) => [255, 40, 40],
+                crate::gen::Extra::Gadget(..) => [60, 255, 255],
+                _ => [255, 230, 60],
+            };
+            for (dx, dy) in (0..36).map(|k| (k % 6, k / 6)) {
+                if x + dx < wide && y + dy < high {
+                    pic[((y + dy) * wide + x + dx) * 3..][..3].copy_from_slice(&c);
+                }
+            }
+        }
+        let mut out = format!("P6 {wide} {high} 255\n").into_bytes();
+        out.extend(pic);
+        std::fs::write(format!("{}/{name}.ppm", std::env::var("OUT").unwrap()), out).unwrap();
+        eprintln!("{name}: {} extras", extras.len());
+    }
+}
+
 /// How long each tick takes of what a watched run is: `RUN=6,1234`.
 #[test]
 #[ignore]

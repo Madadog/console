@@ -8,6 +8,7 @@ use crate::cells::*;
 use crate::figure::{self, Pose};
 use crate::gen::{LAST, PIT};
 use crate::maths::*;
+use crate::relics::Relic;
 use crate::run::*;
 use crate::shots::*;
 use crate::site::*;
@@ -156,6 +157,8 @@ pub struct Foe {
     /// Who was raised by somebody and is worth nothing.
     pub raised: bool,
     pub gone: bool,
+    /// The tick in which a press last came down on it.
+    pub pressed: u32,
 }
 
 impl Foe {
@@ -175,7 +178,7 @@ impl Foe {
         Foe {
             id, kind, a, yaw, hp: most, most, awake: false, state: State::Go, t: 0, lasts: 0, burn: 0, chill: 0, raw: 0, poison: 0, shock: 0, bleed: 0, frozen: 0, flash: 0,
             wait: 60 + id * 17 % 80, walk: id as f32, pace: 0.0, stretch: 1.0, at: V3::ZERO, hit: false, turn: id, seen: 0, phase: 0, raised: false, gone: false,
-            great: false, elite: None, mode, haste: 0, tally: 0, since: 0, home: p,
+            great: false, elite: None, mode, haste: 0, tally: 0, since: 0, home: p, pressed: 0,
         }
     }
 
@@ -206,6 +209,11 @@ impl Foe {
     /// Either of two, for a great one and any other.
     pub(crate) fn if_great<T>(&self, great: T, other: T) -> T {
         if self.great { great } else { other }
+    }
+
+    /// Whether a press has only just hit it.
+    pub fn crushed(&self, tick: u32) -> bool {
+        self.pressed > 0 && tick < self.pressed + 24
     }
 
     /// Nobody sees it, and nothing gets at it.
@@ -467,7 +475,7 @@ impl Run {
         if kind == Kind::Slime || kind == Kind::Glutton {
             self.site.w.splash(p, 3.4, ACID, 150);
         } else {
-            self.come_apart(&fig, &pose, v.at_most(150.0));
+            self.come_apart(&fig, &pose, v.at_most(150.0), self.hero.owns(Relic::Midas) && !raised);
             if matches!(kind, Kind::Imp) {
                 self.site.w.splash(p, 3.0, FIRE, 140);
             } else if fig.mat == FLESH {
@@ -483,6 +491,7 @@ impl Run {
             return;
         }
         self.hero.kills += 1;
+        self.kindle(p);
         if self.hero.boon(Boon::Leech) > 0.0 && !raised {
             self.hero.hp = (self.hero.hp + worth::LEECH * self.hero.boon(Boon::Leech)).min(self.hero.most());
         }
@@ -690,7 +699,7 @@ impl Run {
             return false;
         }
         let sees = if f.turn % 8 == 0 {
-            let s = alive && far < 200.0 && self.site.w.sees(f.head(), feet + V3::UP * 11.0);
+            let s = alive && far < if self.layer.twist == crate::dens::Twist::Dark && !f.awake { 95.0 } else { 200.0 } && self.site.w.sees(f.head(), feet + V3::UP * 11.0);
             if s {
                 f.seen = f.turn;
             }
@@ -757,7 +766,7 @@ impl Run {
         f.yaw += turn_to(f.yaw, face).clamp(-turn, turn);
         // --------------------------------------------------------------- moving
         let near = Near::new(&self.site.w, &self.site.bodies.list, f.a.mid(), f.a.h + 8.0);
-        let mut gravity = GRAVITY;
+        let mut gravity = self.falls();
         if matches!(f.mode, Mode::Drift | Mode::Under) {
             // Nothing is in its way.
             if !matches!(f.state, State::Do(_)) {

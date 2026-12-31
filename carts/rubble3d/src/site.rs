@@ -165,6 +165,18 @@ impl Site {
             if b.age % 4 == 0 || i.speed > 40.0 {
                 self.stirs.push(Stir::Thud(i.at, i.mass, i.speed, i.mat));
             }
+            if i.speed > 45.0 && b.ink.is_none() {
+                // Lamps spill their flames.
+                let lit: Vec<V3> = b.cells.iter().filter(|c| c.1 == TORCH).step_by(5).take(8).map(|&(c, _)| b.outward(v3(c[0] as f32 + 0.5, c[1] as f32 + 0.5, c[2] as f32 + 0.5))).collect();
+                if !lit.is_empty() {
+                    // Down to where it hit, as flames only go up from there.
+                    self.w.splash(i.at, 4.5, FIRE, 120);
+                }
+                for p in lit {
+                    self.w.splash(p, 2.2, FIRE, 70);
+                }
+            }
+            let Some(b) = self.bodies.get(i.body) else { continue };
             if i.mat == KEG && i.speed > 55.0 {
                 let p = b.pos;
                 self.bodies.list.retain(|b| b.id != i.body);
@@ -252,6 +264,9 @@ impl Site {
         }
         for b in self.bodies.list.iter().filter(|b| b.near(p, r)).map(|b| b.id).collect::<Vec<_>>() {
             let off = self.bodies.cut(b, |q, m| (q - p).len2() < r * r && info(m).hard <= power);
+            for o in off.iter().filter(|o| matches!(o.0, GOLD | ORE | GILT)) {
+                (self.w.riches, self.w.vein) = (self.w.riches + if o.0 == GOLD { 2 } else { 1 }, o.1);
+            }
             self.shed(off);
         }
         n

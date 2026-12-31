@@ -410,9 +410,18 @@ fn what_is_kept_comes_back() {
     h.give(Tool::Rift);
     h.mods[3] = 2;
     h.boons[2] = 2;
+    h.relics = 0b1_0000_0000_0101;
     let k = crate::save::Kept { speed: 1.4, upside: true, best: 5, wins: 1, class: 4, run: Some((99, 4, h)), ..Default::default() };
     let b = k.write();
     assert_eq!(crate::save::Kept::read(&b).as_ref(), Some(&k));
+    // As it was before there were relics: without that one word.
+    let mut was = b.clone();
+    was[3] = b'2';
+    let at = 4 + 4 * (6 + 13);
+    was.drain(at..at + 4);
+    let old = crate::save::Kept::read(&was).unwrap().run.unwrap().2;
+    let h = &k.run.as_ref().unwrap().2;
+    assert!(old.relics == 0 && old.mods == h.mods && old.tools == h.tools && old.gold == h.gold);
     // Cut short anywhere, it is no save or one without a run, and no crash.
     for n in 0..b.len() {
         assert!(crate::save::Kept::read(&b[..n]).is_none_or(|k| k.run.is_none()));
@@ -564,10 +573,11 @@ fn tools_work_and_run_out() {
 fn stalls_take_what_they_ask() {
     use crate::stalls::*;
     let mut r = field(Class::Sword);
-    for kind in STALLS {
+    // The trial has tests of its own.
+    for kind in STALLS.into_iter().filter(|&k| k != StallKind::Trial) {
         r.stalls.push(Stall { kind, p: r.me.p, used: false, offer: None });
     }
-    for k in 0..STALLS.len() {
+    for k in 0..r.stalls.len() {
         r.browse(k);
         let had = r.cards.expect("something on offer");
         r.tick(&Input { leave: true, ..Default::default() });

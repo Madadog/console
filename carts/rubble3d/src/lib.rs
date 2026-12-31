@@ -12,6 +12,7 @@ pub mod bot;
 pub mod cast;
 pub mod cells;
 pub mod crew;
+pub mod dens;
 pub mod figure;
 pub mod foes;
 pub mod gen;
@@ -19,6 +20,7 @@ pub mod kinds;
 pub mod ladder;
 pub mod light;
 pub mod lords;
+pub mod machines;
 pub mod maths;
 pub mod nav;
 pub mod player;
@@ -27,9 +29,12 @@ pub mod save;
 pub mod shots;
 pub mod site;
 pub mod specials;
+pub mod relics;
 pub mod stalls;
+pub mod trial;
 pub mod stuff;
 pub mod tricks;
+pub mod twists;
 
 pub mod art;
 pub mod mesh;
@@ -47,6 +52,10 @@ mod sound;
 mod tests;
 #[cfg(test)]
 mod tests_foes;
+#[cfg(test)]
+mod tests_rooms;
+#[cfg(test)]
+mod tests_relics;
 
 #[cfg(target_arch = "wasm32")]
 mod cart {

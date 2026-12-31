@@ -237,6 +237,8 @@ impl Body {
 pub struct Bodies {
     pub list: Vec<Body>,
     next: u32,
+    /// How much of their weight things have lost, 0 to 1.
+    pub ease: f32,
     pub impacts: Vec<Impact>,
 }
 
@@ -279,7 +281,7 @@ impl Bodies {
         for b in &mut self.list {
             b.age += 1;
             b.met = b.met.saturating_sub(1);
-            b.vel.y -= GRAVITY * dt;
+            b.vel.y -= GRAVITY * (1.0 - self.ease) * dt;
             // Water carries what is lighter, and slows down everything.
             let few = b.samples.len().div_ceil(12);
             let (mut wet, mut n) = (0.0, 0.0);
@@ -290,7 +292,7 @@ impl Bodies {
             if wet > 0.0 {
                 let share = wet / n;
                 let dense = b.mass / b.cells.len() as f32;
-                b.vel.y += GRAVITY * dt * share / dense.max(0.35);
+                b.vel.y += GRAVITY * (1.0 - self.ease) * dt * share / dense.max(0.35);
                 let drag = 1.0 - 0.06 * share;
                 b.vel = b.vel * drag;
                 b.spin = b.spin * drag;

@@ -9,10 +9,12 @@
 //! 10 high, with doors of 3: here that is 228, 140 and 42 cells.
 
 use crate::cells::*;
-use crate::foes::{Kind, FIENDS};
+use crate::dens::*;
+use crate::foes::{Elite, Kind, FIENDS};
+use crate::machines::Gadget;
 use crate::maths::*;
 use crate::nav::{Nav, PARTS};
-use crate::stalls::StallKind;
+use crate::stalls::{Loot, StallKind};
 use crate::stuff::*;
 
 pub const ROOM: i32 = 240;
@@ -32,6 +34,14 @@ const WAY: i32 = 17;
 const GALLERY: i32 = 46;
 /// How deep galleries are.
 const DEEP: i32 = 18;
+#[path = "own.rs"]
+mod own;
+pub use own::Extra;
+use own::Yard;
+#[path = "rares.rs"]
+mod rares;
+pub use rares::*;
+
 /// The last layer that has a name; the ones below are for whoever goes on.
 pub const LAST: u32 = 7;
 
@@ -73,6 +83,35 @@ pub enum Room {
     Magazine,
     Kiosk,
     Boulders,
+    Barracks,
+    Gallows,
+    Glacier,
+    Nest,
+    Works,
+    Boiler,
+    Dynamo,
+    Tomb,
+    Sinkhole,
+    Colonnade,
+    Trial,
+    // Those that one kind of dungeon has to itself.
+    Gaol,
+    Tower,
+    Seam,
+    Geode,
+    Aqueduct,
+    Sanctum,
+    Silo,
+    Caldera,
+    Niches,
+    Nave,
+    Crevasse,
+    Court,
+    Roots,
+    Comb,
+    Clock,
+    Pyramid,
+    Street,
 }
 use Room::*;
 
@@ -82,12 +121,12 @@ pub static BIOMES: [Biome; 10] = {
     [
         Biome {
             name: "THE KEEP", rock: ROCK, pockets: [DIRT, ORE, SAND], wall: BRICK, floor: FLAG, trim: STONE, caves: 0, fog: 0x0C0A12,
-            rooms: &[Hall, Store, Hopper, Library, Kiosk, Weights, Scaffold, Pool, Store, Magazine],
+            rooms: &[Hall, Store, Hopper, Library, Kiosk, Weights, Scaffold, Pool, Store, Magazine, Barracks, Gallows],
             foes: &[Slime, Slime, Skeleton, Skeleton, Skeleton, Bat, Bat, Archer, Archer, Spider],
         },
         Biome {
             name: "THE CAVERNS", rock: ROCK, pockets: [DIRT, CLAY, ORE], wall: ROCK, floor: MOSS, trim: STONE, caves: 85, fog: 0x0A0E12,
-            rooms: &[Grove, Crystals, Boulders, Hopper, Pool, Grove, Scaffold, Crystals, Oil],
+            rooms: &[Grove, Crystals, Boulders, Hopper, Pool, Grove, Scaffold, Crystals, Oil, Nest],
             foes: &[Bat, Bat, Bat, Spider, Spider, Spider, Burrower, Burrower, Slime, Brute, Bomber, Golem, Shaman, Skeleton],
         },
         Biome {
@@ -97,32 +136,32 @@ pub static BIOMES: [Biome; 10] = {
         },
         Biome {
             name: "THE FOUNDRY", rock: BASALT, pockets: [ORE, OBSIDIAN, IRON], wall: BASALT, floor: FLAG, trim: IRON, caves: 15, fog: 0x140A08,
-            rooms: &[Lava, Weights, Magazine, Oil, Scaffold, Store, Lava, Weights, Boulders],
+            rooms: &[Lava, Weights, Magazine, Oil, Scaffold, Store, Lava, Weights, Boulders, Boiler],
             foes: &[Imp, Imp, Imp, Bomber, Bomber, Bomber, Golem, Golem, Brute, Skeleton, Guard, Archer, Sentry, Shaman],
         },
         Biome {
             name: "THE OSSUARY", rock: ROCK, pockets: [BONE, CLAY, SAND], wall: BRICK, floor: MARBLE, trim: BONE, caves: 20, fog: 0x100E10,
-            rooms: &[Crypt, Kiosk, Hopper, Library, Hall, Crypt, Weights, Boulders],
+            rooms: &[Crypt, Kiosk, Hopper, Library, Hall, Crypt, Weights, Gallows],
             foes: &[Skeleton, Skeleton, Skeleton, Wraith, Wraith, Wraith, Archer, Archer, Guard, Bat, Spider, Shaman, Husk, Golem],
         },
         Biome {
             name: "THE GLACIAL HALLS", rock: STONE, pockets: [ICE, SNOW, CRYSTAL], wall: ICE, floor: STONE, trim: MARBLE, caves: 40, fog: 0x101A26,
-            rooms: &[Pool, Crystals, Hall, Weights, Kiosk, Crystals, Scaffold, Boulders, Crypt],
+            rooms: &[Pool, Crystals, Hall, Weights, Kiosk, Crystals, Scaffold, Boulders, Glacier, Glacier],
             foes: &[Frost, Frost, Frost, Skeleton, Skeleton, Archer, Brute, Golem, Bat, Guard, Burrower, Slime, Wraith, Shaman],
         },
         Biome {
             name: "THE FUNGAL DEEP", rock: ROCK, pockets: [FUNGUS, MOSS, DIRT], wall: MOSS, floor: MOSS, trim: BEAM, caves: 75, fog: 0x0E0C16,
-            rooms: &[Grove, Grove, Pool, Hopper, Crystals, Oil, Boulders, Scaffold],
+            rooms: &[Grove, Grove, Pool, Hopper, Nest, Oil, Boulders, Scaffold],
             foes: &[Sporeling, Sporeling, Sporeling, Sporeling, Slime, Slime, Spider, Spider, Burrower, Bat, Shaman, Brute, Bomber],
         },
         Biome {
             name: "THE CLOCKWORKS", rock: BASALT, pockets: [IRON, ORE, COPPER], wall: STONE, floor: FLAG, trim: COPPER, caves: 0, fog: 0x12100C,
-            rooms: &[Weights, Scaffold, Tank, Store, Weights, Oil, Hall, Magazine, Kiosk],
+            rooms: &[Works, Scaffold, Boiler, Store, Weights, Dynamo, Hall, Works, Kiosk],
             foes: &[Hound, Hound, Hound, Sentry, Sentry, Sentry, Coil, Coil, Golem, Golem, Guard, Bomber, Archer, Brute],
         },
         Biome {
             name: "THE BURIED CITY", rock: SANDROCK, pockets: [SAND, CLAY, GOLD], wall: SANDROCK, floor: SANDROCK, trim: MARBLE, caves: 15, fog: 0x1A140C,
-            rooms: &[Hopper, Crypt, Kiosk, Hall, Hopper, Library, Boulders, Crypt, Store],
+            rooms: &[Hopper, Tomb, Kiosk, Colonnade, Sinkhole, Library, Boulders, Tomb, Store],
             foes: &[Scarab, Scarab, Husk, Husk, Husk, Dervish, Dervish, Dervish, Skeleton, Archer, Guard, Burrower, Wraith, Golem, Shaman],
         },
         Biome {
@@ -142,17 +181,26 @@ fn mix<T>(rng: &mut Rng, all: &mut [T]) {
 /// What a layer is made of: the keep first, the court of the king last, and all
 /// that is between in another order each time.
 pub fn biome(depth: u32, seed: u32) -> &'static Biome {
+    &BIOMES[biome_at(depth, seed)]
+}
+
+/// Which of its biome's dungeons it is.
+pub fn den(depth: u32, seed: u32) -> &'static Den {
+    Den::of(biome_at(depth, seed), depth, seed)
+}
+
+fn biome_at(depth: u32, seed: u32) -> usize {
     if depth <= 1 {
-        return &BIOMES[0];
+        return 0;
     }
     if depth % LAST == 0 {
-        return &BIOMES[9];
+        return 9;
     }
-    // All eight in a row before one comes again.
-    let mut all: Vec<usize> = (1..9).collect();
-    let mut rng = Rng::new(seed as u64 * 977 + (depth / 8) as u64);
+    // All nine in a row before one comes again.
+    let mut all: Vec<usize> = (0..9).collect();
+    let mut rng = Rng::new(seed as u64 * 977 + (depth / 9) as u64);
     mix(&mut rng, &mut all);
-    &BIOMES[all[(depth % 8) as usize]]
+    all[(depth % 9) as usize]
 }
 
 /// Who guards the way out of a layer: one of two, but for the last.
@@ -181,7 +229,13 @@ pub struct Place {
     pub hz: i32,
     pub h: i32,
     pub cave: bool,
+    /// Open to the storey above or below, by a shaft in its middle.
+    pub well: bool,
+    pub rare: Option<Rare>,
 }
+
+/// Half of how wide such a shaft is.
+const WELL: i32 = 50;
 
 impl Place {
     pub fn mid(&self) -> V3 {
@@ -202,6 +256,10 @@ pub struct Layer {
     pub shrine: Option<V3>,
     pub stalls: Vec<(StallKind, V3)>,
     pub foes: Vec<(Kind, V3)>,
+    pub elites: Vec<(Kind, Elite, V3)>,
+    pub loot: Vec<(Loot, V3)>,
+    pub gadgets: Vec<(Gadget, V3, V3)>,
+    pub twist: Twist,
     pub boss: Option<(Kind, V3)>,
     /// Knows the ways already.
     pub nav: Nav,
@@ -228,6 +286,10 @@ struct Mason<'a> {
     prizes: Vec<V3>,
     /// Where somebody could stand who shoots.
     perches: Vec<V3>,
+    /// Whatever else belongs somewhere.
+    extras: Vec<(Extra, V3)>,
+    twist: Twist,
+    depth: u32,
 }
 
 impl Mason<'_> {
@@ -327,6 +389,9 @@ impl Mason<'_> {
     }
     fn torch(&mut self, x: i32, y: i32, z: i32, [dx, dz]: [i32; 2]) {
         // A bracket out of the wall, which is at the other side of `dx, dz`.
+        if self.at(x - dx * 3, y, z - dz * 3) == AIR {
+            return;
+        }
         for k in -2..3 {
             self.fill([x + dx * k, y, z + dz * k], [x + dx * k + 1, y + 1, z + dz * k + 1], IRON);
         }
@@ -346,7 +411,7 @@ impl Mason<'_> {
             for i in -nx..=nx {
                 let (x, z) = (p.cx + i * sx + self.rng.int(-1, 2), p.cz + j * sz + self.rng.int(-1, 2));
                 let r = (step / 2).min(margin);
-                let open = [-r, 0, r].iter().all(|&a| [-r, 0, r].iter().all(|&c| self.at(x + a, p.f + 6, z + c) == AIR && self.at(x + a, p.f + 20, z + c) == AIR));
+                let open = [-r, 0, r].iter().all(|&a| [-r, 0, r].iter().all(|&c| self.at(x + a, p.f + 6, z + c) == AIR && self.at(x + a, p.f + 20, z + c) == AIR && (p.cave || !matches!(self.at(x + a, p.f - 1, z + c), AIR | WATER | LAVA | QUICKSAND))));
                 if !open {
                     continue;
                 }
@@ -531,6 +596,7 @@ impl Mason<'_> {
         for (a, c) in [(-11, -1), (9, -1), (-1, -11), (-1, 9)] {
             self.fill([x + a, y + 2, z + c], [x + a + 2, y + 6, z + c + 2], TORCH);
         }
+        let top = self.roof(x, top - 3, z) + 2;
         self.fill([x - 1, y, z - 1], [x + 1, top, z + 1], CHAIN);
     }
 
@@ -688,6 +754,26 @@ impl Mason<'_> {
             }
             return;
         }
+        if let Some(kind) = p.rare {
+            return self.rare(p, kind, self.depth);
+        }
+        if p.kind == Trial {
+            // A plinth with nothing near it, and weights to cut loose on whoever
+            // comes.
+            self.galleries(p);
+            for (r, up) in [(17, 3), (12, 6)] {
+                self.drum(cx, cz, f, f + up, r as f32, b.trim);
+            }
+            self.extras.push((Extra::Stall(StallKind::Trial), v3(cx as f32, (f + 6) as f32, cz as f32)));
+            for (x, z) in [(-1, -1), (1, -1), (1, 1), (-1, 1)] {
+                self.brazier(cx + x * 30, f, cz + z * 30);
+                let (x, z, up) = (cx + x * 58, cz + z * 58, f + self.rng.int(44, 64));
+                let top = self.roof(x, f + 100, z);
+                self.fill([x - 8, up, z - 8], [x + 8, up + 14, z + 8], if x < cx { IRON } else { STONE });
+                self.fill([x - 1, up + 14, z - 1], [x + 1, top + 2, z + 1], CHAIN);
+            }
+            return;
+        }
         let gap = match p.kind {
             Stairs => TURN + 6,
             Start | Exit => 30,
@@ -709,7 +795,9 @@ impl Mason<'_> {
         if p.theme == Hall {
             self.columns(p);
         }
-        if !p.cave {
+        if p.well && f == FLOORS[1] {
+            self.rim(p);
+        } else if !p.cave {
             // Fires around the middle, which is far from the walls.
             let d = if p.kind == Stairs { 33 } else { 25 };
             for (x, z) in [(-d, -d), (d, -d), (d, d), (-d, d)] {
@@ -727,10 +815,95 @@ impl Mason<'_> {
                 self.plot(q, kind);
             }
         }
+        if p.kind != Start {
+            self.stir_up(p, &plots);
+        }
         if p.kind == Start {
             // Lined, or what is loose in the rock would pour in.
             self.drum(cx, cz, f + h, NY as i32 - 1, 17.5, self.b.rock);
             self.drum(cx, cz, f + h - 1, NY as i32 - 1, 14.0, AIR);
+        }
+    }
+
+    /// A parapet round a shaft in the floor, and something heavy over it.
+    fn rim(&mut self, p: &Place) {
+        let (cx, cz, f, k) = (p.cx, p.cz, p.f, WELL);
+        for (a, b) in [([-k - 2, -k - 2], [k + 2, -k]), ([-k - 2, k], [k + 2, k + 2]), ([-k - 2, -k], [-k, k]), ([k, -k], [k + 2, k])] {
+            self.fill([cx + a[0], f, cz + a[1]], [cx + b[0], f + 3, cz + b[1]], self.b.trim);
+        }
+        for s in [-1, 1] {
+            // Where the ways cross it one gets on.
+            self.fill([cx - 9, f, cz + s * (k + 1) - 2], [cx + 9, f + 3, cz + s * (k + 1) + 2], AIR);
+            self.fill([cx + s * (k + 1) - 2, f, cz - 9], [cx + s * (k + 1) + 2, f + 3, cz + 9], AIR);
+        }
+        for (x, z) in [(-29, -29), (29, 29)] {
+            let y = f - self.rng.int(10, 70);
+            let (s, m) = (self.rng.int(6, 9), self.rng.pick(&[IRON, STONE, self.b.trim]));
+            let top = self.roof(cx + x, f + 40, cz + z);
+            self.fill([cx + x - s, y, cz + z - s], [cx + x + s, y + s * 2, cz + z + s], m);
+            self.fill([cx + x - 1, y + s * 2, cz + z - 1], [cx + x + 1, top + 2, cz + z + 1], CHAIN);
+        }
+    }
+
+    /// Takes the floor out between two storeys, but for a cross of bridges.
+    fn well(&mut self, low: &Place, up: &Place) {
+        let (cx, cz, k) = (low.cx, low.cz, WELL);
+        let (y0, y1) = (low.f + low.h - 2, up.f);
+        self.fill([cx - k, y0, cz - k], [cx + k, y1, cz + k], AIR);
+        let (trim, m) = (self.b.trim, if self.b.wall == BRICK { STONE } else { self.b.floor });
+        for (y, m) in [(y1 - 5, trim), (y1 - 2, m)] {
+            self.fill([cx - k, y, cz - 9], [cx + k, y1, cz + 9], m);
+            self.fill([cx - 9, y, cz - k], [cx + 9, y1, cz + k], m);
+            self.drum(cx, cz, y, y1, 16.0, m);
+        }
+    }
+
+    /// Takes the wall out between two rooms side by side.
+    fn merge(&mut self, a: &Place, b: &Place) {
+        let along_x = a.cx != b.cx;
+        let (trim, floor) = (self.b.trim, self.b.floor);
+        let half = 70.min(if along_x { a.hz.min(b.hz) } else { a.hx.min(b.hx) } - 12);
+        let (high, f) = (a.h.min(b.h) - 14, a.f);
+        let (t0, t1) = if along_x { (a.cx + a.hx - 4, b.cx - b.hx + 4) } else { (a.cz + a.hz - 4, b.cz - b.hz + 4) };
+        let mut go = |t0: i32, t1: i32, s0: i32, s1: i32, y0: i32, y1: i32, m: Mat| {
+            if along_x { self.fill([t0, y0, a.cz + s0], [t1, y1, a.cz + s1], m) } else { self.fill([a.cx + s0, y0, t0], [a.cx + s1, y1, t1], m) }
+        };
+        go(t0, t1, -half - 5, half + 5, f - 2, f + high + 5, trim);
+        go(t0, t1, -half, half, f - 2, f, floor);
+        for (k, up) in [(0, high), (5, high - 6), (10, high - 14)] {
+            // Its corners are cut.
+            go(t0, t1, k - half, half - k, f, f + if k == 0 { high - 22 } else { up }, AIR);
+        }
+        go(t0, t1, 16 - half, half - 16, f, f + high, AIR);
+    }
+
+    /// What a twist puts there.
+    fn stir_up(&mut self, p: &Place, plots: &[Place; 4]) {
+        match self.twist {
+            Twist::Volatile => {
+                for q in plots {
+                    let Some(&(x, z)) = self.lots(q, 17, 9).first() else { continue };
+                    match self.rng.int(0, 4) {
+                        0 | 1 => self.keg(x, p.f, z),
+                        2 => self.lump(x, p.f, z, [8.0, 5.0, 8.0], NITRE, |o| o == AIR),
+                        _ => {
+                            let top = self.roof(x, p.f + 40, z);
+                            self.lump(x, top, z, [15.0, 9.0, 15.0], METHANE, |o| o == AIR);
+                        }
+                    }
+                }
+            }
+            Twist::Rich => {
+                let q = self.rng.pick(plots);
+                let Some(&(x, z)) = self.lots(&q, 17, 9).first() else { return };
+                let at = v3(x as f32, p.f as f32, z as f32);
+                match self.rng.int(0, 4) {
+                    0 => self.extras.push((Extra::Chest, at)),
+                    1 | 2 => (0..3).for_each(|k| self.extras.push((Extra::Loot(Loot::Coins(5)), at + v3(k as f32 * 3.0, 1.0, 0.0)))),
+                    _ => self.lump(x, p.f - 1, z, [5.0, 4.0, 5.0], GOLD, |_| true),
+                }
+            }
+            _ => {}
         }
     }
 
@@ -869,10 +1042,7 @@ impl Mason<'_> {
                 for (k, (x, z)) in self.lots(p, 17, 8).into_iter().take(5).enumerate() {
                     if k == 0 {
                         // Somebody of note.
-                        self.fill([x - 6, f, z - 6], [x + 6, f + 9, z + 6], b.trim);
-                        self.fill([x - 3, f + 9, z - 2], [x + 3, f + 26, z + 2], MARBLE);
-                        self.fill([x - 5, f + 17, z - 2], [x + 5, f + 25, z + 2], MARBLE);
-                        self.lump(x, f + 29, z, [3.2, 3.6, 3.2], MARBLE, |o| o == AIR);
+                        self.idol(x, f, z, b.trim, MARBLE);
                     } else {
                         self.pot(x, f, z);
                     }
@@ -985,19 +1155,15 @@ impl Mason<'_> {
                     let s = self.rng.int(5, 10);
                     let m = self.rng.pick(&[IRON, STONE]);
                     self.fill([x - s, y, z - s], [x + s, y + s * 2 - 2, z + s], m);
-                    self.fill([x - 1, y + s * 2 - 2, z - 1], [x + 1, f + h + 3, z + 1], CHAIN);
+                    let top = self.roof(x, y + s * 2 - 2, z);
+                    self.fill([x - 1, y + s * 2 - 2, z - 1], [x + 1, top + 2, z + 1], CHAIN);
                 }
             }
             Crypt => {
                 let lots = self.lots(p, 21, 10);
                 for (k, &(x, z)) in lots.iter().enumerate().take(8) {
                     match k {
-                        0..=3 => {
-                            self.fill([x - 5, f, z - 8], [x + 5, f + 7, z + 8], STONE);
-                            self.fill([x - 4, f + 1, z - 7], [x + 4, f + 7, z + 7], AIR);
-                            self.fill([x - 2, f + 1, z - 6], [x + 2, f + 3, z + 5], BONE);
-                            self.fill([x - 6, f + 7, z - 9], [x + 6, f + 9, z + 9], MARBLE);
-                        }
+                        0..=3 => self.coffin(x, f, z, STONE, MARBLE),
                         4 => {
                             self.drum(x, z, f - 1, f + h + 2, 4.4, BONE);
                             self.lump(x, f, z, [9.0, 6.0, 9.0], BONE, |o| o == AIR);
@@ -1118,6 +1284,11 @@ impl Mason<'_> {
                 }
             }
             Start | Exit | Arena | Stairs | Shrine => {}
+            _ => {
+                if !self.own(p, kind) {
+                    self.plot(p, Store);
+                }
+            }
         }
     }
 
@@ -1214,6 +1385,7 @@ pub struct Making {
     hands: Rng,
     prizes: Vec<V3>,
     perches: Vec<V3>,
+    extras: Vec<(Extra, V3)>,
     nav: Nav,
     step: usize,
 }
@@ -1227,6 +1399,10 @@ struct Plan {
     ways: Vec<(usize, usize)>,
     extra: Vec<(usize, usize)>,
     stairs: Vec<usize>,
+    /// Rooms side by side without a wall between them, and those of the lower
+    /// storey that are open to the one above.
+    merged: Vec<(usize, usize)>,
+    wells: Vec<usize>,
 }
 
 /// How many steps it takes to fill the world with rock, to carve and to furnish
@@ -1250,7 +1426,7 @@ impl Making {
         let mut rng = Rng::new(seed as u64 * 131 + depth as u64);
         let w = Cells::over(rng.next(), old);
         let s = (rng.next() & 0xFFF) as i32;
-        Making { depth, seed, hands: Rng::new(rng.next() as u64), rng, w, patch: Vec::new(), s, r: 0, plan: Plan::default(), prizes: Vec::new(), perches: Vec::new(), nav: Nav::default(), step: 0 }
+        Making { depth, seed, hands: Rng::new(rng.next() as u64), rng, w, patch: Vec::new(), s, r: 0, plan: Plan::default(), prizes: Vec::new(), perches: Vec::new(), extras: Vec::new(), nav: Nav::default(), step: 0 }
     }
 
     /// How far it is, 0 to 1.
@@ -1293,8 +1469,14 @@ impl Making {
             self.build(|m, p| {
                 for (k, &(x, y)) in p.ways.iter().chain(&p.extra).enumerate() {
                     if p.rooms[x].f == p.rooms[y].f {
-                        m.passage(&p.rooms[x], &p.rooms[y], k >= p.ways.len() && k % 3 == 0);
+                        m.passage(&p.rooms[x], &p.rooms[y], k >= p.ways.len() && k % 3 == 0 && !p.merged.contains(&(x, y)));
                     }
+                }
+                for &(x, y) in &p.merged {
+                    m.merge(&p.rooms[x], &p.rooms[y]);
+                }
+                for &x in &p.wells {
+                    m.well(&p.rooms[x], &p.rooms[x + FLAT]);
                 }
             });
         } else if let Some(k) = within(HOLD) {
@@ -1324,9 +1506,10 @@ impl Making {
         let mut m = Mason {
             m: &mut self.w.mat, rng: Rng(self.hands.0), b: biome(self.depth, self.seed), seed: self.s,
             prizes: std::mem::take(&mut self.prizes), perches: std::mem::take(&mut self.perches),
+            extras: std::mem::take(&mut self.extras), twist: Twist::of(self.depth, self.seed), depth: self.depth,
         };
         f(&mut m, &self.plan);
-        (self.hands, self.prizes, self.perches) = (m.rng, m.prizes, m.perches);
+        (self.hands, self.prizes, self.perches, self.extras) = (m.rng, m.prizes, m.perches, m.extras);
     }
 
     /// The rock, with ragged patches of other things in it.
@@ -1439,6 +1622,10 @@ impl Making {
             shrine: Some(v3((s.cx + WAY + (s.hx - WAY) / 2) as f32, s.f as f32, (s.cz + WAY + (s.hz - WAY) / 2) as f32)),
             stalls: Vec::new(),
             foes: Vec::new(),
+            elites: Vec::new(),
+            loot: Vec::new(),
+            gadgets: Vec::new(),
+            twist: Twist::of(depth, self.seed),
             boss: guard(depth, self.seed).map(|k| (k, pit.mid() + v3(0.0, 0.5, if k == Kind::Engine { -84.0 } else { -46.0 }))),
             nav: std::mem::take(&mut self.nav),
             rooms,
@@ -1458,19 +1645,38 @@ impl Making {
                 layer.chests.extend(spot(&w, &mut rng, &rooms[i], 5.0, 9.0));
             }
         }
+        for (e, p) in std::mem::take(&mut self.extras) {
+            match e {
+                Extra::Foe(k) => {
+                    let k = k.unwrap_or_else(|| rng.pick(b.foes));
+                    let kit = k.kit();
+                    if w.free(p + v3(-kit.r, 0.1, -kit.r), p + v3(kit.r, kit.h, kit.r)) {
+                        layer.foes.push((k, p + V3::UP * 0.1));
+                    }
+                }
+                Extra::Elite(k, e) => layer.elites.push((k, e, p)),
+                Extra::Loot(l) => layer.loot.push((l, p)),
+                Extra::Chest => layer.chests.push(p),
+                Extra::Stall(k) => layer.stalls.push((k, p)),
+                Extra::Gadget(g, d) => layer.gadgets.push((g, p, d)),
+            }
+        }
         // An armory and a pedlar on each layer, and one or two of the others.
         let mut wants = vec![StallKind::Armory, StallKind::Shop];
         wants.push(if (depth + self.s as u32) % 2 == 0 { StallKind::Altar } else { StallKind::Cache });
+        if layer.twist == Twist::Proud {
+            wants.push(StallKind::Armory);
+        }
         mix(&mut rng, &mut order);
         let mut left = wants.into_iter().peekable();
-        for &i in order.iter().chain(&order).filter(|&&i| !matches!(rooms[i].kind, Stairs | Shrine)) {
+        for &i in order.iter().chain(&order).filter(|&&i| !matches!(rooms[i].kind, Stairs | Shrine | Trial)) {
             let Some(&k) = left.peek() else { break };
             if let Some(p) = spot(&w, &mut rng, &rooms[i], 9.0, 18.0) {
                 layer.stalls.push((k, v3(p.x, p.y.floor(), p.z)));
                 left.next();
             }
         }
-        let many = (12 + depth * 5 / 2).min(30) as usize;
+        let many = ((12 + depth * 5 / 2).min(30) as f32 * layer.twist.crowd()) as usize;
         // Some of those who shoot stand where they see all of the room.
         mix(&mut rng, &mut perches);
         for p in perches {
@@ -1490,7 +1696,7 @@ impl Making {
             tries += 1;
             let i = order[next % order.len()];
             next += 1;
-            if rooms[i].kind == Shrine {
+            if matches!(rooms[i].kind, Shrine | Trial) || rooms[i].rare.is_some_and(|r| !rng.chance(r.foes())) {
                 continue;
             }
             for _ in 0..rng.int(2, 5) {
@@ -1525,18 +1731,19 @@ pub fn build(depth: u32, seed: u32) -> (Cells, Layer) {
 /// Which rooms there are, and which lead to which.
 fn plan(depth: u32, seed: u32, rng: &mut Rng) -> Plan {
     let b = biome(depth, seed);
+    let den = den(depth, seed);
     let boss = guard(depth, seed).is_some();
     let at = |x: i32, z: i32, l: i32| (l * RX * RZ + z * RX + x) as usize;
     let mut rooms: Vec<Place> = (0..ROOMS as i32).map(|i| {
         let (x, z, l) = (i % RX, i / RX % RZ, i / (RX * RZ));
         let cave = rng.int(0, 100) < b.caves;
-        let kind = rng.pick(b.rooms);
+        let kind = den.room(rng, b.rooms);
         let least = if cave { 104 } else { 94 };
         // The ones below leave room for what the ones above have in their floors.
         let most = if l == 0 { 131 } else { 141 };
         Place {
             kind, theme: kind, cx: x * ROOM + ROOM / 2, cz: z * ROOM + ROOM / 2, f: FLOORS[l as usize],
-            hx: rng.int(least, 115), hz: rng.int(least, 115), h: rng.int(most - 26, most), cave,
+            hx: rng.int(least, 115), hz: rng.int(least, 115), h: rng.int(most - 26, most), cave, well: false, rare: None,
         }
     }).collect();
     let exit = at(rng.int(0, RX), rng.int(0, RZ), 0);
@@ -1572,7 +1779,7 @@ fn plan(depth: u32, seed: u32, rng: &mut Rng) -> Plan {
         if ra != rb {
             part[ra] = rb;
             ways.push((a, b));
-        } else if rng.chance(0.5) {
+        } else if rng.chance(den.shape.loops()) {
             extra.push((a, b));
         }
     }
@@ -1598,17 +1805,106 @@ fn plan(depth: u32, seed: u32, rng: &mut Rng) -> Plan {
     let free: Vec<usize> = (0..ROOMS).filter(|&i| !matches!(rooms[i].kind, Stairs | Start | Exit | Arena)).collect();
     let shrine = rng.pick(&free);
     rooms[shrine].kind = Shrine;
+    // Where no boss is in the way, something else tests the player.
+    if depth > 1 && !boss {
+        let i = rng.pick(&free.iter().copied().filter(|&i| i != shrine).collect::<Vec<_>>());
+        rooms[i] = Place { kind: Trial, theme: Trial, hx: 106, hz: 106, h: 126, cave: false, ..rooms[i] };
+    }
     // No two in a row alike.
     for k in 1..ROOMS {
         for _ in 0..4 {
-            if rooms[k].theme == rooms[k - 1].theme && rooms[k].kind != Arena {
+            if rooms[k].theme == rooms[k - 1].theme && !matches!(rooms[k].kind, Arena | Trial) {
                 let was = rooms[k].theme;
-                rooms[k].theme = rng.pick(b.rooms);
+                rooms[k].theme = den.room(rng, b.rooms);
                 if rooms[k].kind == was {
                     rooms[k].kind = rooms[k].theme;
                 }
             }
         }
     }
-    Plan { rooms, exit, start, shrine, ways, extra, stairs }
+    // How its rooms hang together, by its shape.
+    let plain = |i: usize| !matches!(rooms[i].kind, Arena | Stairs | Trial);
+    let shaft = |i: usize| [i, i + FLAT].iter().all(|&i| !matches!(rooms[i].kind, Arena | Stairs | Start | Exit | Shrine | Trial));
+    let mut beside: Vec<(usize, usize)> = Vec::new();
+    for l in 0..2 {
+        for z in 0..RZ {
+            for x in 0..RX {
+                if x < RX - 1 { beside.push((at(x, z, l), at(x + 1, z, l))) }
+                if z < RZ - 1 { beside.push((at(x, z, l), at(x, z + 1, l))) }
+            }
+        }
+    }
+    mix(rng, &mut beside);
+    let (mut merged, mut wells): (Vec<(usize, usize)>, Vec<usize>) = (Vec::new(), Vec::new());
+    let mut under: Vec<usize> = (0..FLAT).filter(|&i| shaft(i)).collect();
+    mix(rng, &mut under);
+    match den.shape {
+        Shape::Maze | Shape::Warren => {}
+        Shape::Halls => merged.extend(beside.iter().copied().filter(|&(a, c)| c == a + 1 && plain(a) && plain(c)).take(4)),
+        Shape::Towers => wells.extend(under.iter().copied().take(3)),
+        Shape::Hub => {
+            // As much of a chamber two by two as there is room for.
+            let best = beside.iter().copied().filter(|&(a, c)| c < FLAT && plain(a) && plain(c)).max_by_key(|&(a, c)| {
+                let n = [a, c].iter().filter(|&&i| shaft(i)).count();
+                n * 2 + (plain(a + FLAT) && plain(c + FLAT)) as usize
+            });
+            if let Some((a, c)) = best {
+                merged.push((a, c));
+                if plain(a + FLAT) && plain(c + FLAT) {
+                    merged.push((a + FLAT, c + FLAT));
+                }
+                wells.extend([a, c].into_iter().filter(|&i| shaft(i)));
+            }
+        }
+    }
+    for &i in &wells {
+        for i in [i, i + FLAT] {
+            (rooms[i].well, rooms[i].cave) = (true, false);
+        }
+        // Nothing that needs a floor in its middle.
+        let q = &mut rooms[i + FLAT];
+        if matches!(q.theme, Pool | Lava | Caldera | Sinkhole) {
+            q.theme = Weights;
+        }
+        q.kind = q.theme;
+    }
+    // Every wall that is gone is a way as well.
+    for &w in &merged {
+        if !ways.contains(&w) && !extra.contains(&w) {
+            extra.push(w);
+        }
+    }
+    // Something out of the ordinary, in a room with walls and floors of its own.
+    if let Some(kind) = Rare::of(biome_at(depth, seed), depth, seed) {
+        let fit: Vec<usize> = (0..ROOMS).filter(|&i| rooms[i].kind == rooms[i].theme && !rooms[i].well && !matches!(rooms[i].kind, Arena | Trial) && !merged.iter().any(|m| m.0 == i || m.1 == i)).collect();
+        if !fit.is_empty() {
+            let q = &mut rooms[rng.pick(&fit)];
+            *q = Place { kind: Hall, theme: Hall, hx: 112, hz: 112, h: 126, cave: kind.is_cave(), rare: Some(kind), ..*q };
+        }
+    }
+    Plan { rooms, exit, start, shrine, ways, extra, stairs, merged, wells }
+}
+
+/// One room with nothing around it, for tests that look at it.
+#[cfg(test)]
+pub fn show(depth: u32, seed: u32, kind: Room, rare: Option<Rare>, cave: bool, well: bool) -> (Cells, Place, Vec<(Extra, V3)>) {
+    let mut m = Making::new(depth, seed, Cells::none());
+    m.rock();
+    for k in 0..FILL {
+        m.fill(part(k, FILL, NY));
+    }
+    let p = Place { kind, theme: kind, cx: ROOM / 2, cz: ROOM / 2, f: FLOORS[well as usize], hx: 112, hz: 112, h: if well { 130 } else { 126 }, cave: rare.map_or(cave, |r| r.is_cave()), well, rare };
+    m.build(|m, _| {
+        if well {
+            let low = Place { f: FLOORS[0], ..p };
+            m.carve(&low, 0);
+            m.carve(&p, 0);
+            m.well(&low, &p);
+        } else {
+            (0..THIRDS).for_each(|k| m.carve(&p, k));
+        }
+        m.light_up(&p);
+        m.furnish(&p);
+    });
+    (m.w, p, m.extras)
 }

@@ -3,6 +3,7 @@
 use crate::actor::*;
 use crate::arms::*;
 use crate::ladder::fitted;
+use crate::relics::Relic;
 use crate::specials::*;
 use crate::tricks::*;
 use crate::bodies::GRAVITY;
@@ -45,6 +46,8 @@ pub struct Hero {
     pub time: u32,
     /// The second wind of this layer is spent.
     pub winded: bool,
+    /// Which relics are owned, a bit for each.
+    pub relics: u32,
 }
 
 impl Hero {
@@ -52,7 +55,7 @@ impl Hero {
         Hero {
             class, hp: class.stats().hp, level: 1, xp: 0.0, boons: [0; BOONS.len()], mods: [0; MODS.len()],
             tools: vec![(Tool::Bomb, if class == Class::Pick { 5 } else { 2 })],
-            owed: 0, gold: 0, curses: 0, dues: 0.0, element: Element::Fire, kills: 0, time: 0, winded: false,
+            owed: 0, gold: 0, curses: 0, dues: 0.0, element: Element::Fire, kills: 0, time: 0, winded: false, relics: 0,
         }
     }
     pub fn boon(&self, b: Boon) -> f32 {
@@ -229,6 +232,9 @@ impl Run {
             a.coyote = 7;
             a.jumps = s.air_jumps + self.hero.boons[Boon::Feather as usize] as i32;
         }
+        if self.hero.owns(Relic::Cloud) {
+            a.jumps = a.jumps.max(1);
+        }
         if let Some(n) = self.me.bumped {
             a.walled = (8, n);
         }
@@ -265,7 +271,9 @@ impl Run {
             a.riposte = 80;
             a.way = if wish.len2() > 0.1 { wish.unit() } else { look };
             self.cues.push(Cue::Dash);
+            self.cast_shadow();
         }
+        let a = &mut self.arm;
         let busy = match a.act {
             Act::Wind if self.hero.class == Class::Hammer => 0.55,
             Act::Wind | Act::Swing => 0.8,
@@ -283,7 +291,7 @@ impl Run {
             self.me.v.x += (to.x - self.me.v.x) * grip;
             self.me.v.z += (to.z - self.me.v.z) * grip;
         }
-        let mut gravity = GRAVITY;
+        let mut gravity = self.falls();
         if self.me.wet > 0.35 {
             gravity *= 0.25;
             self.me.v.y *= 0.93;
@@ -350,6 +358,7 @@ impl Run {
         let used = if self.hero.class == Class::Staff { 0.4 } else { 1.0 };
         let sour = if self.hero.fit(Mod::Caustic) > 0 { 0.4 } else { 1.0 };
         let k = sting(self.depth).sqrt() * ward * used;
+        let cold = self.hero.owns(Relic::Salamander);
         let (mut fire, mut acid) = (0, 0);
         for y in 0..5 {
             for (x, z) in [(0.0, 0.0), (0.9, 0.9), (-0.9, 0.9), (0.9, -0.9), (-0.9, -0.9)] {
@@ -363,14 +372,14 @@ impl Run {
         let every = self.tick % 20 == 0;
         if self.me.liquid == LAVA {
             self.me.v.y = self.me.v.y.max(-8.0);
-            self.arm.burn = 90;
+            self.arm.burn = if cold { 0 } else { 90 };
             self.arm.web = 0;
-            if every {
+            if every && !cold {
                 self.sear(5.5 * k, "LAVA");
             }
         } else if self.me.wet > 0.3 {
             self.arm.burn = 0;
-        } else if fire > 1 && self.arm.dash == 0 {
+        } else if fire > 1 && self.arm.dash == 0 && !cold {
             self.arm.burn = self.arm.burn.max(45);
         }
         if acid > 1 && every {
@@ -410,7 +419,8 @@ impl Run {
         if self.phase != Phase::Play || self.arm.safe > 0 || self.arm.dash > 3 || harm <= 0.0 {
             return false;
         }
-        let harm = harm * worth::ARMOUR.powi(self.hero.has(Boon::Armour)) * (1.0 + crate::stalls::CURSE * self.hero.curses as f32);
+        let harm = harm * self.layer.twist.foes().1 * worth::ARMOUR.powi(self.hero.has(Boon::Armour)) * (1.0 + crate::stalls::CURSE * self.hero.curses as f32);
+        let harm = self.ward_off(harm);
         self.arm.safe = (worth::SAFE + worth::GHOST * self.hero.has(Boon::Ghost)) as u32;
         self.arm.flash = 14;
         self.shake += (harm * 0.09).min(2.5);
@@ -440,7 +450,7 @@ impl Run {
         self.cue(Cue::Died);
         let fig = figure::hero(self.hero.class);
         let pose = self.stance();
-        self.come_apart(&fig, &pose, self.me.v * 0.7);
+        self.come_apart(&fig, &pose, self.me.v * 0.7, false);
     }
 
     // ------------------------------------------------------------------ weapons
@@ -706,6 +716,7 @@ impl Run {
         if press && self.arm.cool == 0 && self.arm.special == 0 {
             self.arm.cool = self.hero.cooldown();
             self.arm.been.clear();
+            self.bleed_for_special();
             let harm = self.might();
             let d = self.way();
             match class {
