@@ -284,7 +284,7 @@ impl Hud {
             }
         }
         // Whoever is talking has said how to answer.
-        if let Some(u) = r.reach().filter(|u| !matches!(u, Use::Folk(k) if r.folk.said.as_ref().is_some_and(|s| s.who == *k))) {
+        if let Some(u) = r.reach().filter(|_| r.phase == Phase::Play && r.fallen().is_none()).filter(|u| !matches!(u, Use::Folk(k) if r.folk.said.as_ref().is_some_and(|s| s.who == *k))) {
             let s = match u {
                 Use::Folk(k) => format!("E: TALK TO {}", crate::folk::NAMES[k]),
                 Use::Chest(_) => "E: OPEN".to_string(),
@@ -447,6 +447,7 @@ impl Hud {
             let (x, y) = to(r.layer.exit);
             circ(x, y, 3, if r.sealed { 0xC890FFFF } else { 0xFFFFFFFF });
         }
+        others(r, |p| ((p.y > FLOORS[1] as f32 - 8.0) == up).then(|| to(p)));
         let (mx, my) = to(r.me.p);
         let d = V3::looking(r.yaw, 0.0);
         let at = |a: V3| [mx + a.x.round() as i32, my + a.z.round() as i32];
@@ -488,6 +489,7 @@ impl Hud {
             let (a, b) = to(d.p.x, d.p.z);
             circ(a, b, 3, hex(if tick % 40 < 28 { GOLD } else { PAPER }));
         }
+        others(r, |p| Some(to(p.x, p.z)));
         let (mx, my) = to(r.me.p.x, r.me.p.z);
         let d = V3::looking(r.yaw, 0.0);
         let at = |a: V3| [mx + a.x.round() as i32, my + a.z.round() as i32];
@@ -869,4 +871,65 @@ pub fn class_card(n: usize) -> Area {
 }
 pub fn boon_card(n: usize) -> Area {
     (44 + n as i32 * 132, 68, 128, 142)
+}
+
+// ------------------------------------------------------------ with others about
+
+/// Where the others are on a map.
+fn others(r: &Run, at: impl Fn(V3) -> Option<(i32, i32)>) {
+    for t in r.turns() {
+        if let (Some(o), Some((x, y))) = (r.waits(t), at(r.body(t).p)) {
+            rectfill(x - 2, y - 2, 4, 4, 0x000000A0);
+            rectfill(x - 1, y - 1, 2, 2, hex(crate::together::SEAT[o.seat]));
+        }
+    }
+}
+
+/// A line in the list of who plays.
+pub fn roll(name: &str, class: &str, level: u32, x: i32, y: i32, part: f32, rgb: u32, up: bool, own: bool) {
+    let end = small(name, x, y, rgb);
+    if !up {
+        small("DOWN", end + 4, y, RED);
+        return;
+    }
+    bar(x + 12, y + 1, 34, 3, part, rgb);
+    small(&format!("{class} {level}{}", if own { ", YOU" } else { "" }), x + 51, y, DIM);
+}
+
+/// Over somebody's head: who that is, how they fare, or how far along they are
+/// with being raised.
+pub fn name(s: &str, x: i32, y: i32, part: f32, help: f32, rgb: u32, up: bool) {
+    small_mid(s, x, y - 8, if up { rgb } else { RED });
+    if up {
+        bar(x - 9, y, 18, 1, part, rgb);
+    } else if help > 0.0 {
+        bar(x - 16, y + 1, 32, 3, help, GOLD);
+    }
+}
+
+/// Which way somebody is who isn't on the screen.
+pub fn aside(s: &str, right: bool, y: i32, rgb: u32) {
+    let (x, w) = if right { (W - 11, 5) } else { (11, -5) };
+    polyfill(&[[x, y - 3], [x + w, y], [x, y + 3]], hexa(rgb, 200));
+    if right { small_right(s, x - 4, y - 2, rgb) } else { small(s, x + 5, y - 2, rgb); }
+}
+
+pub fn down(help: f32, rgb: u32) {
+    big("YOU ARE DOWN", W / 2, 60, 2, RED);
+    small_mid(if help > 0.0 { "SOMEBODY HOLDS ON TO YOU" } else { "A FRIEND CAN BRING YOU BACK: THEY HOLD E NEXT TO YOU" }, W / 2, 82, PAPER);
+    if help > 0.0 {
+        bar(W / 2 - 50, 94, 100, 5, help, rgb);
+    }
+}
+
+pub fn hold_on(s: &str, help: f32, rgb: u32) {
+    small_mid(s, W / 2, H / 2 + 34, rgb);
+    if help > 0.0 {
+        bar(W / 2 - 40, H / 2 + 44, 80, 4, help, GOLD);
+    }
+}
+
+/// What a guest reads when it is over.
+pub fn await_host(y: i32) {
+    small_mid("P1 DECIDES WHAT COMES NEXT", W / 2, y, GOLD);
 }

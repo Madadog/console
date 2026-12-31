@@ -59,6 +59,9 @@ pub mod sys {
         pub fn net_read(seat: i32, ptr: *mut u8, cap: i32) -> i32;
         pub fn net_pending() -> i32;
         pub fn net_spare() -> i32;
+        pub fn net_hand(kind: i32, ptr: *const u8, len: i32);
+        pub fn net_take(ptr: *mut u8, cap: i32) -> i32;
+        pub fn net_ready();
         pub fn net_check(hash: i32);
 
         pub fn cls(c: u32);
@@ -369,6 +372,27 @@ pub mod net {
     /// Whether others may join, and be here at all: say so in every `update`.
     /// While this is false, everyone who came waits and the cart plays alone.
     pub fn open(yes: bool) { unsafe { sys::net_open(yes as i32) } }
+    /// The same, for a cart whose memory is too large to be copied to whoever
+    /// joins. It says with [`place`] what they should get ready, and hands over
+    /// the rest with [`hand`] when it is [`WANTED`].
+    pub fn open_light(yes: bool) { unsafe { sys::net_open(if yes { 2 } else { 0 }) } }
+    /// In [`seats`]: somebody waits to go on from here. In this very frame
+    /// everyone's game has to come to be just what the bytes given to [`hand`]
+    /// make of it. If that can't be now, do nothing, and it is asked for again.
+    pub const WANTED: u32 = 1 << 9;
+    /// Whoever comes from now on should get this ready first. Seat 0 only, and
+    /// again whenever it changes.
+    pub fn place(data: &[u8]) { unsafe { sys::net_hand(0, data.as_ptr(), data.len() as i32) } }
+    /// All that someone who has the place ready needs to go on from here. Only
+    /// seat 0's counts.
+    pub fn hand(data: &[u8]) { unsafe { sys::net_hand(1, data.as_ptr(), data.len() as i32) } }
+    /// What came from [`place`] or [`hand`] on another computer, if anything: look
+    /// in every `update`, while [`seats`] is 0. Say [`ready`] once it is done. If it
+    /// is longer than `buf`, only its length is returned, and it is there again.
+    pub fn take(buf: &mut [u8]) -> usize { unsafe { sys::net_take(buf.as_mut_ptr(), buf.len() as i32) }.max(0) as usize }
+    /// What was taken last is done. After a [`hand`], the next `update` is the
+    /// first that everyone shares.
+    pub fn ready() { unsafe { sys::net_ready() } }
     /// Who is here, one bit for each seat, or 0 while playing alone. Seat 0 is
     /// whoever's game it is.
     pub fn seats() -> u32 { unsafe { sys::net_seats() as u32 } }
@@ -393,7 +417,7 @@ pub mod net {
     /// Only for what is shown here.
     pub fn spare() -> i32 { unsafe { sys::net_spare() } }
     /// A number made of the state that is shared, every now and then: whoever
-    /// has another one than seat 0 gets a new copy of the memory.
+    /// has another one than seat 0 gets a new copy.
     pub fn check(hash: u32) { unsafe { sys::net_check(hash as i32) } }
 }
 

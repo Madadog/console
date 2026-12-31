@@ -121,18 +121,20 @@ impl Run {
         }
         if let Some(s) = &mut self.folk.said {
             s.t += 1;
-            let me = self.me.p;
-            let gone = self.folk.there.iter().find(|v| v.who == s.who).is_none_or(|v| v.inside || (v.a.p - me).len() > LEAVES);
-            if gone || s.t > s.long() {
+            let (who, over) = (s.who, s.t > s.long());
+            let gone = self.folk.there.iter().find(|v| v.who == who).is_none_or(|v| v.inside || self.off_all(v.a.p) > LEAVES);
+            if gone || over {
                 self.hush();
             }
         }
         self.look_over();
         for k in 0..self.folk.there.len() {
             let mut v = self.folk.there[k];
+            self.face_near(v.a.p);
             self.live(&mut v, night);
             self.folk.there[k] = v;
         }
+        self.face_lead();
     }
 
     /// Ends a talk. A job that was not taken is off the board.

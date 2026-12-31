@@ -344,17 +344,23 @@ impl Run {
 
     /// What lies about is drawn to whoever comes near.
     pub fn drops_fall(&mut self) {
-        let me = self.me.mid();
-        let full = self.hero.hp >= self.hero.most();
         let falls = self.falls();
-        let drawn = self.hero.owns(Relic::Lodestone);
-        let (far, w) = (26.0 + self.pulls(), &self.site.w);
+        // Everyone who could have it: from how far, coins from how much further,
+        // and whether hearts are no use to them.
+        let mut all = Vec::new();
+        self.each(|r| {
+            if r.is_up(r.turn()) {
+                all.push((r.party.seat, r.me.mid(), 26.0 + r.pulls(), if r.hero.owns(Relic::Lodestone) { DRAWN } else { 0.0 }, r.hero.hp >= r.hero.most()));
+            }
+        });
+        let w = &self.site.w;
         let mut got = Vec::new();
         self.drops.retain_mut(|d| {
             d.age += 1;
-            let to = me - d.p;
-            let wanted = d.age > 24 && !(matches!(d.what, Loot::Heart | Loot::Morsel) && full);
-            if wanted && to.len() < if drawn && matches!(d.what, Loot::Coins(_)) { far + DRAWN } else { far } {
+            let (food, coin) = (matches!(d.what, Loot::Heart | Loot::Morsel), matches!(d.what, Loot::Coins(_)));
+            let to = all.iter().filter(|a| d.age > 24 && !(food && a.4)).map(|a| (a.0, a.1 - d.p, a.2 + if coin { a.3 } else { 0.0 })).min_by(|a, b| a.1.len2().total_cmp(&b.1.len2()));
+            let (seat, to, far) = to.unwrap_or((0, V3::UP * 1e6, 0.0));
+            if to.len() < far {
                 d.v = to.unit() * 95.0;
             } else {
                 d.v.y -= falls * DT;
@@ -365,14 +371,15 @@ impl Run {
             } else {
                 d.p = p;
             }
-            if wanted && to.len() < 7.0 {
-                got.push(d.what);
+            if to.len() < 7.0 {
+                got.push((seat, d.what));
                 return false;
             }
             // Mods stay; one shouldn't lose those by being slow.
             (d.lies || d.age < 3600 || matches!(d.what, Loot::Mod(_))) && d.p.y > -10.0
         });
-        for g in got {
+        for (seat, g) in got {
+            self.face_seat(seat);
             match g {
                 Loot::Heart => self.heal(self.hero.most() * 0.12),
                 Loot::Morsel => self.heal(10.0),
@@ -388,5 +395,6 @@ impl Run {
                 Loot::Mod(m) => self.fit(m),
             }
         }
+        self.face_lead();
     }
 }

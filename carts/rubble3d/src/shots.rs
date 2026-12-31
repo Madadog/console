@@ -40,6 +40,8 @@ pub struct Shot {
     pub v: V3,
     pub kind: Shell,
     pub mine: bool,
+    /// In which seat whoever let it fly is.
+    pub by: usize,
     pub harm: f32,
     pub age: u32,
     /// An arrow that went through a flame.
@@ -88,13 +90,17 @@ impl Run {
             Shell::Web | Shell::Orb => 2.4,
             _ => 1.6,
         };
-        self.shots.push(Shot { p, v, kind, mine, harm, age: 0, lit: false, hit: Vec::new(), stuck: None, keep: 0.0, lasts: kind.lasts(), wide });
+        self.shots.push(Shot { p, v, kind, mine, by: self.party.seat, harm, age: 0, lit: false, hit: Vec::new(), stuck: None, keep: 0.0, lasts: kind.lasts(), wide });
         self.cue(Cue::Shoot(p, kind));
     }
 
     pub fn shots_fly(&mut self) {
         let mut all = std::mem::take(&mut self.shots);
-        all.retain_mut(|s| self.flies(s));
+        all.retain_mut(|s| {
+            if s.mine { self.face_seat(s.by) } else { self.face_near(s.p) }
+            self.flies(s)
+        });
+        self.face_lead();
         self.shots.append(&mut all);
         let n = self.shots.len();
         if n > 160 {

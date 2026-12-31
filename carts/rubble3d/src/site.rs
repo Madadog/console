@@ -29,6 +29,8 @@ pub struct Boom {
     pub r: f32,
     pub harm: f32,
     pub mine: bool,
+    /// In which seat whoever set it off is.
+    pub by: u8,
     pub wait: u32,
 }
 
@@ -51,6 +53,8 @@ pub struct Site {
     shoves: Vec<Shove>,
     pub rng: Rng,
     turn: usize,
+    /// Whose turn it is, by seat.
+    pub by: u8,
 }
 
 /// How fast a piece of this stuff may be stopped before it breaks.
@@ -68,11 +72,11 @@ fn tough(m: Mat) -> f32 {
 
 impl Site {
     pub fn new(w: Cells, seed: u64) -> Site {
-        Site { w, bodies: Bodies::default(), crumbs: Vec::new(), booms: Vec::new(), stirs: Vec::new(), shoves: Vec::new(), rng: Rng::new(seed), turn: 0 }
+        Site { w, bodies: Bodies::default(), crumbs: Vec::new(), booms: Vec::new(), stirs: Vec::new(), shoves: Vec::new(), rng: Rng::new(seed), turn: 0, by: 0 }
     }
 
     pub fn boom(&mut self, p: V3, r: f32, harm: f32, mine: bool, wait: u32) {
-        self.booms.push(Boom { p, r, harm, mine, wait });
+        self.booms.push(Boom { p, r, harm, mine, by: self.by, wait });
     }
 
     /// Whatever comes loose around here in the next few ticks flies off with `v`,

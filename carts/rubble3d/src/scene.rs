@@ -370,6 +370,12 @@ impl Scene {
         }
     }
 
+    /// The run was put down and taken up again: the world looks as it did, but
+    /// for what is marked, and nothing in it has the same number.
+    pub fn again(&mut self) {
+        self.bodies.clear();
+    }
+
     pub fn reset(&mut self, r: &Run) {
         self.look = r.above().then(|| Look::of(r));
         self.lit = if r.above() { d3::DAYLIT } else { 0 };
@@ -798,7 +804,8 @@ impl Scene {
         colour(c * (0.72 / most.max(0.72)), day as u32)
     }
 
-    pub fn draw(&mut self, r: &Run) {
+    /// By whose turn it is.
+    pub fn draw(&mut self, r: &mut Run) {
         self.look = r.above().then(|| Look::of(r));
         let (mut fog, mut near) = (mix(biome(r.depth, r.seed).fog, 0, 0.35), 110.0);
         if let Some(l) = &self.look {
@@ -876,6 +883,17 @@ impl Scene {
         }
         self.beyond.draw(self.lit);
         self.folk(r, &seen);
+        self.stamps.clear();
+        self.haze.clear();
+        self.soft.clear();
+        let mine = r.turn();
+        for t in r.turns() {
+            r.face(t);
+            if t == mine || seen(r.me.mid(), 40.0) {
+                self.player(r, t == mine);
+            }
+        }
+        r.face(mine);
         self.things(r);
         self.little(r);
         for &(_, k) in near.iter().rev() {
@@ -992,7 +1010,12 @@ impl Scene {
         for s in r.stalls.iter().filter(|s| !s.used) {
             all.push((far(s.p) + 20.0, s.p + V3::UP * 16.0 + V3::looking(turned(s.p), 0.0) * 12.0, mix(s.kind.rgb(), 0xFFFFFF, 0.5), 1.2, 40.0));
         }
-        for q in &r.tricks.rifts {
+        for t in r.turns().filter(|&t| t != r.turn() && r.is_up(t)) {
+            // Each has a lantern of their own.
+            let p = r.body(t).p + V3::UP * 15.0;
+            all.push((far(p) - 20.0, p, 0xFFD8A0, 1.5 * flick * dark, 90.0));
+        }
+        for q in r.tricks.rifts.iter().chain(r.party.rest.iter().flat_map(|o| &o.tricks.rifts)) {
             all.push((far(q.p) - 30.0, q.p, 0xA060FF, 5.0 + (self.tick as f32 * 0.7).sin(), 60.0));
         }
         all.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -1072,6 +1095,19 @@ impl Scene {
                 cast.parts[k].draw_at(&[place(&m, at, rgba)], self.lit);
             }
         }
+    }
+
+    /// Whoever's turn it is, and what belongs to them.
+    fn player(&mut self, r: &Run, mine: bool) {
+        self.swings(r);
+        self.strings(r);
+        if r.hero.class == Class::Flail && !(r.first && mine && r.tricks.ball.way == Swung::Rest) && !matches!(r.phase, Phase::Dead(_)) {
+            self.ball.draw_at(&[place(&along(V3::looking(r.tricks.ball.turn, 0.4), if r.tricks.ball.way == Swung::Rest { 0.8 } else { 1.0 }), self.ball_at(r), self.shade(r.me.mid()))], self.lit);
+        }
+        if let Some(l) = &r.tricks.lance {
+            // `p` is where its point is.
+            self.lance.draw_at(&[place(&along(l.d, 1.0), l.p - l.d * 5.0, self.shade(l.p - l.d * 8.0))], self.lit);
+        }
         if let Some(d) = &r.tricks.decoy {
             // Somebody very like the player, but of straw.
             let mut q = crate::figure::Pose::at(d.a.p, d.yaw);
@@ -1089,7 +1125,7 @@ impl Scene {
             return;
         }
         let cast = &self.heroes[r.hero.class as usize];
-        let close = r.first;
+        let close = r.first && mine;
         if !close && (self.eye - r.head()).len() < 11.0 {
             return;
         }
@@ -1169,13 +1205,6 @@ impl Scene {
             }
         }
         self.flask.draw_at(&flasks, self.lit);
-        if r.hero.class == Class::Flail && !(r.first && r.tricks.ball.way == Swung::Rest) {
-            self.ball.draw_at(&[place(&along(V3::looking(r.tricks.ball.turn, 0.4), if r.tricks.ball.way == Swung::Rest { 0.8 } else { 1.0 }), self.ball_at(r), self.shade(r.me.mid()))], self.lit);
-        }
-        if let Some(l) = &r.tricks.lance {
-            // `p` is where its point is.
-            self.lance.draw_at(&[place(&along(l.d, 1.0), l.p - l.d * 5.0, self.shade(l.p - l.d * 8.0))], self.lit);
-        }
         self.arrow.draw_at(&arrows, self.lit);
         self.bomb.draw_at(&bombs, self.lit);
         self.bone.draw_at(&bones, self.lit);
@@ -1242,9 +1271,25 @@ impl Scene {
         }
     }
 
+    /// What somebody's flail and grapple hang from, and the web on them.
+    fn strings(&mut self, r: &Run) {
+        let side = V3::looking(r.yaw + std::f32::consts::FRAC_PI_2, 0.0);
+        if r.hero.class == Class::Flail && !(r.first && r.tricks.ball.way == Swung::Rest) && !matches!(r.phase, Phase::Dead(_)) {
+            let hand = r.me.p + side * 4.0 + V3::UP * if r.tricks.ball.way == Swung::Spin { 16.0 } else { 9.0 };
+            self.string(hand, self.ball_at(r), 0x8890A0, if r.tricks.ball.way == Swung::Rest { 0.5 } else { 0.0 });
+        }
+        if let Some(h) = &r.tricks.hook {
+            self.string(r.me.p + side * 3.5 + V3::UP * 9.0, h.p, 0xA8B0C0, 0.0);
+        }
+        if r.arm.web > 0 {
+            for k in 0..10 {
+                let a = k as f32 * 0.63;
+                self.stamps.push(Stamp::new(v(r.me.p + v3(a.cos() * 3.6, 2.0 + (k * 7 % 10) as f32, a.sin() * 3.6)), 0.4, 0xE8E8F0FF));
+            }
+        }
+    }
+
     fn little(&mut self, r: &Run) {
-        self.stamps.clear();
-        self.haze.clear();
         for b in &self.chips {
             let lit = b.rgb & 0xFF0000 == 0xFF0000;
             let rgba = if lit { b.rgb << 8 | 255 } else { colour(rgb3(b.rgb) * 0.75, 255) };
@@ -1273,14 +1318,6 @@ impl Scene {
                 METHANE => self.haze.push(Stamp::new(v(p), 0.9, 0x90C06018)),
                 _ => {}
             }
-        }
-        let side = V3::looking(r.yaw + std::f32::consts::FRAC_PI_2, 0.0);
-        if r.hero.class == Class::Flail && !(r.first && r.tricks.ball.way == Swung::Rest) {
-            let hand = r.me.p + side * 4.0 + V3::UP * if r.tricks.ball.way == Swung::Spin { 16.0 } else { 9.0 };
-            self.string(hand, self.ball_at(r), 0x8890A0, if r.tricks.ball.way == Swung::Rest { 0.5 } else { 0.0 });
-        }
-        if let Some(h) = &r.tricks.hook {
-            self.string(r.me.p + side * 3.5 + V3::UP * 9.0, h.p, 0xA8B0C0, 0.0);
         }
         for f in r.folk.there.iter().filter(|f| f.up > 0.0 && !f.inside) {
             // Two rails and the rungs between them.
@@ -1338,12 +1375,6 @@ impl Scene {
             if f.kind == Kind::Crow && f.load > 0 {
                 self.stamps.push(Stamp::new(v(f.a.p + f.ahead() * 3.5 + V3::UP), 0.8, 0xFFD35AFF));
             }
-            if r.arm.web > 0 && f.id == r.foes[0].id {
-                for k in 0..10 {
-                    let a = k as f32 * 0.63;
-                    self.stamps.push(Stamp::new(v(r.me.p + v3(a.cos() * 3.6, 2.0 + (k * 7 % 10) as f32, a.sin() * 3.6)), 0.4, 0xE8E8F0FF));
-                }
-            }
         }
         d3::shapes(&d3::CUBE, &self.stamps, d3::UNLIT);
         d3::shapes(&d3::CUBE, &self.haze, d3::GHOST | d3::UNLIT);
@@ -1373,13 +1404,15 @@ impl Scene {
         }
     }
 
-    fn see_through(&mut self, r: &Run) {
+    /// What somebody's blow leaves in the air, and their wisps and rifts.
+    fn swings(&mut self, r: &Run) {
         let mut o = std::mem::take(&mut self.soft);
-        o.clear();
         let (right, up) = (self.right, self.up);
         let glow = art::soft(art::GLOW);
         let s = r.hero.class.stats();
-        if r.arm.act == Act::Swing || r.arm.act == Act::Recover && r.arm.t < 5 {
+        if matches!(r.phase, Phase::Dead(_)) {
+            // Nothing any more.
+        } else if r.arm.act == Act::Swing || r.arm.act == Act::Recover && r.arm.t < 5 {
             let k = if r.arm.act == Act::Swing { (r.arm.t as f32 / s.swing as f32).min(1.0) } else { 1.0 };
             let fade = if r.arm.act == Act::Swing { 0.75 } else { 0.75 - r.arm.t as f32 * 0.15 };
             let d = V3::looking(r.yaw, r.pitch);
@@ -1407,6 +1440,24 @@ impl Scene {
                 Scene::arc(&mut o, p, d, across, (-s.arc * 1.2, -s.arc * 1.2 + s.arc * 2.4 * k), (far * 0.45, far), rgb, fade);
             }
         }
+        for w in &r.wonders.wisps {
+            Scene::card(&mut o, w.p, right * 5.0, up * 5.0, glow, 64.0, 0x90C8FFD0);
+            Scene::card(&mut o, w.p, right * 2.0, up * 2.0, glow, 64.0, 0xFFFFFFF0);
+        }
+        for q in &r.tricks.rifts {
+            let k = 6.0 + 12.0 * (q.t as f32 / crate::tricks::PULL as f32);
+            Scene::card(&mut o, q.p, right * k, up * k, art::soft(art::RING), 64.0, 0xA060FFD0);
+            Scene::card(&mut o, q.p, right * 6.0, up * 6.0, glow, 64.0, 0x301050FF);
+            Scene::card(&mut o, q.p, right * 11.0, up * 11.0, glow, 64.0, 0xC090FF90);
+        }
+        self.soft = o;
+    }
+
+    /// Pictures that turn to the eye.
+    fn see_through(&mut self, r: &Run) {
+        let mut o = std::mem::take(&mut self.soft);
+        let (right, up) = (self.right, self.up);
+        let glow = art::soft(art::GLOW);
         for f in &r.foes {
             let to = V3::looking(f.yaw, 0.0);
             if let State::Do(m @ (Move::Hit | Move::Cut(_) | Move::Slash(_) | Move::Stab(_))) = f.state {
@@ -1496,16 +1547,6 @@ impl Scene {
         for s in r.stalls.iter().filter(|s| !s.used) {
             let k = 15.0 + (self.tick as f32 * 0.05 + s.p.x).sin() * 2.0;
             Scene::card(&mut o, s.p + V3::UP * 9.0, right * k, up * k, glow, 64.0, s.kind.rgb() << 8 | 56);
-        }
-        for w in &r.wonders.wisps {
-            Scene::card(&mut o, w.p, right * 5.0, up * 5.0, glow, 64.0, 0x90C8FFD0);
-            Scene::card(&mut o, w.p, right * 2.0, up * 2.0, glow, 64.0, 0xFFFFFFF0);
-        }
-        for q in &r.tricks.rifts {
-            let k = 6.0 + 12.0 * (q.t as f32 / crate::tricks::PULL as f32);
-            Scene::card(&mut o, q.p, right * k, up * k, art::soft(art::RING), 64.0, 0xA060FFD0);
-            Scene::card(&mut o, q.p, right * 6.0, up * 6.0, glow, 64.0, 0x301050FF);
-            Scene::card(&mut o, q.p, right * 11.0, up * 11.0, glow, 64.0, 0xC090FF90);
         }
         if let Some(l) = &self.look {
             let mut bits = Vec::new();

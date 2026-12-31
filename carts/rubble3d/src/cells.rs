@@ -171,6 +171,14 @@ pub struct Cells {
     pub scars: crate::keep::Scars,
 }
 
+/// See `Cells::cast_off`.
+pub struct Cast {
+    awake: Vec<u8>,
+    changes: Vec<u32>,
+    rng: u32,
+    flames: Vec<(u32, u8)>,
+}
+
 impl Grid for Cells {
     fn get(&self, c: Cell) -> Mat {
         if inside(c) { self.mat[index(c)] } else if c[1] < 0 { AIR } else { BEDROCK }
@@ -322,6 +330,42 @@ impl Cells {
         self.moved += 1;
         self.stir(i, seen);
         self.stir(j, seen);
+    }
+
+    /// What it takes to put the world back to how it is now, but for the cells:
+    /// those are in `scars`.
+    pub fn cast_off(&self) -> Cast {
+        let mut flames = Vec::new();
+        for k in (0..CHUNKS).filter(|&k| self.awake[k] > 0) {
+            let c = chunk_at(k);
+            for n in 0..4096 {
+                let i = index([c[0] + n % 16, c[1] + n / 256, c[2] + n / 16 % 16]);
+                if matches!(self.mat[i], FIRE | EMBER | SMOKE | STEAM) {
+                    flames.push((i as u32, self.aux[i] & 127));
+                }
+            }
+        }
+        Cast { awake: self.awake.clone(), changes: self.changes.clone(), rng: self.rng, flames }
+    }
+
+    /// As if nothing had ever happened here. False if too much did.
+    pub fn recast(&mut self, c: &Cast) -> bool {
+        if self.scars.too_many() {
+            return false;
+        }
+        let mut scars = std::mem::take(&mut self.scars);
+        scars.undo(&mut self.mat, |k| self.dirty[k] = true);
+        self.aux.fill(0);
+        for &(i, life) in &c.flames {
+            self.aux[i as usize] = life;
+        }
+        self.awake.clone_from(&c.awake);
+        self.changes.clone_from(&c.changes);
+        (self.odd, self.rng, self.riches, self.vein, self.moved) = (0, c.rng, 0, V3::ZERO, 0);
+        self.gas.clear();
+        self.loose.clear();
+        self.lit.clear();
+        true
     }
 
     /// One step of everything that moves.

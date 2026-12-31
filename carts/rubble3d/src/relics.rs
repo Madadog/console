@@ -143,7 +143,7 @@ impl Run {
 
     /// Whether foes and what they shoot skip this tick.
     pub fn lags(&self) -> bool {
-        self.wonders.slow > 0 && self.tick % 3 != 0
+        self.tick % 3 != 0 && (self.wonders.slow > 0 || self.party.rest.iter().any(|o| o.wonders.slow > 0))
     }
 
     /// Before the player moves: what lies underfoot, in the way, and around.

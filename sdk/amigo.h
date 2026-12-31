@@ -42,6 +42,9 @@ AMIGO_IMPORT(net_send)   int32_t net_send(const void *data, int32_t len);
 AMIGO_IMPORT(net_read)   int32_t net_read(int32_t seat, void *buf, int32_t cap);
 AMIGO_IMPORT(net_pending) int32_t net_pending(void);
 AMIGO_IMPORT(net_spare)  int32_t net_spare(void);
+AMIGO_IMPORT(net_hand)   void    net_hand(int32_t kind, const void *data, int32_t len);
+AMIGO_IMPORT(net_take)   int32_t net_take(void *buf, int32_t cap);
+AMIGO_IMPORT(net_ready)  void    net_ready(void);
 AMIGO_IMPORT(net_check)  void    net_check(int32_t hash);
 
 /* draw state */

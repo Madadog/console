@@ -533,7 +533,7 @@ impl Run {
         }
         self.arm.streak.push(360);
         if !raised {
-            self.learn(most.min(220.0) * (1.0 + 0.25 * (self.strong - 1) as f32) / toughness(self.strong).max(1.0));
+            self.all_learn(most.min(220.0) * (1.0 + 0.25 * (self.strong - 1) as f32) / toughness(self.strong).max(1.0));
             self.leave_behind(i, p);
         }
         if kind.boss() {
@@ -544,8 +544,11 @@ impl Run {
                     f.gone = true;
                 }
             }
-            self.shake += 4.0;
-            self.hero.owed += 1;
+            // Everybody has a boon for it.
+            self.each(|r| {
+                r.shake += 4.0;
+                r.hero.owed += 1;
+            });
             if kind == Kind::King && self.depth == LAST {
                 self.phase = Phase::Won(0);
             }
@@ -577,7 +580,7 @@ impl Run {
         }
     }
 
-    fn learn(&mut self, xp: f32) {
+    pub(crate) fn learn(&mut self, xp: f32) {
         self.hero.xp += xp * (1.0 + worth::SCHOLAR * self.hero.boon(Boon::Scholar));
         while self.hero.xp >= need(self.hero.level) {
             self.hero.xp -= need(self.hero.level);
@@ -625,6 +628,7 @@ impl Run {
         // another but by what falls, burns or goes off.
         let mut roused = Vec::new();
         for f in &mut all {
+            self.face_near(f.a.mid());
             if self.acts(f, &places) {
                 roused.push(f.id);
             }
@@ -637,6 +641,7 @@ impl Run {
                 self.cues.push(Cue::Burst(f.a.mid(), 6.0, 0x60F090));
             }
         }
+        self.face_lead();
         all.append(&mut self.fresh);
         self.foes = all;
         self.fed();
@@ -651,6 +656,7 @@ impl Run {
             }
         }
         self.suffering();
+        self.face_lead();
         self.foes.retain(|f| !f.gone);
         self.mind_dolls();
     }
@@ -679,6 +685,9 @@ impl Run {
                 f.burn = f.burn.saturating_sub(1);
                 continue;
             }
+            let at = f.a.mid();
+            self.face_near(at);
+            let f = &mut self.foes[i];
             let hot = f.kind.immune(Effect::Burn) || f.elite == Some(Elite::Molten);
             let imp = matches!(f.kind, Kind::Imp | Kind::Smelter);
             let mut harm = 0.0;

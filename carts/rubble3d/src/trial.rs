@@ -95,7 +95,7 @@ impl Run {
     pub(crate) fn run_trial(&mut self) {
         let Some(mut t) = self.trial.take() else { return };
         // Whoever breaks out and stays away has lost.
-        t.away = if t.room.holds(self.me.p) { 0 } else { t.away + 1 };
+        t.away = if self.bodies_up().any(|a| t.room.holds(a.p)) { 0 } else { t.away + 1 };
         if t.away == 20 {
             self.cue(Cue::Say("GO BACK, OR THE TRIAL IS LOST"));
         }

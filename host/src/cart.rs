@@ -758,6 +758,9 @@ fn register(l: &mut Linker<Console>) -> Result<(), Error> {
     con!(l, "net_read", |_c, _seat: i32, _ptr: i32, _cap: i32| 0);
     con!(l, "net_pending", |_c| 0);
     con!(l, "net_spare", |_c| 100);
+    con!(l, "net_hand", |_c, _kind: i32, _ptr: i32, _len: i32| ());
+    con!(l, "net_take", |_c, _ptr: i32, _cap: i32| 0);
+    con!(l, "net_ready", |_c| ());
     con!(l, "net_check", |_c, _hash: i32| ());
 
     // ---------------------------------------------------------- draw state

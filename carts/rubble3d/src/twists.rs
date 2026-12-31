@@ -83,7 +83,7 @@ impl Run {
         if t < CALM - TREMOR {
             return;
         }
-        self.shake = self.shake.max(1.6);
+        self.each(|r| r.shake = r.shake.max(1.6));
         let me = self.me.p;
         if t == CALM - TREMOR {
             if self.tick < CALM {

@@ -216,10 +216,10 @@ impl Run {
         let p = middle(c);
         let by = |a: &crate::actor::Actor, side: f32, up: f32| (p.x - a.p.x).abs() < a.r + side && (p.z - a.p.z).abs() < a.r + side && p.y > a.p.y - 1.5 && p.y < a.p.y + a.h + up;
         let level = self.layer.plan.as_ref().map_or(0.0, |p| (p.lo[1] + DEEP) as f32);
-        if self.me.p.y < level - 4.0 && by(&self.me, 12.0, 60.0) {
+        if self.bodies_up().any(|a| a.p.y < level - 4.0 && by(a, 12.0, 60.0)) {
             return false;
         }
-        !by(&self.me, 1.5, 1.5) && !self.foes.iter().any(|f| by(&f.a, 1.5, 1.5)) && !self.folk.there.iter().any(|v| !v.inside && v.up == 0.0 && by(&v.a, 1.0, 1.0))
+        !self.bodies_up().any(|a| by(a, 1.5, 1.5)) && !self.foes.iter().any(|f| by(&f.a, 1.5, 1.5)) && !self.folk.there.iter().any(|v| !v.inside && v.up == 0.0 && by(&v.a, 1.0, 1.0))
     }
 
     /// Mends what is broken near a place, the closest cells first.
