@@ -100,6 +100,11 @@ pub enum Cue {
     Hiss(V3),
     /// Lightning struck here.
     Bolt(V3),
+    /// Somebody in the village speaks, or hammers at something.
+    Talk(usize, V3),
+    Hammer(V3),
+    /// A job is paid for.
+    Paid,
     /// A hand on the waystone.
     Stone,
     /// Something there is to say about a place.
@@ -206,6 +211,8 @@ pub struct Run {
     pub(crate) pack: Vec<(V3, u32)>,
     pub(crate) eaten: Vec<u32>,
     pub(crate) fallen: Vec<u32>,
+    /// The people of the village.
+    pub folk: crate::folk::Folk,
 }
 
 /// How much more health foes have at a depth, and how much harder they hit.
@@ -295,6 +302,7 @@ impl Run {
             pack: Vec::new(),
             eaten: Vec::new(),
             fallen: Vec::new(),
+            folk: Default::default(),
         };
         r.site.bodies.ease = 1.0 - r.layer.twist.falls();
         let (great, elite) = r.layer.twist.odds(odds(depth));
@@ -492,6 +500,8 @@ impl Run {
             self.foes_act();
         }
         self.wander();
+        self.mind_folk();
+        self.mind_jobs();
         self.shots_fly();
         if self.phase == Phase::Play {
             self.run_trial();
@@ -739,6 +749,9 @@ impl Run {
         if let Some(k) = self.chests.iter().position(|c| !c.1 && near(c.0, 13.0)) {
             return Some(Use::Chest(k));
         }
+        if let Some(who) = self.near_folk() {
+            return Some(Use::Folk(who));
+        }
         if let Some(k) = self.stalls.iter().position(|s| !s.used && near(s.p, 17.0) && (s.kind != StallKind::Trial || self.trial.is_none())) {
             return Some(Use::Stall(k));
         }
@@ -750,6 +763,7 @@ impl Run {
 
     fn open(&mut self, u: Use) {
         match u {
+            Use::Folk(who) => self.talk(who),
             Use::Chest(k) => {
                 self.chests[k].1 = true;
                 let p = self.chests[k].0;
@@ -826,6 +840,8 @@ impl Run {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Use {
+    /// Has a word with someone.
+    Folk(usize),
     Chest(usize),
     Stall(usize),
     Spring,

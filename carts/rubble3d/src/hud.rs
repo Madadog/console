@@ -283,8 +283,10 @@ impl Hud {
                 rectfill(W / 2 - 110 + 220 * k / 3, 20, 1, 6, 0x000000A0);
             }
         }
-        if let Some(u) = r.reach() {
+        // Whoever is talking has said how to answer.
+        if let Some(u) = r.reach().filter(|u| !matches!(u, Use::Folk(k) if r.folk.said.as_ref().is_some_and(|s| s.who == *k))) {
             let s = match u {
+                Use::Folk(k) => format!("E: TALK TO {}", crate::folk::NAMES[k]),
                 Use::Chest(_) => "E: OPEN".to_string(),
                 Use::Spring => "E: DRINK".to_string(),
                 Use::Stall(k) if r.stalls[k].kind == StallKind::Waystone && !r.lit => "E: WAKE THE WAYSTONE".into(),
@@ -294,6 +296,12 @@ impl Hud {
         }
         if map {
             self.map(r, W - 74, 8, 8, tick);
+        }
+        if let Some(s) = &r.folk.said {
+            self.speech(s);
+        }
+        if let Some((j, t)) = r.folk.news.filter(|n| n.1 < 260 && r.folk.said.is_none()) {
+            small_mid(&j.brief(), W / 2, 94, if j.is_done() { GOLD } else if t < 20 { 0xFFFFFF } else { 0xD8C8A0 });
         }
         self.banner();
         if let Some(cards) = &r.cards {
@@ -339,6 +347,38 @@ impl Hud {
         }
     }
 
+    /// What someone in the village says.
+    fn speech(&self, s: &crate::folk::Said) {
+        let mut lines = vec![String::new()];
+        for w in s.text.split(' ') {
+            let l = lines.last_mut().unwrap();
+            if l.len() + w.len() > 55 {
+                lines.push(w.to_string());
+            } else {
+                if !l.is_empty() {
+                    l.push(' ');
+                }
+                l.push_str(w);
+            }
+        }
+        let (w, h) = (236, 18 + lines.len() as i32 * 9);
+        let (x, y) = ((W - w) / 2, H - 46 - h);
+        rectfill(x, y, w, h, 0x16121EE0);
+        rectfill(x, y, w, 1, 0xC8A868FF);
+        rectfill(x, y + h - 1, w, 1, 0x6A5838FF);
+        small(crate::folk::NAMES[s.who], x + 8, y + 5, GOLD);
+        // Letter by letter, but not for long.
+        let mut left = s.t as usize * 2;
+        for (i, l) in lines.iter().enumerate() {
+            let n = left.min(l.len());
+            left -= n;
+            small(&l[..n], x + 8, y + 14 + i as i32 * 9, PAPER);
+        }
+        if s.deal.is_some() {
+            small_right("E: YES    WALK AWAY: NO", x + w - 8, y + 5, GOLD);
+        }
+    }
+
     /// Where the way down is.
     fn way(&self, r: &Run, scene: &Scene, tick: u32) {
         let to = r.layer.exit + V3::UP * 6.0;
@@ -366,7 +406,7 @@ impl Hud {
     /// Both storeys, the one the player is on brighter.
     fn map(&self, r: &Run, x: i32, y: i32, cell: i32, tick: u32) {
         if let Some(g) = &r.layer.ground {
-            return self.land_map(r, g, x, y, cell);
+            return self.land_map(r, g, x, y, cell, tick);
         }
         let up = r.me.p.y > FLOORS[1] as f32 - 8.0;
         let k = cell as f32 * 4.0 / NX as f32;
@@ -416,7 +456,7 @@ impl Hud {
     }
 
     /// The land from above, with what there is on it.
-    fn land_map(&self, r: &Run, g: &Ground, x: i32, y: i32, cell: i32) {
+    fn land_map(&self, r: &Run, g: &Ground, x: i32, y: i32, cell: i32, tick: u32) {
         let k = cell as f32 * 4.0 / NX as f32;
         let to = |a: f32, b: f32| (x + (a * k) as i32, y + (b * k) as i32);
         let (wide, tall) = to(NX as f32, NZ as f32);
@@ -442,6 +482,11 @@ impl Hud {
                 let (a, b) = to(p.x, p.z);
                 rectfill(a - 1, b - 1, 2, 2, hex(GOLD));
             }
+        }
+        for d in r.drops.iter().filter(|d| d.what == Loot::Keepsake) {
+            // What one was sent for, as well as they could describe the place.
+            let (a, b) = to(d.p.x, d.p.z);
+            circ(a, b, 3, hex(if tick % 40 < 28 { GOLD } else { PAPER }));
         }
         let (mx, my) = to(r.me.p.x, r.me.p.z);
         let d = V3::looking(r.yaw, 0.0);
@@ -606,6 +651,14 @@ impl Hud {
                 small(&comes_to(&m.ladder(r.hero.class), n), W - 80, y, PAPER);
                 y += 8;
             }
+        }
+        if r.hero.town.honed > 0 {
+            small_right("BRAM'S EDGE", W - 84, y, 0xE8C060);
+            small(&format!("+{:.0}%", r.hero.town.keen() * 100.0 - 100.0), W - 80, y, PAPER);
+            y += 8;
+        }
+        for (k, j) in r.hero.town.jobs.iter().flatten().enumerate() {
+            small(&j.brief(), 14, 146 + k as i32 * 8, if j.is_done() { GOLD } else { 0xD8C8A0 });
         }
         for k in RELICS.into_iter().filter(|&k| r.hero.owns(k)) {
             small_right(k.text().0, W - 84, y, k.rgb());

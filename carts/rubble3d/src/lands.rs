@@ -549,6 +549,9 @@ impl Making {
                 layer.foes.push((k, p));
             }
         }
+        if stone.what == Mark::Village {
+            layer.plan = Some(crate::mend::Plan::of(&w, [stone.x, stone.y, stone.z]));
+        }
         layer.ground = Some(g);
         (w, layer)
     }

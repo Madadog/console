@@ -14,6 +14,8 @@ pub enum Loot {
     Heart,
     /// Something to eat, from what one has hunted.
     Morsel,
+    /// What someone in the village lost.
+    Keepsake,
     Coins(u32),
     Tool(Tool),
     Mod(Mod),
@@ -374,6 +376,10 @@ impl Run {
             match g {
                 Loot::Heart => self.heal(self.hero.most() * 0.12),
                 Loot::Morsel => self.heal(10.0),
+                Loot::Keepsake => {
+                    self.found_it();
+                    self.cue(Cue::Coin);
+                }
                 Loot::Coins(n) => {
                     self.hero.gold += n;
                     self.cue(Cue::Coin);

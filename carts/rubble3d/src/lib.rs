@@ -42,6 +42,8 @@ pub mod twists;
 pub mod wilds;
 pub mod pelts;
 pub mod folk;
+pub mod mend;
+pub mod town;
 
 pub mod art;
 pub mod mesh;
@@ -69,6 +71,8 @@ mod tests_relics;
 mod tests_lands;
 #[cfg(test)]
 mod tests_wilds;
+#[cfg(test)]
+mod tests_town;
 
 #[cfg(target_arch = "wasm32")]
 mod cart {

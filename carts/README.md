@@ -999,13 +999,14 @@ fourteen of them tall, a crate is eight wide, and a layer has 720 by 320 by 480.
 
 | | |
 |---|---|
-| ![](../docs/rubble3d-village.png) | ![](../docs/rubble3d-peaks.png) |
+| ![](../docs/rubble3d-village.png) | ![](../docs/rubble3d-hester.png) |
+| ![](../docs/rubble3d-peaks.png) | ![](../docs/rubble3d-colossus.png) |
 | ![](../docs/rubble3d-wolves.png) | ![](../docs/rubble3d-troll.png) |
 | ![](../docs/rubble3d-hall.png) | ![](../docs/rubble3d-boulder.png) |
 | ![](../docs/rubble3d-caverns.png) | ![](../docs/rubble3d-court.png) |
 | ![](../docs/rubble3d-classes.png) | ![](../docs/rubble3d-cards.png) |
 | ![](../docs/rubble3d-foes.png) | ![](../docs/rubble3d-fungal.png) |
-| ![](../docs/rubble3d-garden.png) | ![](../docs/rubble3d-colossus.png) |
+| ![](../docs/rubble3d-garden.png) | |
 
 **Above ground.** A run begins in the village, in the Vale. It is one of seven lands that lie side by side: the Pale Peaks, the Barrows, Gloamwood,
 the Vale, the Mire, the Dunes and the Cinders. Walk off the east or west edge of one and you are in the next. Each land has a pit into the dungeon,
@@ -1013,6 +1014,10 @@ a waystone, and several places of its own, out of 30 in all, such as a watchtowe
 rises and sets, and lamps matter at night. Rain douses fires, thunderstorms set trees alight, and there is snow, ash, fog and wind.
 Waystones, one in each land and on each layer, take you to any other you have touched, and sell one draught each. What you broke, opened or killed stays that way, but
 holes you dug are filled in when you come back.
+
+Five people live in the village; `E` talks to them. Hester has jobs on her board, up to three at a time: beasts to bring down, a keeper to kill, a waystone to wake, a depth to reach or
+something lost to bring home, for gold, tools and mods. Bram sharpens your weapon, Tilda has broth, Osric and Pip know things. They hide from foes and from the night, and put the village back together,
+ladders and all, when somebody blows it up.
 
 Wolves surround you and leap when you look away, but keep from fire. Boars charge, and run their heads into walls. Crows fly off with your gold. Lurkers lie in
 the bog and pull you in with their tongues, skates swim through sand, and ash wisps go out in water. A troll's wounds close unless you burn it. The dead in the mounds rise at night, and go back unless
@@ -1076,7 +1081,7 @@ and broken gold pay coins. Every layer has an armory (a free mod), a pedlar, and
 pieces that came loose, `site.rs` runs the two together with blasts and finds what hangs on nothing. `gen.rs` makes a layer, and `atlas.rs`, `lands.rs` and `marks.rs` a land and what stands on it, a bit
 at a time, so that no frame takes too long, and in the memory of the layer before it. `actor.rs` is how anyone moves, `foes.rs`, `shots.rs` and `player.rs` how they fight,
 `kinds.rs` lists them all, `crew.rs`, `lords.rs` and `wilds.rs` hold the tricks of foes, bosses and beasts, `dens.rs`, `own.rs`, `machines.rs`, `twists.rs` and `rares.rs` what makes one layer unlike the next, `trial.rs` and `relics.rs` the trials and what they give, `arms.rs`, `ladder.rs` and `specials.rs` hold the numbers, `tricks.rs` what mods, specials and tools do, `stalls.rs` the cards and what lies about,
-`nav.rs` how they find the way, `run.rs` the rules, `realm.rs` what is remembered of each place, `sky.rs` and `airs.rs` the hours and the weather, and `bot.rs` plays. None of these call the console. `mesh.rs` turns chunks
+`nav.rs` how they find the way, `run.rs` the rules, `realm.rs` what is remembered of each place, `folk.rs`, `town.rs` and `mend.rs` the villagers, their jobs and their repairs, `sky.rs` and `airs.rs` the hours and the weather, and `bot.rs` plays. None of these call the console. `mesh.rs` turns chunks
 into triangles, `light.rs` works out the light that is painted on them, `figure.rs`, `cast.rs` and `pelts.rs` build everybody out of boxes, and `scene.rs` draws it all in GL mode,
 but for the rooms behind walls: it only goes on from a chunk to those that one can see through it.
 
