@@ -39,6 +39,7 @@ fn field(class: Class) -> Run {
     r.site = Site::new(plain(), 1);
     r.foes.clear();
     r.chests.clear();
+    r.stalls.clear();
     r.layer.shrine = None;
     r.me.p = v3(100.0, 10.0, 100.0);
     (r.yaw, r.pitch) = (0.0, 0.0);
@@ -209,14 +210,16 @@ fn light_falls_off() {
 }
 
 #[test]
-fn boons_say_what_they_do() {
-    for b in BOONS {
-        let (name, what, most) = b.text();
-        for n in 1..=most {
-            let s = b.comes_to(n);
-            assert!(s.len() < 24 && what.len() < 46 && s.is_ascii(), "{name}: {s}");
+fn cards_say_what_things_do() {
+    for class in CLASSES {
+        let of = BOONS.iter().map(|b| (b.text(), b.ladder(class), b.rank().1)).chain(MODS.iter().map(|m| (m.text(), m.ladder(class), MOD_MAX)));
+        for ((name, what), all, most) in of {
+            assert!(what.is_ascii() && what.len() < 60, "{name}");
+            for r in &all {
+                assert!(r.at.len() == most as usize && r.width() < 116, "{name}: {} {:?}", r.what, r.at);
+            }
+            assert!(most < 2 || all.iter().any(|r| r.at[0] != r.at[1]), "{name}");
         }
-        assert!(most < 2 || b.comes_to(1) != b.comes_to(2), "{name}");
     }
 }
 
@@ -244,7 +247,7 @@ fn a_bomb_opens_a_wall() {
     let mut r = field(Class::Pick);
     fill(&mut r.site.w, [60, 10, 70], [140, 50, 76], BRICK);
     r.site.w.begin();
-    r.tick(&Input { bomb: true, ..Default::default() });
+    r.tick(&Input { tool: true, ..Default::default() });
     for _ in 0..200 {
         r.tick(&Input::default());
     }
@@ -299,10 +302,10 @@ fn survey() {
         for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get()) {
             s.spawn(|| loop {
                 let k = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                if k >= 6 * seeds as usize {
+                if k >= 9 * seeds as usize {
                     break;
                 }
-                let (class, seed) = (CLASSES[k % 6], (k / 6) as u32 + 100);
+                let (class, seed) = (CLASSES[k % 9], (k / 9) as u32 + 100);
                 let mut h = Hero::new(class);
                 let mut depth = from;
                 let mut out = format!("{:7}", class.stats().name);
@@ -403,7 +406,9 @@ fn nothing_lodges_in_the_way_down() {
 #[test]
 fn what_is_kept_comes_back() {
     let mut h = Hero::new(Class::Staff);
-    (h.level, h.bombs, h.kills, h.hp) = (4, 3, 21, 12.5);
+    (h.level, h.gold, h.kills, h.hp) = (4, 77, 21, 12.5);
+    h.give(Tool::Rift);
+    h.mods[3] = 2;
     h.boons[2] = 2;
     let k = crate::save::Kept { speed: 1.4, upside: true, best: 5, wins: 1, class: 4, run: Some((99, 4, h)), ..Default::default() };
     let b = k.write();
@@ -412,4 +417,174 @@ fn what_is_kept_comes_back() {
     for n in 0..b.len() {
         assert!(crate::save::Kept::read(&b[..n]).is_none_or(|k| k.run.is_none()));
     }
+}
+
+#[test]
+fn old_saves_are_read() {
+    let w = |all: &[u32]| b"RB31".iter().copied().chain(all.iter().flat_map(|v| v.to_le_bytes())).collect::<Vec<u8>>();
+    let one = 1.0f32.to_bits();
+    // A bow (3 of the old six) on layer 4, with 5 bombs; boons 1 to 20 in turn.
+    let mut b = vec![one, 2, 5, 1, 3, 1, 99, 4, 3, 40.0f32.to_bits(), 6, one, 0, 5, 1, 30, 900];
+    b.extend((0..20).map(|k| (k % 3) as u32));
+    let k = crate::save::Kept::read(&w(&b)).unwrap();
+    let (seed, depth, h) = k.run.unwrap();
+    assert_eq!((k.best, seed, depth, h.class, h.level, h.count(Tool::Bomb)), (5, 99, 4, Class::Bow, 6, 5));
+    assert_eq!((h.has(Boon::Edge), h.has(Boon::Swift), h.fit(Mod::Flaming), h.fit(Mod::Frost), h.has(Boon::Regrowth)), (1, 2, 1, 2, 1));
+}
+
+/// A foe in front of somebody with everything at its best.
+fn duel(class: Class, level: u32) -> Run {
+    let mut r = field(class);
+    (r.hero.level, r.hero.hp) = (level, 1000.0);
+    r.spawn(Kind::Brute, v3(100.0, 10.0, 80.0));
+    r.tick(&Input::default());
+    r.foes[0].hp = 100000.0;
+    r.foes[0].most = 100000.0;
+    r
+}
+fn at_foe(r: &Run) -> Input {
+    let to = r.foes.first().map_or(V3::ZERO, |f| f.a.mid() - r.eye());
+    Input { yaw: to.yaw(), pitch: to.unit().y.asin(), ..Default::default() }
+}
+
+#[test]
+fn specials_grow() {
+    for class in CLASSES {
+        let mut did = Vec::new();
+        for level in crate::specials::TIERS {
+            let mut r = duel(class, level);
+            for t in 0..260 {
+                let mut i = at_foe(&r);
+                // The spear is called back.
+                i.special = t == 5 || class == Class::Spear && t == 120;
+                r.hero.hp = 1000.0;
+                r.tick(&i);
+            }
+            assert!(r.tricks.lance.is_none(), "the spear is back in hand");
+            // What the level alone adds doesn't count.
+            did.push((100000.0 - r.foes[0].hp) / r.hero.grown());
+        }
+        eprintln!("{class:?}: {did:.0?}");
+        assert!(did[0] > 0.0, "{class:?} does nothing");
+        assert!(did[3] >= did[0] * 0.95, "{class:?} gets worse: {did:?}");
+    }
+}
+
+#[test]
+fn mods_do_something() {
+    let run = |class: Class, m: Option<Mod>| {
+        let mut r = duel(class, 5);
+        r.hero.gold = 50;
+        r.hero.hp = 40.0;
+        // A second one near by, for whatever jumps.
+        r.spawn(Kind::Skeleton, v3(106.0, 10.0, 74.0));
+        if let Some(m) = m {
+            r.hero.mods[m as usize] = 3;
+        }
+        let mut most = [0; 5];
+        let (mut blows, mut healed) = (0, 0.0f32);
+        for t in 0..400 {
+            let mut i = at_foe(&r);
+            i.strike = t % 40 < 32;
+            r.hero.hp = 40.0;
+            r.tick(&i);
+            healed += (r.hero.hp - 40.0).max(0.0);
+            let f = &r.foes[0];
+            for (a, b) in most.iter_mut().zip([f.burn, f.chill.max(f.frozen), f.poison, f.bleed, f.raw]) {
+                *a = b.max(*a);
+            }
+            blows = r.arm.blows;
+        }
+        let gold = r.hero.gold + r.drops.iter().map(|d| if let crate::stalls::Loot::Coins(n) = d.what { n } else { 0 }).sum::<u32>();
+        (100000.0 - r.foes[0].hp + (200.0 - r.foes.get(1).map_or(0.0, |f| f.hp)), most, blows, healed, gold)
+    };
+    for class in [Class::Sword, Class::Bow, Class::Mason] {
+        let bare = run(class, None);
+        eprintln!("{class:?} {bare:.0?}");
+        assert!(bare.0 > 100.0);
+        for m in MODS {
+            let got = run(class, Some(m));
+            eprintln!("  {m:?} {got:.0?}");
+            let shows = match m {
+                Mod::Flaming => got.1[0] > 0,
+                Mod::Frost => got.1[1] > 0,
+                Mod::Venom => got.1[2] > 0,
+                Mod::Serrated => got.1[3] > 0,
+                Mod::Drinker => got.3 > bare.3,
+                Mod::Gilded => got.4 > bare.4,
+                // These show elsewhere: on walls, rubble, what lies about, the killed.
+                Mod::Long | Mod::Magnet | Mod::Delving | Mod::Shatter | Mod::Reaper | Mod::Caustic | Mod::Quick | Mod::Keen => got.0 > bare.0 * 0.6,
+                Mod::Blasting => got.1[0] > 0 && got.0 > bare.0 * 0.8,
+                _ => got.0 > bare.0,
+            };
+            assert!(shows, "{class:?} {m:?}: {got:?}, bare {bare:?}");
+        }
+    }
+}
+
+#[test]
+fn tools_work_and_run_out() {
+    for t in TOOLS {
+        let mut r = duel(Class::Sword, 3);
+        fill(&mut r.site.w, [80, 10, 40], [120, 60, 60], ROCK);
+        r.site.w.begin();
+        r.hero.tools = vec![(t, 2)];
+        let rock = count(&r.site.w, ROCK);
+        let mut i = at_foe(&r);
+        if t == Tool::Planks {
+            i.pitch = 0.5;
+        }
+        r.tick(&Input { tool: true, ..i });
+        assert_eq!(r.hero.count(t), if t == Tool::Grapple { 2 } else { 1 }, "{t:?}");
+        let (mut seen, mut cold) = (0, 0);
+        for _ in 0..120 {
+            let i = at_foe(&r);
+            r.hero.hp = 1000.0;
+            r.tick(&i);
+            seen += r.tricks.decoy.is_some() as u32;
+            cold = cold.max(r.foes[0].frozen);
+        }
+        let f = &r.foes[0];
+        let hurt = f.hp < 100000.0;
+        let fine = match t {
+            Tool::Bomb | Tool::AcidVial | Tool::Rift => hurt,
+            Tool::FrostFlask => hurt && cold > 0,
+            Tool::OilFlask => count(&r.site.w, OIL) > 50,
+            Tool::Planks => count(&r.site.w, BEAM) > 100,
+            Tool::Drill => count(&r.site.w, ROCK) + 800 < rock,
+            Tool::Blink => (r.me.p - v3(100.0, 10.0, 100.0)).len() > 8.0,
+            Tool::Grapple => r.me.p.z < 86.0,
+            Tool::Decoy => seen > 100,
+        };
+        assert!(fine, "{t:?}: {} {} {}", f.hp, f.chill, r.me.p.z);
+    }
+}
+
+#[test]
+fn stalls_take_what_they_ask() {
+    use crate::stalls::*;
+    let mut r = field(Class::Sword);
+    for kind in STALLS {
+        r.stalls.push(Stall { kind, p: r.me.p, used: false, offer: None });
+    }
+    for k in 0..STALLS.len() {
+        r.browse(k);
+        let had = r.cards.expect("something on offer");
+        r.tick(&Input { leave: true, ..Default::default() });
+        assert!(r.cards.is_none() && !r.stalls[k].used);
+        r.browse(k);
+        assert_eq!(r.cards, Some(had), "the same as before");
+        r.hero.gold = 0;
+        let shop = r.stalls[k].kind == StallKind::Shop;
+        assert_eq!(r.choose(1), !shop, "nothing on credit");
+        if shop {
+            r.hero.gold = 1000;
+            assert!(r.choose(1) && r.hero.gold < 1000 && r.cards.is_some_and(|p| p.cards[1].is_none()));
+            assert!(!r.choose(1), "it is sold");
+            r.cards = None;
+        } else {
+            assert!(r.stalls[k].used && r.cards.is_none());
+        }
+    }
+    assert_eq!((r.hero.curses, r.hero.mods.iter().sum::<u8>()), (1, 1));
 }

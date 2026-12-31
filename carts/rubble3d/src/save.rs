@@ -4,7 +4,9 @@
 use crate::arms::*;
 use crate::player::Hero;
 
-const MARK: &[u8; 4] = b"RB31";
+const MARK: &[u8; 4] = b"RB32";
+/// Before there were mods and tools: six classes, twenty boons, and bombs.
+const OLD: &[u8; 4] = b"RB31";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Kept {
@@ -45,39 +47,74 @@ impl Kept {
             n(h.level);
             n(h.xp.to_bits());
             n(h.owed);
-            n(h.bombs);
+            n(h.gold);
+            n(h.curses);
+            n(h.dues.to_bits());
             n(h.element as u32);
             n(h.kills);
             n(h.time);
-            for b in h.boons {
-                n(b as u32);
+            h.boons.iter().chain(&h.mods).for_each(|&b| n(b as u32));
+            n(h.tools.len() as u32);
+            for &(t, k) in &h.tools {
+                n(t as u32);
+                n(k);
             }
         }
         out
     }
 
     pub fn read(b: &[u8]) -> Option<Kept> {
-        let mut words = b.strip_prefix(MARK)?.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]));
+        let old = b.starts_with(OLD);
+        let mut words = b.get(4..).filter(|_| old || b.starts_with(MARK))?.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]));
         let mut n = || words.next();
         let real = |v: u32| Some(f32::from_bits(v)).filter(|v| v.is_finite());
         let mut k = Kept { speed: real(n()?).unwrap_or(1.0).clamp(0.2, 3.0), ..Kept::default() };
         let flags = n()?;
         (k.upside, k.music, k.first) = (flags & 1 != 0, flags & 2 != 0, flags & 4 != 0);
         (k.best, k.wins) = (n()?, n()?);
-        k.class = n()?.min(5);
+        k.class = n()?.min(8);
+        // The classes there were, by their numbers now.
+        const WAS: [u32; 6] = [0, 1, 2, 4, 5, 6];
+        if old {
+            k.class = WAS[k.class.min(5) as usize];
+        }
         if n()? == 1 {
             // A run that makes no sense is no run, and the rest still counts.
             k.run = (|| {
                 let (seed, depth) = (n()?, n()?);
-                let mut h = Hero::new(*CLASSES.get(n()? as usize)?);
+                let mut h = Hero::new(*CLASSES.get(if old { *WAS.get(n()? as usize)? } else { n()? } as usize)?);
                 h.hp = real(n()?)?;
                 h.level = n()?.clamp(1, 99);
                 h.xp = real(n()?)?;
-                (h.owed, h.bombs) = (n()?.min(99), n()?.min(99));
+                h.owed = n()?.min(99);
+                if old {
+                    h.tools = vec![(Tool::Bomb, n()?.clamp(1, 99))];
+                } else {
+                    (h.gold, h.curses) = (n()?.min(1 << 24), n()?.min(99));
+                    h.dues = real(n()?)?.clamp(0.0, 500.0);
+                }
                 h.element = *ELEMENTS.get(n()? as usize)?;
                 (h.kills, h.time) = (n()?, n()?);
-                for b in &mut h.boons {
-                    *b = n()?.min(9) as u8;
+                if old {
+                    use Boon::*;
+                    for b in [Vigor, Edge, Swift, Leech, Breaker, Feather, Focus, Ward, Eye, Thorns, Armour, SecondWind, Crusher, FireHeart, Streak, Sapper] {
+                        h.boons[b as usize] = n()?.min(b.rank().1 as u32) as u8;
+                    }
+                    for m in [Mod::Flaming, Mod::Frost, Mod::Blasting] {
+                        h.mods[m as usize] = n()?.min(MOD_MAX as u32) as u8;
+                    }
+                    h.boons[Regrowth as usize] = n()?.min(Regrowth.rank().1 as u32) as u8;
+                } else {
+                    for (k, b) in h.boons.iter_mut().enumerate() {
+                        *b = n()?.min(BOONS[k].rank().1 as u32) as u8;
+                    }
+                    for m in &mut h.mods {
+                        *m = n()?.min(MOD_MAX as u32) as u8;
+                    }
+                    h.tools.clear();
+                    for _ in 0..n()?.min(TOOLS.len() as u32) {
+                        h.tools.push((*TOOLS.get(n()? as usize)?, n()?.clamp(1, 99)));
+                    }
                 }
                 h.hp = h.hp.clamp(1.0, h.most());
                 (1..1000).contains(&depth).then_some((seed, depth, h))

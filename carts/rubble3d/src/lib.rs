@@ -13,6 +13,7 @@ pub mod cells;
 pub mod figure;
 pub mod foes;
 pub mod gen;
+pub mod ladder;
 pub mod light;
 pub mod maths;
 pub mod nav;
@@ -21,7 +22,10 @@ pub mod run;
 pub mod save;
 pub mod shots;
 pub mod site;
+pub mod specials;
+pub mod stalls;
 pub mod stuff;
+pub mod tricks;
 
 pub mod art;
 pub mod mesh;

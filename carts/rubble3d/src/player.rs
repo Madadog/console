@@ -2,6 +2,9 @@
 
 use crate::actor::*;
 use crate::arms::*;
+use crate::ladder::fitted;
+use crate::specials::*;
+use crate::tricks::*;
 use crate::bodies::GRAVITY;
 use crate::cells::*;
 use crate::figure;
@@ -16,8 +19,6 @@ const JUMP: f32 = 66.0;
 /// Ticks of a dodge, for most of which nothing hurts, and between two of them.
 const DASH: u32 = 15;
 const REST: u32 = 42;
-/// Ticks for which nobody who was hit is hit again.
-const SAFE: u32 = 36;
 /// How fast one lands before it hurts.
 const FALL: f32 = 195.0;
 
@@ -29,9 +30,16 @@ pub struct Hero {
     pub level: u32,
     pub xp: f32,
     pub boons: [u8; BOONS.len()],
+    /// What is fitted to the weapon, and how often.
+    pub mods: [u8; MODS.len()],
+    /// Tools and how many of each; the first is in hand.
+    pub tools: Vec<(Tool, u32)>,
     /// Boons one may still choose.
     pub owed: u32,
-    pub bombs: u32,
+    pub gold: u32,
+    /// Bargains struck: foes hit harder for each, and health given for good.
+    pub curses: u32,
+    pub dues: f32,
     pub element: Element,
     pub kills: u32,
     pub time: u32,
@@ -42,27 +50,88 @@ pub struct Hero {
 impl Hero {
     pub fn new(class: Class) -> Hero {
         Hero {
-            class, hp: class.stats().hp, level: 1, xp: 0.0, boons: [0; BOONS.len()], owed: 0,
-            bombs: if class == Class::Pick { 5 } else { 2 }, element: Element::Fire, kills: 0, time: 0, winded: false,
+            class, hp: class.stats().hp, level: 1, xp: 0.0, boons: [0; BOONS.len()], mods: [0; MODS.len()],
+            tools: vec![(Tool::Bomb, if class == Class::Pick { 5 } else { 2 })],
+            owed: 0, gold: 0, curses: 0, dues: 0.0, element: Element::Fire, kills: 0, time: 0, winded: false,
         }
     }
     pub fn boon(&self, b: Boon) -> f32 {
         self.boons[b as usize] as f32
     }
+    pub fn has(&self, b: Boon) -> i32 {
+        self.boons[b as usize] as i32
+    }
+    /// How often a mod is fitted.
+    pub fn fit(&self, m: Mod) -> i32 {
+        self.mods[m as usize] as i32
+    }
+    pub fn tool(&self) -> Option<Tool> {
+        self.tools.first().map(|t| t.0)
+    }
+    /// How many of a tool there are.
+    pub fn count(&self, t: Tool) -> u32 {
+        self.tools.iter().find(|x| x.0 == t).map_or(0, |x| x.1)
+    }
+    pub fn give(&mut self, t: Tool) {
+        let n = if t == Tool::Grapple { 1 } else { t.bundle() + self.has(Boon::Pockets) as u32 };
+        match self.tools.iter_mut().find(|x| x.0 == t) {
+            Some(_) if t == Tool::Grapple => {}
+            Some(x) => x.1 = (x.1 + n).min(99),
+            None => self.tools.push((t, n)),
+        }
+    }
     pub fn most(&self) -> f32 {
-        self.class.stats().hp + HEALTH * (self.level - 1) as f32 + 20.0 * self.boon(Boon::Vigor)
+        (self.class.stats().hp + HEALTH * (self.level - 1) as f32 + worth::VIGOR * self.boon(Boon::Vigor) - self.dues).max(10.0)
     }
     fn swift(&self) -> f32 {
         1.0 + worth::SWIFT * self.boon(Boon::Swift)
     }
-    pub fn cooldown(&self) -> u32 {
-        (self.class.stats().cooldown as f32 * worth::FOCUS.powi(self.boons[Boon::Focus as usize] as i32)) as u32
+    /// How much faster than usual blows are.
+    pub fn haste(&self) -> f32 {
+        self.swift() * (1.0 + fitted::QUICK * self.fit(Mod::Quick) as f32) / (1.0 + fitted::HEAVY.1 * self.fit(Mod::Heavy) as f32)
     }
-    fn power(&self) -> u8 {
+    pub fn reach(&self) -> f32 {
+        self.class.stats().reach * self.long()
+    }
+    pub fn long(&self) -> f32 {
+        1.0 + fitted::LONG * self.fit(Mod::Long) as f32
+    }
+    pub fn tier(&self) -> usize {
+        tier(self.level)
+    }
+    pub fn cooldown(&self) -> u32 {
+        (self.class.stats().cooldown as f32 * worth::FOCUS.powi(self.has(Boon::Focus))) as u32
+    }
+    pub fn power(&self) -> u8 {
         (self.class.stats().power + self.boons[Boon::Breaker as usize]).min(4)
     }
     fn wide(&self) -> f32 {
         1.0 + 0.2 * self.boon(Boon::Breaker)
+    }
+    fn shove(&self) -> f32 {
+        self.class.stats().shove * (1.0 + worth::BREAKER * self.boon(Boon::Breaker))
+    }
+    /// What the level alone multiplies damage by.
+    pub fn grown(&self) -> f32 {
+        DAMAGE.powi(self.level as i32 - 1)
+    }
+    /// Chance of a critical hit, and what one multiplies damage by.
+    pub fn crit(&self) -> (f32, f32) {
+        let eye = self.boon(Boon::Eye);
+        (CRIT.0 + worth::EYE * eye + fitted::KEEN * self.fit(Mod::Keen) as f32, CRIT.1 + worth::EYE_BY * eye)
+    }
+    /// How much more what lingers hurts foes: more for each level past the first
+    /// of the mod that causes it.
+    pub fn blight(&self, m: Mod) -> f32 {
+        (1.0 + worth::BLIGHT * self.boon(Boon::Blight)) * fitted::festers(self.fit(m))
+    }
+    /// How much more falling and flying rubble hurts them.
+    pub fn crusher(&self) -> f32 {
+        1.0 + worth::CRUSHER * self.boon(Boon::Crusher) + fitted::magnet(self.fit(Mod::Magnet)).1
+    }
+    /// How much bigger blasts are.
+    pub fn sapper(&self) -> f32 {
+        1.0 + worth::SAPPER * self.boon(Boon::Sapper)
     }
 }
 
@@ -92,6 +161,11 @@ pub struct Arm {
     pub rest: u32,
     pub safe: u32,
     pub burn: u32,
+    /// Ticks left of what else ails one: `Effect` says what each does.
+    pub chill: u32,
+    pub poison: u32,
+    pub bleed: u32,
+    pub frozen: u32,
     pub flash: u32,
     pub blows: u32,
     /// Ticks for which each kill of a streak still counts.
@@ -107,14 +181,36 @@ pub struct Arm {
     /// No blow just after a menu.
     pub quiet: u32,
     was_special: bool,
+    /// Jumped this tick.
+    leapt: bool,
+    /// Dodges left before a rest, and ticks since the last one.
+    spare: u32,
+    since: u32,
+    /// Ticks in which a riposte still counts, and until a tool can be used again.
+    pub riposte: u32,
+    pub tool_wait: u32,
+    pub lesson: Lesson,
+    /// Whoever was hit by the special that goes on.
+    pub been: Vec<u32>,
+}
+
+impl Arm {
+    pub fn jumped(&self) -> bool {
+        self.leapt || self.held && self.want > 0
+    }
 }
 
 impl Run {
     pub fn act(&mut self, i: &Input) {
         let s = self.hero.class.stats();
         let a = &mut self.arm;
-        for t in [&mut a.cool, &mut a.rest, &mut a.safe, &mut a.flash, &mut a.coyote, &mut a.want, &mut a.quiet, &mut a.walled.0] {
+        for t in [&mut a.cool, &mut a.rest, &mut a.safe, &mut a.flash, &mut a.coyote, &mut a.want, &mut a.quiet, &mut a.walled.0, &mut a.riposte, &mut a.tool_wait, &mut a.chill, &mut a.poison, &mut a.bleed, &mut a.frozen] {
             *t = t.saturating_sub(1);
+        }
+        a.since += 1;
+        a.leapt = false;
+        if a.since > REST + DASH {
+            a.spare = self.hero.has(Boon::Dash) as u32;
         }
         a.streak.iter_mut().for_each(|t| *t -= 1);
         a.streak.retain(|&t| t > 0);
@@ -150,6 +246,7 @@ impl Run {
                 jumped = true;
             }
             if jumped {
+                a.leapt = true;
                 (a.want, a.coyote) = (0, 0);
                 self.me.ground = false;
                 self.cues.push(Cue::Jump);
@@ -160,7 +257,10 @@ impl Run {
         }
         if i.dodge && a.rest == 0 && a.dash == 0 {
             a.dash = DASH;
-            a.rest = REST;
+            a.rest = if a.spare > 0 { DASH + 4 } else { REST };
+            a.spare = a.spare.saturating_sub(1);
+            a.since = 0;
+            a.riposte = 80;
             a.way = if wish.len2() > 0.1 { wish.unit() } else { look };
             self.cues.push(Cue::Dash);
         }
@@ -169,7 +269,7 @@ impl Run {
             Act::Wind | Act::Swing => 0.8,
             _ => 1.0,
         };
-        let slow = if a.draw > 0.1 { 0.6 } else { 1.0 } * if swims { 0.62 } else if self.me.wet > 0.1 { 0.8 } else { 1.0 };
+        let slow = if a.draw > 0.1 { 0.6 } else { 1.0 } * if a.frozen > 0 { 0.0 } else if a.chill > 0 { 0.6 } else { 1.0 } * if swims { 0.62 } else if self.me.wet > 0.1 { 0.8 } else { 1.0 };
         let to = wish * (s.speed * self.hero.swift() * busy * slow);
         let grip = if self.me.ground { 0.24 } else { 0.075 };
         if a.dash > 0 {
@@ -202,6 +302,7 @@ impl Run {
             }
         }
         self.me.go(&near, gravity, DT);
+        self.reel();
         self.lag = (self.lag + self.me.lift) * 0.78;
         let landed = self.me.landed;
         let speed = self.me.v.flat().len();
@@ -224,17 +325,19 @@ impl Run {
             return;
         }
         // ------------------------------------------------------------- striking
-        self.wield(i);
-        self.special(i);
-        if i.bomb {
-            if self.hero.bombs > 0 {
-                self.hero.bombs -= 1;
-                let v = self.look() * 118.0 + V3::UP * 26.0 + self.me.v.flat() * 0.4;
-                let harm = 34.0 * (1.0 + 0.05 * self.hero.level as f32);
-                self.shoot(self.head() + self.look() * 3.0, v, Shell::Bomb, harm, true);
-            } else {
-                self.cue(Cue::Not);
-            }
+        if self.arm.frozen == 0 {
+            self.wield(i);
+            self.special(i);
+        }
+        let used = i.special && self.arm.cool + 1 >= self.hero.cooldown();
+        let tier = self.hero.tier();
+        self.arm.lesson.go_on(tier, used);
+        if i.swap && self.hero.tools.len() > 1 {
+            self.hero.tools.rotate_left(1);
+            self.cue(Cue::Swap);
+        }
+        if i.tool {
+            self.use_tool();
         }
     }
 
@@ -243,6 +346,7 @@ impl Run {
         let ward = worth::WARD.powi(self.hero.boons[Boon::Ward as usize] as i32);
         // Whoever throws the stuff about is used to it.
         let used = if self.hero.class == Class::Staff { 0.4 } else { 1.0 };
+        let sour = if self.hero.fit(Mod::Caustic) > 0 { 0.4 } else { 1.0 };
         let k = sting(self.depth).sqrt() * ward * used;
         let (mut fire, mut acid) = (0, 0);
         for y in 0..5 {
@@ -267,7 +371,7 @@ impl Run {
             self.arm.burn = self.arm.burn.max(45);
         }
         if acid > 1 && every {
-            self.sear(4.0 * k, "ACID");
+            self.sear(4.0 * k * sour, "ACID");
         }
         if self.arm.burn > 0 {
             self.arm.burn -= 1;
@@ -278,6 +382,12 @@ impl Run {
                     self.sear(1.8 * k, "FIRE");
                 }
             }
+        }
+        if self.arm.poison > 0 && every {
+            self.sear(1.0 * k, "POISON");
+        }
+        if self.arm.bleed > 0 && every {
+            self.sear(if self.me.v.flat().len() > 12.0 { 1.8 } else { 0.8 } * k, "A WOUND");
         }
         if self.tick % 60 == 0 && self.hero.boon(Boon::Regrowth) > 0.0 {
             self.hero.hp = (self.hero.hp + worth::REGROWTH * self.hero.boon(Boon::Regrowth)).min(self.hero.most());
@@ -297,8 +407,8 @@ impl Run {
         if self.phase != Phase::Play || self.arm.safe > 0 || self.arm.dash > 3 || harm <= 0.0 {
             return false;
         }
-        let harm = harm * worth::ARMOUR.powi(self.hero.boons[Boon::Armour as usize] as i32);
-        self.arm.safe = SAFE;
+        let harm = harm * worth::ARMOUR.powi(self.hero.has(Boon::Armour)) * (1.0 + crate::stalls::CURSE * self.hero.curses as f32);
+        self.arm.safe = (worth::SAFE + worth::GHOST * self.hero.has(Boon::Ghost)) as u32;
         self.arm.flash = 14;
         self.shake += (harm * 0.09).min(2.5);
         if let Some(p) = from {
@@ -335,16 +445,35 @@ impl Run {
     /// How much a blow does before it lands on anybody.
     pub fn might(&self) -> f32 {
         let h = &self.hero;
-        let lust = (self.arm.streak.len().min(8) as f32) * worth::LUST * h.boon(Boon::Bloodlust);
-        h.class.stats().damage * DAMAGE.powi(h.level as i32 - 1) * (1.0 + worth::EDGE * h.boon(Boon::Edge) + lust)
+        let lust = (self.arm.streak.len() as f32).min(worth::STREAK.1 as f32) * worth::STREAK.0 * h.boon(Boon::Streak);
+        let rich = (h.gold as f32 / worth::GILT.0 / 100.0).min(worth::GILT.1) * h.boon(Boon::Gilt);
+        let lost = (1.0 - h.hp / h.most()).clamp(0.0, 1.0);
+        h.class.stats().damage * h.grown()
+            * (1.0 + worth::EDGE * h.boon(Boon::Edge))
+            * (1.0 + rich)
+            * (1.0 + lust)
+            * (1.0 + fitted::HEAVY.0 * h.fit(Mod::Heavy) as f32)
+            * (1.0 + fitted::BERSERK * h.fit(Mod::Berserk) as f32 * lost)
+            * if self.me.ground { 1.0 } else { 1.0 + worth::DIVER * h.boon(Boon::Diver) }
     }
 
     fn wield(&mut self, i: &Input) {
         let s = self.hero.class.stats();
-        let fast = self.hero.swift();
+        let fast = self.hero.haste();
         let ticks = |t: u32| (t as f32 / fast).round().max(1.0) as u32;
         let strike = i.strike && self.arm.quiet == 0;
         self.arm.t += 1;
+        if self.tricks.lance.is_some() {
+            // Nothing in hand: a blow calls it back.
+            if strike && self.tricks.lance.as_ref().is_some_and(|l| l.t > 12) {
+                self.recall();
+            }
+            self.arm.act = Act::Ready;
+            return;
+        }
+        if self.hero.class == Class::Flail && self.arm.act == Act::Ready {
+            return self.whirl(strike, fast);
+        }
         if self.hero.class == Class::Bow {
             // Drawn for as long as it is held.
             if self.arm.act == Act::Recover {
@@ -360,7 +489,8 @@ impl Run {
                 self.arm.draw = 0.0;
                 if k > 0.25 {
                     let harm = self.might() * (0.35 + 0.9 * k * k);
-                    self.loose(Shell::Arrow, 120.0 + 230.0 * k, harm);
+                    self.arm.blows += 1;
+                    self.loose_all(Shell::Arrow, 120.0 + 230.0 * k, harm);
                     (self.arm.act, self.arm.t) = (Act::Recover, 0);
                 }
             }
@@ -370,6 +500,9 @@ impl Run {
             Act::Ready => {
                 if strike {
                     (self.arm.act, self.arm.t) = (Act::Wind, 0);
+                    if self.hero.class == Class::Mason {
+                        self.tear();
+                    }
                 }
             }
             Act::Wind => {
@@ -394,46 +527,93 @@ impl Run {
     }
 
     /// Where the hands are.
-    fn hand(&self) -> V3 {
+    pub fn hand(&self) -> V3 {
         self.me.p + V3::UP * 9.5
     }
 
     /// From the hands to what is aimed at.
-    fn way(&self) -> V3 {
+    pub fn way(&self) -> V3 {
         let (at, _) = self.aim();
         let to = at - self.hand();
         if to.len() > 9.0 { to.unit() } else { self.look() }
     }
 
-    fn loose(&mut self, kind: Shell, speed: f32, harm: f32) {
+    /// A shot, and those that a forked weapon adds, to either side in turn.
+    fn loose_all(&mut self, kind: Shell, speed: f32, harm: f32) {
+        self.loose(kind, speed * self.hero.long(), harm, 0.0);
+        for k in 1..=self.hero.fit(Mod::Forked) {
+            let side = if k % 2 == 1 { 1.0 } else { -1.0 } * ((k + 1) / 2) as f32 * 0.09;
+            self.loose(kind, speed * self.hero.long(), harm * 0.6, side);
+        }
+        let (hand, d) = (self.hand(), self.way());
+        self.echo(hand, d);
+        self.attract(hand + d * 30.0);
+    }
+
+    pub fn loose(&mut self, kind: Shell, speed: f32, harm: f32, aside: f32) {
         let from = self.hand() + V3::UP * 1.5;
         let (at, _) = self.aim();
         let to = at - from;
         let d = if to.len() > 9.0 { to.unit() } else { self.look() };
+        let d = (d + d.cross(V3::UP).unit() * aside).unit();
         let mut v = d * speed;
         if kind == Shell::Arrow {
             // Held a little high, as an archer would.
             v.y += 0.5 * GRAVITY * 0.35 * (to.len().min(220.0) / speed) * 0.85;
         }
         let from = if self.site.w.sees(from, from + d * 3.0) { from + d * 3.0 } else { from };
+        let n = self.hero.fit(Mod::Long);
         self.shoot(from, v, kind, harm, true);
+        if n > 0 {
+            if let Some(s) = self.shots.last_mut() {
+                s.keep = fitted::through(n);
+            }
+        }
     }
 
     fn blow(&mut self) {
         let class = self.hero.class;
-        let s = class.stats();
         self.arm.blows += 1;
         let harm = self.might();
         if class == Class::Staff {
-            let e = self.hero.element;
-            return self.loose(Shell::Bolt(e), 185.0, harm);
+            return self.loose_all(Shell::Bolt(self.hero.element), 185.0, harm);
+        }
+        if class == Class::Mason && self.hurl(harm) {
+            return;
         }
         let (hand, d) = (self.hand(), self.way());
-        let hits = self.sweep(hand, d, s.reach, s.arc, harm, s.shove);
+        self.attract(hand + d * 14.0);
+        let hits = self.lash(hand, d, harm);
+        for k in 0..self.hero.fit(Mod::Forked) {
+            // Small flying cuts.
+            let side = d.cross(V3::UP).unit() * ((k + 1) as f32 * 0.5).floor() * if k % 2 == 0 { 0.22 } else { -0.22 };
+            self.shoot(hand + d * 5.0, (d + side).unit() * 200.0, Shell::Crescent, harm * 0.45, true);
+            if let Some(s) = self.shots.last_mut() {
+                (s.lasts, s.wide) = (13, 3.0);
+            }
+        }
+        self.echo(hand, d);
+        if hits > 0 {
+            self.pause = if class == Class::Hammer { 4 } else { 2 };
+        }
+    }
+
+    /// A blow with what is in hand, on whoever and whatever is there.
+    pub fn lash(&mut self, hand: V3, d: V3, harm: f32) -> u32 {
+        let class = self.hero.class;
+        let s = class.stats();
+        // A flail that is only swung, and a trowel.
+        let (reach, arc) = match class {
+            Class::Flail => (crate::tricks::SHORT * self.hero.long(), s.arc),
+            Class::Mason => (crate::tricks::TROWEL * self.hero.long(), s.arc),
+            _ => (self.hero.reach(), s.arc),
+        };
+        let shove = self.hero.shove();
+        let hits = self.sweep(hand, d, reach, arc, harm, shove);
         // And what isn't anybody.
         let power = self.hero.power();
         let wide = self.hero.wide();
-        let wall = self.site.cast(hand - d * 2.0, d, s.reach + 2.0).map(|h| h.0);
+        let wall = self.site.cast(hand - d * 2.0, d, reach + 2.0).map(|h| h.0);
         match class {
             Class::Sword | Class::Dagger => {
                 let side = d.cross(V3::UP).unit();
@@ -441,17 +621,22 @@ impl Run {
                 // Now rising, now falling.
                 let lean = if self.arm.back { 0.35 } else { -0.35 };
                 let n = (n + side * lean).unit();
-                self.site.slice(hand, d, n, s.reach, 2);
+                self.site.slice(hand, d, n, reach, 2);
                 if power > 2 {
                     if let Some(h) = wall {
                         self.site.dig(hand + d * h.t, 2.6 * wide, power);
                     }
                 }
             }
-            Class::Hammer => {
+            Class::Spear | Class::Mason => {
+                if let Some(h) = wall {
+                    self.site.dig(hand + d * h.t, 2.6 * wide, power);
+                }
+            }
+            Class::Hammer | Class::Flail => {
                 if let Some(h) = wall {
                     let p = hand + d * (h.t - 1.0);
-                    self.site.dig(p, 6.2 * wide, power);
+                    self.site.dig(p, if class == Class::Hammer { 6.2 } else { 3.6 } * wide, power.min(if class == Class::Hammer { 4 } else { 2 }));
                     self.shake += 0.8;
                 }
             }
@@ -466,20 +651,17 @@ impl Run {
         }
         if let Some(h) = wall {
             let p = hand + d * (h.t - 2.0);
-            self.site.shove(p + d * 2.0, 9.0, (d + V3::UP * 0.25) * s.shove, true);
+            self.site.shove(p + d * 2.0, 9.0, (d + V3::UP * 0.25) * shove, true);
             self.site.knock(p + d * 2.5, 3.5);
             if info(h.m).hard > power && hits == 0 {
                 self.cue(Cue::Clang(p));
             }
         }
-        if self.hero.boon(Boon::Blasting) > 0.0 && self.arm.blows % 3 == 0 && (hits > 0 || wall.is_some()) {
-            let at = wall.map_or(s.reach * 0.7, |h| h.t.min(s.reach * 0.7));
-            let k = 0.4 + 0.3 * self.hero.boon(Boon::Blasting);
-            self.site.boom(hand + d * at, 10.0, harm * k, true, 1);
+        if hits > 0 || wall.is_some() {
+            let at = wall.map_or(reach * 0.7, |h| h.t.min(reach * 0.7 + 4.0));
+            self.mark(hand + d * at, d, harm, wall.is_some());
         }
-        if hits > 0 {
-            self.pause = if class == Class::Hammer { 4 } else { 2 };
-        }
+        hits
     }
 
     /// Hits everybody in reach and within an arc. Returns how many.
@@ -514,16 +696,25 @@ impl Run {
         let press = i.special && !self.arm.was_special && self.arm.quiet == 0;
         self.arm.was_special = i.special;
         let class = self.hero.class;
+        let tier = self.hero.tier();
+        if press && self.tricks.lance.is_some() {
+            return self.recall();
+        }
         if press && self.arm.cool == 0 && self.arm.special == 0 {
             self.arm.cool = self.hero.cooldown();
+            self.arm.been.clear();
             let harm = self.might();
             let d = self.way();
             match class {
                 Class::Sword => {
-                    self.shoot(self.hand() + d * 4.0, d * 210.0, Shell::Crescent, harm * 1.5, true);
+                    let (lasts, wide, k, keep) = CRESCENT[tier];
+                    self.shoot(self.hand() + d * 4.0, d * 210.0, Shell::Crescent, harm * k, true);
+                    if let Some(s) = self.shots.last_mut() {
+                        (s.lasts, s.wide, s.keep) = (lasts, wide, keep);
+                    }
                 }
                 Class::Dagger => {
-                    self.arm.special = 13;
+                    self.arm.special = SHADOWSTEP[tier].0;
                     self.arm.way = if self.me.ground { v3(d.x, d.y.max(0.0), d.z).unit() } else { d };
                     self.cue(Cue::Dash);
                 }
@@ -531,24 +722,26 @@ impl Run {
                     self.me.v.y = if self.me.ground { 38.0 } else { -60.0 };
                     self.arm.special = 60;
                 }
+                Class::Spear => self.throw_lance(),
                 Class::Bow => {
-                    let (at, _) = self.aim();
-                    let at = at + V3::UP * 2.0;
-                    let top = self.site.w.cast(at, V3::UP, 48.0).map_or(48.0, |h| h.t - 2.0).max(4.0);
-                    for _ in 0..11 {
-                        let o = self.rng.ball() * 11.0;
-                        let p = at + v3(o.x, top - self.rng.between(0.0, 3.0), o.z);
-                        if !self.site.w.solid(p) {
-                            let v = v3(o.z * 0.6, -self.rng.between(90.0, 170.0), o.x * 0.6);
-                            self.shoot(p, v, Shell::Arrow, harm * 0.7, true);
-                        }
+                    let at = self.aim().0;
+                    self.rain(at);
+                    if tier == 3 {
+                        self.tricks.after = Some((LATER, After::Rain(at)));
                     }
                 }
-                Class::Staff => self.arm.special = 44,
+                Class::Staff => self.arm.special = POUR[tier].0,
                 Class::Pick => {
-                    self.arm.special = 20;
+                    self.arm.special = DRILL[tier].0;
                     self.arm.way = d;
                     self.cue(Cue::Dash);
+                }
+                Class::Flail => self.haul(d),
+                Class::Mason => {
+                    if !self.raise_wall() {
+                        self.arm.cool = 12;
+                        self.cue(Cue::Not);
+                    }
                 }
             }
         } else if press && class == Class::Staff && self.arm.special == 0 {
@@ -565,70 +758,124 @@ impl Run {
         match class {
             Class::Dagger | Class::Pick => {
                 let d = self.arm.way;
-                self.me.v = d * if class == Class::Pick { 125.0 } else { 215.0 };
+                let picks = class == Class::Pick;
+                self.me.v = d * if picks { 125.0 } else { 215.0 };
                 self.arm.safe = self.arm.safe.max(6);
-                if class == Class::Pick {
+                if picks {
                     let p = self.me.mid() + d * 6.0;
                     let r = 8.6 * self.hero.wide().sqrt();
                     self.site.dig(p, r, self.hero.power().max(3));
                     self.site.dig(p - V3::UP * 1.0, r, self.hero.power().max(3));
                     self.site.shove(p, 9.0, d * 90.0, true);
                 }
-                if left % 4 == 0 {
-                    for k in 0..self.foes.len() {
-                        if self.foes[k].a.off(self.me.mid()) < 9.0 {
-                            self.strike(k, harm * if class == Class::Pick { 0.8 } else { 0.5 }, d * 40.0, Blow::Blade);
-                            if k < self.foes.len() {
-                                self.foes[k].stun(if class == Class::Pick { 20 } else { 75 });
-                                if class == Class::Dagger {
-                                    self.foes[k].yaw = self.yaw;
-                                }
-                            }
+                for k in 0..self.foes.len() {
+                    let f = &self.foes[k];
+                    if f.hp <= 0.0 || f.a.off(self.me.mid()) > 9.0 || self.arm.been.contains(&f.id) {
+                        continue;
+                    }
+                    self.arm.been.push(f.id);
+                    let by = if picks { DRILL[tier].1 } else { SHADOWSTEP[tier].1 };
+                    if picks {
+                        self.foes[k].stun(if tier > 1 { 60 } else { 20 });
+                    } else {
+                        self.foes[k].stun(SHADOWSTEP[tier].2);
+                        self.foes[k].yaw = self.yaw;
+                        if tier > 1 {
+                            self.foes[k].ail(Effect::Bleed, 180);
                         }
+                    }
+                    self.strike(k, harm * by, d * 40.0, Blow::Blade);
+                    if !picks && self.foes[k].hp <= 0.0 {
+                        // A kill readies it again.
+                        self.arm.cool = 0;
                     }
                 }
                 if left == 0 {
                     self.me.v = self.me.v * 0.3;
+                    if picks && tier == 3 {
+                        let p = self.me.mid() + d * 8.0;
+                        self.burst(p, 15.0 * self.hero.sapper(), harm * 1.5, Effect::Burn, None);
+                    }
+                    if !picks && tier == 3 {
+                        for id in std::mem::take(&mut self.arm.been) {
+                            if let Some(k) = self.foes.iter().position(|f| f.id == id) {
+                                let p = self.foes[k].a.mid();
+                                self.cue(Cue::Slash(p));
+                                self.strike(k, harm * PARTING * 3.0, V3::ZERO, Blow::Edge);
+                            }
+                        }
+                    }
                 }
             }
             Class::Hammer => {
                 if self.me.ground && left < 56 || left == 0 {
                     self.arm.special = 0;
                     let p = self.me.p;
-                    self.cue(Cue::Slam(p));
-                    self.shake += 2.6;
-                    for k in 0..9 {
-                        let a = k as f32 * 0.7;
-                        let o = v3(a.cos(), 0.0, a.sin()) * (9.0 + (k % 3) as f32 * 5.0);
-                        self.site.dig(p + o - V3::UP * 1.0, 3.2, 3);
-                    }
-                    self.site.knock(p + V3::UP * 4.0, 24.0);
-                    self.site.shove(p, 26.0, V3::UP * 85.0, true);
-                    for k in 0..self.foes.len() {
-                        let f = &self.foes[k];
-                        if f.a.off(p) < 27.0 {
-                            let v = (f.a.mid() - p).flat().unit() * 70.0 + V3::UP * 75.0;
-                            self.strike(k, harm * 1.1, v, Blow::Blade);
-                            if k < self.foes.len() {
-                                self.foes[k].stun(45);
-                            }
-                        }
+                    self.heave(p, 1.0);
+                    if tier == 3 {
+                        self.tricks.after = Some((LATER, After::Quake(p)));
                     }
                 }
             }
             Class::Staff => {
                 if left % 3 == 0 {
+                    let (_, speed, k) = POUR[tier];
                     let e = self.hero.element;
                     let d = self.way();
                     let spread = self.rng.ball() * 9.0;
-                    self.shoot(self.hand() + d * 4.0, d * 130.0 + spread + V3::UP * 8.0, Shell::Bolt(e), harm * 0.42, true);
+                    self.shoot(self.hand() + d * 4.0, d * speed + spread + V3::UP * 8.0, Shell::Bolt(e), harm * k, true);
                 }
-                if left == 0 {
+                if left == 0 || tier == 3 && left == POUR[3].0 / 2 {
                     self.hero.element = self.hero.element.next();
                     self.cue(Cue::Got(self.hero.element.name()));
                 }
             }
             _ => {}
+        }
+    }
+
+    /// The ground heaves around a place.
+    pub fn heave(&mut self, p: V3, k: f32) {
+        let (reach, hard, stun) = QUAKE[self.hero.tier()];
+        let harm = self.might() * hard * k;
+        self.cue(Cue::Slam(p));
+        self.shake += 2.6 * k;
+        let n = (reach * 0.4) as i32;
+        for k in 0..n {
+            let a = k as f32 * 0.7;
+            let o = v3(a.cos(), 0.0, a.sin()) * (9.0 + (k % 3) as f32 * reach * 0.2);
+            self.site.dig(p + o - V3::UP * 1.0, 3.2, 3);
+        }
+        self.site.knock(p + V3::UP * 4.0, reach - 3.0);
+        self.site.shove(p, reach, V3::UP * 85.0, true);
+        for k in 0..self.foes.len() {
+            let f = &self.foes[k];
+            let far = f.a.off(p);
+            if far < reach && f.hp > 0.0 {
+                let v = (f.a.mid() - p).flat().unit() * 70.0 + V3::UP * 75.0;
+                self.foes[k].stun(stun.max(20));
+                self.strike(k, harm * (1.0 - 0.4 * far / reach), v, Blow::Blade);
+            }
+        }
+    }
+
+    /// Arrows fall on a place.
+    pub fn rain(&mut self, at: V3) {
+        let tier = self.hero.tier();
+        let harm = self.might() * 0.75;
+        let (n, wide) = RAIN[tier];
+        let at = at + V3::UP * 2.0;
+        let top = self.site.w.cast(at, V3::UP, 48.0).map_or(48.0, |h| h.t - 2.0).max(4.0);
+        for k in 0..n {
+            let o = self.rng.ball() * wide;
+            let p = at + v3(o.x, top - self.rng.between(0.0, 3.0), o.z);
+            if !self.site.w.solid(p) {
+                let v = v3(o.z * 0.6, -self.rng.between(90.0, 170.0), o.x * 0.6);
+                self.shoot(p, v, Shell::Arrow, harm, true);
+                if let Some(s) = self.shots.last_mut() {
+                    s.lit = tier > 1 && k % 2 == 0;
+                }
+            }
         }
     }
 
@@ -671,6 +918,42 @@ impl Run {
                 if a.special > 0 {
                     q.right = up;
                 }
+            }
+            Class::Spear => {
+                // The spear is level, or upright at rest.
+                let k = a.t as f32;
+                let level = |right: f32| (right, 1.57 + self.pitch - right);
+                (q.right, q.wrist) = match a.act {
+                    Act::Wind => level(1.4 - 1.2 * (k / s.windup as f32).min(1.0)),
+                    Act::Swing => level(1.5 + self.pitch),
+                    Act::Recover => level(1.5 + self.pitch - 0.9 * (k / s.recover as f32).min(1.0)),
+                    Act::Ready => (0.5, 2.3),
+                };
+                if matches!(a.act, Act::Swing) {
+                    q.lean = 0.3;
+                }
+                if self.tricks.lance.is_some() {
+                    (q.right, q.lean) = (if self.tricks.lance.as_ref().is_some_and(|l| l.t < 14 && l.way == Thrown::Fly) { 1.3 } else { 0.3 }, 0.1);
+                }
+            }
+            Class::Flail => {
+                (q.right, q.wrist) = match (self.tricks.ball.way, a.act) {
+                    (Swung::Spin, _) => (2.7, 0.6),
+                    (Swung::Fly | Swung::Hook, _) => (up, 0.0),
+                    (Swung::Reel(_) | Swung::Pull | Swung::Home, _) => (up - 0.5, 0.5),
+                    (_, Act::Wind) => (2.4, 0.8),
+                    (_, Act::Swing) => (2.4 - 1.6 * (a.t as f32 / s.swing as f32).min(1.0), 0.1),
+                    (_, Act::Recover) => (0.8, 0.3),
+                    _ => (0.45, 0.9),
+                };
+            }
+            Class::Mason => {
+                (q.right, q.left, q.wrist) = match a.act {
+                    Act::Wind => (2.7, 2.7, 1.2),
+                    Act::Swing => (1.6, 1.6, 0.6),
+                    Act::Recover => (1.0 - 0.6 * (a.t as f32 / s.recover as f32).min(1.0), 0.5, 0.8),
+                    Act::Ready => (0.35, 0.0, 1.0),
+                };
             }
             c => {
                 let k = a.t as f32;

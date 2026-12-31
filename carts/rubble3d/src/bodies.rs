@@ -47,6 +47,10 @@ pub struct Body {
     pub struck: Vec<u32>,
     /// Does more harm than others: thrown by somebody.
     pub thrown: f32,
+    /// In somebody's hands.
+    pub held: bool,
+    /// What it does to the first foe it hits, thrown as a weapon.
+    pub hurl: f32,
 }
 
 /// A body hit something: the change of speed says how hard.
@@ -90,6 +94,8 @@ impl Body {
             mine: false,
             struck: Vec::new(),
             thrown: 1.0,
+            held: false,
+            hurl: 0.0,
         };
         b.weigh();
         b
@@ -262,6 +268,14 @@ impl Bodies {
 
     pub fn step(&mut self, w: &Cells, dt: f32) {
         self.impacts.clear();
+        // What is held goes where the hands go.
+        let held: Vec<Body> = if self.list.iter().any(|b| b.held) {
+            let (held, free) = std::mem::take(&mut self.list).into_iter().partition(|b| b.held);
+            self.list = free;
+            held
+        } else {
+            Vec::new()
+        };
         for b in &mut self.list {
             b.age += 1;
             b.met = b.met.saturating_sub(1);
@@ -317,6 +331,7 @@ impl Bodies {
         // Limbs and splinters that never quite come to rest are not kept.
         let kept = |b: &Body| b.age < if b.ink.is_some() { 1500 } else if b.slight() { 2400 } else { u32::MAX };
         self.list.retain(|b| b.pos.y + b.radius > -30.0 && b.pos.y < NY as f32 + 20.0 && b.pos.x.is_finite() && kept(b));
+        self.list.extend(held);
     }
 
     fn contacts(&self, w: &Cells) -> Vec<Contact> {
@@ -482,7 +497,7 @@ impl Bodies {
     /// The first body on the way from `p`: which, and where.
     pub fn cast(&self, p: V3, d: V3, far: f32) -> Option<(u32, Hit)> {
         let mut best: Option<(u32, Hit)> = None;
-        for b in &self.list {
+        for b in self.list.iter().filter(|b| !b.held) {
             let to = b.pos - p;
             let along = to.dot(d);
             let far = best.as_ref().map_or(far, |b| b.1.t);

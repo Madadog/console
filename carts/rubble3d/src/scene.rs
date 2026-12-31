@@ -14,7 +14,9 @@ use crate::player::Act;
 use crate::run::*;
 use crate::shots::*;
 use crate::site::*;
+use crate::stalls::{Loot, StallKind, STALLS};
 use crate::stuff::*;
+use crate::tricks::Swung;
 use amigo_sdk::d3::{Corner, Mat4, Place, Stamp};
 use amigo_sdk::*;
 use std::collections::HashMap;
@@ -129,6 +131,14 @@ pub struct Scene {
     arrow: Kept,
     bomb: Kept,
     bone: Kept,
+    coin: Kept,
+    gem: Kept,
+    flask: Kept,
+    /// What stands there to be browsed, by its kind.
+    stalls: Vec<Kept>,
+    ball: Kept,
+    lance: Kept,
+    borer: Kept,
     chips: Vec<Chip>,
     puffs: Vec<Puff>,
     flashes: Vec<Flash>,
@@ -181,8 +191,39 @@ fn heart() -> Kept {
     Kept::new(o)
 }
 
+/// What stands in a room with cards on offer. Its front is to -z.
+fn stall(k: StallKind) -> Kept {
+    const WOODEN: u32 = 0x8A5A30;
+    const PALE: u32 = 0xB88850;
+    boxes(match k {
+        StallKind::Armory => &[
+            ([-8.0, 0.0, 0.0], [1.4, 16.0, 1.4], WOODEN), ([6.6, 0.0, 0.0], [1.4, 16.0, 1.4], WOODEN), ([-8.0, 12.0, -0.4], [16.0, 1.2, 1.0], PALE), ([-8.0, 4.0, -0.4], [16.0, 1.2, 1.0], PALE),
+            ([-5.6, 2.0, -1.4], [0.9, 12.0, 0.9], 0xD8E4F0), ([-6.6, 4.6, -1.6], [2.9, 0.9, 1.2], 0xD8A840), ([-1.4, 1.0, -1.4], [0.9, 13.0, 0.9], 0x9C6838), ([-3.0, 11.4, -2.0], [4.0, 3.0, 2.0], 0xA0A8B8),
+            ([3.2, 1.0, -1.4], [0.9, 15.0, 0.9], 0x9C6838), ([2.8, 15.0, -1.6], [1.7, 3.6, 1.2], 0xE8F0F8), ([-7.0, 0.0, -4.0], [14.0, 2.0, 5.0], 0x5A6070),
+        ],
+        StallKind::Altar => &[
+            ([-7.0, 0.0, -4.0], [14.0, 2.0, 8.0], 0x4A4048), ([-5.4, 2.0, -2.8], [10.8, 5.0, 5.6], 0x5A4850), ([-7.0, 7.0, -4.0], [14.0, 1.6, 8.0], 0x6A5058), ([-3.4, 8.6, -2.0], [6.8, 0.5, 4.0], 0xC01818),
+            ([-6.6, 8.6, -3.4], [1.2, 3.4, 1.2], 0xE8E0C8), ([5.4, 8.6, -3.4], [1.2, 2.4, 1.2], 0xE8E0C8), ([5.4, 8.6, 2.0], [1.2, 3.0, 1.2], 0xE8E0C8), ([-1.0, 2.0, -3.1], [2.0, 5.0, 0.5], 0xA01010),
+        ],
+        StallKind::Shop => &[
+            ([-9.0, 0.0, -3.0], [18.0, 7.0, 6.0], WOODEN), ([-9.6, 7.0, -3.6], [19.2, 1.0, 7.2], PALE), ([-9.0, 8.0, 2.0], [1.2, 12.0, 1.2], WOODEN), ([7.8, 8.0, 2.0], [1.2, 12.0, 1.2], WOODEN),
+            ([-10.0, 19.0, -5.0], [4.0, 1.2, 9.0], 0xC03830), ([-6.0, 19.0, -5.0], [4.0, 1.2, 9.0], 0xE8E0D0), ([-2.0, 19.0, -5.0], [4.0, 1.2, 9.0], 0xC03830), ([2.0, 19.0, -5.0], [4.0, 1.2, 9.0], 0xE8E0D0), ([6.0, 19.0, -5.0], [4.0, 1.2, 9.0], 0xC03830),
+            ([-7.0, 8.0, -2.0], [2.4, 3.4, 2.4], 0x70D880), ([-3.6, 8.0, -1.6], [3.0, 2.4, 3.0], 0x302C38), ([1.0, 8.0, -2.0], [5.4, 1.0, 1.4], 0xD8E4F0), ([4.0, 8.0, 0.4], [2.4, 1.4, 1.6], 0xFFD060),
+        ],
+        StallKind::Cache => &[
+            ([-6.0, 0.0, -4.0], [12.0, 8.0, 8.0], 0x507048), ([-6.3, 0.0, -4.3], [1.2, 8.3, 8.6], 0x9C6838), ([5.1, 0.0, -4.3], [1.2, 8.3, 8.6], 0x9C6838), ([-6.3, 3.4, -4.4], [12.6, 1.2, 8.8], 0x9C6838),
+            ([-3.0, 8.0, -2.0], [3.0, 3.0, 3.0], 0x302C38), ([1.0, 8.0, -1.0], [2.4, 3.4, 2.4], 0x90E0FF), ([-1.2, 2.6, -4.7], [2.4, 2.8, 0.6], 0xFFE080),
+        ],
+    })
+}
+
 fn place(m: &M3, at: V3, rgba: u32) -> Place {
     Place { x: v(m.0[0]), y: v(m.0[1]), z: v(m.0[2]), at: v(at), rgba }
+}
+
+/// Which way something fixed faces: anyhow, but always the same.
+fn turned(p: V3) -> f32 {
+    ((p.x * 0.07 + p.z * 0.13).sin() * 8.0).round() * std::f32::consts::FRAC_PI_4
 }
 
 /// Axes of something that points along `d`, its own -z.
@@ -218,6 +259,13 @@ impl Scene {
             arrow: boxes(&[([-0.25, -0.25, -1.0], [0.5, 0.5, 8.0], 0xC8A878), ([-0.5, -0.5, -2.4], [1.0, 1.0, 1.6], 0xD8E0E8), ([-0.8, -0.1, 5.4], [1.6, 0.2, 1.8], 0xE84848), ([-0.1, -0.8, 5.4], [0.2, 1.6, 1.8], 0xE84848)]),
             bomb: boxes(&[([-1.5, -1.5, -1.5], [3.0, 3.0, 3.0], 0x302C38), ([-0.5, 1.5, -0.5], [1.0, 1.0, 1.0], 0xC8A060), ([-1.6, -0.5, -1.6], [3.2, 0.8, 3.2], 0xC03A28)]),
             bone: boxes(&[([-0.6, -0.6, -2.5], [1.2, 1.2, 5.0], 0xEAE3CC), ([-1.2, -0.7, -3.4], [2.4, 1.4, 1.4], 0xEAE3CC), ([-1.2, -0.7, 2.0], [2.4, 1.4, 1.4], 0xEAE3CC)]),
+            coin: boxes(&[([-1.2, -1.2, -0.35], [2.4, 2.4, 0.7], 0xFFD050), ([-0.6, -0.6, -0.5], [1.2, 1.2, 1.0], 0xFFF0A0)]),
+            gem: boxes(&[([-1.0, -2.0, -1.0], [2.0, 4.0, 2.0], 0x90C8FF), ([-1.6, -1.0, -1.6], [3.2, 2.0, 3.2], 0x60A0F0)]),
+            flask: boxes(&[([-1.3, -1.5, -1.3], [2.6, 2.6, 2.6], 0xE8E8F0), ([-0.5, 1.1, -0.5], [1.0, 1.4, 1.0], 0xC8A060)]),
+            stalls: STALLS.iter().map(|&k| stall(k)).collect(),
+            ball: boxes(&[([-2.0, -2.0, -2.0], [4.0, 4.0, 4.0], 0x606878), ([-3.0, -0.5, -0.5], [6.0, 1.0, 1.0], 0xB0B8C8), ([-0.5, -3.0, -0.5], [1.0, 6.0, 1.0], 0xB0B8C8), ([-0.5, -0.5, -3.0], [1.0, 1.0, 6.0], 0xB0B8C8)]),
+            lance: boxes(&[([-0.4, -0.4, 0.0], [0.8, 0.8, 26.0], 0x8A5A30), ([-0.8, -0.3, -4.0], [1.6, 0.6, 4.5], 0xD8E4F0), ([-0.4, -0.3, -6.0], [0.8, 0.6, 2.2], 0xFFFFFF), ([-0.7, -0.7, 0.6], [1.4, 1.4, 1.4], 0xE84838)]),
+            borer: boxes(&[([-2.0, -2.0, 0.0], [4.0, 4.0, 5.0], 0xC09040), ([-1.4, -1.4, -2.2], [2.8, 2.8, 2.2], 0xC8D0D8), ([-0.7, -0.7, -4.2], [1.4, 1.4, 2.0], 0xE8F0F8)]),
             chips: Vec::new(),
             puffs: Vec::new(),
             flashes: Vec::new(),
@@ -571,6 +619,45 @@ impl Scene {
             }
             Cue::Wake(p, k) => self.puff(p + V3::UP * k.kit().h, V3::UP * 6.0, 1.6, 2.0, 0xFF5040, 0.5, art::GLOW),
             Cue::Fizz(p) => self.puff(p, V3::ZERO, 2.0, 7.0, 0xD8D0E0, 0.25, art::GLOW),
+            Cue::Tier(_) => self.flashes.push(Flash { p: r.me.mid(), rgb: 0x90D8F0, power: 6.0, reach: 60.0 }),
+            Cue::Arc(a, b) => {
+                let to = b - a;
+                let n = (to.len() / 1.6).clamp(3.0, 60.0) as u32;
+                for k in 0..=n {
+                    let p = a + to * (k as f32 / n as f32) + if k % n == 0 { V3::ZERO } else { self.rng.ball() * 1.3 };
+                    self.puff(p, V3::ZERO, 0.9, -2.0, 0xD8F0FF, 0.16, art::GLOW);
+                }
+                self.flashes.push(Flash { p: b, rgb: 0xA0D0FF, power: 4.0, reach: 36.0 });
+            }
+            Cue::Burst(p, k, rgb) => {
+                self.puff(p, V3::ZERO, k * 0.5, k * 3.0, rgb, 0.25, art::RING);
+                self.burst(p, 14, rgb | 0xFF0000, k * 4.0, 0.45);
+                for _ in 0..5 {
+                    let d = self.rng.ball();
+                    self.puff(p + d * k * 0.4, d * k, k * 0.3, 6.0, rgb, 0.5, art::SMOKY);
+                }
+                self.flashes.push(Flash { p, rgb, power: 5.0, reach: k * 3.5 });
+            }
+            Cue::Slash(p) => {
+                let d = self.rng.ball().unit() * 8.0;
+                for k in -5..=5 {
+                    let k = k as f32 / 5.0;
+                    self.puff(p + d * k, V3::ZERO, 1.8 * (1.1 - k.abs()), -3.0, 0xFFE8F0, 0.2, art::GLOW);
+                }
+            }
+            Cue::Ghost(p, d) => {
+                for k in 0..7 {
+                    self.puff(p + d * (4.0 + 3.0 * k as f32), d * 12.0, 1.4 + k as f32 * 0.3, 2.0, 0xC8A0FF, 0.3, art::GLOW);
+                }
+            }
+            Cue::Tear(p) => {
+                self.burst(p, 16, 0xA09888, 40.0, 0.6);
+                for _ in 0..4 {
+                    let d = self.rng.ball() * 4.0;
+                    self.puff(p + d, d, 3.0, 7.0, 0x989088, 0.6, art::SMOKY);
+                }
+            }
+            Cue::Coin => self.burst(r.me.mid(), 3, 0xFFD060, 24.0, 0.3),
             Cue::Unsealed => {
                 let p = r.layer.exit;
                 self.puff(p, V3::ZERO, 8.0, 90.0, 0xC070FF, 0.6, art::RING);
@@ -737,6 +824,8 @@ impl Scene {
                 Shell::Crescent => (0xA0E0FF, 4.0),
                 Shell::Bomb => (0xFFC060, 2.0 + (s.age as f32 * 0.6).sin()),
                 Shell::Arrow if s.lit => (0xFF9040, 3.0),
+                Shell::Flask(t) => (crate::hud::tint_tool(t), 2.0),
+                Shell::Borer => (0xFFC060, 3.0),
                 _ => continue,
             };
             all.push((far(s.p), s.p, rgb, k, 42.0));
@@ -748,6 +837,12 @@ impl Scene {
                 Kind::Bomber if matches!(f.state, State::Wind(_)) => all.push((far(f.a.mid()), f.a.mid(), 0xFF6040, 3.0 + 2.0 * (f.t as f32 * 0.8).sin(), 40.0)),
                 _ => {}
             }
+        }
+        for s in r.stalls.iter().filter(|s| !s.used) {
+            all.push((far(s.p) + 20.0, s.p + V3::UP * 16.0 + V3::looking(turned(s.p), 0.0) * 12.0, mix(s.kind.rgb(), 0xFFFFFF, 0.5), 1.2, 40.0));
+        }
+        for q in &r.tricks.rifts {
+            all.push((far(q.p) - 30.0, q.p, 0xA060FF, 5.0 + (self.tick as f32 * 0.7).sin(), 60.0));
         }
         all.sort_by(|a, b| a.0.total_cmp(&b.0));
         for i in 1..d3::LIGHTS as usize {
@@ -764,8 +859,14 @@ impl Scene {
             for f in r.foes.iter().filter(|f| f.kind as usize == n && seen(f.a.mid(), f.a.h)) {
                 let rgba = if f.flash > 3 {
                     !0
+                } else if f.frozen > 0 {
+                    0xA0E0FFFF
                 } else if f.chill > 0 {
                     0x90C0FFFF
+                } else if f.poison > 0 && self.tick % 24 < 12 {
+                    0xA0E070FF
+                } else if f.bleed > 0 && self.tick % 20 < 5 {
+                    0xFF7070FF
                 } else if f.state == State::Wind(Move::Fuse) && f.t % 8 < 4 {
                     0xFF9080FF
                 } else {
@@ -777,6 +878,15 @@ impl Scene {
             }
             for (k, p) in places.iter().enumerate() {
                 cast.parts[k].draw_at(p, if cast.figure.mat == SLIME { 0 } else { 0 });
+            }
+        }
+        if let Some(d) = &r.tricks.decoy {
+            // Somebody very like the player, but of straw.
+            let mut q = crate::figure::Pose::at(d.a.p, d.yaw);
+            (q.right, q.left) = (0.4 + (self.tick as f32 * 0.2).sin() * 0.4, 0.4);
+            let cast = &self.heroes[r.hero.class as usize];
+            for (k, (m, at)) in cast.figure.stand(&q).into_iter().enumerate() {
+                cast.parts[k].draw_at(&[place(&m, at, if d.t < 60 && d.t % 8 < 4 { 0xFFA0A0FF } else { 0xE8C890FF })], 0);
             }
         }
         if matches!(r.phase, Phase::Dead(_)) {
@@ -791,8 +901,12 @@ impl Scene {
         if blink {
             return;
         }
-        let rgba = if r.arm.flash > 8 { 0xFF8070FF } else { self.shade(r.me.mid()) };
+        let rgba = if r.arm.flash > 8 { 0xFF8070FF } else if r.arm.frozen > 0 { 0xA0E0FFFF } else { self.shade(r.me.mid()) };
         for (k, (m, at)) in cast.figure.stand(&r.stance()).into_iter().enumerate() {
+            // The spear that was thrown is no longer in hand.
+            if r.tricks.lance.is_some() && cast.figure.parts[k].role == Role::Held {
+                continue;
+            }
             // Through one's own eyes: only what is in hand.
             if close && !matches!(cast.figure.parts[k].role, Role::ArmR | Role::Held | Role::Shield) {
                 continue;
@@ -813,12 +927,25 @@ impl Scene {
             let lid = M3([m.0[0], m.0[1] * c - m.0[2] * s, m.0[1] * s + m.0[2] * c]);
             self.lid.draw_at(&[place(&lid, *p + m.apply(v3(0.0, 4.0, 3.0)), rgba)], 0);
         }
+        for s in &r.stalls {
+            let rgba = self.shade(s.p + V3::UP * 8.0);
+            self.stalls[s.kind as usize].draw_at(&[place(&along(V3::looking(turned(s.p), 0.0), 1.0), s.p, rgba)], 0);
+        }
         let turn = self.tick as f32 * 0.06;
-        let hearts: Vec<Place> = r.hearts.iter().filter(|h| h.age < 3300 || h.age % 10 < 6).map(|h| {
+        let (mut hearts, mut coins, mut gems, mut flasks) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        for h in r.drops.iter().filter(|h| h.age < 3300 || h.age % 10 < 6) {
             let bob = (h.age as f32 * 0.08).sin() * 0.5;
-            place(&along(V3::looking(turn + h.p.x, 0.0), 0.75), h.p + V3::UP * (2.6 + bob), !0)
-        }).collect();
+            let m = |k: f32| along(V3::looking(turn + h.p.x, 0.0), k);
+            match h.what {
+                Loot::Heart => hearts.push(place(&m(0.75), h.p + V3::UP * (2.6 + bob), !0)),
+                Loot::Coins(n) => coins.push(place(&m((0.7 + n as f32 * 0.03).min(1.3)), h.p + V3::UP * (1.6 + bob * 0.5), !0)),
+                Loot::Mod(k) => gems.push(place(&m(1.1), h.p + V3::UP * (3.4 + bob), crate::hud::tint_mod(k) << 8 | 255)),
+                Loot::Tool(k) => flasks.push(place(&m(1.0), h.p + V3::UP * (2.4 + bob), crate::hud::tint_tool(k) << 8 | 255)),
+            }
+        }
         self.heart.draw_at(&hearts, d3::UNLIT);
+        self.coin.draw_at(&coins, d3::UNLIT);
+        self.gem.draw_at(&gems, d3::UNLIT);
         let (mut arrows, mut bombs, mut bones) = (Vec::new(), Vec::new(), Vec::new());
         for s in &r.shots {
             let rgba = self.shade(s.p);
@@ -829,13 +956,48 @@ impl Scene {
                     let k = s.age.min(40) as f32 * 0.2;
                     bombs.push(place(&along(V3::looking(k, k), 1.0), s.p + V3::UP * 1.2, if hot { 0xFFA090FF } else { rgba | 0x30303000 }));
                 }
+                Shell::Flask(k) => flasks.push(place(&along(V3::looking(s.age as f32 * 0.3, s.age as f32 * 0.4), 1.0), s.p, crate::hud::tint_tool(k) << 8 | 255)),
+                Shell::Borer => {
+                    let m = along(s.v.unit(), 1.4);
+                    let (sin, cos) = (s.age as f32 * 0.9).sin_cos();
+                    self.borer.draw_at(&[place(&M3([m.0[0] * cos + m.0[1] * sin, m.0[1] * cos - m.0[0] * sin, m.0[2]]), s.p, rgba)], 0);
+                }
                 Shell::Bone => bones.push(place(&along(V3::looking(s.age as f32 * 0.5, 0.3), 1.0), s.p, 0xE8D8FFFF)),
                 _ => {}
             }
         }
+        self.flask.draw_at(&flasks, 0);
+        if r.hero.class == Class::Flail && !(r.first && r.tricks.ball.way == Swung::Rest) {
+            self.ball.draw_at(&[place(&along(V3::looking(r.tricks.ball.turn, 0.4), if r.tricks.ball.way == Swung::Rest { 0.8 } else { 1.0 }), self.ball_at(r), self.shade(r.me.mid()))], 0);
+        }
+        if let Some(l) = &r.tricks.lance {
+            // `p` is where its point is.
+            self.lance.draw_at(&[place(&along(l.d, 1.0), l.p - l.d * 5.0, self.shade(l.p - l.d * 8.0))], 0);
+        }
         self.arrow.draw_at(&arrows, 0);
         self.bomb.draw_at(&bombs, 0);
         self.bone.draw_at(&bones, 0);
+    }
+
+    /// Where the flail's ball is: on its way, or hanging from the hand.
+    fn ball_at(&self, r: &Run) -> V3 {
+        if r.tricks.ball.way != Swung::Rest || r.arm.act == Act::Swing {
+            r.tricks.ball.p
+        } else {
+            let side = V3::looking(r.yaw + std::f32::consts::FRAC_PI_2, 0.0);
+            let sway = (r.arm.walk * 3.0).sin() * r.arm.pace;
+            r.me.p + side * 5.0 + V3::looking(r.yaw, 0.0) * (3.5 + sway) + V3::UP * 4.0
+        }
+    }
+
+    /// A chain, or a rope, from one place to another.
+    fn string(&mut self, a: V3, b: V3, rgb: u32, sag: f32) {
+        let n = ((b - a).len() / 1.5).clamp(2.0, 120.0) as u32;
+        for k in 0..=n {
+            let f = k as f32 / n as f32;
+            let p = a + (b - a) * f - V3::UP * (sag * 4.0 * f * (1.0 - f));
+            self.stamps.push(Stamp::new(v(p), if k % 2 == 0 { 0.45 } else { 0.28 }, rgb << 8 | 255));
+        }
     }
 
     fn little(&mut self, r: &Run) {
@@ -868,6 +1030,14 @@ impl Scene {
                 }
                 _ => {}
             }
+        }
+        let side = V3::looking(r.yaw + std::f32::consts::FRAC_PI_2, 0.0);
+        if r.hero.class == Class::Flail && !(r.first && r.tricks.ball.way == Swung::Rest) {
+            let hand = r.me.p + side * 4.0 + V3::UP * if r.tricks.ball.way == Swung::Spin { 16.0 } else { 9.0 };
+            self.string(hand, self.ball_at(r), 0x8890A0, if r.tricks.ball.way == Swung::Rest { 0.5 } else { 0.0 });
+        }
+        if let Some(h) = &r.tricks.hook {
+            self.string(r.me.p + side * 3.5 + V3::UP * 9.0, h.p, 0xA8B0C0, 0.0);
         }
         for s in &r.shots {
             match s.kind {
@@ -916,6 +1086,7 @@ impl Scene {
             let d = V3::looking(r.yaw, r.pitch);
             let side = V3::looking(r.yaw + std::f32::consts::FRAC_PI_2, 0.0);
             let p = r.me.p + V3::UP * 9.0;
+            let far = s.reach * r.hero.reach();
             let rgb = match r.hero.class {
                 Class::Hammer => 0xFFD890,
                 Class::Pick => 0xE8D8B0,
@@ -923,11 +1094,18 @@ impl Scene {
             };
             if matches!(r.hero.class, Class::Hammer | Class::Pick) {
                 // Over the head and down.
-                Scene::arc(&mut o, p, d, side.cross(d), (1.9, 1.9 - 2.3 * k), (s.reach * 0.55, s.reach * 0.95), rgb, fade);
+                Scene::arc(&mut o, p, d, side.cross(d), (1.9, 1.9 - 2.3 * k), (far * 0.55, far * 0.95), rgb, fade);
+            } else if r.hero.class == Class::Spear {
+                // Straight out, and thin.
+                let end = (far * k).max(10.0);
+                let mid = p + side * 2.0 + d * (end * 0.5 + 3.0);
+                for u in [side.cross(d), side] {
+                    Scene::card(&mut o, mid, d * (end * 0.5), u * 1.8, glow, 64.0, rgb << 8 | (fade * 220.0) as u32);
+                }
             } else if !r.hero.class.shoots() {
                 let lean = if r.arm.back { 0.35 } else { -0.35 };
                 let across = (side + side.cross(d) * lean).unit() * if r.arm.back { 1.0 } else { -1.0 };
-                Scene::arc(&mut o, p, d, across, (-s.arc * 1.2, -s.arc * 1.2 + s.arc * 2.4 * k), (s.reach * 0.45, s.reach), rgb, fade);
+                Scene::arc(&mut o, p, d, across, (-s.arc * 1.2, -s.arc * 1.2 + s.arc * 2.4 * k), (far * 0.45, far), rgb, fade);
             }
         }
         for f in &r.foes {
@@ -960,12 +1138,13 @@ impl Scene {
                 Shell::Crescent => {
                     let d = s.v.unit();
                     let side = d.cross(V3::UP).unit();
-                    let fade = 1.0 - s.age as f32 / 30.0;
+                    let fade = (1.0 - s.age as f32 / s.lasts.max(1) as f32).sqrt();
+                    let k0 = s.wide / 5.0;
                     for (k, r0) in [(1.0, 6.0), (0.5, 2.0)] {
-                        Scene::arc(&mut o, s.p - d * 9.0, d, side, (0.0, 1.05), (r0, 11.0), 0xB0E8FF, fade * k);
-                        Scene::arc(&mut o, s.p - d * 9.0, d, side, (0.0, -1.05), (r0, 11.0), 0xB0E8FF, fade * k);
+                        Scene::arc(&mut o, s.p - d * 9.0, d, side, (0.0, 1.05 * k0.min(1.3)), (r0 * k0, 11.0 * k0), 0xB0E8FF, fade * k);
+                        Scene::arc(&mut o, s.p - d * 9.0, d, side, (0.0, -1.05 * k0.min(1.3)), (r0 * k0, 11.0 * k0), 0xB0E8FF, fade * k);
                     }
-                    Scene::card(&mut o, s.p, right * 6.0, up * 2.5, glow, 64.0, 0xC0F0FF00 | (fade * 150.0) as u32);
+                    Scene::card(&mut o, s.p, right * 6.0 * k0, up * 2.5, glow, 64.0, 0xC0F0FF00 | (fade * 150.0) as u32);
                 }
                 Shell::Bolt(e) => Scene::card(&mut o, s.p, right * 4.0, up * 4.0, glow, 64.0, e.rgb() << 8 | 200),
                 Shell::Fire | Shell::Slag => Scene::card(&mut o, s.p, right * 4.4, up * 4.4, glow, 64.0, 0xFF8030C8),
@@ -984,8 +1163,24 @@ impl Scene {
                 Scene::card(&mut o, *p + V3::UP * 4.0, right * k, up * k, glow, 64.0, 0xFFD06048);
             }
         }
-        for h in &r.hearts {
-            Scene::card(&mut o, h.p + V3::UP * 2.6, right * 4.0, up * 4.0, glow, 64.0, 0xFF405050);
+        for h in &r.drops {
+            let (rgb, k) = match h.what {
+                Loot::Heart => (0xFF4050, 4.0),
+                Loot::Coins(_) => (0xFFC040, 2.6),
+                Loot::Mod(m) => (crate::hud::tint_mod(m), 6.0),
+                Loot::Tool(t) => (crate::hud::tint_tool(t), 4.5),
+            };
+            Scene::card(&mut o, h.p + V3::UP * 2.6, right * k, up * k, glow, 64.0, rgb << 8 | 80);
+        }
+        for s in r.stalls.iter().filter(|s| !s.used) {
+            let k = 15.0 + (self.tick as f32 * 0.05 + s.p.x).sin() * 2.0;
+            Scene::card(&mut o, s.p + V3::UP * 9.0, right * k, up * k, glow, 64.0, s.kind.rgb() << 8 | 56);
+        }
+        for q in &r.tricks.rifts {
+            let k = 6.0 + 12.0 * (q.t as f32 / crate::tricks::PULL as f32);
+            Scene::card(&mut o, q.p, right * k, up * k, art::soft(art::RING), 64.0, 0xA060FFD0);
+            Scene::card(&mut o, q.p, right * 6.0, up * 6.0, glow, 64.0, 0x301050FF);
+            Scene::card(&mut o, q.p, right * 11.0, up * 11.0, glow, 64.0, 0xC090FF90);
         }
         let mut far: Vec<(f32, &Puff)> = self.puffs.iter().map(|p| ((p.p - self.eye).len2(), p)).collect();
         far.sort_by(|a, b| b.0.total_cmp(&a.0));

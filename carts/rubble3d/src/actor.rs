@@ -41,7 +41,7 @@ pub struct Near<'a> {
 impl<'a> Near<'a> {
     pub fn new(w: &'a Cells, bodies: &'a [Body], p: V3, r: f32) -> Near<'a> {
         // What flies about knocks one over; it isn't walked on.
-        let slow = |b: &&Body| !b.slight() && b.vel.len2() < 1600.0 && b.near(p, r);
+        let slow = |b: &&Body| !b.held && !b.slight() && b.vel.len2() < 1600.0 && b.near(p, r);
         Near { w, b: bodies.iter().filter(slow).collect() }
     }
     fn free(&self, p: V3, r: f32, h: f32) -> bool {

@@ -149,6 +149,10 @@ pub struct Cells {
     pub rng: u32,
     /// Flames, smoke and steam, after each step.
     pub gas: Vec<u32>,
+    /// What gold and ore has been dug out is worth, in fourteenths of a coin, and
+    /// where the last of it was.
+    pub riches: u32,
+    pub vein: V3,
     /// Cells that may have lost their hold.
     loose: Vec<u32>,
     /// Kegs that caught fire or were hit.
@@ -169,7 +173,7 @@ impl Cells {
     /// No world at all, to stand in for one.
     pub fn none() -> Cells {
         Cells {
-            mat: Vec::new(), aux: Vec::new(), awake: Vec::new(), dirty: Vec::new(), changes: Vec::new(), odd: 0, rng: 1, gas: Vec::new(),
+            mat: Vec::new(), aux: Vec::new(), awake: Vec::new(), dirty: Vec::new(), changes: Vec::new(), odd: 0, rng: 1, gas: Vec::new(), riches: 0, vein: V3::ZERO,
             loose: Vec::new(), lit: Vec::new(), own: Vec::new(), held: Vec::new(), moved: 0,
         }
     }
@@ -191,6 +195,8 @@ impl Cells {
             odd: 0,
             rng: seed | 1,
             gas: Vec::new(),
+            riches: 0,
+            vein: V3::ZERO,
             loose: Vec::new(),
             lit: Vec::new(),
             own: vec![0; CELLS / 64],
@@ -687,6 +693,10 @@ impl Cells {
                 continue;
             }
             gone += 1;
+            if matches!(m, GOLD | ORE) {
+                self.riches += if m == GOLD { 2 } else { 1 };
+                self.vein = q;
+            }
             let debris = info(m).debris;
             let stays = debris != AIR && (is(m, F_POWDER) || r1 >> 4 & 3 == 0 || matches!(debris, OIL | ACID));
             self.take(i, if stays { debris } else { AIR });
@@ -718,6 +728,10 @@ impl Cells {
                 continue;
             }
             gone += 1;
+            if matches!(m, GOLD | ORE) {
+                self.riches += if m == GOLD { 2 } else { 1 };
+                self.vein = q;
+            }
             self.take(i, if m == BARREL { OIL } else { AIR });
             if self.roll() & 3 == 0 {
                 crumbs.push((m, q, d * 14.0));

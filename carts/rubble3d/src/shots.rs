@@ -8,6 +8,7 @@ use crate::maths::*;
 use crate::run::*;
 use crate::site::DT;
 use crate::stuff::*;
+use crate::tricks::Effect;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Shell {
@@ -15,6 +16,10 @@ pub enum Shell {
     Bolt(Element),
     Crescent,
     Bomb,
+    /// A flask or a stone that does what the tool says where it lands.
+    Flask(Tool),
+    /// Bores a tunnel.
+    Borer,
     /// An imp's fire, a smelter's slag and a king's bones.
     Fire,
     Slag,
@@ -34,13 +39,17 @@ pub struct Shot {
     pub hit: Vec<u32>,
     /// Ticks since it stuck in something.
     pub stuck: Option<u32>,
+    /// What is left of it past somebody it hit, ticks it flies, and how wide it is.
+    pub keep: f32,
+    pub lasts: u32,
+    pub wide: f32,
 }
 
 impl Shell {
     fn falls(self) -> f32 {
         match self {
             Shell::Arrow => 0.35,
-            Shell::Bomb | Shell::Slag => 0.8,
+            Shell::Bomb | Shell::Slag | Shell::Flask(_) => 0.8,
             Shell::Fire => 0.45,
             Shell::Bolt(Element::Sand) => 0.3,
             _ => 0.0,
@@ -50,6 +59,7 @@ impl Shell {
         match self {
             Shell::Crescent => 26,
             Shell::Bomb => 95,
+            Shell::Borer => 84,
             _ => 240,
         }
     }
@@ -64,7 +74,12 @@ pub fn lob(from: V3, to: V3, speed: f32, falls: f32) -> V3 {
 
 impl Run {
     pub fn shoot(&mut self, p: V3, v: V3, kind: Shell, harm: f32, mine: bool) {
-        self.shots.push(Shot { p, v, kind, mine, harm, age: 0, lit: false, hit: Vec::new(), stuck: None });
+        let wide = match kind {
+            Shell::Crescent => 5.0,
+            Shell::Arrow => 0.8,
+            _ => 1.6,
+        };
+        self.shots.push(Shot { p, v, kind, mine, harm, age: 0, lit: false, hit: Vec::new(), stuck: None, keep: 0.0, lasts: kind.lasts(), wide });
         self.cue(Cue::Shoot(p, kind));
     }
 
@@ -85,11 +100,11 @@ impl Run {
             // Out of what isn't there any more.
             return *t < 900 && self.site.w.solid(s.p + s.v.unit() * 1.5);
         }
-        if s.kind == Shell::Bomb && s.age >= s.kind.lasts() {
+        if s.kind == Shell::Bomb && s.age >= s.lasts {
             self.site.boom(s.p, 17.0, s.harm, s.mine, 1);
             return false;
         }
-        if s.age > s.kind.lasts() || s.p.y < -10.0 {
+        if s.age > s.lasts || s.p.y < -10.0 {
             return false;
         }
         s.v.y -= GRAVITY * s.kind.falls() * DT;
@@ -102,16 +117,15 @@ impl Run {
         if is(here, F_LIQUID) {
             s.v = s.v * 0.9;
         }
-        let wide = match s.kind {
-            Shell::Crescent => 5.0,
-            Shell::Arrow => 0.8,
-            _ => 1.6,
-        };
+        let wide = s.wide;
+        if s.kind == Shell::Borer {
+            return self.bores(s, d, step);
+        }
         let wall = self.site.cast(s.p, d, step);
         let far = wall.as_ref().map_or(step, |w| w.0.t);
         if s.kind == Shell::Bomb {
             if s.age > 4 && s.mine && self.foes.iter().any(|f| f.hp > 0.0 && f.a.off(s.p) < 2.5) {
-                s.age = s.age.max(s.kind.lasts() - 3);
+                s.age = s.age.max(s.lasts - 3);
             }
             if let Some((h, _)) = wall {
                 let n = h.n;
@@ -131,25 +145,33 @@ impl Run {
                     continue;
                 }
                 s.hit.push(f.id);
+                if let Shell::Flask(t) = s.kind {
+                    self.smash(t, s.p, Some(i));
+                    return false;
+                }
                 let push = d * 50.0;
                 let hurt = self.strike(i, s.harm, push, Blow::Shot);
                 if s.lit {
                     self.foes[i].burn = 150;
                 }
-                match s.kind {
-                    Shell::Crescent if hurt => {}
-                    Shell::Bolt(e) => {
-                        let f = &mut self.foes[i];
-                        match e {
-                            Element::Fire => f.burn = f.burn.max(130),
-                            Element::Frost => f.chill = f.chill.max(170),
-                            Element::Acid => f.raw = 200,
-                            Element::Sand => f.stun(26),
-                        }
-                        self.spend(s, s.p, d);
-                        return false;
+                if hurt && s.kind != Shell::Crescent {
+                    self.mark(s.p, d, s.harm, false);
+                }
+                if let Shell::Bolt(e) = s.kind {
+                    let f = &mut self.foes[i];
+                    match e {
+                        Element::Fire => f.ail(Effect::Burn, 130),
+                        Element::Frost => f.ail(Effect::Chill, 110),
+                        Element::Acid => f.ail(Effect::Raw, 200),
+                        Element::Sand => f.stun(26),
                     }
-                    _ => return false,
+                    if s.keep == 0.0 {
+                        self.spend(s, s.p, d);
+                    }
+                }
+                s.harm *= s.keep;
+                if !hurt || s.keep == 0.0 {
+                    return false;
                 }
             }
         } else if self.phase == Phase::Play && self.me.ray(s.p, d, wide * 0.6).is_some_and(|t| t <= far + 1.0) {
@@ -170,10 +192,17 @@ impl Run {
         if s.kind == Shell::Crescent {
             // Goes through all that a blade does.
             let side = d.cross(V3::UP).unit();
-            self.site.slice(s.p, d, side.cross(d).unit(), 8.0, 2);
+            self.site.slice(s.p, d, side.cross(d).unit(), s.wide + 3.0, 2);
         }
         if let Some((h, _)) = wall {
             s.p += d * (far - 0.4).max(0.0);
+            if let Shell::Flask(t) = s.kind {
+                self.smash(t, s.p, None);
+                return false;
+            }
+            if s.mine {
+                self.mark(s.p, d, s.harm, true);
+            }
             if s.kind == Shell::Arrow {
                 if sliced(h.m) || h.m == GLASS || h.m == POT {
                     // Cuts what is thin, sends off what stands loose.
@@ -196,6 +225,24 @@ impl Run {
         true
     }
 
+    /// A drill goes through rock, high enough to walk in after it.
+    fn bores(&mut self, s: &mut Shot, d: V3, step: f32) -> bool {
+        s.p += d * step;
+        if s.age % 3 == 0 {
+            self.site.dig(s.p + d * 3.0, 7.6, 3);
+            self.site.dig(s.p + d * 3.0 - V3::UP * 5.0, 7.0, 3);
+            self.site.shove(s.p + d * 4.0, 9.0, d * 60.0, true);
+        }
+        for i in 0..self.foes.len() {
+            let f = &self.foes[i];
+            if f.hp > 0.0 && f.a.off(s.p) < 6.0 && !s.hit.contains(&f.id) {
+                s.hit.push(f.id);
+                self.strike(i, s.harm * 1.5, d * 60.0, Blow::Edge);
+            }
+        }
+        true
+    }
+
     /// What a shot leaves where it ends.
     fn spend(&mut self, s: &Shot, p: V3, d: V3) {
         let w = &mut self.site.w;
@@ -209,17 +256,7 @@ impl Run {
                 heat(w, p, 4.2);
             }
             Shell::Bolt(Element::Frost) => {
-                let mut wet = Vec::new();
-                Cells::ball(p, 7.0, |i, _, _| wet.push(i));
-                for i in wet {
-                    match w.mat[i] {
-                        WATER | BLOOD => w.put(i, ICE, 0),
-                        LAVA => w.put(i, OBSIDIAN, 0),
-                        FIRE => w.put(i, AIR, 0),
-                        EMBER => w.put(i, WOOD, 0),
-                        _ => {}
-                    }
-                }
+                crate::tricks::freeze(w, p, 7.0);
                 w.splash(p, 2.6, SNOW, 110);
             }
             Shell::Bolt(Element::Acid) => w.splash(p, 3.0, ACID, 160),
