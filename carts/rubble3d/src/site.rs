@@ -126,8 +126,9 @@ impl Site {
         self.land();
         self.scorch();
         for _ in 0..3 {
-            let Some(id) = self.bodies.resting() else { break };
-            self.bodies.settle(&mut self.w, id);
+            for id in self.bodies.resting() {
+                self.bodies.settle(&mut self.w, id);
+            }
         }
     }
 
@@ -275,7 +276,7 @@ impl Site {
     /// Cuts along a plane, through walls and bodies.
     pub fn slice(&mut self, p: V3, d: V3, n: V3, reach: f32, power: u8) -> u32 {
         let k = self.w.slice(p, d, n, reach, power, &mut self.crumbs);
-        for b in self.bodies.list.iter().filter(|b| b.near(p, reach) && !b.slight()).map(|b| b.id).collect::<Vec<_>>() {
+        for b in self.bodies.list.iter().filter(|b| b.near(p, reach) && if b.ink.is_some() { b.age > 9 } else { b.doll != 0 || !b.slight() }).map(|b| b.id).collect::<Vec<_>>() {
             let off = self.bodies.cut(b, |q, m| {
                 let to = q - p;
                 to.dot(n).abs() < 0.7 && to.len2() < reach * reach && to.dot(d) > 0.0 && sliced(m) && m != KEG

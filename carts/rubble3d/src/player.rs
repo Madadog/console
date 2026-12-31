@@ -16,7 +16,7 @@ use crate::shots::*;
 use crate::site::DT;
 use crate::stuff::*;
 
-const JUMP: f32 = 66.0;
+pub(crate) const JUMP: f32 = 66.0;
 /// Ticks of a dodge, for most of which nothing hurts, and between two of them.
 const DASH: u32 = 15;
 const REST: u32 = 42;
@@ -182,7 +182,7 @@ pub struct Arm {
     jumps: i32,
     coyote: u32,
     want: u32,
-    held: bool,
+    pub(crate) held: bool,
     walled: (u32, V3),
     /// How far through a stride.
     pub walk: f32,
@@ -207,11 +207,20 @@ impl Arm {
     pub fn jumped(&self) -> bool {
         self.leapt || self.held && self.want > 0
     }
+    /// Has taken hold of something: no jump is left over from before.
+    pub(crate) fn catches(&mut self) {
+        (self.want, self.coyote, self.held) = (0, 0, true);
+    }
+    pub(crate) fn jumps_again(&mut self, n: i32) {
+        self.jumps = n;
+    }
+    pub(crate) fn sprung(&mut self) {
+        (self.want, self.coyote, self.leapt) = (0, 0, true);
+    }
 }
 
 impl Run {
     pub fn act(&mut self, i: &Input) {
-        let s = self.hero.class.stats();
         let a = &mut self.arm;
         for t in [&mut a.cool, &mut a.rest, &mut a.safe, &mut a.flash, &mut a.coyote, &mut a.want, &mut a.quiet, &mut a.walled.0, &mut a.riposte, &mut a.tool_wait, &mut a.chill, &mut a.poison, &mut a.bleed, &mut a.frozen, &mut a.web] {
             *t = t.saturating_sub(1);
@@ -226,7 +235,34 @@ impl Run {
         let look = V3::looking(self.yaw, 0.0);
         let right = V3::looking(self.yaw + std::f32::consts::FRAC_PI_2, 0.0);
         let wish = (look * i.ahead + right * i.side).at_most(1.0);
-        // --------------------------------------------------------------- moving
+        if !self.hanging(i, wish) {
+            self.moves(i, wish, look);
+        }
+        self.suffer();
+        if self.phase != Phase::Play {
+            return;
+        }
+        // ------------------------------------------------------------- striking
+        if self.arm.frozen == 0 {
+            self.wield(i);
+            self.special(i);
+        }
+        let used = i.special && self.arm.cool + 1 >= self.hero.cooldown();
+        let tier = self.hero.tier();
+        self.arm.lesson.go_on(tier, used);
+        if i.swap && self.hero.tools.len() > 1 {
+            self.hero.tools.rotate_left(1);
+            self.cue(Cue::Swap);
+        }
+        if i.tool {
+            self.use_tool();
+        }
+    }
+
+    /// On the feet, in the air and through water.
+    fn moves(&mut self, i: &Input, wish: V3, look: V3) {
+        let s = self.hero.class.stats();
+        let a = &mut self.arm;
         if i.jump && !a.held {
             a.want = 8;
         }
@@ -316,6 +352,7 @@ impl Run {
             }
         }
         self.me.go(&near, gravity, DT);
+        self.brush();
         self.reel();
         self.lag = (self.lag + self.me.lift) * 0.78;
         let landed = self.me.landed;
@@ -333,25 +370,6 @@ impl Run {
             if landed > FALL && self.tick > 200 {
                 self.hurt((landed - FALL) * 0.4 + 4.0, None, "A LONG FALL");
             }
-        }
-        self.suffer();
-        if self.phase != Phase::Play {
-            return;
-        }
-        // ------------------------------------------------------------- striking
-        if self.arm.frozen == 0 {
-            self.wield(i);
-            self.special(i);
-        }
-        let used = i.special && self.arm.cool + 1 >= self.hero.cooldown();
-        let tier = self.hero.tier();
-        self.arm.lesson.go_on(tier, used);
-        if i.swap && self.hero.tools.len() > 1 {
-            self.hero.tools.rotate_left(1);
-            self.cue(Cue::Swap);
-        }
-        if i.tool {
-            self.use_tool();
         }
     }
 
@@ -454,7 +472,7 @@ impl Run {
         self.cue(Cue::Died);
         let fig = figure::hero(self.hero.class);
         let pose = self.stance();
-        self.come_apart(&fig, &pose, self.me.v * 0.7, false);
+        self.go_limp(&fig, &pose, self.me.v * 0.7, false, false);
     }
 
     // ------------------------------------------------------------------ weapons
@@ -913,6 +931,14 @@ impl Run {
         }
         if a.dash > 0 {
             q.lean = 0.75;
+        }
+        if self.hangs() {
+            // Hand over hand.
+            let k = (a.walk * 2.0).sin() * 0.25;
+            (q.right, q.left, q.lean, q.walk, q.pace) = (2.75 + k, 2.75 - k, 0.0, 0.5, 0.3);
+            if a.act == Act::Ready {
+                return q;
+            }
         }
         let up = 1.45 + self.pitch;
         match self.hero.class {

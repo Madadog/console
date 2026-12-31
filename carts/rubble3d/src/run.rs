@@ -7,7 +7,6 @@ use crate::realm::Came;
 use crate::sky::Weather;
 use crate::bodies::*;
 use crate::cells::*;
-use crate::figure::{self, Figure};
 use crate::foes::{Kind, *};
 use crate::gen::*;
 use crate::machines::Machine;
@@ -204,6 +203,8 @@ pub struct Run {
     /// How many were raised or hatched by somebody.
     pub(crate) places_raised: usize,
     pub(crate) places_brood: usize,
+    /// How many foes lie knocked down.
+    pub(crate) downed: usize,
     /// Where game is, whoever hunts it, and the wolves that are awake; who was
     /// eaten this tick, and who died of something else than a blow.
     pub(crate) game: Vec<(V3, u32)>,
@@ -297,6 +298,7 @@ impl Run {
             mends: Vec::new(),
             places_raised: 0,
             places_brood: 0,
+            downed: 0,
             game: Vec::new(),
             fangs: Vec::new(),
             pack: Vec::new(),
@@ -802,40 +804,6 @@ impl Run {
             self.cue(Cue::Heal(self.hero.hp - was));
         }
     }
-
-    /// Parts of whoever died, as bodies.
-    pub fn come_apart(&mut self, fig: &Figure, pose: &figure::Pose, v: V3, gilt: bool) {
-        if self.site.bodies.list.len() > 70 {
-            return;
-        }
-        for (part, (turn, at)) in fig.parts.iter().zip(fig.stand(pose)) {
-            if part.scale < 1.0 {
-                continue;
-            }
-            let [nx, ny, nz] = part.size;
-            let (mut cells, mut ink) = (Vec::new(), Vec::new());
-            for y in 0..ny {
-                for z in 0..nz {
-                    for x in 0..nx {
-                        let c = part.vox[(y * nz + z) * nx + x];
-                        if c != 0 {
-                            cells.push(([x as i16, y as i16, z as i16], if gilt { GILT } else { fig.mat }));
-                            ink.push(if gilt { gild(c) } else { c });
-                        }
-                    }
-                }
-            }
-            if cells.len() < 5 {
-                continue;
-            }
-            let mut b = Body::inked(cells, &ink);
-            b.rot = M3([turn.0[0].unit(), turn.0[1].unit(), turn.0[2].unit()]);
-            b.pos = at + turn.apply(b.com);
-            b.vel = v + self.rng.ball() * 28.0 + V3::UP * 22.0;
-            b.spin = self.rng.ball() * 7.0;
-            self.site.bodies.add(b);
-        }
-    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -848,7 +816,7 @@ pub enum Use {
 }
 
 /// The same, but as if it were made of gold.
-fn gild(c: u32) -> u32 {
+pub(crate) fn gild(c: u32) -> u32 {
     let lum = ((c >> 16 & 255) * 3 + (c >> 8 & 255) * 5 + (c & 255)) / 9;
     crate::art::mix(0x8A5A10, 0xFFE890, lum as f32 / 255.0)
 }
