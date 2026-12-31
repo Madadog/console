@@ -7,6 +7,7 @@ use crate::bodies::*;
 use crate::cells::*;
 use crate::figure::{self, Pose};
 use crate::gen::{LAST, PIT};
+use crate::limp::Limp;
 use crate::maths::*;
 use crate::relics::Relic;
 use crate::run::*;
@@ -164,6 +165,7 @@ pub struct Foe {
     pub mood: u32,
     pub load: u32,
     pub mark: V3,
+    pub limp: Limp,
 }
 
 impl Foe {
@@ -183,7 +185,7 @@ impl Foe {
         Foe {
             id, kind, a, yaw, hp: most, most, awake: false, state: State::Go, t: 0, lasts: 0, burn: 0, chill: 0, raw: 0, poison: 0, shock: 0, bleed: 0, frozen: 0, flash: 0,
             wait: 60 + id * 17 % 80, walk: id as f32, pace: 0.0, stretch: 1.0, at: V3::ZERO, hit: false, turn: id, seen: 0, phase: 0, raised: false, gone: false,
-            great: false, elite: None, mode, haste: 0, tally: 0, since: 0, home: p, pressed: 0, mood: 0, load: 0, mark: V3::ZERO,
+            great: false, elite: None, mode, haste: 0, tally: 0, since: 0, home: p, pressed: 0, mood: 0, load: 0, mark: V3::ZERO, limp: Limp::default(),
         }
     }
 
@@ -296,6 +298,12 @@ impl Foe {
     }
 
     pub fn pose(&self) -> Pose {
+        let mut q = self.stands();
+        q.roll += self.limp.lean();
+        q
+    }
+
+    fn stands(&self) -> Pose {
         let mut q = Pose::at(self.a.p, self.yaw);
         q.walk = self.walk;
         q.pace = self.pace;
@@ -439,6 +447,7 @@ impl Run {
             if f.a.v.y > 20.0 {
                 f.a.ground = false;
             }
+            (f.limp.struck, f.limp.hard, f.limp.by) = (self.tick, harm / f.most, Some(by));
             // A blow that takes a good share of it stops what it was doing.
             if harm > f.most * 0.16 / heavy.max(1.0).sqrt() && !f.heavy() && f.kind != Kind::Bomber || harm > f.most * 0.3 {
                 f.stun(18);
@@ -482,7 +491,7 @@ impl Run {
     pub(crate) fn slay(&mut self, i: usize, v: V3) {
         let f = &mut self.foes[i];
         f.gone = true;
-        let (p, kind, raised, pose, most) = (f.a.mid(), f.kind, f.raised, f.pose(), f.most);
+        let (p, kind, raised, most) = (f.a.mid(), f.kind, f.raised, f.most);
         let v = f.a.v * 0.5 + v * 0.4;
         self.cue(Cue::Slain(p, kind));
         self.passing(i);
@@ -492,7 +501,8 @@ impl Run {
         } else if kind == Kind::Slime || kind == Kind::Glutton {
             self.site.w.splash(p, 3.4, ACID, 150);
         } else {
-            self.come_apart(&fig, &pose, v.at_most(150.0), self.hero.owns(Relic::Midas) && !raised);
+            let gilt = self.hero.owns(Relic::Midas) && !raised;
+            self.leave_doll(i, v.at_most(150.0), gilt);
             if matches!(kind, Kind::Imp) {
                 self.site.w.splash(p, 3.0, FIRE, 140);
             } else if fig.mat == FLESH {
@@ -642,6 +652,7 @@ impl Run {
         }
         self.suffering();
         self.foes.retain(|f| !f.gone);
+        self.mind_dolls();
     }
 
     /// What burning, acid and lava do to them.
@@ -729,6 +740,9 @@ impl Run {
         f.since += 1;
         if f.kind.thing() {
             return self.lies(f);
+        }
+        if self.sprawls(f) {
+            return false;
         }
         let still = f.a.ground || f.mode != Mode::Walk;
         let alive = self.phase == Phase::Play;

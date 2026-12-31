@@ -869,7 +869,9 @@ impl Scene {
         for b in &r.site.bodies.list {
             let Some((_, m)) = self.bodies.get(&b.id) else { continue };
             if seen(b.pos, b.radius) {
-                m.draw_at(&[place(&b.rot, b.pos - b.rot.apply(b.com), self.shade(b.pos + V3::UP * 2.0))], self.lit);
+                // Whoever only lies there shows a hit like anybody.
+                let hit = b.live && r.foes.iter().any(|f| f.limp.doll == b.doll && f.flash > 3);
+                m.draw_at(&[place(&b.rot, b.pos - b.rot.apply(b.com), if hit { !0 } else { self.shade(b.pos + V3::UP * 2.0) })], self.lit);
             }
         }
         self.beyond.draw(self.lit);
@@ -1011,7 +1013,7 @@ impl Scene {
         for (n, cast) in self.foes.iter().enumerate() {
             let mut places: Vec<Vec<Place>> = vec![Vec::new(); cast.parts.len()];
             let mut faint: Vec<Vec<Place>> = vec![Vec::new(); cast.parts.len()];
-            for f in r.foes.iter().filter(|f| f.kind as usize == n && !f.hidden() && seen(f.a.mid(), f.a.h.max(18.0))) {
+            for f in r.foes.iter().filter(|f| f.kind as usize == n && !f.hidden() && !f.limp.lies() && seen(f.a.mid(), f.a.h.max(18.0))) {
                 let rgba = if f.flash > 3 {
                     !0
                 } else if f.frozen > 0 {

@@ -231,7 +231,7 @@ impl Run {
                         let q = self.foes[k].a.mid();
                         let (fig, pose) = (crate::figure::foe(Kind::Link), self.foes[k].pose());
                         self.foes[k].gone = true;
-                        self.come_apart(&fig, &pose, V3::UP * 30.0, false);
+                        self.go_limp(&fig, &pose, V3::UP * 30.0, false, false);
                         self.site.w.splash(q, 2.5, BLOOD, 80);
                     }
                 }

@@ -63,6 +63,11 @@ pub struct Tricks {
     pub block: Option<u32>,
     pub walls: Vec<Rampart>,
     pub hook: Option<Hook>,
+    /// What the player hangs on to, how long before that may be again, and the
+    /// health there was a tick ago.
+    pub grip: Option<crate::hang::Grip>,
+    pub no_grip: u32,
+    pub had: f32,
     pub rifts: Vec<Rift>,
     pub decoy: Option<Decoy>,
 }
@@ -1007,6 +1012,13 @@ impl Run {
                 f.stun(40);
                 return;
             }
+        } else if let Some(doll) = wall.as_ref().filter(|w| w.0.m == CHAIN && w.1.is_none()).and_then(|w| self.site.swing(w.0.c)) {
+            // Swings a chain over, to be caught.
+            for b in self.site.bodies.list.iter_mut().filter(|b| b.doll == doll) {
+                b.vel += d * -(near * 1.1).min(90.0);
+            }
+            self.cues.push(Cue::Arc(hand, hand + d * near));
+            return;
         } else if let Some((_, Some(id))) = wall {
             if let Some(b) = self.site.bodies.get_mut(id).filter(|b| b.mass < 1500.0) {
                 b.vel = d * -(near * 2.2).min(170.0) + V3::UP * 34.0;

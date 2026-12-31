@@ -51,6 +51,42 @@ pub struct Body {
     pub held: bool,
     /// What it does to the first foe it hits, thrown as a weapon.
     pub hurl: f32,
+    /// Parts of one doll, or of one chain, have the same number, and are not in
+    /// each other's way. 0 for what is on its own.
+    pub doll: u32,
+    /// Of somebody who gets up again: nothing cuts it.
+    pub live: bool,
+}
+
+/// Holds two bodies together at a point, or one to the world.
+#[derive(Clone)]
+pub struct Hinge {
+    pub a: Option<u32>,
+    pub b: u32,
+    /// The point in the grid of each, or in the world.
+    pub pa: V3,
+    pub pb: V3,
+    /// How `b` is turned at rest, seen from `a`, and how far it may turn from that.
+    pub rest: M3,
+    pub bend: f32,
+    /// Ticks for which it has been torn at.
+    pub worn: u32,
+}
+
+/// How far a hinge comes apart before it gives, in cells, and for how many ticks.
+const GAP: f32 = 4.0;
+const WORN: u32 = 6;
+
+struct Joint {
+    a: Option<usize>,
+    b: usize,
+    ra: V3,
+    rb: V3,
+    /// What a push does to the speeds at the point, undone.
+    k: M3,
+    want: V3,
+    /// Turned further than it may: about which axis, and how fast it should turn back.
+    over: Option<(V3, f32, f32)>,
 }
 
 /// A body hit something: the change of speed says how hard.
@@ -96,6 +132,8 @@ impl Body {
             thrown: 1.0,
             held: false,
             hurl: 0.0,
+            doll: 0,
+            live: false,
         };
         b.weigh();
         b
@@ -240,6 +278,8 @@ pub struct Bodies {
     /// How much of their weight things have lost, 0 to 1.
     pub ease: f32,
     pub impacts: Vec<Impact>,
+    pub hinges: Vec<Hinge>,
+    dolls: u32,
 }
 
 struct Contact {
@@ -255,6 +295,12 @@ struct Contact {
 }
 
 impl Bodies {
+    /// A number for a new doll.
+    pub fn doll(&mut self) -> u32 {
+        self.dolls += 1;
+        self.dolls
+    }
+
     pub fn add(&mut self, mut b: Body) -> u32 {
         self.next += 1;
         b.id = self.next;
@@ -297,13 +343,22 @@ impl Bodies {
                 b.vel = b.vel * drag;
                 b.spin = b.spin * drag;
             }
+            if b.doll != 0 {
+                // A chain that nobody holds soon hangs still.
+                b.vel = b.vel * if b.ink.is_none() && b.met == 0 { 0.98 } else { 0.996 };
+                b.spin = b.spin * 0.975;
+            }
             b.vel = b.vel.at_most(230.0);
             b.spin = (b.spin * 0.995).at_most(12.0);
         }
+        let joints = self.joints(w, dt);
         let mut contacts = self.contacts(w);
         for _ in 0..ROUNDS {
             for c in &mut contacts {
                 self.solve(c);
+            }
+            for j in &joints {
+                self.pull(j);
             }
         }
         // How hard each was stopped, by all that it touches taken together.
@@ -331,7 +386,7 @@ impl Bodies {
             b.still = if slow { b.still + 1 } else { b.still.saturating_sub(3) };
         }
         // Limbs and splinters that never quite come to rest are not kept.
-        let kept = |b: &Body| b.age < if b.ink.is_some() { 1500 } else if b.slight() { 2400 } else { u32::MAX };
+        let kept = |b: &Body| b.live || b.doll != 0 && b.ink.is_none() || b.age < if b.ink.is_some() { 1500 } else if b.slight() { 2400 } else { u32::MAX };
         self.list.retain(|b| b.pos.y + b.radius > -30.0 && b.pos.y < NY as f32 + 20.0 && b.pos.x.is_finite() && kept(b));
         self.list.extend(held);
     }
@@ -347,7 +402,7 @@ impl Bodies {
                 }
             }
             for (j, o) in self.list.iter().enumerate() {
-                if j == i || (o.pos - b.pos).len() > o.radius + b.radius {
+                if j == i || b.doll != 0 && (o.doll == b.doll || b.ink.is_some() && o.ink.is_some()) || (o.pos - b.pos).len() > o.radius + b.radius {
                     continue;
                 }
                 for &s in &b.samples {
@@ -407,6 +462,9 @@ impl Bodies {
     pub fn cut(&mut self, id: u32, mut gone: impl FnMut(V3, Mat) -> bool) -> Vec<Crumb> {
         let Some(at) = self.list.iter().position(|b| b.id == id) else { return Vec::new() };
         let b = &self.list[at];
+        if b.live {
+            return Vec::new();
+        }
         let mut off = Vec::new();
         let left: Vec<Bit> = b.cells.iter().copied().filter(|&(c, m)| {
             let p = b.outward(v3(c[0] as f32 + 0.5, c[1] as f32 + 0.5, c[2] as f32 + 0.5));
@@ -427,6 +485,9 @@ impl Bodies {
     /// Breaks a body into about so many pieces, around where it was hit.
     pub fn shatter(&mut self, id: u32, parts: usize, hit: V3, rng: &mut Rng) -> Vec<Crumb> {
         let Some(at) = self.list.iter().position(|b| b.id == id) else { return Vec::new() };
+        if self.list[at].live {
+            return Vec::new();
+        }
         let b = self.list.swap_remove(at);
         let near = b.inward(hit);
         let seeds: Vec<V3> = (0..parts.max(2)).map(|k| {
@@ -445,6 +506,7 @@ impl Bodies {
     }
 
     fn scatter(&mut self, b: Body, parts: Vec<Vec<Bit>>, off: &mut Vec<Crumb>, apart: f32) {
+        let old = self.list.len();
         for part in parts {
             if part.len() < LEAST {
                 off.extend(part.iter().map(|&(c, m)| {
@@ -465,19 +527,152 @@ impl Bodies {
             n.spin = b.spin;
             (n.mine, n.met, n.thrown) = (b.mine, b.met, b.thrown);
             n.struck = b.struck.clone();
+            n.doll = b.doll;
             self.add(n);
         }
+        // Its hinges go to whichever piece they are on.
+        let new = &self.list[old..];
+        let on = |p: V3| new.iter().find(|n| {
+            let c = cell(p);
+            (-1..=1).any(|x| (-1..=1).any(|y| (-1..=1).any(|z| n.get([c[0] + x, c[1] + y, c[2] + z]) != AIR)))
+        }).map(|n| n.id);
+        self.hinges.retain_mut(|h| {
+            if h.b == b.id {
+                let Some(id) = on(h.pb) else { return false };
+                h.b = id;
+            }
+            if h.a == Some(b.id) {
+                let Some(id) = on(h.pa) else { return false };
+                h.a = Some(id);
+            }
+            true
+        });
     }
 
-    /// Those that have lain still for long enough to be part of the world again.
-    pub fn resting(&self) -> Option<u32> {
-        self.list.iter().find(|b| b.still > LIES).map(|b| b.id)
+    /// Everything that hangs together with a body, itself first.
+    pub fn linked(&self, id: u32) -> Vec<u32> {
+        let mut all = vec![id];
+        let mut k = 0;
+        while k < all.len() {
+            for h in &self.hinges {
+                let o = if h.b == all[k] { h.a } else if h.a == Some(all[k]) { Some(h.b) } else { None };
+                if let Some(o) = o.filter(|o| !all.contains(o)) {
+                    all.push(o);
+                }
+            }
+            k += 1;
+        }
+        all
+    }
+
+    /// Those that have lain still for long enough to be part of the world again:
+    /// one, and all that it hangs together with.
+    pub fn resting(&self) -> Vec<u32> {
+        for b in self.list.iter().filter(|b| b.still > LIES && !b.live) {
+            if b.doll == 0 {
+                return vec![b.id];
+            }
+            let all = self.linked(b.id);
+            if all.iter().all(|&id| self.get(id).is_none_or(|b| b.still > if b.ink.is_none() && (b.pos - b.com).len() > 2.2 && all.len() > 1 { 9 * LIES } else { LIES })) {
+                return all;
+            }
+        }
+        Vec::new()
+    }
+
+    /// The hinges as they are now. Those that hold nothing any more, or were
+    /// torn at for too long, are gone.
+    fn joints(&mut self, w: &Cells, dt: f32) -> Vec<Joint> {
+        if self.hinges.is_empty() {
+            return Vec::new();
+        }
+        let mut out = Vec::with_capacity(self.hinges.len());
+        let list = &self.list;
+        self.hinges.retain_mut(|h| {
+            let find = |id: u32| list.iter().position(|b| b.id == id);
+            let Some(b) = find(h.b) else { return false };
+            let a = match h.a {
+                Some(id) => match find(id) {
+                    Some(a) => Some(a),
+                    None => return false,
+                },
+                None if !w.solid(h.pa + V3::UP * 0.5) => return false,
+                None => None,
+            };
+            let (at, pb) = (a.map_or(h.pa, |a| list[a].outward(h.pa)), list[b].outward(h.pb));
+            let gap = pb - at;
+            h.worn = if gap.len() > GAP { h.worn + 1 } else { 0 };
+            if h.worn > WORN && !list[b].live {
+                return false;
+            }
+            let (ra, rb) = (a.map_or(V3::ZERO, |a| at - list[a].pos), pb - list[b].pos);
+            let col = |e: V3| {
+                let give = |b: &Body, r: V3| e * (1.0 / b.mass) + b.unmoved(r.cross(e)).cross(r);
+                give(&list[b], rb) + a.map_or(V3::ZERO, |a| give(&list[a], ra))
+            };
+            let k = M3([col(v3(1.0, 0.0, 0.0)), col(V3::UP), col(v3(0.0, 0.0, 1.0))]).inverse().unwrap_or(M3([V3::ZERO; 3]));
+            let mut over = None;
+            if let Some(a) = a.filter(|_| h.bend < 3.0) {
+                let (a, b) = (&list[a], &list[b]);
+                let r = a.rot.transposed().then_first(&b.rot).then_first(&h.rest.transposed()).0;
+                let turn = ((r[0].x + r[1].y + r[2].z - 1.0) * 0.5).clamp(-1.0, 1.0).acos();
+                if turn > h.bend {
+                    let axis = a.rot.apply(v3(r[1].z - r[2].y, r[2].x - r[0].z, r[0].y - r[1].x).unit());
+                    let give = axis.dot(a.unmoved(axis)) + axis.dot(b.unmoved(axis));
+                    if give > 0.0 {
+                        over = Some((axis, ((turn - h.bend) * 6.0).min(5.0), 1.0 / give));
+                    }
+                }
+            }
+            out.push(Joint { a, b, ra, rb, k, want: (gap * (-0.25 / dt)).at_most(90.0), over });
+            true
+        });
+        out
+    }
+
+    fn pull(&mut self, j: &Joint) {
+        let at = |b: &Body, r: V3| b.vel + b.spin.cross(r);
+        let v = at(&self.list[j.b], j.rb) - j.a.map_or(V3::ZERO, |a| at(&self.list[a], j.ra));
+        let p = j.k.apply(j.want - v);
+        let give = |b: &mut Body, r: V3, p: V3| {
+            b.vel += p * (1.0 / b.mass);
+            let t = b.unmoved(r.cross(p));
+            b.spin += t;
+        };
+        give(&mut self.list[j.b], j.rb, p);
+        if let Some(a) = j.a {
+            give(&mut self.list[a], j.ra, -p);
+        }
+        if let (Some((axis, back, k)), Some(a)) = (j.over, j.a) {
+            let w = (self.list[j.b].spin - self.list[a].spin).dot(axis);
+            if w > -back {
+                let twist = axis * ((-back - w) * k);
+                let t = self.list[j.b].unmoved(twist);
+                self.list[j.b].spin += t;
+                let t = self.list[a].unmoved(twist);
+                self.list[a].spin -= t;
+            }
+        }
     }
 
     /// Writes a body into the world, as well as it fits.
     pub fn settle(&mut self, w: &mut Cells, id: u32) {
         let Some(at) = self.list.iter().position(|b| b.id == id) else { return };
         let b = self.list.swap_remove(at);
+        self.hinges.retain(|h| h.b != id && h.a != Some(id));
+        // What came to rest where it was goes back just as it was.
+        // A chain may have turned about itself, which nobody can tell.
+        let off = b.pos - b.com;
+        let same = if b.doll != 0 && b.ink.is_none() { off.len() < 2.5 && b.rot.0[1].y > 0.98 } else { off.len() < 1.2 && b.rot.0[1].y > 0.996 && b.rot.0[0].x > 0.99 };
+        if same {
+            for &(c, m) in &b.cells {
+                let c = c.map(|v| v as i32);
+                if inside(c) && !is(w.mat[index(c)], F_SOLID) {
+                    w.set(c, m);
+                }
+            }
+            return;
+        }
         let r = b.radius.ceil() as i32;
         let mid = cell(b.pos);
         for y in -r..=r {

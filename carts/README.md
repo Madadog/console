@@ -1006,7 +1006,7 @@ fourteen of them tall, a crate is eight wide, and a layer has 720 by 320 by 480.
 | ![](../docs/rubble3d-caverns.png) | ![](../docs/rubble3d-court.png) |
 | ![](../docs/rubble3d-classes.png) | ![](../docs/rubble3d-cards.png) |
 | ![](../docs/rubble3d-foes.png) | ![](../docs/rubble3d-fungal.png) |
-| ![](../docs/rubble3d-garden.png) | |
+| ![](../docs/rubble3d-garden.png) | ![](../docs/rubble3d-limp.png) |
 
 **Above ground.** A run begins in the village, in the Vale. It is one of seven lands that lie side by side: the Pale Peaks, the Barrows, Gloamwood,
 the Vale, the Mire, the Dunes and the Cinders. Walk off the east or west edge of one and you are in the next. Each land has a pit into the dungeon,
@@ -1033,6 +1033,9 @@ layer you can leave with the crown or go on, and below that it never ends.
 meets it, fire climbs along beams and vines. What is cut off from everything else falls as one piece: it tumbles, breaks, settles and becomes
 part of the ground. Hoppers of sand, tanks of water, boulders on stands and weights on chains hang where foes walk. Only what
 comes at you by itself hurts you, not what you walk into or jump on.
+
+Hold `Space` at a chain or at vines to climb, and `S` to slide down; a jump with a direction leaps off. A chain that hangs free swings, with whatever hangs from it, and gives way when you
+walk into it. Whoever dies goes limp and can be cut apart, and a blast, a hard blow or a long fall knocks light foes off their feet until they get up again.
 
 | Class | | Special |
 |---|---|---|
@@ -1067,7 +1070,7 @@ and broken gold pay coins. Every layer has an armory (a free mod), a pedlar, and
 | | Keyboard and mouse | Pad |
 |---|---|---|
 | Look, run | Mouse, `W A S D` | D-pad or stick (with Y held, look) |
-| Jump, also off walls | `Space` | A |
+| Jump, also off walls; held, climb chains and vines | `Space` | A |
 | Dodge | `Shift` or `C` | B |
 | Strike / special | Left click or `Z` / right click or `X` | X / Y + X |
 | Use a tool / take out the next | `F`, `Q` or middle click / `R` or the wheel | Select / Y + Select |
@@ -1078,7 +1081,7 @@ and broken gold pay coins. Every layer has an armory (a free mod), a pedlar, and
 `B` on the title screen has a bot play, `1` to `9` there show it on that layer, and `0` above ground.
 
 **How it is built.** `cells.rs` is the grid and what happens in it by itself: only chunks in which something moves are looked at. `bodies.rs` has the
-pieces that came loose, `site.rs` runs the two together with blasts and finds what hangs on nothing. `gen.rs` makes a layer, and `atlas.rs`, `lands.rs` and `marks.rs` a land and what stands on it, a bit
+pieces that came loose and the hinges between some of them, `limp.rs` makes dolls of these and `hang.rs` chains, `site.rs` runs the two together with blasts and finds what hangs on nothing. `gen.rs` makes a layer, and `atlas.rs`, `lands.rs` and `marks.rs` a land and what stands on it, a bit
 at a time, so that no frame takes too long, and in the memory of the layer before it. `actor.rs` is how anyone moves, `foes.rs`, `shots.rs` and `player.rs` how they fight,
 `kinds.rs` lists them all, `crew.rs`, `lords.rs` and `wilds.rs` hold the tricks of foes, bosses and beasts, `dens.rs`, `own.rs`, `machines.rs`, `twists.rs` and `rares.rs` what makes one layer unlike the next, `trial.rs` and `relics.rs` the trials and what they give, `arms.rs`, `ladder.rs` and `specials.rs` hold the numbers, `tricks.rs` what mods, specials and tools do, `stalls.rs` the cards and what lies about,
 `nav.rs` how they find the way, `run.rs` the rules, `realm.rs` what is remembered of each place, `folk.rs`, `town.rs` and `mend.rs` the villagers, their jobs and their repairs, `sky.rs` and `airs.rs` the hours and the weather, and `bot.rs` plays. None of these call the console. `mesh.rs` turns chunks
