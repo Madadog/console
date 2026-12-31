@@ -1,6 +1,8 @@
 //! The game around a run: menus, keys, and what is kept.
 
 use crate::arms::*;
+use crate::atlas::{number, title, within as within_land, ALL};
+use crate::realm::Came;
 use crate::bot::Bot;
 use crate::gen::Making;
 use crate::hud::*;
@@ -17,6 +19,8 @@ enum State {
     Classes,
     Play,
     Paused,
+    /// A hand on a waystone: where to?
+    Travel,
     /// A bot plays, until somebody touches something.
     Watch,
 }
@@ -82,14 +86,17 @@ pub struct Game {
     /// Falling out of the bottom of the last one.
     falling: u32,
     turn: f32,
+    /// The waystone was touched.
+    asked: bool,
 }
 
 fn letter(c: char) -> u32 {
     c as u32
 }
 
-const HINTS: [&str; 11] = [
+const HINTS: [&str; 12] = [
     "THE ARROW MARKS THE PIT THAT LEADS DOWN. FIND IT, AND JUMP IN",
+    "WALK EAST OR WEST AND YOU COME TO OTHER LANDS. WAYSTONES LEAD BACK",
     "LEFT CLICK STRIKES, RIGHT CLICK IS YOUR SPECIAL, SHIFT DODGES",
     "F USES A TOOL, R TAKES OUT THE NEXT. YOU START WITH BOMBS: NO WALL HAS TO STAY",
     "JUMP AT A WALL AND JUMP AGAIN. LEDGES YOU CLIMB BY YOURSELF",
@@ -104,9 +111,9 @@ const HINTS: [&str; 11] = [
 
 impl Game {
     pub fn new() -> Game {
-        let mut b = vec![0u8; 1024];
+        let mut b = vec![0u8; 65536];
         let kept = load(&mut b).and_then(|n| Kept::read(&b[..n.min(b.len())])).unwrap_or_default();
-        let mut g = Game {
+        Game {
             state: State::Title,
             age: 0,
             tick: 0,
@@ -129,17 +136,22 @@ impl Game {
             seen: 0,
             falling: 0,
             turn: 0.0,
-        };
-        g.demo(None);
-        g
+            asked: false,
+        }
     }
 
     fn demo(&mut self, depth: Option<u32>) {
         let seed = random() as u32;
-        let depth = depth.unwrap_or(1 + (seed >> 20) % 5);
-        let h = crate::bot::veteran(depth, seed);
+        let depth = depth.unwrap_or((seed >> 20) % 6);
+        let mut h = crate::bot::veteran(depth.max(1), seed);
         log!("SEED {depth} {seed}");
-        self.make(h, depth, seed & 0xFFFF);
+        // Above ground, in any of the lands at any hour.
+        let mut seed = seed & 0xFFFF;
+        if depth == 0 {
+            h.time = random() as u32 % crate::sky::DAY;
+            seed = within_land(seed, (random() as u32 >> 9) as usize % ALL.len());
+        }
+        self.make(h, depth, seed);
     }
 
     /// Begins to make a layer. Until it is there one looks at a curtain.
@@ -173,7 +185,7 @@ impl Game {
     /// A run was put in place: everything that follows it starts afresh.
     fn enter(&mut self) {
         (self.yaw, self.pitch) = (self.run.yaw, self.run.pitch);
-        self.scene.reset();
+        self.scene.reset(&self.run);
         self.hud.clear();
         self.bot = Bot::default();
         self.seen = 0;
@@ -205,9 +217,53 @@ impl Game {
         self.make(hero, depth, seed);
     }
 
+    /// Off to somewhere else, with all that is known of here.
+    fn go_to(&mut self, land: usize, depth: u32, came: Came) {
+        self.run.leave();
+        let mut h = self.run.hero.clone();
+        h.realm.came = came;
+        self.start(h, depth, within_land(self.run.seed, land));
+    }
+
+    /// The places to go to by waystone, then the draught, then to stay.
+    fn stones(&self) -> Vec<(usize, u32)> {
+        let r = &self.run;
+        r.hero.realm.lit().into_iter().filter(|&t| t != (number(r.seed), r.depth)).collect()
+    }
+    fn travel_items(&self) -> Vec<String> {
+        let mut all: Vec<String> = self.stones().iter().map(|&(l, d)| {
+            let s = within_land(self.run.seed, l);
+            if d == 0 { title(0, s) } else { format!("{}, {d}: {}", ALL[l].name(), title(d, s)) }
+        }).collect();
+        all.push(match self.run.draught_price() {
+            Ok(n) => format!("A DRAUGHT FOR {n} GOLD"),
+            Err(s) => s.into(),
+        });
+        all.push("STAY HERE".into());
+        all
+    }
+    fn travel(&mut self) {
+        let n = self.travel_items().len();
+        let from = travel_from(n, self.hover);
+        let yes = self.pick(n, 1, |p| menu_at(p.0, p.1, TRAVEL_TOP, TRAVEL.min(n)).map(|k| k + from));
+        if self.age > 8 && (self.back() || keyp(letter('E'))) || yes && self.hover == n - 1 {
+            return self.go(State::Play);
+        }
+        if yes && self.hover == n - 2 {
+            if !self.run.buy_draught() {
+                self.run.cue(Cue::Not);
+            }
+            return;
+        }
+        if yes {
+            let (land, depth) = self.stones()[self.hover];
+            self.go_to(land, depth, Came::Stone);
+        }
+    }
+
     fn anew(&mut self, class: Class) {
         self.hint = 0;
-        self.start(Hero::new(class), 1, random() as u32 & 0xFF_FFFF);
+        self.start(Hero::new(class), 0, random() as u32 & 0xFF_FFFF);
     }
 
     // ------------------------------------------------------------------ keys
@@ -308,6 +364,10 @@ impl Game {
     pub fn update(&mut self) {
         self.tick += 1;
         self.age += 1;
+        if self.tick == 1 {
+            // Not at once: room for a world takes long to clear.
+            self.demo(None);
+        }
         self.pad.look();
         self.sound.music = self.kept.music;
         // While a layer is made there is nothing to do but wait.
@@ -325,10 +385,11 @@ impl Game {
                 self.watched();
             }
             State::Play => self.play(),
+            State::Travel => self.travel(),
         }
         let r = &self.run;
         let heat = r.foes.iter().filter(|f| f.awake).map(|f| if f.kind.boss() { 1.0 } else { 0.22 }).sum::<f32>().min(1.0);
-        self.sound.tick(r.depth, if self.state == State::Paused { 0.0 } else { heat }, r.boss().is_some());
+        self.sound.tick(r.depth, if matches!(self.state, State::Paused | State::Travel) { 0.0 } else { heat }, r.boss().is_some());
     }
 
     fn step(&mut self, i: &Input) {
@@ -339,6 +400,7 @@ impl Game {
         self.run.tick(i);
         let loud = matches!(self.state, State::Play | State::Watch);
         for c in &std::mem::take(&mut self.run.cues) {
+            self.asked |= matches!(c, Cue::Stone);
             self.scene.cue(&self.run, c);
             if loud {
                 self.sound.cue(&self.run, c);
@@ -361,7 +423,7 @@ impl Game {
         let next = match self.run.phase {
             Phase::Dead(t) => t > 200,
             Phase::Won(t) => t > 400,
-            Phase::Down => true,
+            Phase::Down | Phase::Over(_) => true,
             Phase::Play => self.run.tick > 60 * 240,
         };
         if next {
@@ -371,10 +433,11 @@ impl Game {
 
     fn title_items(&self) -> Vec<String> {
         let mut all = Vec::new();
-        if let Some((_, depth, h)) = &self.kept.run {
-            all.push(format!("GO ON: {}, LAYER {depth}", h.class.stats().name));
+        if let Some((seed, depth, h)) = &self.kept.run {
+            let at = if *depth == 0 { crate::atlas::title(0, *seed) } else { format!("LAYER {depth}") };
+            all.push(format!("GO ON: {}, {at}", h.class.stats().name));
         }
-        all.extend(["GO DOWN".into(), "WATCH A BOT".into()]);
+        all.extend(["SET OUT".into(), "WATCH A BOT".into()]);
         all
     }
 
@@ -383,7 +446,7 @@ impl Game {
         let n = self.title_items().len();
         let yes = self.pick(n, 1, |p| menu_at(p.0, p.1, 150, n));
         // A look round one of the layers, or a run that begins there.
-        if let Some(d) = (1..=9u32).find(|d| keyp(letter('0') + d)) {
+        if let Some(d) = (0..=9u32).find(|d| keyp(letter('0') + d)) {
             self.go(State::Watch);
             return self.demo(Some(d));
         }
@@ -395,7 +458,7 @@ impl Game {
                 self.go(State::Classes);
                 self.hover = self.kept.class as usize;
             } else if let Some((seed, depth, h)) = self.kept.run.clone() {
-                self.hint = if depth > 1 { HINTS.len() } else { 0 };
+                self.hint = if depth > 1 || h.realm.charts.len() > 1 { HINTS.len() } else { 0 };
                 self.start(h, depth, seed);
             }
         }
@@ -497,15 +560,24 @@ impl Game {
                     self.hint += 1;
                 }
             }
-            Phase::Down => {
+            p @ (Phase::Down | Phase::Over(_)) => {
                 self.falling += 1;
                 if self.falling == 24 {
                     let r = &self.run;
-                    let mut h = r.hero.clone();
+                    if let Phase::Over(d) = p {
+                        let z = r.me.p.z.max(0.0) as u32;
+                        let came = if d > 0 { Came::West(z) } else { Came::East(z) };
+                        let to = number(r.seed) as i32 + d;
+                        return self.go_to(to as usize, 0, came);
+                    }
                     // A breather between two layers.
-                    h.hp = (h.hp + h.most() * 0.25).min(h.most());
-                    let (depth, seed) = (r.depth + 1, r.seed);
-                    return self.start(h, depth, seed);
+                    let new = r.hero.realm.find(number(r.seed), r.depth + 1).is_none();
+                    let (land, depth) = (number(r.seed), r.depth + 1);
+                    let h = &mut self.run.hero;
+                    if new {
+                        h.hp = (h.hp + h.most() * 0.25).min(h.most());
+                    }
+                    return self.go_to(land, depth, Came::Down);
                 }
             }
             Phase::Dead(t) => {
@@ -535,6 +607,10 @@ impl Game {
             }
         }
         self.step(&i);
+        if self.asked {
+            self.asked = false;
+            return self.go(State::Travel);
+        }
         if self.run.phase != Phase::Play {
             (self.yaw, self.pitch) = (self.run.yaw, self.run.pitch);
         }
@@ -584,6 +660,10 @@ impl Game {
                 return self.hud.title(self.tick, &items, self.hover, &self.kept);
             }
             State::Classes => return self.hud.classes(self.hover, self.tick),
+            State::Travel => {
+                let items = self.travel_items();
+                return self.hud.travel(&self.run, &items, self.hover, self.tick);
+            }
             State::Paused => {
                 let items = self.pause_items();
                 return self.hud.pause(&self.run, &items, self.hover, self.tick);
@@ -595,7 +675,7 @@ impl Game {
             return self.hud.curtain(1.0, depth, seed, self.tick);
         }
         match self.run.phase {
-            Phase::Play | Phase::Down => {
+            Phase::Play | Phase::Down | Phase::Over(_) => {
                 self.hud.play(&self.run, &self.scene, self.tick, self.map);
                 if self.state == State::Watch && self.age < 240 {
                     self.hud.hint("A BOT IS PLAYING. PRESS SOMETHING TO GO BACK");
@@ -609,7 +689,11 @@ impl Game {
             Phase::Won(t) => self.hud.won(&self.run, t),
         }
         if self.falling > 0 {
-            self.hud.curtain(self.falling as f32 / 24.0, self.run.depth + 1, self.run.seed, self.tick);
+            let (d, s) = match self.run.phase {
+                Phase::Over(d) => (0, within_land(self.run.seed, (number(self.run.seed) as i32 + d) as usize)),
+                _ => (self.run.depth + 1, self.run.seed),
+            };
+            self.hud.curtain(self.falling as f32 / 24.0, d, s, self.tick);
         } else if self.seen < 30 {
             self.hud.curtain(1.0 - self.seen as f32 / 30.0, self.run.depth, self.run.seed, self.tick);
         }

@@ -350,7 +350,7 @@ impl Foe {
 
 impl Run {
     pub(crate) fn grade(&self, of: f32) -> f32 {
-        of * sting(self.depth)
+        of * sting(self.strong)
     }
 
     /// Hurts a foe. False if nothing came of it.
@@ -484,7 +484,7 @@ impl Run {
         }
         if kind == Kind::Bomber && self.foes[i].state != State::Do(Move::Fuse) {
             // What it carried is still lit.
-            self.site.boom(p, 16.0, 26.0 * sting(self.depth), true, 26);
+            self.site.boom(p, 16.0, 26.0 * sting(self.strong), true, 26);
         }
         self.splinter(p);
         if kind.thing() {
@@ -497,11 +497,11 @@ impl Run {
         }
         self.arm.streak.push(360);
         if !raised {
-            self.learn(most.min(220.0) * (1.0 + 0.25 * (self.depth - 1) as f32) / toughness(self.depth).max(1.0));
+            self.learn(most.min(220.0) * (1.0 + 0.25 * (self.strong - 1) as f32) / toughness(self.strong).max(1.0));
             self.leave_behind(i, p);
         }
         if kind.boss() {
-            self.unseal();
+            self.open_way();
             for f in &mut self.foes {
                 if f.raised {
                     f.hp = 0.0;
@@ -525,7 +525,7 @@ impl Run {
         for _ in 0..if boss { 5 } else { self.rng.chance(0.22 + luck) as i32 } {
             self.spill(p, Loot::Heart);
         }
-        let worth = if boss { 60.0 } else { 2.0 + kit_of(kind, great).hp * 0.05 } * if elite || kind == Kind::Mimic { 2.5 } else { 1.0 } * (1.0 + 0.18 * (self.depth - 1) as f32);
+        let worth = if boss { 60.0 } else { 2.0 + kit_of(kind, great).hp * 0.05 } * if elite || kind == Kind::Mimic { 2.5 } else { 1.0 } * (1.0 + 0.18 * (self.strong - 1) as f32);
         let coins = (worth * self.rng.between(0.5, 1.3)) as u32;
         if boss || great || elite || self.rng.chance(0.6 + luck) {
             self.pay_out(p, coins.max(1));
@@ -556,7 +556,13 @@ impl Run {
     }
 
     /// Opens the way down.
-    fn unseal(&mut self) {
+    fn open_way(&mut self) {
+        self.unseal();
+        self.cue(Cue::Unsealed);
+    }
+
+    /// Opens the way down.
+    pub(crate) fn unseal(&mut self) {
         self.sealed = false;
         let c = cell(self.layer.exit);
         let r = PIT as i32 + 2;
@@ -569,7 +575,6 @@ impl Run {
                 }
             }
         }
-        self.cue(Cue::Unsealed);
     }
 
     pub fn foes_act(&mut self) {
@@ -608,7 +613,7 @@ impl Run {
 
     /// What burning, acid and lava do to them.
     fn suffering(&mut self) {
-        let k = brunt(self.depth);
+        let k = brunt(self.strong);
         for i in 0..self.foes.len() {
             let f = &mut self.foes[i];
             for t in [&mut f.chill, &mut f.raw, &mut f.flash, &mut f.poison, &mut f.shock, &mut f.bleed, &mut f.frozen] {
@@ -806,7 +811,7 @@ impl Run {
         f.a.go(&near, gravity, DT);
         if f.a.landed > 150.0 {
             // They fall as hard as anybody.
-            let harm = (f.a.landed - 120.0) * 0.5 * brunt(self.depth);
+            let harm = (f.a.landed - 120.0) * 0.5 * brunt(self.strong);
             f.hp = (f.hp - harm).max(0.5);
         }
         if f.kind == Kind::Slime {

@@ -90,6 +90,13 @@ fn shade(m: Mat, top: bool, x: i32, y: i32) -> f32 {
             let vein = (cloud(fx / 8.0, fy / 8.0, 4, s + 40) - 0.5).abs();
             if vein < 0.03 { 0.05 } else { rough }
         }
+        TURF if !top => rough * 0.6,
+        TURF => if grain > 0.93 { 1.0 } else { 0.25 + blotch * 0.45 + grain * 0.3 },
+        LEAF | PINE => if grain > 0.86 { 0.95 } else if grain < 0.12 { 0.0 } else { 0.2 + blotch * 0.5 + grain * 0.25 },
+        TRUNK if !top => if cloud(fx * 0.8, fy / 9.0, 26, s) < 0.32 { 0.05 } else { rough },
+        THATCH => if y % 6 == 0 && !top { 0.1 } else { 0.25 + cloud(fx * 0.9, fy / 8.0, 29, s) * 0.5 + grain * 0.25 },
+        DAUB => 0.5 + blotch * 0.35 + grain * 0.15,
+        PETAL => ((hash(x / 2, 3, s) & 3) as f32) * 0.33,
         MOSS => if grain > 0.9 { 1.0 } else { rough },
         BONE => if y % 8 == 0 { 0.2 } else { 0.45 + blotch * 0.35 + grain * 0.2 },
         WATER => 0.3 + blotch * 0.5,

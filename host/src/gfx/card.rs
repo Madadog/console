@@ -460,7 +460,7 @@ impl Gfx {
         matrix(4, &d3.model);
         let four = |v: [f32; 3], w: f32| [v[0], v[1], v[2], w];
         let is = |b: bool| b as u32 as f32;
-        (u[8], u[9]) = (four(d3.sky, 0.0), four(d3.ground, 0.0));
+        (u[8], u[9]) = (four(d3.sky, is(flags & d3::DAYLIT != 0)), four(d3.ground, 0.0));
         let fog = d3.fog.filter(|_| flags & d3::NO_FOG == 0);
         if let Some(f) = fog {
             u[10] = four(f.rgb, 1.0);
@@ -566,12 +566,14 @@ void main() {
         if (t.a < 0.002) discard;
         if (u[12].z > 1.5) t.rgb /= t.a;
     }
-    c.a *= t.a;
+    // How much the sky and the sun count for, if that is what alpha says.
+    float day = u[8].w > 0.5 ? c.a : 1.0;
+    c.a = t.a * (u[8].w > 0.5 ? 1.0 : c.a);
     if (c.a < 0.002) discard;
     if (u[12].y < 0.5) {
         vec3 n = v_normal * (gl_FrontFacing ? u[13].x : -u[13].x);
         n *= inversesqrt(max(dot(n, n), 1e-30));
-        vec3 sum = mix(u[9].rgb, u[8].rgb, n.y * 0.5 + 0.5);
+        vec3 sum = mix(vec3(1.0), mix(u[9].rgb, u[8].rgb, n.y * 0.5 + 0.5), day);
         for (int i = 0; i < 16; i++) {
             if (float(i) >= u[12].x) break;
             vec4 l = u[14 + i];
@@ -582,7 +584,7 @@ void main() {
                 float fade = max(1.0 - d2 / (l.w * l.w), 0.0);
                 k = fade * fade * max(dot(to, n), 0.0) / max(sqrt(d2), 1e-6);
             } else {
-                k = max(dot(l.xyz, n), 0.0);
+                k = max(dot(l.xyz, n), 0.0) * day;
             }
             sum += u[30 + i].rgb * k;
         }

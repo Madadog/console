@@ -573,8 +573,8 @@ fn tools_work_and_run_out() {
 fn stalls_take_what_they_ask() {
     use crate::stalls::*;
     let mut r = field(Class::Sword);
-    // The trial has tests of its own.
-    for kind in STALLS.into_iter().filter(|&k| k != StallKind::Trial) {
+    // The trial and the waystone, which sells nothing, have tests of their own.
+    for kind in STALLS.into_iter().filter(|k| !matches!(k, StallKind::Trial | StallKind::Waystone)) {
         r.stalls.push(Stall { kind, p: r.me.p, used: false, offer: None });
     }
     for k in 0..r.stalls.len() {
@@ -597,4 +597,11 @@ fn stalls_take_what_they_ask() {
         }
     }
     assert_eq!((r.hero.curses, r.hero.mods.iter().sum::<u8>()), (1, 1));
+}
+
+#[test]
+fn begins_nowhere() {
+    let r = Run::nowhere();
+    assert!(r.foes.is_empty());
+    crate::art::atlas();
 }

@@ -2,12 +2,14 @@
 
 use crate::actor::*;
 use crate::arms::*;
+use crate::atlas::strength;
+use crate::realm::Came;
+use crate::sky::Weather;
 use crate::bodies::*;
 use crate::cells::*;
 use crate::figure::{self, Figure};
 use crate::foes::{Kind, *};
 use crate::gen::*;
-use crate::dens::*;
 use crate::machines::Machine;
 use crate::relics::Wonders;
 use crate::trial::Trial;
@@ -47,6 +49,8 @@ pub enum Phase {
     Dead(u32),
     /// Fell through to the next layer, and nothing more happens here.
     Down,
+    /// Over the border to the land on that side, 1 for the east.
+    Over(i32),
     /// The Hollow King is dead: one may leave.
     Won(u32),
 }
@@ -94,6 +98,10 @@ pub enum Cue {
     Not,
     /// A machine is about to go off.
     Hiss(V3),
+    /// Lightning struck here.
+    Bolt(V3),
+    /// A hand on the waystone.
+    Stone,
     /// Something there is to say about a place.
     Say(&'static str),
 }
@@ -111,6 +119,8 @@ pub enum Portent {
     Burst,
     /// Only shows where.
     Mark,
+    /// Lightning.
+    Bolt,
 }
 
 /// A place where something happens soon.
@@ -124,6 +134,8 @@ pub struct Run {
     pub site: Site,
     pub layer: Layer,
     pub depth: u32,
+    /// How strong whoever lives here is, as a layer's number.
+    pub strong: u32,
     pub seed: u32,
     pub hero: Hero,
     pub me: Actor,
@@ -152,6 +164,13 @@ pub struct Run {
     pub(crate) tide: Option<Cell>,
     pub chests: Vec<(V3, bool)>,
     pub drunk: bool,
+    /// Its waystone is awake, and the draught there is drunk.
+    pub lit: bool,
+    pub draught: bool,
+    /// The number of the first who wasn't here from the start.
+    pub(crate) first_id: u32,
+    /// The weather, up there.
+    pub air: Weather,
     pub cards: Option<Pick>,
     /// The boons that are owed, once they were looked at.
     pub owed: Option<[Option<Card>; 3]>,
@@ -201,7 +220,7 @@ impl Run {
 
     /// No layer yet, only a place for one.
     pub fn nowhere() -> Run {
-        let layer = Layer { spawn: V3::ZERO, exit: V3::ZERO, rooms: Vec::new(), ways: Vec::new(), chests: Vec::new(), shrine: None, stalls: Vec::new(), foes: Vec::new(), elites: Vec::new(), loot: Vec::new(), gadgets: Vec::new(), twist: Twist::Plain, boss: None, nav: Nav::default() };
+        let layer = Layer::none();
         Run::within(Hero::new(Class::Sword), 1, 0, (Cells::none(), layer))
     }
 
@@ -218,6 +237,7 @@ impl Run {
             chests: layer.chests.iter().map(|&p| (p, false)).collect(),
             sealed: layer.boss.is_some(),
             depth,
+            strong: strength(depth, seed),
             seed,
             hero,
             me,
@@ -230,7 +250,7 @@ impl Run {
             foes: Vec::new(),
             fresh: Vec::new(),
             shots: Vec::new(),
-            drops: layer.loot.iter().map(|&(what, p)| Drop { p, v: V3::ZERO, age: 0, what, lies: true }).collect(),
+            drops: layer.loot.iter().enumerate().map(|(k, &(what, p))| Drop { p, v: V3::ZERO, age: 0, what, lies: true, nr: k as u32 + 1 }).collect(),
             stalls: layer.stalls.iter().map(|&(kind, p)| Stall { kind, p, used: false, offer: None }).collect(),
             tricks: Tricks::default(),
             omens: Vec::new(),
@@ -240,6 +260,10 @@ impl Run {
             trial: None,
             told: false,
             drunk: false,
+            lit: false,
+            draught: false,
+            first_id: 1,
+            air: crate::sky::weather(seed, 0),
             cards: None,
             owed: None,
             phase: Phase::Play,
@@ -284,14 +308,42 @@ impl Run {
             r.spawn(k, p);
         }
         r.foes.append(&mut r.fresh);
+        r.first_id = r.next_id;
+        r.remember();
+        r.arrive();
         r
+    }
+
+    /// Puts the player where they come from.
+    fn arrive(&mut self) {
+        let came = std::mem::take(&mut self.hero.realm.came);
+        let (w, h) = (&self.site.w, self.me.h);
+        let free = |p: V3| w.free(p + v3(-3.5, 0.1, -3.5), p + v3(3.5, h, 3.5));
+        let to = match (came, &self.layer.ground) {
+            (Came::Stone, _) => {
+                let Some(s) = self.stalls.iter().find(|s| s.kind == StallKind::Waystone) else { return };
+                let round = (0..16).map(|k| k as f32 * 0.7854).map(|a| s.p + v3(a.sin(), 0.05, a.cos()) * 13.0 + V3::UP * 0.3);
+                round.into_iter().find(|&p| free(p) && w.solid(p - V3::UP * 1.5))
+            }
+            (Came::West(z) | Came::East(z), Some(g)) => {
+                let x = if matches!(came, Came::West(_)) { 14.0 } else { NX as f32 - 14.0 };
+                (0..40).map(|k| z as f32 + if k % 2 == 0 { k } else { -k } as f32 * 3.0).find_map(|z| stand(w, g, v3(x, 0.0, z), 3.5, h))
+            }
+            _ => None,
+        };
+        if let Some(p) = to {
+            self.me.p = p;
+            if let Came::West(_) | Came::East(_) = came {
+                self.yaw = v3(if p.x < 100.0 { 1.0 } else { -1.0 }, 0.0, 0.0).yaw();
+            }
+        }
     }
 
     pub fn spawn(&mut self, k: Kind, p: V3) {
         let id = self.next_id;
         self.next_id += 1;
         let yaw = self.rng.between(-3.1, 3.1);
-        let mut f = Foe::new(k, p, yaw, id, self.depth);
+        let mut f = Foe::new(k, p, yaw, id, self.strong);
         if !k.boss() {
             f.most *= self.layer.twist.foes().0;
             f.hp = f.most;
@@ -380,7 +432,7 @@ impl Run {
             return;
         }
         match &mut self.phase {
-            Phase::Down => return,
+            Phase::Down | Phase::Over(_) => return,
             Phase::Won(t) | Phase::Dead(t) => *t += 1,
             Phase::Play => {}
         }
@@ -419,6 +471,7 @@ impl Run {
             }
         }
         self.twist();
+        self.airs();
         self.machines_run();
         self.trails();
         if !self.lags() {
@@ -444,6 +497,12 @@ impl Run {
         // Out through the bottom.
         if self.me.p.y < -6.0 && self.phase == Phase::Play {
             self.phase = Phase::Down;
+        }
+        if self.above() && self.phase == Phase::Play {
+            let east = self.me.p.x > NX as f32 - 4.6;
+            if (east || self.me.p.x < 4.6) && self.layer.ground.as_ref().is_some_and(|g| g.goes_on(east)) {
+                self.phase = Phase::Over(if east { 1 } else { -1 });
+            }
         }
     }
 
@@ -480,7 +539,7 @@ impl Run {
                 b.r *= self.hero.sapper();
             }
             self.site.blast(&b);
-            let k = brunt(self.depth);
+            let k = brunt(self.strong);
             for i in 0..self.foes.len() {
                 let f = &self.foes[i];
                 let far = f.a.off(b.p) / b.r;
@@ -504,7 +563,7 @@ impl Run {
         let mut hits = Vec::new();
         let mut thrown = Vec::new();
         let more = self.hero.crusher();
-        let k = brunt(self.depth);
+        let k = brunt(self.strong);
         for b in &mut self.site.bodies.list {
             let speed = b.vel.len();
             if b.held {
@@ -541,7 +600,7 @@ impl Run {
             }
             if b.met == 0 && !b.struck.contains(&0) && (self.me.mid() - b.pos).len() < b.radius + 9.0 && meets(b, &self.me) && b.vel.dot(self.me.mid() - b.pos) > 0.0 {
                 b.struck.push(0);
-                let harm = (harm * if b.mine { 0.3 } else { 0.55 }).min(28.0 * sting(self.depth));
+                let harm = (harm * if b.mine { 0.3 } else { 0.55 }).min(28.0 * sting(self.strong));
                 hits.push((usize::MAX, harm, b.vel * 0.3));
             }
         }
@@ -577,8 +636,12 @@ impl Run {
         for (p, what) in due {
             match what {
                 Portent::Mark => continue,
+                Portent::Bolt => {
+                    self.thunderbolt(p);
+                    continue;
+                }
                 Portent::Burst => {
-                    self.site.boom(p, 17.0, 16.0 * sting(self.depth), false, 1);
+                    self.site.boom(p, 17.0, 16.0 * sting(self.strong), false, 1);
                     continue;
                 }
                 Portent::Jolt => {
@@ -586,7 +649,7 @@ impl Run {
                     self.site.knock(p, 7.0);
                     self.site.shove(p, 8.0, V3::UP * 60.0, false);
                     let d = self.me.p - p;
-                    if self.me.ground && d.flat().len() < 9.0 && d.y.abs() < 7.0 && self.hurt(7.0 * sting(self.depth), Some(p), "A TREMOR") {
+                    if self.me.ground && d.flat().len() < 9.0 && d.y.abs() < 7.0 && self.hurt(7.0 * sting(self.strong), Some(p), "A TREMOR") {
                         self.me.v.y = 48.0;
                     }
                     continue;
@@ -678,9 +741,9 @@ impl Run {
                 self.cue(Cue::Chest(p));
                 // The first holds a boon, the others what one runs out of.
                 let up = p + V3::UP * 6.0;
-                let coins = (12.0 * (1.0 + 0.18 * (self.depth - 1) as f32) * self.rng.between(0.7, 1.4)) as u32;
+                let coins = (12.0 * (1.0 + 0.18 * (self.strong - 1) as f32) * self.rng.between(0.7, 1.4)) as u32;
                 self.pay_out(up, coins);
-                if k == 0 {
+                if k == 0 && (self.depth > 0 || self.strong > 2) {
                     self.hero.owed += 1;
                     self.deal();
                 } else {

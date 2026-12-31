@@ -377,7 +377,7 @@ and what their tests cover.
 | [RUBBLE](carts/README.md#rubble-the-falling-sand-dungeon) | A falling-sand world of seven lands and the dungeons under them, where anything solid can be broken off and becomes a rigid body |
 | [OCTAVE](carts/README.md#octave-the-dungeon-in-3d) | A 3D dungeon of seven floors, built of octahedra that can all be broken |
 | [TOPPLE](carts/README.md#topple-down-before-it-falls) | Run, climb and swing down a tower on a floating island while it is being knocked down round you |
-| [RUBBLE 3D](carts/README.md#rubble-3d-the-falling-sand-dungeon-from-inside) | RUBBLE seen from inside: dig, burn and flood your way down seven layers made of a hundred million small voxels |
+| [RUBBLE 3D](carts/README.md#rubble-3d-the-falling-sand-dungeon-from-inside) | RUBBLE seen from inside: from a village and seven lands, dig, burn and flood your way down seven layers made of a hundred million small voxels |
 | `c/hello.c`, `wat/bounce.wat` | The same ABI from C and from raw WebAssembly text |
 
 ## In the browser
@@ -627,7 +627,10 @@ flat faces, and each stamp is `x y z size faces rgba`, where `faces` has a bit
 for every face that is to be drawn. The SDK's `d3` module has a cube, an
 octahedron and the cell that OCTAVE is built of, and the matrices. The flags are `UNLIT = 32`,
 `NO_FOG = 64`, `TWO_SIDED = 128`, `GHOST = 256` (is hidden, but hides nothing: for
-see-through things, drawn last), `ON_TOP = 512`, and `TEX_LINEAR` and `TEX_REPEAT`.
+see-through things, drawn last), `ON_TOP = 512`, `DAYLIT = 1024`, and `TEX_LINEAR` and `TEX_REPEAT`.
+`DAYLIT` is for light that was worked out beforehand under an open sky: alpha says
+how much of a corner's light comes from outside, ambient light and suns count for that
+much, and the rest is there at night as well.
 In indexed mode colours are matched to the palette with a dither.
 
 A mesh has the corners of `d3_tris`, and each of its places is 12 `f32`s, where the

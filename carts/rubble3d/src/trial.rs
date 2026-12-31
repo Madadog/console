@@ -147,7 +147,7 @@ impl Run {
 
     /// Who comes in a wave, and where.
     fn wave(&mut self, room: &Place, n: u32) -> Vec<Arrival> {
-        let mut left = ((2.0 + 3.4 * self.depth as f32) * [0.8, 1.0, 0.9][n as usize - 1]) as i32;
+        let mut left = ((2.0 + 3.4 * self.strong as f32) * [0.8, 1.0, 0.9][n as usize - 1]) as i32;
         let mut all: Vec<Arrival> = Vec::new();
         // Not those who need a place of their own, or go through walls.
         let pool: Vec<Kind> = biome(self.depth, self.seed).foes.iter().copied().filter(|k| !matches!(k, Kind::Sentry | Kind::Burrower | Kind::Wraith | Kind::Spider)).collect();
@@ -159,7 +159,7 @@ impl Run {
             let kind = self.rng.pick(&fits);
             // The last wave has someone to look out for.
             let first = n == WAVES && all.is_empty();
-            let great = first && self.depth > 1 && kind.great().is_some() && self.rng.chance(0.5);
+            let great = first && self.strong > 1 && kind.great().is_some() && self.rng.chance(0.5);
             let kit = crate::kinds::kit_of(kind, great);
             let me = self.me.p;
             let Some(p) = (0..12).find_map(|_| spot(&self.site.w, &mut self.rng, room, kit.r + 0.5, kit.h).filter(|&p| (p - me).len() > 30.0 && all.iter().all(|a| (a.p - p).len() > 16.0))) else { break };

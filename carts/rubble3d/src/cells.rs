@@ -51,6 +51,12 @@ pub fn index([x, y, z]: Cell) -> usize {
 pub fn place(i: usize) -> Cell {
     [(i % NX) as i32, (i / DY) as i32, (i / NX % NZ) as i32]
 }
+/// Whether a cell is one of the outermost.
+fn rim(i: usize) -> bool {
+    let (x, z) = (i % NX, i / NX % NZ);
+    x == 0 || x == NX - 1 || z == 0 || z == NZ - 1
+}
+
 pub fn chunk_of(i: usize) -> usize {
     let (x, z, y) = (i % NX / 16, i / NX % NZ / 16, i / DY / 16);
     (y * CZ + z) * CX + x
@@ -250,7 +256,7 @@ impl Cells {
                     let moves = |(k, &m): (usize, &Mat)| {
                         let i = row + x * 16 + k;
                         let open = |n: usize| n < CELLS && is(self.mat[n], F_OPEN);
-                        is(m, F_ACTIVE) && (is(m, F_GAS) || m == EMBER || open(i.wrapping_sub(DY)) || LEVEL.iter().any(|&d| open(i.wrapping_add(d))))
+                        is(m, F_ACTIVE) && (is(m, F_GAS) || m == EMBER || open(i.wrapping_sub(DY)) || LEVEL.iter().map(|&d| i.wrapping_add(d)).any(|n| open(n) && (!is(m, F_POWDER) || open(n.wrapping_sub(DY)))))
                     };
                     if some.iter().enumerate().any(moves) {
                         self.awake[(y / 16 * CZ + z / 16) * CX + x] = AWAKE;
@@ -268,8 +274,15 @@ impl Cells {
         if firm(was) != firm(m) {
             let k = chunk_of(i);
             self.changes[k] = self.changes[k].wrapping_add(1);
+            // Grass doesn't outlive the ground it grew on.
+            let mut up = i + DY;
+            while !firm(m) && up < CELLS && weed(self.mat[up]) {
+                self.mat[up] = AIR;
+                self.stir(up, true);
+                up += DY;
+            }
         }
-        self.stir(i, !is(was, F_OPEN) || !is(m, F_OPEN));
+        self.stir(i, !is(was, F_OPEN) || !is(m, F_OPEN) || weed(was));
     }
 
     pub fn set(&mut self, c: Cell, m: Mat) {
@@ -336,6 +349,16 @@ impl Cells {
         if i < DY {
             // Out through the bottom of the world.
             return self.put(i, AIR, 0);
+        }
+        if rim(i) {
+            // The cell next to it is on the far side of the world. Under the
+            // open sky, where no wall runs along here, all this may do is fall.
+            if is(m, F_GAS) || matches!(m, FIRE | EMBER) {
+                self.put(i, AIR, 0);
+            } else if self.passes(i - DY) {
+                self.swap(i, i - DY);
+            }
+            return;
         }
         match m {
             FIRE => self.fire(i),
@@ -429,7 +452,7 @@ impl Cells {
                 if self.passes(n - DY) {
                     return self.swap(i, n - DY);
                 }
-                if pressed && s == 3 {
+                if pressed && s == 3 || rim(n) {
                     break;
                 }
             }

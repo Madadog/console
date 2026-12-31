@@ -46,6 +46,10 @@ impl V3 {
     pub fn mix(self, o: V3, k: f32) -> V3 {
         self + (o - self) * k
     }
+    /// Each part by the same of another, as light does with colours.
+    pub fn times(self, o: V3) -> V3 {
+        v3(self.x * o.x, self.y * o.y, self.z * o.z)
+    }
     pub fn arr(self) -> [f32; 3] {
         [self.x, self.y, self.z]
     }

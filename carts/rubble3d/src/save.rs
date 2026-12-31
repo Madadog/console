@@ -3,8 +3,11 @@
 
 use crate::arms::*;
 use crate::player::Hero;
+use crate::realm::{Came, Chart};
 
-const MARK: &[u8; 4] = b"RB33";
+const MARK: &[u8; 4] = b"RB34";
+/// Before there was anything above ground.
+const BURIED: &[u8; 4] = b"RB33";
 /// Before there were relics.
 const PLAIN: &[u8; 4] = b"RB32";
 /// Before there were mods and tools: six classes, twenty boons, and bombs.
@@ -62,6 +65,24 @@ impl Kept {
                 n(t as u32);
                 n(k);
             }
+            let (way, z) = match h.realm.came {
+                Came::Down => (0, 0),
+                Came::Stone => (1, 0),
+                Came::West(z) => (2, z),
+                Came::East(z) => (3, z),
+            };
+            n(way);
+            n(z);
+            n(h.realm.charts.len() as u32);
+            for c in &h.realm.charts {
+                n(c.land as u32 | (c.lit as u32) << 8 | (c.open as u32) << 9 | (c.drunk as u32) << 10 | (c.draught as u32) << 11);
+                n(c.depth);
+                n(c.chests);
+                n(c.stalls);
+                n(c.loot as u32);
+                n((c.loot >> 32) as u32);
+                c.gone.iter().for_each(|&g| n(g));
+            }
         }
         out
     }
@@ -69,7 +90,8 @@ impl Kept {
     pub fn read(b: &[u8]) -> Option<Kept> {
         let old = b.starts_with(OLD);
         let plain = b.starts_with(PLAIN);
-        let mut words = b.get(4..).filter(|_| old || plain || b.starts_with(MARK))?.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]));
+        let buried = old || plain || b.starts_with(BURIED);
+        let mut words = b.get(4..).filter(|_| buried || b.starts_with(MARK))?.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]));
         let mut n = || words.next();
         let real = |v: u32| Some(f32::from_bits(v)).filter(|v| v.is_finite());
         let mut k = Kept { speed: real(n()?).unwrap_or(1.0).clamp(0.2, 3.0), ..Kept::default() };
@@ -123,8 +145,21 @@ impl Kept {
                         h.tools.push((*TOOLS.get(n()? as usize)?, n()?.clamp(1, 99)));
                     }
                 }
+                if !buried {
+                    let (way, z) = (n()?, n()?.min(crate::cells::NZ as u32));
+                    h.realm.came = [Came::Down, Came::Stone, Came::West(z), Came::East(z)][way.min(3) as usize];
+                    for _ in 0..n()?.min(700) {
+                        let (at, depth) = (n()?, n()?);
+                        let mut c = Chart { land: (at & 7).min(6) as u8, depth, lit: at >> 8 & 1 != 0, open: at >> 9 & 1 != 0, drunk: at >> 10 & 1 != 0, draught: at >> 11 & 1 != 0, chests: n()?, stalls: n()?, ..Chart::default() };
+                        c.loot = n()? as u64 | (n()? as u64) << 32;
+                        for g in &mut c.gone {
+                            *g = n()?;
+                        }
+                        h.realm.note(c);
+                    }
+                }
                 h.hp = h.hp.clamp(1.0, h.most());
-                (1..1000).contains(&depth).then_some((seed, depth, h))
+                (0..1000).contains(&depth).then_some((seed, depth, h))
             })();
         }
         Some(k)

@@ -23,6 +23,10 @@ pub const TWO_SIDED: u32 = 128;
 pub const GHOST: u32 = 256;
 /// Is not hidden by anything.
 pub const ON_TOP: u32 = 512;
+/// Solid, and its alpha says how much of its light comes from outside: the
+/// ambient light and those without a reach count for so much, and the rest of
+/// its colour is there whatever they are.
+pub const DAYLIT: u32 = 1024;
 
 pub const LIGHTS: usize = 16;
 /// The most corners, faces, and corners to a face, of a shape.
@@ -215,10 +219,13 @@ impl D3 {
         *self = D3 { depth, left, right, ..D3::default() };
     }
 
-    /// The light on a surface at `at` facing `n`.
-    fn lit(&self, at: V3, n: V3, among: &[Light]) -> V3 {
+    /// The light on a surface at `at` facing `n`, which daylight reaches so much.
+    fn lit(&self, at: V3, n: V3, among: &[Light], day: f32) -> V3 {
         let up = n[1] * 0.5 + 0.5;
-        let mut sum: V3 = std::array::from_fn(|i| self.ground[i] + (self.sky[i] - self.ground[i]) * up);
+        let mut sum: V3 = std::array::from_fn(|i| 1.0 + (self.ground[i] + (self.sky[i] - self.ground[i]) * up - 1.0) * day);
+        if day == 1.0 {
+            sum = std::array::from_fn(|i| self.ground[i] + (self.sky[i] - self.ground[i]) * up);
+        }
         for l in among {
             let k = if l.reach > 0.0 {
                 let to = sub(l.at, at);
@@ -230,7 +237,7 @@ impl D3 {
                 }
                 fade * fade * face / d2.sqrt().max(1e-6)
             } else {
-                dot(l.at, n).max(0.0)
+                dot(l.at, n).max(0.0) * day
             };
             for i in 0..3 {
                 sum[i] += l.rgb[i] * k;
@@ -254,6 +261,16 @@ impl D3 {
             _ => c,
         }
     }
+}
+
+/// How much of the light from outside reaches something of this colour.
+fn day(rgba: u32, flags: u32) -> f32 {
+    if flags & DAYLIT != 0 { (rgba & 0xFF) as f32 / 255.0 } else { 1.0 }
+}
+
+/// And how solid it is.
+fn solid(rgba: u32, flags: u32) -> u32 {
+    if flags & DAYLIT != 0 { 255 } else { rgba & 0xFF }
 }
 
 fn colour(c: V3, a: u32) -> u32 {
@@ -554,7 +571,7 @@ impl Gfx {
         let turned = turned(&m);
         for s in stamps {
             let c = Clip::at(&mvp, s.at);
-            if !c.finite() || !s.size.is_finite() || s.size <= 0.0 || s.rgba & 0xFF == 0 {
+            if !c.finite() || !s.size.is_finite() || s.size <= 0.0 || solid(s.rgba, flags) == 0 {
                 continue;
             }
             let beyond = [c.x - c.w, -c.x - c.w, c.y - c.w, -c.y - c.w];
@@ -606,11 +623,11 @@ impl Gfx {
                     let normal = if facing { side.normal } else { side.normal.map(|v| -v) };
                     let normal = if turned { normal.map(|v| -v) } else { normal };
                     let at = std::array::from_fn(|k| mid[k] + side.middle[k] * s.size);
-                    let l = self.d3.lit(at, normal, &close);
+                    let l = self.d3.lit(at, normal, &close, day(s.rgba, flags));
                     rgb = std::array::from_fn(|k| (base[k] * l[k]).min(1.0));
                 }
                 let rgb = self.d3.fogged(rgb, self.d3.foggy(c.w, flags));
-                self.fill_flat(&poly[..fill], colour(rgb, s.rgba & 0xFF), flags);
+                self.fill_flat(&poly[..fill], colour(rgb, solid(s.rgba, flags)), flags);
             }
         }
     }
@@ -781,10 +798,10 @@ impl Gfx {
             let fat: [Fat; 3] = std::array::from_fn(|i| {
                 let mut c = rgb(t[i].rgba >> 8);
                 if flags & UNLIT == 0 {
-                    let l = self.d3.lit(world[i], n, &lights);
+                    let l = self.d3.lit(world[i], n, &lights, day(t[i].rgba, flags));
                     c = std::array::from_fn(|k| (c[k] * l[k]).min(1.0));
                 }
-                Fat { c: clip[i], v: [t[i].uv.0, t[i].uv.1, c[0], c[1], c[2], (t[i].rgba & 0xFF) as f32] }
+                Fat { c: clip[i], v: [t[i].uv.0, t[i].uv.1, c[0], c[1], c[2], solid(t[i].rgba, flags) as f32] }
             });
             if whole {
                 self.fill_tri(tex, &fat, p, flags);
@@ -1108,6 +1125,17 @@ mod tests {
         let mut g = screen();
         g.d3_fog(0x000000, 1.0, 3.0);
         assert!((127..=128).contains(&shine(&mut g)));
+        // By daylight only as much of it is dimmed as alpha says.
+        for (a, want) in [(0x00, 255), (0x80, 128), (0xFF, 0)] {
+            let mut g = screen();
+            g.d3_ambient(0, 0);
+            g.d3_tris(None, square(0.0, 0.0, -2.0, 1.0, 0xFFFFFF00 | a).into_iter(), DAYLIT);
+            let got = g.pget(32, 32);
+            assert!((got >> 24).abs_diff(want) < 2 && got & 0xFF == 0xFF, "{a}: {got:08X}");
+        }
+        let mut g = screen();
+        g.d3_fog(0x000000, 1.0, 3.0);
+        shine(&mut g);
         // The next frame knows nothing of all that.
         g.frame_start();
         g.d3_view(view());

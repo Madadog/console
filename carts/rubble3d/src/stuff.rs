@@ -9,6 +9,8 @@ pub enum Kind {
     Powder,
     Liquid,
     Gas,
+    /// Seen, but not felt: grass.
+    Weed,
 }
 
 pub struct Info {
@@ -78,6 +80,13 @@ mats! {
     VINE:     Solid,  0.4,   1,  90,   0,        AIR,    0, 0x1F4A26, 0x5FA83E;
     FUNGUS:   Solid,  0.8,   1,  20,   0,        AIR,    0, 0x6A3A74, 0xD28CC8;
     GLOWCAP:  Solid,  0.8,   1,  20,   0x58E0B0, AIR,    0, 0x3CA088, 0xB0FFE0;
+    // What the open country is made of, and what people build of it.
+    TURF:     Solid,  1.6,   1,   0,   0,        LOAM,   0, 0x3A6A2A, 0x86B84C;
+    LEAF:     Solid,  0.3,   1,  70,   0,        AIR,    0, 0x24562A, 0x6CA440;
+    PINE:     Solid,  0.3,   1,  70,   0,        AIR,    0, 0x1C4438, 0x4E8A5C;
+    TRUNK:    Solid,  0.7,   2,  30,   0,        SPLINT, 0, 0x3E2C22, 0x80603F;
+    THATCH:   Solid,  0.4,   1,  90,   0,        SPLINT, 0, 0x7A5C2C, 0xCFA85A;
+    DAUB:     Solid,  1.4,   2,   0,   0,        SAND,   0, 0xA8987C, 0xE6DCC2;
     CLOTH:    Solid,  0.2,   1, 120,   0,        AIR,    0, 0x7A1E2A, 0xC24040;
     TORCH:    Solid,  0.6,   1,   0,   0xFFA850, AIR,    0, 0xFFA030, 0xFFF0A0;
     EMBER:    Solid,  0.6,   0,   0,   0xFF7020, ASH,    0, 0xB0380F, 0xFFC04A;
@@ -108,6 +117,10 @@ mats! {
     // Slow to run, and to wade through.
     QUICKSAND: Liquid, 1.5,  0,   0,   0,        SAND,   0, 0x8A6A3C, 0xC29A5E;
     LAVA:     Liquid, 2.5,   0,   0,   0xFF6418, LAVA,   0, 0xD6420E, 0xFFB02E;
+    // What stands in the way of nothing and nobody.
+    GRASS:    Weed,   0.0,   0,  60,   0,        AIR,    0, 0x3E7A2C, 0x94C850;
+    REED:     Weed,   0.0,   0,  60,   0,        AIR,    0, 0x6A6A34, 0xB0A860;
+    PETAL:    Weed,   0.0,   0,  60,   0,        AIR,    0, 0xC84868, 0xFFD0E0;
     FIRE:     Gas,    0.0,   0,   0,   0,        AIR,    0, 0xF0561A, 0xFFE27A;
     SMOKE:    Gas,    0.0,   0,   0,   0,        AIR,    0, 0x2A272C, 0x4A464C;
     STEAM:    Gas,    0.0,   0,   0,   0,        AIR,    0, 0x8C98A8, 0xC2CCD8;
@@ -142,6 +155,7 @@ pub static FACTS: [u8; 256] = {
             Kind::Solid => F_SOLID,
             Kind::Powder => F_POWDER | F_ACTIVE,
             Kind::Liquid => F_LIQUID | F_ACTIVE,
+            Kind::Weed => F_OPEN | F_CLEAR,
             Kind::Gas => F_OPEN | F_GAS | F_ACTIVE | F_CLEAR,
         };
         i += 1;
@@ -160,12 +174,17 @@ pub fn firm(m: Mat) -> bool {
     is(m, F_SOLID | F_POWDER)
 }
 
+/// Grass and flowers.
+pub fn weed(m: Mat) -> bool {
+    matches!(m, GRASS | REED | PETAL)
+}
+
 /// What a blade goes through in a clean line.
 pub fn sliced(m: Mat) -> bool {
-    matches!(m, WOOD | BEAM | CHAIN | BONE | FLESH | SLIME | VINE | FUNGUS | GLOWCAP | CLOTH | CRATE | BOX | BARREL | SHELF | KEG | TORCH)
+    matches!(m, WOOD | LEAF | PINE | TRUNK | THATCH | BEAM | CHAIN | BONE | FLESH | SLIME | VINE | FUNGUS | GLOWCAP | CLOTH | CRATE | BOX | BARREL | SHELF | KEG | TORCH)
 }
 
 /// Goes up in one flame, and leaves nothing.
 pub fn flimsy(m: Mat) -> bool {
-    matches!(m, OIL | VINE | CLOTH | SPLINT | NITRE | METHANE)
+    matches!(m, OIL | VINE | GRASS | REED | PETAL | LEAF | PINE | THATCH | CLOTH | SPLINT | NITRE | METHANE)
 }

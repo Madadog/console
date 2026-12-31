@@ -399,6 +399,12 @@ mod tests {
                 g.rectfill(100, 5, 60, 60, 0xFFFFFF60);
                 g.d3_shapes(&shape, [Stamp { at: [1.5, 0.0, -9.0], size: 1.0, faces: !0, rgba: 0xE0E020FF }].into_iter(), d3::ON_TOP);
             }
+            12 => {
+                // Half of it by daylight.
+                g.d3_light(0, [0.0, 0.0, 0.0], 6.0, 0xFF8040, 1.5);
+                let dim = square(1.0, [0xFF404000, 0x40FF4080, 0x4040FFFF, 0xFFFFFFFF]);
+                g.d3_mesh(&mesh(5, &dim), None, &dim, &[at([-2.0, -1.0, 0.0], 0.0, 2.0, !0), at([-0.5, -1.0, 0.2], 0.4, 2.0, 0xFFFFFF80)], d3::DAYLIT);
+            }
             _ => {
                 // Right through the near plane.
                 g.d3_shapes(&shape, [Stamp { at: [0.6, -1.2, 4.0], size: 1.0, faces: !0, rgba: 0xC08040FF }].into_iter(), d3::UNLIT);
@@ -427,12 +433,12 @@ mod tests {
             let ctx = miniquad::window::new_rendering_backend();
             println!("{}", ctx.info().gl_version_string);
             let mut soft = Gfx::new(W, H, crate::gfx::ColorMode::Rgba);
-            let software: Vec<_> = (0..13).map(|i| drawn(&mut soft, i)).collect();
+            let software: Vec<_> = (0..14).map(|i| drawn(&mut soft, i)).collect();
             let mut g = Gfx::new(16, 16, crate::gfx::ColorMode::Rgba);
             g.set_mode_number(W, H, MODE_GL).unwrap();
             // Without a card first: then it is the very same.
-            assert!((0..13).all(|i| drawn(&mut g, i) == software[i]));
-            let looks: Vec<_> = (0..13).map(|i| { drawn(&mut g, i); g.look() }).collect();
+            assert!((0..14).all(|i| drawn(&mut g, i) == software[i]));
+            let looks: Vec<_> = (0..14).map(|i| { drawn(&mut g, i); g.look() }).collect();
             card::plug_in(Box::new(GlCard::new().unwrap()));
             let mut bad = Vec::new();
             for round in 0..2 {

@@ -5,9 +5,10 @@ use crate::art::mix;
 use crate::foes::Kind;
 use crate::cells::{NX, NZ};
 use crate::dens::Twist;
-use crate::gen::{den, Room, FLOORS, LAST};
+use crate::gen::{Ground, Mark, Room, FLOORS, LAST};
 use crate::maths::*;
 use crate::player::Act;
+use crate::atlas::{land, title};
 use crate::run::*;
 use crate::save::Kept;
 use crate::scene::{Scene, H, W};
@@ -231,7 +232,7 @@ impl Hud {
                 at += small(name, at, y - 20, rgb) + 6;
             }
         }
-        if r.hero.gold > 0 || r.depth > 1 {
+        if r.hero.gold > 0 || r.depth != 1 {
             rectfill(x + 134, y + 11, 4, 5, hex(GOLD));
             rectfill(x + 135, y + 12, 1, 3, 0xFFF0B0FF);
             small(&format!("{}", r.hero.gold), x + 141, y + 11, GOLD);
@@ -269,7 +270,7 @@ impl Hud {
                 small("NO TOOLS", x, H - 13, if flash { RED } else { DIM });
             }
         }
-        small(&format!("{}  {}", r.depth, den(r.depth, r.seed).name), 8, 8, PAPER);
+        small(&if r.above() { format!("{}, {}", r.title(), crate::outside::when(r.hero.time)) } else { format!("{}  {}", r.depth, r.title()) }, 8, 8, PAPER);
         if r.layer.twist != Twist::Plain {
             small(r.layer.twist.text().0, 8, 16, 0xC890FF);
         }
@@ -286,6 +287,7 @@ impl Hud {
             let s = match u {
                 Use::Chest(_) => "E: OPEN".to_string(),
                 Use::Spring => "E: DRINK".to_string(),
+                Use::Stall(k) if r.stalls[k].kind == StallKind::Waystone && !r.lit => "E: WAKE THE WAYSTONE".into(),
                 Use::Stall(k) => format!("{}. E: {}", r.stalls[k].kind.text().0, r.stalls[k].kind.text().1),
             };
             small_mid(&s, W / 2, H / 2 + 34, if tick % 40 < 28 { GOLD } else { PAPER });
@@ -363,6 +365,9 @@ impl Hud {
 
     /// Both storeys, the one the player is on brighter.
     fn map(&self, r: &Run, x: i32, y: i32, cell: i32, tick: u32) {
+        if let Some(g) = &r.layer.ground {
+            return self.land_map(r, g, x, y, cell);
+        }
         let up = r.me.p.y > FLOORS[1] as f32 - 8.0;
         let k = cell as f32 * 4.0 / NX as f32;
         let to = |p: V3| (x + (p.x * k) as i32, y + (p.z * k) as i32);
@@ -408,6 +413,55 @@ impl Hud {
         let s = v3(-d.z, 0.0, d.x);
         polyfill(&[at(d * 5.0), at(s * 2.5 - d * 2.0), at(s * -2.5 - d * 2.0)], hex(PAPER));
         small_mid(if up { "UPPER FLOOR" } else { "LOWER FLOOR" }, x + wide / 2, y + tall + 5, DIM);
+    }
+
+    /// The land from above, with what there is on it.
+    fn land_map(&self, r: &Run, g: &Ground, x: i32, y: i32, cell: i32) {
+        let k = cell as f32 * 4.0 / NX as f32;
+        let to = |a: f32, b: f32| (x + (a * k) as i32, y + (b * k) as i32);
+        let (wide, tall) = to(NX as f32, NZ as f32);
+        rectfill(x - 3, y - 3, wide - x + 6, tall - y + 6, 0x14101CA0);
+        let soil = g.tint(NX as f32 * 0.5);
+        rectfill(x, y, wide - x, tall - y, hex(mix(crate::light::colour(v3(soil[0], soil[1], soil[2]), 0) >> 8, 0x201820, 0.45)));
+        for [a, b] in &g.paths {
+            let (a, b) = (to(a.0, a.1), to(b.0, b.1));
+            line(a.0, a.1, b.0, b.1, 0xC8B890A0);
+        }
+        for l in &g.lots {
+            let (a, b) = to(l.x as f32, l.z as f32);
+            match l.what {
+                Mark::Mouth => circ(a, b, 3, 0xFFFFFFFF),
+                Mark::Stone | Mark::Village => rectfill(a - 1, b - 1, 3, 3, hex(StallKind::Waystone.rgb())),
+                Mark::Pool => {}
+                _ => rectfill(a, b, 2, 2, 0xE8D8B0FF),
+            }
+        }
+        for (p, open) in &r.chests {
+            // Only those one could have seen.
+            if !open && (*p - r.me.p).len() < 110.0 {
+                let (a, b) = to(p.x, p.z);
+                rectfill(a - 1, b - 1, 2, 2, hex(GOLD));
+            }
+        }
+        let (mx, my) = to(r.me.p.x, r.me.p.z);
+        let d = V3::looking(r.yaw, 0.0);
+        let at = |a: V3| [mx + a.x.round() as i32, my + a.z.round() as i32];
+        let s = v3(-d.z, 0.0, d.x);
+        polyfill(&[at(d * 5.0), at(s * 2.5 - d * 2.0), at(s * -2.5 - d * 2.0)], hex(PAPER));
+        let here = g.lots.iter().find(|l| l.what != Mark::Pool && l.off(r.me.p.x, r.me.p.z) < l.half as f32 + 6.0);
+        small_mid(here.map_or("OPEN COUNTRY", |l| l.what.name()), (x + wide) / 2, tall + 5, DIM);
+    }
+
+    /// Where one may go by waystone.
+    pub fn travel(&self, r: &Run, items: &[String], hover: usize, tick: u32) {
+        rectfill(0, 0, W, H, 0x100C18B8);
+        big("WAYSTONE", W / 2, 14, 2, StallKind::Waystone.rgb());
+        small_mid(&format!("{} GOLD", r.hero.gold), W / 2, 34, GOLD);
+        let from = travel_from(items.len(), hover);
+        menu(&items[from..items.len().min(from + TRAVEL)], hover - from, TRAVEL_TOP, tick);
+        if items.len() > TRAVEL {
+            small_mid(&format!("{} OF {}", hover + 1, items.len()), W / 2, H - 14, DIM);
+        }
     }
 
     fn cards(&self, r: &Run, p: &Pick, tick: u32) {
@@ -577,7 +631,7 @@ impl Hud {
         rectfill(0, 0, W, H, 0x20080800 | (k * 130.0) as u32);
         if t > 40 {
             big("YOU ARE RUBBLE", W / 2, 84, 3, RED);
-            small_mid(&format!("{} DID IT, ON LAYER {}, {}", r.why, r.depth, den(r.depth, r.seed).name), W / 2, 120, PAPER);
+            small_mid(&if r.above() { format!("{} DID IT, IN {}", r.why, r.title()) } else { format!("{} DID IT, ON LAYER {}, {}", r.why, r.depth, r.title()) }, W / 2, 120, PAPER);
             small_mid(&format!("{}, LEVEL {}, {} KILLS, {}", r.hero.class.stats().name, r.hero.level, r.hero.kills, clock(r.hero.time)), W / 2, 132, DIM);
         }
         if t > 80 {
@@ -602,8 +656,14 @@ impl Hud {
     pub fn curtain(&self, k: f32, depth: u32, seed: u32, tick: u32) {
         rectfill(0, 0, W, H, 0x0C0A1200 | (k.clamp(0.0, 1.0) * 255.0) as u32);
         if k > 0.6 {
-            big(&format!("LAYER {depth}"), W / 2, H / 2 - 24, 3, PAPER);
-            small_mid(den(depth, seed).name, W / 2, H / 2 + 8, GOLD);
+            let name = title(depth, seed);
+            if depth == 0 {
+                big(&name, W / 2, H / 2 - 20, 3, PAPER);
+                small_mid("UNDER THE OPEN SKY", W / 2, H / 2 + 8, GOLD);
+            } else {
+                big(&format!("LAYER {depth}"), W / 2, H / 2 - 24, 3, PAPER);
+                small_mid(&if seed >> 24 == 0 { name } else { format!("{name}, UNDER {}", land(seed).name()) }, W / 2, H / 2 + 8, GOLD);
+            }
             let twist = Twist::of(depth, seed);
             if twist != Twist::Plain {
                 small_mid(&format!("{}: {}", twist.text().0, twist.text().1), W / 2, H / 2 + 38, 0xC890FF);
@@ -731,6 +791,13 @@ fn menu(items: &[String], hover: usize, top: i32, tick: u32) {
         }
         big(s, W / 2, y, 1, if on { 0xFFFFFF } else { DIM });
     }
+}
+
+/// How many places are listed at once, where, and from which on.
+pub const TRAVEL: usize = 13;
+pub const TRAVEL_TOP: i32 = 50;
+pub fn travel_from(n: usize, hover: usize) -> usize {
+    hover.saturating_sub(TRAVEL / 2).min(n.saturating_sub(TRAVEL))
 }
 
 /// Which line of a menu is here.

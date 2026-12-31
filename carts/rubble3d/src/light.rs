@@ -16,6 +16,11 @@ pub const BLOCKS: usize = LX * LY * LZ;
 /// How many blocks a lamp reaches.
 const REACH: i32 = 20;
 const MOST: i32 = 26;
+/// How much of the sky a block sees, in steps, and what a step takes away.
+const SKY: u8 = 21;
+const STEP_IN: f32 = 0.855;
+/// How bright it is under the open sky at noon.
+const NOON: f32 = 0.92;
 /// More solid cells than this, of 64, let no light through.
 const SHUT: u8 = 36;
 /// The least there is anywhere.
@@ -63,6 +68,12 @@ pub struct Light {
     stale: Option<[[i32; 3]; 2]>,
     part: [[i32; 3]; 2],
     ways: Vec<([i32; 3], i32)>,
+    /// How open to the sky each block is, if there is one at all, and over each
+    /// column the first block above whatever stands there.
+    sky: Vec<u8>,
+    tops: Vec<u8>,
+    dawn: [f32; SKY as usize + 1],
+    was: Vec<u8>,
 }
 
 impl Default for Light {
@@ -85,6 +96,105 @@ impl Light {
             stale: None,
             part: [[0; 3]; 2],
             ways: Vec::new(),
+            sky: Vec::new(),
+            was: Vec::new(),
+            tops: Vec::new(),
+            dawn: std::array::from_fn(|k| if k == 0 { 0.0 } else { STEP_IN.powi(SKY as i32 - k as i32) * NOON }),
+        }
+    }
+
+    /// Takes the roof off the world.
+    pub fn under_the_sky() -> Light {
+        Light { sky: vec![0; BLOCKS], tops: vec![0; LX * LZ], ..Light::new() }
+    }
+
+    /// What shines by itself: whatever the sky does.
+    pub fn glare(&self) -> u32 {
+        if self.sky.is_empty() { !0 } else { !0xFE }
+    }
+
+    /// Whether there is nothing between a place and the sky, as far as is known.
+    pub fn is_open(&self, p: V3) -> bool {
+        let c = cell(p * 0.25);
+        self.floor_at(p.x, p.z).is_none_or(|y| c[1] as f32 * 4.0 + 3.9 >= y)
+    }
+
+    /// How high whatever stands in a column goes, about.
+    pub fn floor_at(&self, x: f32, z: f32) -> Option<f32> {
+        let c = [(x * 0.25).floor() as i32, 0, (z * 0.25).floor() as i32];
+        (fits(c) && !self.tops.is_empty()).then(|| self.tops[c[2] as usize * LX + c[0] as usize] as f32 * 4.0)
+    }
+
+    /// How open to the sky it is in the part that is being worked on.
+    fn look_up(&mut self) {
+        let [lo, hi] = self.part;
+        for z in lo[2]..=hi[2] {
+            for x in lo[0]..=hi[0] {
+                let mut y = LY as i32;
+                while y > 0 && self.full[block([x, y - 1, z])] <= SHUT {
+                    y -= 1;
+                }
+                self.tops[z as usize * LX + x as usize] = y as u8;
+            }
+            for y in lo[1]..=hi[1] {
+                let row = block([0, y, z]);
+                for x in lo[0] as usize..=hi[0] as usize {
+                    self.sky[row + x] = if y as u8 >= self.tops[z as usize * LX + x] { SKY } else { 0 };
+                }
+            }
+        }
+        // From the edges of what lies open, and from what is next to this part,
+        // it goes on sideways and down, a step darker each time.
+        let mut by: Vec<Vec<[i32; 3]>> = vec![Vec::new(); SKY as usize + 1];
+        let top = |t: &[u8], x: i32, z: i32| t[z as usize * LX + x as usize] as i32;
+        for z in lo[2]..=hi[2] {
+            for x in lo[0]..=hi[0] {
+                let own = top(&self.tops, x, z);
+                let next = [(x - 1, z), (x + 1, z), (x, z - 1), (x, z + 1)].into_iter().filter(|c| fits([c.0, 0, c.1])).map(|c| top(&self.tops, c.0, c.1)).max().unwrap_or(0);
+                (own.max(lo[1])..next.min(hi[1] + 1)).for_each(|y| by[SKY as usize].push([x, y, z]));
+            }
+        }
+        for axis in 0..3 {
+            for (at, inside) in [(lo[axis] - 1, lo[axis]), (hi[axis] + 1, hi[axis])] {
+                let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+                for a in lo[u]..=hi[u] {
+                    for b in lo[v]..=hi[v] {
+                        let mut c = [0; 3];
+                        (c[axis], c[u], c[v]) = (at, a, b);
+                        if !fits(c) {
+                            break;
+                        }
+                        let k = self.sky[block(c)];
+                        c[axis] = inside;
+                        let i = block(c);
+                        if k > 1 && self.sky[i] < k - 1 && self.full[i] <= SHUT {
+                            self.sky[i] = k - 1;
+                            by[k as usize - 1].push(c);
+                        }
+                    }
+                }
+            }
+        }
+        for k in (2..=SKY as usize).rev() {
+            let mut n = 0;
+            while n < by[k].len() {
+                let c = by[k][n];
+                n += 1;
+                if self.sky[block(c)] as usize != k {
+                    continue;
+                }
+                for s in SIDES {
+                    let to = [c[0] + s[0], c[1] + s[1], c[2] + s[2]];
+                    if (0..3).all(|k| (lo[k]..=hi[k]).contains(&to[k])) {
+                        let i = block(to);
+                        if (self.sky[i] as usize) < k - 1 && self.full[i] <= SHUT {
+                            self.sky[i] = k as u8 - 1;
+                            by[k - 1].push(to);
+                        }
+                    }
+                }
+            }
+            by[k] = Vec::new();
         }
     }
 
@@ -166,6 +276,11 @@ impl Light {
                     self.next[block([part[0][0], y, z])..=block([part[1][0], y, z])].fill(V3::ZERO);
                 }
             }
+            if !self.sky.is_empty() {
+                self.was.clear();
+                self.was.extend_from_slice(&self.sky);
+                self.look_up();
+            }
             return Vec::new();
         }
         if !self.todo.is_empty() {
@@ -187,7 +302,9 @@ impl Light {
                 let row = row + part[0][0]..row + part[1][0] + 1;
                 for (x, (now, next)) in self.now[row.clone()].iter_mut().zip(&self.next[row]).enumerate() {
                     // What is too little to see stays, or it would add up unseen.
-                    if (now.x - next.x).abs() <= 0.035 && (now.y - next.y).abs() <= 0.035 && (now.z - next.z).abs() <= 0.035 {
+                    let i = (y * LZ + z) * LX + part[0][0] + x;
+                    let same = self.sky.is_empty() || self.sky[i] == self.was[i];
+                    if same && (now.x - next.x).abs() <= 0.035 && (now.y - next.y).abs() <= 0.035 && (now.z - next.z).abs() <= 0.035 {
                         continue;
                     }
                     *now = *next;
@@ -248,15 +365,20 @@ impl Light {
         self.ways = ways;
     }
 
-    /// The light on something at `p` that faces `n`.
-    pub fn on(&self, p: V3, n: V3) -> V3 {
+    /// The light on something at `p` that faces `n`: what there is always, and
+    /// how much of the sky's there is.
+    pub fn both(&self, p: V3, n: V3) -> (V3, f32) {
         let q = (p + n * 2.6) * 0.25 - v3(0.5, 0.5, 0.5);
         let c = cell(q);
         let f = q - low(c);
-        let (mut sum, mut weight, mut full) = (V3::ZERO, 0.001, 0.0);
+        let (mut sum, mut weight, mut full, mut open) = (V3::ZERO, 0.001, 0.0, 0.0);
         for k in 0..8 {
             let b = [c[0] + (k & 1), c[1] + (k >> 1 & 1), c[2] + (k >> 2)];
             if !fits(b) {
+                if !self.sky.is_empty() && b[1] >= 0 {
+                    // Past the edges it is as bright as here.
+                    continue;
+                }
                 full += 0.125;
                 continue;
             }
@@ -267,15 +389,30 @@ impl Light {
             // Inside walls there is none, and that says nothing.
             let t = t * (1.0 - solid * 0.96) + 0.0005;
             sum += self.now[i] * t;
+            if !self.sky.is_empty() {
+                open += self.dawn[self.sky[i] as usize] * t;
+            }
             weight += t;
         }
         let shade = 1.0 - 0.75 * full.min(0.85);
-        (sum * (1.0 / weight) + GLOOM) * shade
+        ((sum * (1.0 / weight) + GLOOM) * shade, open / weight * shade)
     }
 
-    /// The same as a colour, 0xRRGGBBAA.
+    /// All of it, as it is at noon.
+    pub fn on(&self, p: V3, n: V3) -> V3 {
+        let (l, s) = self.both(p, n);
+        l + v3(s, s, s)
+    }
+
+    /// The same as a colour, 0xRRGGBBAA. Under an open sky the last says how
+    /// much of it comes from there, as `d3::DAYLIT` has it.
     pub fn paint(&self, p: V3, n: V3, side: f32) -> u32 {
-        colour(self.on(p, n) * side, 255)
+        let (l, s) = self.both(p, n);
+        if self.sky.is_empty() {
+            return colour(l * side, 255);
+        }
+        let all = l + v3(s, s, s);
+        colour(all * side, ((s / (all.x + all.y + all.z).max(0.01) * 3.0).min(1.0) * 254.0) as u32 + 1)
     }
 }
 

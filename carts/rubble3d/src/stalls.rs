@@ -24,6 +24,8 @@ pub struct Drop {
     pub what: Loot,
     /// It has been there all along, and stays.
     pub lies: bool,
+    /// Its number among what was there from the start, from 1 on.
+    pub nr: u32,
 }
 
 /// Something fixed that has cards on offer.
@@ -39,9 +41,11 @@ pub enum StallKind {
     Cache,
     /// Three waves of foes, and then one relic of three.
     Trial,
+    /// Leads to every other one that is lit.
+    Waystone,
 }
 
-pub const STALLS: [StallKind; 5] = [StallKind::Armory, StallKind::Altar, StallKind::Shop, StallKind::Cache, StallKind::Trial];
+pub const STALLS: [StallKind; 6] = [StallKind::Armory, StallKind::Altar, StallKind::Shop, StallKind::Cache, StallKind::Trial, StallKind::Waystone];
 
 impl StallKind {
     /// What it is, and what one does with it.
@@ -52,6 +56,7 @@ impl StallKind {
             StallKind::Shop => ("PEDLAR", "SEE THE GOODS"),
             StallKind::Cache => ("TOOL CACHE", "CHOOSE A TOOL"),
             StallKind::Trial => ("TRIAL", "SHUT THE DOORS AND FIGHT FOR A RELIC"),
+            StallKind::Waystone => ("WAYSTONE", "TRAVEL, OR DRINK"),
         }
     }
     pub fn rgb(self) -> u32 {
@@ -61,6 +66,7 @@ impl StallKind {
             StallKind::Shop => 0xFFD060,
             StallKind::Cache => 0x90E090,
             StallKind::Trial => 0xC8A0FF,
+            StallKind::Waystone => 0x80F0E0,
         }
     }
 }
@@ -125,7 +131,7 @@ pub const CURSE: f32 = 0.15;
 impl Run {
     /// What something costs this far down.
     pub fn cost(&self, base: u32) -> u32 {
-        (base as f32 * (1.0 + PRICES * (self.depth - 1) as f32)).round() as u32
+        (base as f32 * (1.0 + PRICES * (self.strong - 1) as f32)).round() as u32
     }
 
     /// Picks a rarity: rarer with luck, and never under `least`.
@@ -273,6 +279,9 @@ impl Run {
             self.cards = Some(p);
             return;
         }
+        if self.stalls[s].kind == StallKind::Waystone {
+            return self.touch_stone();
+        }
         if self.stalls[s].kind == StallKind::Trial {
             return self.begin_trial(s);
         }
@@ -287,7 +296,7 @@ impl Run {
                 }
                 (cards, [Price::Free; 3])
             }
-            StallKind::Trial => return,
+            StallKind::Trial | StallKind::Waystone => return,
             StallKind::Altar => {
                 let mut boons = self.boon_pool();
                 let of = |b: Boon| b.rank().0;
@@ -317,7 +326,7 @@ impl Run {
     /// Leaves something lying about.
     pub fn spill(&mut self, p: V3, what: Loot) {
         let v = self.rng.ball().flat() * 26.0 + V3::UP * self.rng.between(38.0, 60.0);
-        self.drops.push(Drop { p, v, age: 0, what, lies: false });
+        self.drops.push(Drop { p, v, age: 0, what, lies: false, nr: 0 });
     }
     /// So many coins, in a few heaps.
     pub fn pay_out(&mut self, p: V3, n: u32) {
