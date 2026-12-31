@@ -244,6 +244,7 @@ impl Frontend {
     }
 
     /// Whether the window should fill the display.
+    #[cfg_attr(not(feature = "gl"), allow(dead_code))]
     pub fn fullscreen(&self) -> bool {
         self.shell.settings.fullscreen
     }
