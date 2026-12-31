@@ -14,7 +14,8 @@ const LY: usize = NY / 4;
 const LZ: usize = NZ / 4;
 pub const BLOCKS: usize = LX * LY * LZ;
 /// How many blocks a lamp reaches.
-const REACH: i32 = 17;
+const REACH: i32 = 20;
+const MOST: i32 = 26;
 /// More solid cells than this, of 64, let no light through.
 const SHUT: u8 = 36;
 /// The least there is anywhere.
@@ -25,6 +26,15 @@ fn block(c: [i32; 3]) -> usize {
 }
 fn fits(c: [i32; 3]) -> bool {
     (c[0] as u32) < LX as u32 && (c[1] as u32) < LY as u32 && (c[2] as u32) < LZ as u32
+}
+
+/// The box around two others.
+fn join(a: [[i32; 3]; 2], b: [[i32; 3]; 2]) -> [[i32; 3]; 2] {
+    [std::array::from_fn(|k| a[0][k].min(b[0][k])), std::array::from_fn(|k| a[1][k].max(b[1][k]))]
+}
+fn reach(l: &Lamp) -> i32 {
+    let strong = l.rgb.x.max(l.rgb.y).max(l.rgb.z);
+    ((REACH as f32 * strong.min(1.6).sqrt()).ceil() as i32).clamp(3, MOST)
 }
 
 pub fn rgb3(c: u32) -> V3 {
@@ -48,7 +58,10 @@ pub struct Light {
     stamp: u16,
     todo: Vec<Lamp>,
     busy: bool,
-    stale: bool,
+    /// The blocks that changed, from the lowest to the highest, and those that
+    /// may be lit another way for it.
+    stale: Option<[[i32; 3]; 2]>,
+    part: [[i32; 3]; 2],
     ways: Vec<([i32; 3], i32)>,
 }
 
@@ -69,7 +82,8 @@ impl Light {
             stamp: 0,
             todo: Vec::new(),
             busy: false,
-            stale: true,
+            stale: None,
+            part: [[0; 3]; 2],
             ways: Vec::new(),
         }
     }
@@ -78,7 +92,7 @@ impl Light {
     pub fn look(&mut self, w: &Cells, k: usize) {
         let at = chunk_at(k);
         let mut lamps = Vec::new();
-        let mut other = false;
+        let mut far: Option<[[i32; 3]; 2]> = None;
         for by in 0..4 {
             for bz in 0..4 {
                 for bx in 0..4 {
@@ -87,10 +101,11 @@ impl Light {
                     for y in 0..4 {
                         for z in 0..4 {
                             let row = index([at[0] + bx * 4, at[1] + by * 4 + y, at[2] + bz * 4 + z]);
-                            for &m in &w.mat[row..row + 4] {
+                            for (x, &m) in w.mat[row..row + 4].iter().enumerate() {
                                 full += is(m, F_SOLID | F_POWDER) as u8;
                                 let g = info(m).glow;
-                                if g != 0 {
+                                // What is buried shines on nobody.
+                                if g != 0 && w.shows(row + x) {
                                     let k = if m == TORCH { 0.5 } else if m == LAVA { 0.035 } else { 0.05 };
                                     glow += rgb3(g) * k;
                                 }
@@ -99,7 +114,9 @@ impl Light {
                     }
                     let b = [at[0] / 4 + bx, at[1] / 4 + by, at[2] / 4 + bz];
                     let was = &mut self.full[block(b)];
-                    other |= (*was > SHUT) != (full > SHUT);
+                    if (*was > SHUT) != (full > SHUT) {
+                        far = Some(far.map_or([b, b], |f| join(f, [b, b])));
+                    }
                     *was = full;
                     if glow.len2() > 0.0 {
                         lamps.push(Lamp { at: b, rgb: glow.at_most(1.5) });
@@ -107,59 +124,79 @@ impl Light {
                 }
             }
         }
-        // Lots of small ones are taken together: a pool of lava has many.
-        if lamps.len() > 5 {
-            let mut few: Vec<Lamp> = Vec::new();
-            for l in lamps {
-                let at = l.at.map(|v| v / 2);
-                match few.iter_mut().find(|f| f.at.map(|v| v / 2) == at) {
-                    Some(f) => f.rgb = (f.rgb + l.rgb * 0.6).at_most(1.6),
-                    None => few.push(l),
-                }
-            }
-            lamps = few;
+        // Those that are close are taken together: a pool of lava has many.
+        if lamps.len() > 1 {
+            let n = lamps.len() as i32;
+            let mid: [i32; 3] = std::array::from_fn(|k| lamps.iter().map(|l| l.at[k]).sum::<i32>() / n);
+            let rgb = lamps.iter().fold(V3::ZERO, |s, l| s + l.rgb * 0.8).at_most(1.6);
+            let off = |l: &Lamp| (0..3).map(|k| (l.at[k] - mid[k]).abs()).sum::<i32>();
+            let at = lamps.iter().min_by_key(|l| off(l)).map_or(mid, |l| l.at);
+            lamps = vec![Lamp { at, rgb }];
         }
         let sum = |l: &Vec<Lamp>| l.iter().map(|l| l.rgb.x + l.rgb.z).sum::<f32>();
-        other |= lamps.len() != self.lamps[k].len() || (sum(&lamps) - sum(&self.lamps[k])).abs() > 0.25;
+        if lamps.len() != self.lamps[k].len() || (sum(&lamps) - sum(&self.lamps[k])).abs() > 0.25 {
+            let all = at.map(|v| v / 4);
+            far = Some([all, all.map(|v| v + 3)]);
+        }
         self.lamps[k] = lamps;
-        self.stale |= other;
+        if let Some(f) = far {
+            self.stale = Some(self.stale.map_or(f, |s| join(s, f)));
+        }
     }
 
     /// Whether there is nothing left to work out.
     pub fn settled(&self) -> bool {
-        !self.busy && !self.stale
+        !self.busy && self.stale.is_none()
     }
 
-    /// Works on, for so many lamps. Once all are done, says which chunks have
+    /// Works on, for so many lamps of the usual size. Once all are done, says which chunks have
     /// another light than before.
     pub fn work(&mut self, lamps: usize) -> Vec<usize> {
         if !self.busy {
-            if !self.stale {
-                return Vec::new();
-            }
-            self.stale = false;
+            let Some(s) = self.stale.take() else { return Vec::new() };
             self.busy = true;
-            self.todo = self.lamps.iter().flatten().copied().collect();
-            self.next.fill(V3::ZERO);
-        }
-        for _ in 0..lamps {
-            let Some(l) = self.todo.pop() else { break };
-            self.spread(l);
+            // Only as far as light goes from there, and only what shines so far.
+            let most = [LX, LY, LZ].map(|v| v as i32 - 1);
+            self.part = [s[0].map(|v| (v - MOST).max(0)), std::array::from_fn(|k| (s[1][k] + MOST).min(most[k]))];
+            let part = self.part;
+            let near = |l: &&Lamp| (0..3).all(|k| l.at[k] + reach(l) >= part[0][k] && l.at[k] - reach(l) <= part[1][k]);
+            self.todo = self.lamps.iter().flatten().filter(near).copied().collect();
+            for y in part[0][1]..=part[1][1] {
+                for z in part[0][2]..=part[1][2] {
+                    self.next[block([part[0][0], y, z])..=block([part[1][0], y, z])].fill(V3::ZERO);
+                }
+            }
+            return Vec::new();
         }
         if !self.todo.is_empty() {
+            // Those that reach far count for more, as they take longer.
+            let mut left = lamps as f32;
+            while left > 0.0 {
+                let Some(l) = self.todo.pop() else { break };
+                left -= (reach(&l) as f32 / REACH as f32).powi(3);
+                self.spread(l);
+            }
             return Vec::new();
         }
         self.busy = false;
-        std::mem::swap(&mut self.now, &mut self.next);
         let mut other = vec![false; CHUNKS];
-        for (i, (a, b)) in self.now.iter().zip(&self.next).enumerate() {
-            let d = *a - *b;
-            if d.x.abs().max(d.y.abs()).max(d.z.abs()) > 0.035 {
-                let (x, z, y) = (i % LX, i / LX % LZ, i / LX / LZ);
-                // A block lights what is next to it as well.
-                for (x, y, z) in [(x, y, z), (x.saturating_sub(1), y, z), (x + 1, y, z), (x, y.saturating_sub(1), z), (x, y + 1, z), (x, y, z.saturating_sub(1)), (x, y, z + 1)] {
-                    if x < LX && y < LY && z < LZ {
-                        other[(y / 4 * CZ + z / 4) * CX + x / 4] = true;
+        let part = self.part.map(|c| c.map(|v| v as usize));
+        for y in part[0][1]..=part[1][1] {
+            for z in part[0][2]..=part[1][2] {
+                let row = (y * LZ + z) * LX;
+                let row = row + part[0][0]..row + part[1][0] + 1;
+                for (x, (now, next)) in self.now[row.clone()].iter_mut().zip(&self.next[row]).enumerate() {
+                    // What is too little to see stays, or it would add up unseen.
+                    if (now.x - next.x).abs() <= 0.035 && (now.y - next.y).abs() <= 0.035 && (now.z - next.z).abs() <= 0.035 {
+                        continue;
+                    }
+                    *now = *next;
+                    let x = x + part[0][0];
+                    // A block lights what is next to it as well.
+                    for (x, y, z) in [(x, y, z), (x.saturating_sub(1), y, z), (x + 1, y, z), (x, y.saturating_sub(1), z), (x, y + 1, z), (x, y, z.saturating_sub(1)), (x, y, z + 1)] {
+                        if x < LX && y < LY && z < LZ {
+                            other[(y / 4 * CZ + z / 4) * CX + x / 4] = true;
+                        }
                     }
                 }
             }
@@ -173,8 +210,8 @@ impl Light {
             self.seen.fill(0);
             self.stamp = 1;
         }
-        let strong = l.rgb.x.max(l.rgb.y).max(l.rgb.z);
-        let reach = (REACH as f32 * strong.min(1.0).sqrt()).ceil().max(3.0);
+        let reach = reach(&l) as f32;
+        let part = self.part;
         let mut ways = std::mem::take(&mut self.ways);
         ways.clear();
         ways.push((l.at, 0));
@@ -192,7 +229,9 @@ impl Light {
                 continue;
             }
             let i = block(c);
-            self.next[i] += l.rgb * ((1.0 - far) * (1.0 - far));
+            if (0..3).all(|k| (part[0][k]..=part[1][k]).contains(&c[k])) {
+                self.next[i] += l.rgb * ((1.0 - far) * (1.0 - far));
+            }
             if self.full[i] > SHUT && way > 0 {
                 continue;
             }

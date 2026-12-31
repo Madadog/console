@@ -19,7 +19,7 @@ const REST: u32 = 42;
 /// Ticks for which nobody who was hit is hit again.
 const SAFE: u32 = 36;
 /// How fast one lands before it hurts.
-const FALL: f32 = 128.0;
+const FALL: f32 = 195.0;
 
 /// What a player is and carries from layer to layer.
 #[derive(Clone, Debug, PartialEq)]
@@ -259,7 +259,7 @@ impl Run {
             self.me.v.y = self.me.v.y.max(-8.0);
             self.arm.burn = 90;
             if every {
-                self.sear(9.0 * k, "LAVA");
+                self.sear(5.5 * k, "LAVA");
             }
         } else if self.me.wet > 0.3 {
             self.arm.burn = 0;
@@ -275,7 +275,7 @@ impl Run {
                 if self.hero.boon(Boon::FireHeart) > 0.0 && self.me.liquid != LAVA {
                     self.heal(worth::HEART / 3.0);
                 } else {
-                    self.sear(2.2 * k, "FIRE");
+                    self.sear(1.8 * k, "FIRE");
                 }
             }
         }

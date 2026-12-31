@@ -40,27 +40,27 @@ impl Class {
         const S: [Stats; 6] = [
             Stats {
                 name: "SWORD", blurb: "SLICES CRATES, BEAMS AND CHAINS CLEAN THROUGH", special: "CRESCENT: A FLYING CUT",
-                hp: 65.0, speed: 72.0, damage: 10.0, reach: 25.0, arc: 1.1, windup: 4, swing: 7, recover: 9, power: 2, shove: 90.0, air_jumps: 0, cooldown: 150,
+                hp: 65.0, speed: 86.0, damage: 10.0, reach: 25.0, arc: 1.1, windup: 4, swing: 7, recover: 9, power: 2, shove: 90.0, air_jumps: 0, cooldown: 150,
             },
             Stats {
                 name: "DAGGER", blurb: "QUICK. TRIPLE DAMAGE FROM BEHIND, AND A SECOND JUMP", special: "SHADOWSTEP: THROUGH FOES, AND DAZE THEM",
-                hp: 56.0, speed: 84.0, damage: 5.6, reach: 18.0, arc: 0.8, windup: 1, swing: 4, recover: 5, power: 2, shove: 40.0, air_jumps: 1, cooldown: 90,
+                hp: 56.0, speed: 101.0, damage: 5.6, reach: 18.0, arc: 0.8, windup: 1, swing: 4, recover: 5, power: 2, shove: 40.0, air_jumps: 1, cooldown: 90,
             },
             Stats {
                 name: "HAMMER", blurb: "SLOW. CRACKS STONE AND SENDS BOULDERS FLYING", special: "QUAKE: SHATTER THE GROUND AROUND YOU",
-                hp: 95.0, speed: 63.0, damage: 23.0, reach: 25.0, arc: 1.2, windup: 13, swing: 6, recover: 15, power: 3, shove: 230.0, air_jumps: 0, cooldown: 230,
+                hp: 95.0, speed: 76.0, damage: 23.0, reach: 25.0, arc: 1.2, windup: 13, swing: 6, recover: 15, power: 3, shove: 230.0, air_jumps: 0, cooldown: 230,
             },
             Stats {
                 name: "BOW", blurb: "HOLD TO DRAW. ARROWS DROP, CUT CHAINS AND CATCH FIRE", special: "RAIN: ARROWS FALL WHERE YOU AIM",
-                hp: 54.0, speed: 76.0, damage: 13.0, reach: 300.0, arc: 0.1, windup: 24, swing: 2, recover: 7, power: 2, shove: 50.0, air_jumps: 0, cooldown: 210,
+                hp: 54.0, speed: 91.0, damage: 13.0, reach: 300.0, arc: 0.1, windup: 24, swing: 2, recover: 7, power: 2, shove: 50.0, air_jumps: 0, cooldown: 210,
             },
             Stats {
                 name: "STAFF", blurb: "BOLTS OF FIRE, FROST, ACID OR SAND, WHICH STAY BEHIND", special: "POUR: A STREAM OF IT, THEN THE NEXT ELEMENT",
-                hp: 50.0, speed: 70.0, damage: 9.5, reach: 260.0, arc: 0.1, windup: 7, swing: 2, recover: 14, power: 1, shove: 60.0, air_jumps: 0, cooldown: 200,
+                hp: 50.0, speed: 84.0, damage: 9.5, reach: 260.0, arc: 0.1, windup: 7, swing: 2, recover: 14, power: 1, shove: 60.0, air_jumps: 0, cooldown: 200,
             },
             Stats {
                 name: "PICK", blurb: "WEAK, BUT EATS THROUGH ROCK. STARTS WITH MORE BOMBS", special: "DRILL: DASH THROUGH ROCK AND FOES",
-                hp: 76.0, speed: 72.0, damage: 8.4, reach: 23.0, arc: 0.9, windup: 4, swing: 5, recover: 8, power: 3, shove: 80.0, air_jumps: 0, cooldown: 130,
+                hp: 76.0, speed: 86.0, damage: 8.4, reach: 23.0, arc: 0.9, windup: 4, swing: 5, recover: 8, power: 3, shove: 80.0, air_jumps: 0, cooldown: 130,
             },
         ];
         &S[self as usize]

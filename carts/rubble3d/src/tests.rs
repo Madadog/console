@@ -17,7 +17,7 @@ use crate::stuff::*;
 /// A floor of rock and nothing on it.
 fn plain() -> Cells {
     let mut w = Cells::new(1);
-    fill(&mut w, [0, 1, 0], [256, 10, 256], ROCK);
+    fill(&mut w, [0, 1, 0], [320, 10, 320], ROCK);
     w.begin();
     w
 }
@@ -141,7 +141,7 @@ fn walks_over_steps_and_rubble() {
 #[test]
 fn jumps_and_climbs_ledges() {
     let mut r = field(Class::Sword);
-    fill(&mut r.site.w, [80, 10, 60], [120, 34, 90], BRICK);
+    fill(&mut r.site.w, [80, 10, 20], [120, 34, 90], BRICK);
     r.site.w.begin();
     for t in 0..80 {
         r.tick(&Input { ahead: 1.0, jump: t > 5 && t < 40, ..Default::default() });
@@ -164,8 +164,8 @@ fn layers_can_be_walked() {
             let fell: usize = s.bodies.list.iter().map(|b| b.cells.len()).sum();
             assert!(fell < 1500, "layer {depth} seed {seed}: {fell} cells fell by themselves");
             let mut nav = Nav::default();
-            nav.flood(&s.w, l.exit, 2000);
-            let spawn = s.w.cast(l.spawn + V3::UP * 2.0, -V3::UP, 100.0).map(|h| l.spawn + V3::UP * (2.1 - h.t)).unwrap();
+            nav.flood(&s.w, l.exit, 4000);
+            let spawn = s.w.cast(l.spawn + V3::UP * 2.0, -V3::UP, 260.0).map(|h| l.spawn + V3::UP * (2.1 - h.t)).unwrap();
             let far = (0..9).filter_map(|k| nav.far_here(spawn + v3((k % 3 * 4 - 4) as f32, 3.0, (k / 3 * 4 - 4) as f32))).min();
             assert!(far.is_some(), "layer {depth} seed {seed}: no way from {:?} to {:?}", spawn, l.exit);
             let got = l.chests.iter().filter(|&&c| nav.far(c + V3::UP).is_some()).count();
@@ -200,7 +200,9 @@ fn light_falls_off() {
     for k in 0..CHUNKS {
         l.look(&w, k);
     }
-    l.work(1000);
+    while !l.settled() {
+        l.work(1000);
+    }
     let near = l.on(v3(100.0, 10.0, 104.0), V3::UP).x;
     let far = l.on(v3(100.0, 10.0, 150.0), V3::UP).x;
     assert!(near > far && near > 0.3, "{near} and {far}");
@@ -222,7 +224,7 @@ fn boons_say_what_they_do() {
 fn each_class_fells_a_skeleton() {
     for class in CLASSES {
         let mut r = field(class);
-        r.spawn(Kind::Skeleton, v3(100.0, 10.0, 60.0));
+        r.spawn(Kind::Skeleton, v3(100.0, 10.0, 70.0));
         r.hero.hp = 1000.0;
         let mut t = 0;
         while r.hero.kills == 0 && t < 1500 {
@@ -270,10 +272,12 @@ fn times() {
     (0..CHUNKS).for_each(|k| l.look(&w, k));
     eprintln!("look {:?}", t.elapsed());
     let t = std::time::Instant::now();
-    l.work(usize::MAX);
+    while !l.settled() {
+        l.work(1000);
+    }
     eprintln!("work {:?}", t.elapsed());
     let t = std::time::Instant::now();
-    let n: usize = (0..CHUNKS).map(|k| crate::mesh::chunk(&w, &l, k).0.len()).sum();
+    let n: usize = (0..CHUNKS).map(|k| crate::mesh::chunk(&w, &l, k).hard.len()).sum();
     eprintln!("mesh {:?}, {n} corners", t.elapsed());
     let t = std::time::Instant::now();
     let a = crate::art::atlas();
@@ -352,7 +356,7 @@ fn blocked_ways() {
             }
             let mut nav = Nav::default();
             nav.flood(&s.w, l.exit, 5000);
-            let far: Vec<bool> = l.rooms.iter().map(|p| (0..200).any(|k| nav.far_here(v3((p.cx + k % 14 * 3 - 21) as f32, p.f as f32 + 1.0, (p.cz + k / 14 * 3 - 21) as f32)).is_some())).collect();
+            let far: Vec<bool> = l.rooms.iter().map(|p| (0..900).any(|k| nav.far_here(v3((p.cx + k % 30 * 6 - 87) as f32, p.f as f32 + 1.0, (p.cz + k / 30 * 6 - 87) as f32)).is_some())).collect();
             for &(a, b) in &l.ways {
                 if far[a] != far[b] {
                     let (p, q) = (l.rooms[a], l.rooms[b]);

@@ -12,9 +12,9 @@ export const CARTS = [
     keys: [["A D or arrows", "Walk"], ["Space, W or up", "Jump, and again off a wall"], ["Left / right click, or J / K", "Strike / special"], ["Shift or L", "Dodge"], ["F / R", "Use a tool / take out the next"], ["E", "Talk, shops, waystones"], ["E, held", "Bring back a fallen friend"], ["M / P", "Map / pause"], ["B on the title screen", "Watch a bot play"]],
   },
   {
-    id: "rubble3d", title: "RUBBLE 3D", kind: "game", shot: "rubble3d-warden.png", pad: true, size: [480, 270],
+    id: "rubble3d", title: "RUBBLE 3D", kind: "game", shot: "rubble3d-hall.png", pad: true, size: [480, 270],
     line: "RUBBLE from inside: a dungeon of small voxels that pour, burn and break",
-    about: "Dig, burn and flood your way down six layers. You are fourteen voxels tall, and every one of the eight million round you is a material: sand pours, water levels out, fire climbs along beams, and what is cut off falls as one piece and hurts whoever is under it. Six classes, twenty boons and three bosses, drawn by your graphics card. Your run is kept at the top of each layer.",
+    about: "Dig, burn and flood your way down six layers. You are fourteen voxels tall, and every one of the hundred million round you is a material: sand pours, water levels out, fire climbs along beams, and what is cut off falls as one piece and hurts whoever is under it. Six classes, twenty boons and three bosses, drawn by your graphics card. Your run is kept at the top of each layer.",
     keys: [["Mouse, W A S D", "Look and run"], ["Space", "Jump, also off walls"], ["Shift or C", "Dodge: nothing hits you"], ["Left / right click, or Z / X", "Strike / special"], ["Q", "Bomb"], ["E", "Open, drink, choose a boon"], ["V / Tab", "Through your own eyes / map"], ["Esc", "Pause"], ["B on the title screen", "Watch a bot play"]],
   },
   {

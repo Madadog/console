@@ -39,9 +39,9 @@ both at any time:
 |---|---|
 | ![](docs/topple-inside.png) | ![](docs/topple-falling.png) |
 
-| `rubble3d`: falling sand in three dimensions | and its bosses |
+| `rubble3d`: falling sand in three dimensions | with halls ten times your height |
 |---|---|
-| ![](docs/rubble3d-boulder.png) | ![](docs/rubble3d-warden.png) |
+| ![](docs/rubble3d-boulder.png) | ![](docs/rubble3d-hall.png) |
 
 ![dodge](docs/dodge.png)
 
@@ -377,7 +377,7 @@ and what their tests cover.
 | [RUBBLE](carts/README.md#rubble-the-falling-sand-dungeon) | A falling-sand world of seven lands and the dungeons under them, where anything solid can be broken off and becomes a rigid body |
 | [OCTAVE](carts/README.md#octave-the-dungeon-in-3d) | A 3D dungeon of seven floors, built of octahedra that can all be broken |
 | [TOPPLE](carts/README.md#topple-down-before-it-falls) | Run, climb and swing down a tower on a floating island while it is being knocked down round you |
-| [RUBBLE 3D](carts/README.md#rubble-3d-the-falling-sand-dungeon-from-inside) | RUBBLE seen from inside: dig, burn and flood your way down six layers made of eight million small voxels |
+| [RUBBLE 3D](carts/README.md#rubble-3d-the-falling-sand-dungeon-from-inside) | RUBBLE seen from inside: dig, burn and flood your way down six layers made of a hundred million small voxels |
 | `c/hello.c`, `wat/bounce.wat` | The same ABI from C and from raw WebAssembly text |
 
 ## In the browser
@@ -942,7 +942,7 @@ carts/    example carts: showcase, plasma, dodge, sixfold, loopbox, relay, glean
   topple/src/shapes.rs   the thirty forms a cell can have: cubes, ramps, wedges, posts
   topple/src/legs.rs     running, wall runs, ledges, slides, gliding and the hook
   topple/src/scene.rs    draws it in GL mode, with `mesh.rs` and `art.rs` (wasm only)
-  rubble3d/src/cells.rs  eight million voxels: what pours, floats, burns and eats (native-testable)
+  rubble3d/src/cells.rs  a hundred million voxels: what pours, floats, burns and eats (native-testable)
   rubble3d/src/bodies.rs what comes loose: rigid bodies made of voxels, which break and settle
   rubble3d/src/gen.rs    makes the layers, a bit each frame
   rubble3d/src/scene.rs  draws it in GL mode, with `mesh.rs`, `light.rs` and `figure.rs` (wasm only)
