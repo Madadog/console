@@ -7,6 +7,7 @@ use crate::maths::*;
 use crate::nav::*;
 use crate::player::Act;
 use crate::run::*;
+use crate::stalls::*;
 
 #[derive(Default)]
 pub struct Bot {
@@ -34,8 +35,11 @@ impl Bot {
     pub fn play(&mut self, r: &mut Run) -> Input {
         let me = r.me.p;
         let mut i = Input { yaw: r.yaw, pitch: r.pitch, ..Input::default() };
-        if r.cards.is_some() {
-            i.pick = Some(0);
+        if let Some(p) = &r.cards {
+            // The first it can pay for, and no bargains.
+            let fine = |k: &usize| p.cards[*k].is_some() && r.can_pay(p.prices[*k]) && !matches!(p.prices[*k], Price::Blood(_) | Price::Vigor(_)) && (p.cards[*k] != Some(Card::Draught) || r.hero.hp < r.hero.most() * 0.6);
+            i.pick = (0..3).find(fine);
+            i.leave = i.pick.is_none();
             return i;
         }
         if r.phase != Phase::Play {
@@ -53,11 +57,12 @@ impl Bot {
             self.think = 30;
             let far = |p: V3| (p - me).len();
             let mut goals: Vec<V3> = Vec::new();
-            goals.extend(r.hearts.iter().filter(|h| full < 0.9 && far(h.p) < 50.0).map(|h| h.p));
+            goals.extend(r.drops.iter().filter(|h| (full < 0.9 || h.what != Loot::Heart) && far(h.p) < if h.what == Loot::Heart { 50.0 } else { 30.0 }).map(|h| h.p));
             if let (Some(p), true, false) = (r.layer.shrine, full < 0.45, r.drunk) {
                 goals.push(p);
             }
             let mut chests: Vec<V3> = r.chests.iter().filter(|c| !c.1).map(|c| c.0).collect();
+            chests.extend(r.stalls.iter().filter(|s| !s.used && (s.offer.is_none() || s.kind == StallKind::Armory) && (s.kind != StallKind::Shop || r.hero.gold > 60)).map(|s| s.p));
             // The nearest, but once it goes for one it stays with that.
             let far = |p: V3| if self.goal == Some(p) { 0.0 } else { far(p) };
             chests.sort_by(|a, b| far(*a).total_cmp(&far(*b)));
@@ -113,6 +118,8 @@ impl Bot {
             self.wild -= 1;
             way = V3::looking(self.whim, 0.0);
         }
+        // The tool that is of use in a fight, or against a wall.
+        i.swap = r.tick % 90 == 0 && !matches!(r.hero.tool(), Some(Tool::Bomb));
         if r.hero.owed > 0 && r.reach().is_none() && r.tick % 30 == 0 {
             i.take = true;
         }
@@ -139,7 +146,7 @@ impl Bot {
             pitch = d.unit().y.asin();
             let wound = matches!(f.state, State::Wind(m) if m != Move::Shoot && f.lasts - f.t < 12);
             let side = to.cross(V3::UP) * self.side;
-            let fits = if class.shoots() { 45.0 } else { s.reach * 0.75 };
+            let fits = if matches!(class, Class::Flail | Class::Mason) { 34.0 } else if class.shoots() { 45.0 } else { s.reach * 0.75 };
             way = if off > fits {
                 if class.shoots() { side * 0.6 } else if f.kind == Kind::Bat { to * 0.4 } else { to }
             } else if off < fits * 0.6 {
@@ -154,14 +161,16 @@ impl Bot {
             }
             i.dodge = wound && off < f.kind.kit().reach + 5.0 && r.rng.chance(0.09);
             let facing = turn_to(r.yaw, look).abs() < 0.3;
-            if class == Class::Bow {
+            if class == Class::Flail && off < 17.0 {
+                i.strike = facing && r.tick % 16 < 8;
+            } else if matches!(class, Class::Bow | Class::Flail) {
                 self.drew += 1;
                 i.strike = facing && self.drew % 34 < 30;
             } else {
                 i.strike = facing && (class.shoots() || off < s.reach) && (r.arm.act == Act::Ready || r.tick % 9 < 6);
             }
-            i.special = facing && off < if class.shoots() { 100.0 } else { 28.0 } && r.tick % 50 == 0 && class != Class::Hammer || class == Class::Hammer && off < 22.0 && r.tick % 50 == 0;
-            i.bomb = facing && r.hero.bombs > 0 && off > 25.0 && off < 60.0 && r.rng.chance(if f.kind.boss() { 0.01 } else { 0.002 });
+            i.special = facing && !(class == Class::Mason && off < 14.0) && off < if class.shoots() { 100.0 } else { 28.0 } && r.tick % 50 == 0 && class != Class::Hammer || class == Class::Hammer && off < 22.0 && r.tick % 50 == 0;
+            i.tool = facing && r.hero.tool().is_some_and(|t| matches!(t, Tool::Bomb | Tool::Rift | Tool::FrostFlask | Tool::AcidVial | Tool::Decoy)) && off > 25.0 && off < 60.0 && r.rng.chance(if f.kind.boss() { 0.01 } else { 0.002 });
             i.jump |= r.me.bumped.is_some() && r.tick % 20 < 8;
         }
         if (self.still > 50 || self.wild > 0) && foe.is_none() {
@@ -169,8 +178,8 @@ impl Bot {
             pitch = [-0.2, 0.25, -0.7][self.still as usize / 60 % 3];
             i.strike = self.still % 12 < 6;
             i.jump = self.still % 40 < 12;
-            if (self.still > 150 || self.wild == 50) && r.hero.bombs > 0 {
-                i.bomb = true;
+            if (self.still > 150 || self.wild == 50) && matches!(r.hero.tool(), Some(Tool::Bomb | Tool::Drill)) {
+                i.tool = true;
                 self.still = 60;
             }
             if self.still % 90 > 60 {

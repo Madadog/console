@@ -152,6 +152,8 @@ impl Sound {
                 Class::Hammer => self.hiss(0.2, 0.22, 1500.0 * k, 500.0, 0.05),
                 Class::Dagger => self.hiss(0.12, 0.07, 5200.0 * k, 2400.0, 0.05),
                 Class::Staff => {}
+                Class::Flail | Class::Mason => self.hiss(0.18, 0.2, 2200.0 * k, 700.0, 0.05),
+                Class::Spear => self.hiss(0.15, 0.09, 4600.0 * k, 1600.0, 0.05),
                 _ => self.hiss(0.15, 0.13, 3600.0 * k, 1100.0, 0.05),
             },
             Cue::Shoot(p, s) => {
@@ -170,6 +172,8 @@ impl Sound {
                         self.hiss(0.26, 0.3, 5200.0, 1400.0, 0.0);
                         self.tone(&waves::SINE, 0.2, 0.25, 700.0, 1300.0, 0.0);
                     }
+                    Shell::Flask(_) => self.hiss(0.1 * v, 0.15, 1500.0, 2600.0, pan),
+                    Shell::Borer => self.tone(&waves::SAW, 0.2 * v, 0.9, 90.0 * k, 150.0, pan),
                     Shell::Bomb => self.hiss(0.16 * v, 0.3, 5000.0, 9000.0, pan),
                     _ => {
                         self.tone(&waves::SAW, 0.16 * v, 0.2, 180.0 * k, 420.0, pan);
@@ -252,6 +256,36 @@ impl Sound {
             Cue::Fizz(p) => {
                 let (v, pan) = Sound::heard(&e, p);
                 self.hiss(0.13 * v, 0.1, 3200.0 * k, 1200.0, pan);
+            }
+            Cue::Tier(_) => {
+                for (i, n) in [12.0, 15.0, 19.0, 24.0].into_iter().enumerate() {
+                    self.late.push((20 + i as u32 * 6, ROOT + 36.0 + n, 0.2));
+                }
+            }
+            Cue::Coin => {
+                let n = self.rng.pick(&[0.0, 7.0, 12.0]);
+                self.bell(ROOT + 48.0 + n, 0.09, 0.0);
+            }
+            Cue::Swap => self.tone(&waves::SQUARE, 0.09, 0.06, 360.0 * k, 520.0, 0.0),
+            Cue::Arc(p, _) => {
+                let (v, pan) = Sound::heard(&e, p);
+                self.tone(&waves::SAW, 0.14 * v, 0.1, 1900.0 * k, 500.0, pan);
+                self.hiss(0.13 * v, 0.08, 7000.0, 3000.0, pan);
+            }
+            Cue::Burst(p, ..) => {
+                let (v, pan) = Sound::heard(&e, p);
+                self.hiss(0.26 * v, 0.3, 3400.0 * k, 500.0, pan);
+                self.tone(&waves::TRIANGLE, 0.14 * v, 0.2, 700.0 * k, 240.0, pan);
+            }
+            Cue::Slash(p) => {
+                let (v, pan) = Sound::heard(&e, p);
+                self.hiss(0.18 * v, 0.1, 6200.0 * k, 1800.0, pan);
+            }
+            Cue::Ghost(..) => self.tone(&waves::SINE, 0.08, 0.14, 620.0 * k, 380.0, 0.0),
+            Cue::Tear(p) => {
+                let (v, pan) = Sound::heard(&e, p);
+                self.hiss(0.3 * v, 0.2, 1500.0 * k, 260.0, pan);
+                self.tone(&waves::SINE, 0.22 * v, 0.14, 130.0, 60.0, pan);
             }
             Cue::Died => {
                 self.hush = 300;

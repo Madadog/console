@@ -12,6 +12,7 @@ use crate::cells::*;
 use crate::foes::Kind;
 use crate::maths::*;
 use crate::nav::{Nav, PARTS};
+use crate::stalls::StallKind;
 use crate::stuff::*;
 
 pub const ROOM: i32 = 240;
@@ -147,6 +148,7 @@ pub struct Layer {
     pub ways: Vec<(usize, usize)>,
     pub chests: Vec<V3>,
     pub shrine: Option<V3>,
+    pub stalls: Vec<(StallKind, V3)>,
     pub foes: Vec<(Kind, V3)>,
     pub boss: Option<(Kind, V3)>,
     /// Knows the ways already.
@@ -1385,6 +1387,7 @@ impl Making {
             ways: ways.iter().chain(&extra).copied().collect(),
             chests: Vec::new(),
             shrine: Some(v3((s.cx + WAY + (s.hx - WAY) / 2) as f32, s.f as f32, (s.cz + WAY + (s.hz - WAY) / 2) as f32)),
+            stalls: Vec::new(),
             foes: Vec::new(),
             boss: guard(depth).map(|k| (k, pit.mid() + v3(0.0, 0.5, -46.0))),
             nav: std::mem::take(&mut self.nav),
@@ -1403,6 +1406,18 @@ impl Making {
         for &i in &order {
             if layer.chests.len() < 5 {
                 layer.chests.extend(spot(&w, &mut rng, &rooms[i], 5.0, 9.0));
+            }
+        }
+        // An armory and a pedlar on each layer, and one or two of the others.
+        let mut wants = vec![StallKind::Armory, StallKind::Shop];
+        wants.push(if (depth + self.s as u32) % 2 == 0 { StallKind::Altar } else { StallKind::Cache });
+        mix(&mut rng, &mut order);
+        let mut left = wants.into_iter().peekable();
+        for &i in order.iter().chain(&order).filter(|&&i| !matches!(rooms[i].kind, Stairs | Shrine)) {
+            let Some(&k) = left.peek() else { break };
+            if let Some(p) = spot(&w, &mut rng, &rooms[i], 9.0, 18.0) {
+                layer.stalls.push((k, v3(p.x, p.y.floor(), p.z)));
+                left.next();
             }
         }
         let many = (12 + depth * 5 / 2).min(30) as usize;

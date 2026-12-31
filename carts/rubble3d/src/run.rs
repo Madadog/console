@@ -12,7 +12,9 @@ use crate::nav::Nav;
 use crate::player::*;
 use crate::shots::*;
 use crate::site::*;
+use crate::stalls::*;
 use crate::stuff::*;
+use crate::tricks::*;
 
 /// What somebody wants the player to do.
 #[derive(Clone, Copy, Default, Debug)]
@@ -25,8 +27,12 @@ pub struct Input {
     pub dodge: bool,
     pub strike: bool,
     pub special: bool,
-    pub bomb: bool,
+    /// Uses the tool in hand, or takes the next one out.
+    pub tool: bool,
+    pub swap: bool,
     pub take: bool,
+    /// Walks away from the cards.
+    pub leave: bool,
     /// Which of the cards on the table.
     pub pick: Option<usize>,
 }
@@ -69,13 +75,19 @@ pub enum Cue {
     Drink,
     Died,
     Unsealed,
+    /// A special does more now, and what.
+    Tier(&'static str),
+    /// A spark from one place to another, a burst of some size and colour, a
+    /// cut out of nowhere, and the ghost of a blow.
+    Arc(V3, V3),
+    Burst(V3, f32, u32),
+    Slash(V3),
+    Ghost(V3, V3),
+    /// A block is torn out.
+    Tear(V3),
+    Swap,
+    Coin,
     Not,
-}
-
-pub struct Heart {
-    pub p: V3,
-    pub v: V3,
-    pub age: u32,
 }
 
 /// A place where something comes down soon.
@@ -103,11 +115,15 @@ pub struct Run {
     /// Those who joined while the others had their turn.
     pub fresh: Vec<Foe>,
     pub shots: Vec<Shot>,
-    pub hearts: Vec<Heart>,
+    pub drops: Vec<Drop>,
+    pub stalls: Vec<Stall>,
+    pub tricks: Tricks,
     pub omens: Vec<Omen>,
     pub chests: Vec<(V3, bool)>,
     pub drunk: bool,
-    pub cards: Option<[Boon; 3]>,
+    pub cards: Option<Pick>,
+    /// The boons that are owed, once they were looked at.
+    pub owed: Option<[Option<Card>; 3]>,
     pub phase: Phase,
     pub nav: Nav,
     pub tick: u32,
@@ -143,7 +159,7 @@ impl Run {
 
     /// No layer yet, only a place for one.
     pub fn nowhere() -> Run {
-        let layer = Layer { spawn: V3::ZERO, exit: V3::ZERO, rooms: Vec::new(), ways: Vec::new(), chests: Vec::new(), shrine: None, foes: Vec::new(), boss: None, nav: Nav::default() };
+        let layer = Layer { spawn: V3::ZERO, exit: V3::ZERO, rooms: Vec::new(), ways: Vec::new(), chests: Vec::new(), shrine: None, stalls: Vec::new(), foes: Vec::new(), boss: None, nav: Nav::default() };
         Run::within(Hero::new(Class::Sword), 1, 0, (Cells::none(), layer))
     }
 
@@ -172,10 +188,13 @@ impl Run {
             foes: Vec::new(),
             fresh: Vec::new(),
             shots: Vec::new(),
-            hearts: Vec::new(),
+            drops: Vec::new(),
+            stalls: layer.stalls.iter().map(|&(kind, p)| Stall { kind, p, used: false, offer: None }).collect(),
+            tricks: Tricks::default(),
             omens: Vec::new(),
             drunk: false,
             cards: None,
+            owed: None,
             phase: Phase::Play,
             nav: std::mem::take(&mut layer.nav),
             tick: 0,
@@ -281,10 +300,13 @@ impl Run {
         }
         self.tick += 1;
         self.hero.time += 1;
-        if let Some(cards) = self.cards {
+        if self.cards.is_some() {
             // Whoever chooses is let alone: nothing moves.
-            if let Some(&b) = i.pick.and_then(|k| cards.get(k)) {
-                self.take(b);
+            if let Some(k) = i.pick {
+                self.choose(k);
+            } else if i.leave {
+                self.cards = None;
+                self.arm.quiet = 12;
             }
             return;
         }
@@ -293,13 +315,14 @@ impl Run {
         self.booms();
         if self.phase == Phase::Play {
             self.act(i);
+            self.trick();
         }
         // At once out of a wall, and at leisure away from it.
         let room = self.room();
         self.zoom = if room < self.zoom { room } else { self.zoom + (room - self.zoom) * 0.09 };
         self.crush();
         if self.tick % 14 == 1 {
-            let p = self.me.p;
+            let p = self.prey().0;
             self.nav.flood(&self.site.w, p, 64);
         }
         self.foes_act();
@@ -342,30 +365,6 @@ impl Run {
         }
     }
 
-    /// Three different boons that there is still room for.
-    pub fn deal(&mut self) {
-        let mut all: Vec<Boon> = BOONS.iter().copied().filter(|b| self.hero.boons[*b as usize] < b.text().2).collect();
-        if all.len() < 3 {
-            all = vec![Boon::Vigor, Boon::Edge, Boon::Armour];
-        }
-        let mut c = [Boon::Vigor; 3];
-        for k in &mut c {
-            *k = all.swap_remove(self.rng.int(0, all.len() as i32) as usize);
-        }
-        self.cards = Some(c);
-    }
-
-    fn take(&mut self, b: Boon) {
-        self.cards = None;
-        self.hero.owed = self.hero.owed.saturating_sub(1);
-        self.hero.boons[b as usize] = (self.hero.boons[b as usize] + 1).min(9);
-        if b == Boon::Vigor {
-            self.hero.hp += 20.0;
-        }
-        self.arm.quiet = 12;
-        self.cue(Cue::Got(b.text().0));
-    }
-
     fn booms(&mut self) {
         let mut now = Vec::new();
         self.site.booms.retain_mut(|b| {
@@ -377,7 +376,7 @@ impl Run {
         });
         for mut b in now {
             if b.mine {
-                b.r *= 1.0 + worth::SAPPER * self.hero.boon(Boon::Sapper);
+                b.r *= self.hero.sapper();
             }
             self.site.blast(&b);
             let k = brunt(self.depth);
@@ -402,10 +401,23 @@ impl Run {
     /// Bodies that fall on somebody, or are flung at them.
     fn crush(&mut self) {
         let mut hits = Vec::new();
-        let more = 1.0 + worth::CRUSH * self.hero.boon(Boon::Avalanche);
+        let mut thrown = Vec::new();
+        let more = self.hero.crusher();
         let k = brunt(self.depth);
         for b in &mut self.site.bodies.list {
             let speed = b.vel.len();
+            if b.held {
+                continue;
+            }
+            if b.hurl > 0.0 {
+                // Thrown as a weapon: the first it meets has all of it.
+                if let Some((i, f)) = self.foes.iter().enumerate().find(|(_, f)| f.hp > 0.0 && f.a.off(b.pos) < b.radius * 0.8 + 1.5) {
+                    b.struck.push(f.id);
+                    thrown.push((i, b.hurl, b.vel * 0.45, b.id));
+                    b.hurl = 0.0;
+                }
+                continue;
+            }
             // What one walks into or stands on isn't what hurts.
             if speed < 34.0 {
                 if self.me.off(b.pos) < b.radius + 1.0 {
@@ -431,6 +443,14 @@ impl Run {
                 let harm = (harm * if b.mine { 0.3 } else { 0.55 }).min(28.0 * sting(self.depth));
                 hits.push((usize::MAX, harm, b.vel * 0.3));
             }
+        }
+        for (i, harm, v, id) in thrown {
+            let p = self.foes[i].a.mid();
+            self.strike(i, harm, v, Blow::Shot);
+            self.mark(p, v.unit(), harm, false);
+            // And it breaks on them.
+            let off = self.site.bodies.shatter(id, 4, p, &mut self.rng);
+            self.site.shed(off);
         }
         for (i, harm, v) in hits {
             if i == usize::MAX {
@@ -467,34 +487,23 @@ impl Run {
         }
     }
 
-    /// Hearts, chests, the spring, and what is owed.
+    /// What lies about, chests, the spring, and what is owed.
     fn gather(&mut self, i: &Input) {
-        let me = self.me.mid();
-        let mut heals = 0;
-        let w = &self.site.w;
-        let full = self.hero.hp >= self.hero.most();
-        self.hearts.retain_mut(|h| {
-            h.age += 1;
-            let to = me - h.p;
-            if h.age > 24 && to.len() < 26.0 && !full {
-                h.v = to.unit() * 95.0;
-            } else {
-                h.v.y -= GRAVITY * DT;
+        self.drops_fall();
+        if self.site.w.riches >= 14 {
+            let (n, p) = (self.site.w.riches / 14, self.site.w.vein);
+            self.site.w.riches %= 14;
+            self.pay_out(p, n);
+        }
+        if self.tick % 2 == 0 {
+            // What stands about goes down with the floor.
+            let w = &self.site.w;
+            let bare = |p: V3| [(0.0, 0.0), (3.0, 2.0), (-3.0, 2.0), (3.0, -2.0), (-3.0, -2.0)].iter().all(|&(x, z)| !w.solid(p + v3(x, -0.6, z)));
+            for p in self.chests.iter_mut().map(|c| &mut c.0).chain(self.stalls.iter_mut().map(|s| &mut s.p)) {
+                if p.y > 2.0 && bare(*p) {
+                    p.y -= 1.0;
+                }
             }
-            let p = h.p + h.v * DT;
-            if w.solid(p) {
-                h.v = v3(h.v.x * 0.5, h.v.y.abs() * 0.35, h.v.z * 0.5);
-            } else {
-                h.p = p;
-            }
-            if h.age > 24 && to.len() < 7.0 && !full {
-                heals += 1;
-                return false;
-            }
-            h.age < 3600 && h.p.y > -10.0
-        });
-        for _ in 0..heals {
-            self.heal(self.hero.most() * 0.12);
         }
         if self.phase != Phase::Play {
             return;
@@ -514,6 +523,9 @@ impl Run {
         if let Some(k) = self.chests.iter().position(|c| !c.1 && near(c.0, 13.0)) {
             return Some(Use::Chest(k));
         }
+        if let Some(k) = self.stalls.iter().position(|s| !s.used && near(s.p, 17.0)) {
+            return Some(Use::Stall(k));
+        }
         if !self.drunk && self.layer.shrine.is_some_and(|p| near(p, 26.0)) {
             return Some(Use::Spring);
         }
@@ -526,16 +538,25 @@ impl Run {
                 self.chests[k].1 = true;
                 let p = self.chests[k].0;
                 self.cue(Cue::Chest(p));
-                // The first two hold boons, the others what one runs out of.
-                if k < 2 {
+                // The first holds a boon, the others what one runs out of.
+                let up = p + V3::UP * 6.0;
+                let coins = (12.0 * (1.0 + 0.18 * (self.depth - 1) as f32) * self.rng.between(0.7, 1.4)) as u32;
+                self.pay_out(up, coins);
+                if k == 0 {
                     self.hero.owed += 1;
                     self.deal();
                 } else {
-                    self.hero.bombs += 2;
-                    self.cue(Cue::Got("2 BOMBS"));
-                    self.hearts.extend([-1.0, 1.0].map(|s| Heart { p: p + V3::UP * 6.0, v: v3(18.0 * s, 55.0, 9.0), age: 0 }));
+                    let t = if k == 1 { Tool::Bomb } else { self.some_tool(&[]) };
+                    self.spill(up, Loot::Tool(t));
+                    self.spill(up, Loot::Heart);
+                    if self.rng.int(0, 100) < 15 + worth::LUCK.1 * self.hero.has(Boon::Luck) {
+                        if let Some(m) = self.some_mod(Rarity::Common) {
+                            self.spill(up, Loot::Mod(m));
+                        }
+                    }
                 }
             }
+            Use::Stall(k) => self.browse(k),
             Use::Spring => {
                 self.drunk = true;
                 self.heal(self.hero.most() * 0.6);
@@ -590,6 +611,7 @@ impl Run {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Use {
     Chest(usize),
+    Stall(usize),
     Spring,
 }
 

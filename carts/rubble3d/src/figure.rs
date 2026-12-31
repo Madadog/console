@@ -245,6 +245,9 @@ pub fn cloth(c: Class) -> (u32, u32) {
         Class::Bow => (0x7A8A3E, 0x4A5428),
         Class::Staff => (0x8A54D0, 0x4E2E84),
         Class::Pick => (0x3E8A9A, 0x24505E),
+        Class::Spear => (0xD89A30, 0x8A4A20),
+        Class::Flail => (0x6A6078, 0x3A3048),
+        Class::Mason => (0xB8A890, 0x6A5A4A),
     }
 }
 
@@ -257,12 +260,16 @@ pub fn hero(c: Class) -> Figure {
         Class::Hammer => head(6).b([0, 3, 0], [5, 5, 5], DARK).b([0, 0, 0], [5, 1, 1], 0xE08A2C).b([0, 4, 2], [1, 6, 3], BONES).b([4, 4, 2], [5, 6, 3], BONES),
         Class::Bow => head(7).b([0, 3, 0], [5, 5, 5], hue).b([0, 0, 1], [5, 3, 5], hue).b([4, 4, 3], [5, 7, 4], RED),
         Class::Staff => head(10).b([0, 3, 0], [5, 4, 5], deep).b([1, 4, 1], [4, 7, 4], hue).b([1, 4, 1], [4, 5, 4], BRASS).b([2, 7, 2], [3, 9, 4], hue).b([2, 9, 3], [3, 10, 5], hue),
+        // A crest from front to back.
+        Class::Spear => head(8).b([0, 3, 0], [5, 5, 5], BRASS).b([0, 0, 1], [5, 3, 5], BRASS).b([2, 5, 0], [3, 7, 5], 0x2E8C8C).b([2, 7, 1], [3, 8, 4], 0x2E8C8C),
+        Class::Flail => head(6).b([0, 3, 0], [5, 5, 5], deep).b([0, 0, 1], [5, 3, 5], deep).b([1, 5, 1], [4, 6, 4], hue).b([0, 0, 0], [5, 1, 1], HAFT),
+        Class::Mason => head(6).b([0, 3, 0], [5, 5, 5], 0xE8E0D0).b([0, 5, 1], [5, 6, 4], 0xC8BCA8).b([1, 0, 0], [4, 1, 1], 0x6A4A30),
         Class::Pick => head(6).b([0, 3, 0], [5, 5, 5], 0xE08A2C).b([2, 3, 0], [3, 5, 1], 0xFFFFE0).b([1, 0, 0], [4, 1, 1], HAFT),
     };
     let trunk = Make::new(6, 5, 3).b([0, 0, 0], [6, 5, 3], hue).b([0, 0, 0], [6, 1, 3], LEATHER).dot(2, 0, 0, BRASS).dot(3, 0, 0, BRASS).b([0, 4, 0], [6, 5, 3], deep);
     let mut parts = folk(&FOLK, deep, LEATHER, trunk, hue, SKIN, head);
     parts.push(weapon(c));
-    if matches!(c, Class::Sword | Class::Dagger | Class::Staff) {
+    if matches!(c, Class::Sword | Class::Dagger | Class::Staff | Class::Flail) {
         parts.push(Make::new(6, 8, 1).b([0, 0, 0], [6, 8, 1], if c == Class::Sword { RED } else { deep }).part(Role::Cape, [3.0, 8.0, 0.0], [0.0, 9.8, 1.6]));
     }
     Figure { parts, mat: FLESH }
@@ -280,6 +287,9 @@ fn weapon(c: Class) -> Part {
             11.5,
         ),
         Class::Staff => (Make::new(5, 27, 5).b([2, 0, 2], [3, 21, 3], HAFT).b([1, 21, 1], [4, 26, 4], 0xFF9A50).b([0, 20, 2], [1, 25, 3], BRASS).b([4, 20, 2], [5, 25, 3], BRASS).b([2, 26, 2], [3, 27, 3], 0xFFF0A0), 0.7, 9.0),
+        Class::Spear => (Make::new(3, 48, 1).b([1, 0, 0], [2, 40, 1], HAFT).b([0, 39, 0], [3, 45, 1], STEEL).b([1, 40, 0], [2, 48, 1], 0xFFFFFF).b([0, 38, 0], [3, 39, 1], BRASS).b([1, 36, 0], [2, 38, 1], RED), 0.72, 15.0),
+        Class::Flail => (Make::new(2, 15, 2).b([0, 0, 0], [2, 14, 2], HAFT).b([0, 12, 0], [2, 15, 2], DARK).b([0, 0, 0], [2, 2, 2], BRASS), 0.72, 3.0),
+        Class::Mason => (Make::new(5, 13, 1).b([2, 0, 0], [3, 6, 1], HAFT).b([0, 5, 0], [5, 9, 1], STEEL).b([1, 9, 0], [4, 11, 1], STEEL).b([2, 11, 0], [3, 13, 1], 0xFFFFFF), 0.72, 2.0),
         Class::Pick => (Make::new(1, 21, 17).b([0, 0, 8], [1, 20, 9], HAFT).b([0, 18, 4], [1, 21, 13], STEEL).b([0, 17, 2], [1, 19, 5], STEEL).b([0, 17, 12], [1, 19, 15], STEEL).b([0, 15, 0], [1, 18, 2], DARK).b([0, 15, 15], [1, 18, 17], DARK), 0.72, 3.0),
     };
     let s = m.size.map(|v| v as f32);

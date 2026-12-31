@@ -89,15 +89,17 @@ fn letter(c: char) -> u32 {
     c as u32
 }
 
-const HINTS: [&str; 9] = [
+const HINTS: [&str; 11] = [
     "THE ARROW MARKS THE PIT THAT LEADS DOWN. FIND IT, AND JUMP IN",
     "LEFT CLICK STRIKES, RIGHT CLICK IS YOUR SPECIAL, SHIFT DODGES",
-    "Q THROWS A BOMB. NO WALL HAS TO BE WHERE IT IS",
+    "F USES A TOOL, R TAKES OUT THE NEXT. YOU START WITH BOMBS: NO WALL HAS TO STAY",
     "JUMP AT A WALL AND JUMP AGAIN. LEDGES YOU CLIMB BY YOURSELF",
     "CUT WHAT HOLDS SOMETHING HEAVY, AND IT FALLS ON WHOEVER IS BELOW",
     "KEGS GO OFF, OIL BURNS, WATER TURNS LAVA TO STONE",
     "A SPARK OVER A FOE: ITS BLOW COMES NOW",
     "GOLDEN CHESTS HOLD BOONS. SO DOES EVERY LEVEL: PRESS E TO CHOOSE",
+    "FOES DROP COINS. A PEDLAR ON EVERY LAYER TAKES THEM",
+    "AN ARMORY HAS A MOD FOR YOUR WEAPON, FOR NOTHING. IT IS BLUE ON THE MAP",
     "TAB SHOWS THE MAP, V LOOKS THROUGH YOUR OWN EYES",
 ];
 
@@ -136,15 +138,22 @@ impl Game {
     fn demo(&mut self, depth: Option<u32>) {
         let seed = random() as u32;
         let depth = depth.unwrap_or(1 + (seed >> 20) % 5);
-        let mut h = Hero::new(CLASSES[(seed >> 8) as usize % 6]);
+        let mut h = Hero::new(CLASSES[(seed >> 8) as usize % 9]);
         // As strong as one is by then.
         h.level = 1 + (depth - 1) * 3;
         let mut rng = Rng::new(seed as u64);
         for _ in 0..(depth - 1) * 5 {
             let b = rng.pick(&BOONS);
-            if h.boons[b as usize] < b.text().2 {
+            if h.boons[b as usize] < b.rank().1 {
                 h.boons[b as usize] += 1;
             }
+            if h.mods.iter().sum::<u8>() < depth as u8 * 2 {
+                h.mods[rng.pick(&MODS) as usize] += 1;
+            }
+        }
+        h.mods.iter_mut().for_each(|m| *m = (*m).min(MOD_MAX));
+        for _ in 0..depth.min(3) {
+            h.give(rng.pick(&TOOLS));
         }
         h.hp = h.most();
         self.make(h, depth, seed & 0xFFFF);
@@ -298,8 +307,10 @@ impl Game {
             dodge: key(keys::SHIFT) || key(letter('C')) || !look && p.held(BTN_B),
             strike: click & MOUSE_LEFT != 0 || key(letter('Z')) || !look && p.held(BTN_X),
             special: click & MOUSE_RIGHT != 0 || key(letter('X')) || look && p.held(BTN_X),
-            bomb: keyp(letter('Q')) || keyp(letter('G')) || pressed & MOUSE_MIDDLE != 0 || p.hit(SELECT),
-            take: keyp(letter('E')) || keyp(letter('F')) || look && p.hit(BTN_B),
+            tool: keyp(letter('F')) || keyp(letter('Q')) || pressed & MOUSE_MIDDLE != 0 || !look && p.hit(SELECT),
+            swap: keyp(letter('R')) || mouse_grabbed() && mouse_wheel() != 0 || look && p.hit(SELECT),
+            take: keyp(letter('E')) || look && p.hit(BTN_B),
+            leave: false,
             pick: None,
         };
         if self.held_off {
@@ -409,7 +420,7 @@ impl Game {
 
     fn classes(&mut self) {
         self.watched();
-        let yes = self.pick(6, 3, |p| (0..6).find(|&n| within(class_card(n), p)));
+        let yes = self.pick(9, 3, |p| (0..9).find(|&n| within(class_card(n), p)));
         if self.back() {
             return self.go(State::Title);
         }
@@ -481,11 +492,15 @@ impl Game {
         let mut i = Input { yaw: self.yaw, pitch: self.pitch, ..Input::default() };
         match self.run.phase {
             Phase::Play => {
-                if lost || keyp(keys::ESCAPE) || keyp(letter('P')) || self.pad.hit(START) || keyp(keys::ENTER) && self.run.cards.is_none() {
+                if self.run.cards.is_some() && keyp(letter('P')) {
+                    // Back from the cards, not into the menu.
+                    self.run.cards = None;
+                } else if lost || keyp(keys::ESCAPE) || keyp(letter('P')) || self.pad.hit(START) || keyp(keys::ENTER) && self.run.cards.is_none() {
                     return self.go(State::Paused);
                 }
                 if self.run.cards.is_some() {
                     i.pick = self.choose();
+                    i.leave = self.age > 8 && i.pick.is_none() && (keyp(letter('E')) || keyp(keys::BACKSPACE) || self.pad.hit(BTN_B));
                 } else {
                     i = self.play_input();
                     if keyp(letter('V')) {

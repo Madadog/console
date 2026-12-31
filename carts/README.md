@@ -1001,6 +1001,7 @@ fourteen of them tall, a crate is eight wide, and a layer has 720 by 320 by 480.
 |---|---|
 | ![](../docs/rubble3d-hall.png) | ![](../docs/rubble3d-boulder.png) |
 | ![](../docs/rubble3d-caverns.png) | ![](../docs/rubble3d-court.png) |
+| ![](../docs/rubble3d-classes.png) | ![](../docs/rubble3d-cards.png) |
 
 Each layer has two storeys of six rooms, laid out anew every time. Next to you they are as large as
 RUBBLE's: up to sixteen of you long and ten high, with doors three high. Galleries, bridges and terraces make use of the height, and
@@ -1018,12 +1019,20 @@ comes at you by itself hurts you, not what you walk into or jump on.
 | Sword | Slices crates, beams and chains clean through | A flying cut |
 | Dagger | Quick, hits hard from behind, jumps twice | A step through foes that dazes them |
 | Hammer | Slow, cracks stone and sends boulders flying | Shatters the ground all round |
+| Spear | Long, narrow thrusts | Thrown, it pins foes; again calls it back |
 | Bow | Hold to draw. Arrows drop, cut chains and catch fire | Arrows rain where you aim |
 | Staff | Bolts of fire, frost, acid or sand, which stay behind | Pours a stream of it, then changes to the next |
 | Pick | Weak, but eats through rock, and has more bombs | A dash through rock and foes |
+| Flail | Hold to spin the ball up, let go to let it fly, through stone at full spin | Bites and yanks: the light come to you, you go to the heavy |
+| Mason | Tears blocks out of walls and floors and throws them | A wall rises where you aim, and throws up whoever stands there |
 
-There are nine kinds of foe, from bats to golems, and three bosses: the Warden, the Smelter and the Hollow King. Each level gives
-a choice of three boons out of twenty. Chests have more, a shrine in each layer heals once, and a run is kept at the top of the layer it is in.
+There are nine kinds of foe, from bats to golems, and three bosses: the Warden, the Smelter and the Hollow King. A shrine in each layer heals once, and a run is kept at the top of the layer it is in.
+
+**What you find.** The rules are RUBBLE's, with its numbers brought to scale. Each special grows at levels 4, 8 and 13. Each level gives
+a choice of three boons out of 28. Twenty mods fit the weapon, up to three times each: they set fire, chill until foes freeze, poison, bleed,
+jump as sparks, blow up, echo, fork, dig and so on. Cards say what a thing comes to at every level, for your class. Ten tools go in
+your bag: bombs, a grapple, flasks of oil and frost, acid, planks for a bridge or a ladder, a drill, a blink stone, a rift and a decoy. Foes, chests
+and broken gold pay coins. Every layer has an armory (a free mod), a pedlar, and a blood altar or a cache of tools.
 
 | | Keyboard and mouse | Pad |
 |---|---|---|
@@ -1031,8 +1040,8 @@ a choice of three boons out of twenty. Chests have more, a shrine in each layer 
 | Jump, also off walls | `Space` | A |
 | Dodge | `Shift` or `C` | B |
 | Strike / special | Left click or `Z` / right click or `X` | X / Y + X |
-| Bomb | `Q`, `G` or middle click | Select |
-| Open, drink, choose a boon | `E` or `F` | Y + B |
+| Use a tool / take out the next | `F`, `Q` or middle click / `R` or the wheel | Select / Y + Select |
+| Open, drink, browse, choose a boon | `E` | Y + B |
 | Own eyes / map | `V` / `Tab` or `M` | |
 | Pause | `Esc` or `P` | Start |
 
@@ -1041,6 +1050,7 @@ a choice of three boons out of twenty. Chests have more, a shrine in each layer 
 **How it is built.** `cells.rs` is the grid and what happens in it by itself: only chunks in which something moves are looked at. `bodies.rs` has the
 pieces that came loose, `site.rs` runs the two together with blasts and finds what hangs on nothing. `gen.rs` makes a layer a bit
 at a time, so that no frame takes too long, and in the memory of the layer before it. `actor.rs` is how anyone moves, `foes.rs`, `shots.rs` and `player.rs` how they fight,
+`arms.rs`, `ladder.rs` and `specials.rs` hold the numbers, `tricks.rs` what mods, specials and tools do, `stalls.rs` the cards and what lies about,
 `nav.rs` how they find the way, `run.rs` the rules and `bot.rs` plays. None of these call the console. `mesh.rs` turns chunks
 into triangles, `light.rs` works out the light that is painted on them, `figure.rs` builds everybody out of boxes, and `scene.rs` draws it all in GL mode,
 but for the rooms behind walls: it only goes on from a chunk to those that one can see through it.
@@ -1053,5 +1063,5 @@ SEEDS=8 cargo test -p rubble3d --release --target x86_64-unknown-linux-gnu block
 ```
 
 The tests cover what pours and finds its level, what falls when it is cut off, walking over steps and rubble, jumping and
-climbing, that every layer can be walked from top to pit, that each class can win a fight, that nothing lodges in the way down, what is saved, and
+climbing, that every layer can be walked from top to pit, that each class can win a fight, that every special grows, every mod and tool does something and stalls take what they ask, that nothing lodges in the way down, what is saved, and
 that a bot gets through the first layer.

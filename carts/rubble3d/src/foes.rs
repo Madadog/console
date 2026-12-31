@@ -12,6 +12,8 @@ use crate::run::*;
 use crate::shots::*;
 use crate::site::*;
 use crate::stuff::*;
+use crate::stalls::Loot;
+use crate::tricks::Effect;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Kind {
@@ -71,6 +73,17 @@ impl Kind {
         ];
         &KITS[self as usize]
     }
+    /// Whether it shrugs an effect off.
+    pub fn immune(self, e: Effect) -> bool {
+        use self::Kind::*;
+        match e {
+            Effect::Burn => matches!(self, Imp | Smelter | Golem),
+            Effect::Poison => matches!(self, Skeleton | Archer | Golem | King | Smelter),
+            Effect::Bleed => matches!(self, Skeleton | Archer | Golem | Slime | King | Smelter),
+            Effect::Raw => self == Slime,
+            Effect::Chill | Effect::Shock => false,
+        }
+    }
     pub fn boss(self) -> bool {
         matches!(self, Kind::Warden | Kind::Smelter | Kind::King)
     }
@@ -83,6 +96,8 @@ pub enum Blow {
     Shot,
     Boom,
     Rubble,
+    /// What follows from a blow, or is no weapon: sparks, bursts, echoes.
+    Edge,
     /// Fire, acid and thorns, which push nobody.
     Spark,
 }
@@ -129,6 +144,11 @@ pub struct Foe {
     pub burn: u32,
     pub chill: u32,
     pub raw: u32,
+    pub poison: u32,
+    pub shock: u32,
+    pub bleed: u32,
+    /// Ticks for which it can't do anything, and the next good blow does double.
+    pub frozen: u32,
     pub flash: u32,
     /// Until it may shoot or do something great again.
     pub wait: u32,
@@ -156,7 +176,7 @@ impl Foe {
         // Later visits by the same three are tougher by the layer, as all are.
         let most = k.hp * toughness(depth);
         Foe {
-            id, kind, a, yaw, hp: most, most, awake: false, state: State::Go, t: 0, lasts: 0, burn: 0, chill: 0, raw: 0, flash: 0,
+            id, kind, a, yaw, hp: most, most, awake: false, state: State::Go, t: 0, lasts: 0, burn: 0, chill: 0, raw: 0, poison: 0, shock: 0, bleed: 0, frozen: 0, flash: 0,
             wait: 60 + id * 17 % 80, walk: id as f32, pace: 0.0, stretch: 1.0, at: V3::ZERO, hit: false, turn: id, seen: 0, phase: 0, raised: false, gone: false,
         }
     }
@@ -169,6 +189,33 @@ impl Foe {
         let n = if self.kind == Kind::Golem || self.kind == Kind::Brute { n / 2 } else { n };
         if self.state != State::Dazed || self.lasts - self.t < n {
             self.to(State::Dazed, n);
+        }
+    }
+
+    /// Puts `n` ticks of what lingers on it. Burning is kept at the longest dose;
+    /// everything else adds up.
+    pub fn ail(&mut self, e: Effect, n: u32) {
+        if self.kind.immune(e) || self.hp <= 0.0 {
+            return;
+        }
+        let most = 900;
+        match e {
+            Effect::Burn => {
+                self.chill = 0;
+                self.burn = self.burn.max(n);
+            }
+            Effect::Chill => {
+                self.burn = 0;
+                self.chill = (self.chill + n).min(most);
+                if self.chill >= 240 && self.frozen == 0 {
+                    // Bosses only freeze for a moment.
+                    (self.chill, self.frozen) = (60, if self.kind.boss() { 30 } else { 100 });
+                }
+            }
+            Effect::Poison => self.poison = (self.poison + n).min(most),
+            Effect::Shock => self.shock = (self.shock + n).min(most),
+            Effect::Bleed => self.bleed = (self.bleed + n).min(most),
+            Effect::Raw => self.raw = self.raw.max(n),
         }
     }
 
@@ -270,21 +317,21 @@ impl Run {
             if !f.awake {
                 harm *= 1.5;
             }
-            twice = self.rng.chance(0.04 + worth::EYE * self.hero.boon(Boon::Eye));
-            if twice {
-                harm *= 2.0;
+            (harm, twice) = self.reckon(i, harm);
+        }
+        let f = &mut self.foes[i];
+        if by != Blow::Spark {
+            if f.shock > 0 {
+                harm *= 1.2;
             }
-            if self.hero.boon(Boon::Flaming) > 0.0 {
-                f.burn = f.burn.max(60 + 60 * self.hero.boons[Boon::Flaming as usize] as u32);
-            }
-            if self.hero.boon(Boon::Frost) > 0.0 {
-                f.chill = f.chill.max(60 + 60 * self.hero.boons[Boon::Frost as usize] as u32);
+            if f.kind.boss() || f.kind.kit().weight >= 3.0 {
+                harm *= 1.0 + worth::GIANT * self.hero.boon(Boon::Giant);
             }
         }
         harm *= match (f.kind, by) {
             (Kind::Golem, Blow::Blade | Blow::Shot) if self.hero.class != Class::Hammer && self.hero.class != Class::Pick => 0.6,
             (Kind::Golem, Blow::Rubble) => 1.7,
-            (Kind::Smelter, Blow::Spark) => 0.0,
+            (Kind::Smelter, Blow::Spark) if f.poison + f.bleed == 0 => 0.0,
             // Glowing, it shrugs off half. Wet or worn out, it doesn't.
             (Kind::Smelter, _) if f.chill == 0 && !matches!(f.state, State::Rest | State::Dazed) => 0.6,
             _ => 1.0,
@@ -301,6 +348,7 @@ impl Run {
         }
         let waked = !f.awake;
         f.awake = true;
+        let had = f.hp;
         f.hp -= harm;
         f.flash = 6;
         let heavy = f.kind.kit().weight;
@@ -314,6 +362,10 @@ impl Run {
                 f.stun(18);
             }
         }
+        if mine {
+            self.imbue(i, harm.min(had));
+        }
+        let f = &self.foes[i];
         let (p, dead) = (f.a.mid(), f.hp <= 0.0);
         if by != Blow::Spark || harm > 1.0 {
             self.cue(Cue::Hit(p, harm, twice));
@@ -361,18 +413,15 @@ impl Run {
             // What it carried is still lit.
             self.site.boom(p, 16.0, 26.0 * sting(self.depth), true, 26);
         }
+        self.splinter(p);
         self.hero.kills += 1;
         if self.hero.boon(Boon::Leech) > 0.0 && !raised {
             self.hero.hp = (self.hero.hp + worth::LEECH * self.hero.boon(Boon::Leech)).min(self.hero.most());
         }
-        self.arm.streak.push(600);
+        self.arm.streak.push(360);
         if !raised {
             self.learn(most.min(220.0) * (1.0 + 0.25 * (self.depth - 1) as f32) / toughness(self.depth).max(1.0));
-            let n = if kind.boss() { 5 } else { self.rng.chance(0.24) as i32 };
-            for _ in 0..n {
-                let v = self.rng.ball() * 30.0 + V3::UP * 50.0;
-                self.hearts.push(Heart { p, v, age: 0 });
-            }
+            self.leave_behind(kind, p);
         }
         if kind.boss() {
             self.unseal();
@@ -390,14 +439,40 @@ impl Run {
         }
     }
 
+    /// What the dead leave: hearts, coins, now and then a tool, and bosses a mod.
+    fn leave_behind(&mut self, kind: Kind, p: V3) {
+        let luck = worth::LUCK.1 as f32 * 0.01 * self.hero.boon(Boon::Luck);
+        let boss = kind.boss();
+        for _ in 0..if boss { 5 } else { self.rng.chance(0.22 + luck) as i32 } {
+            self.spill(p, Loot::Heart);
+        }
+        let worth = if boss { 60.0 } else { 2.0 + kind.kit().hp * 0.05 } * (1.0 + 0.18 * (self.depth - 1) as f32);
+        let coins = (worth * self.rng.between(0.5, 1.3)) as u32;
+        if boss || self.rng.chance(0.6 + luck) {
+            self.pay_out(p, coins.max(1));
+        }
+        if boss {
+            if let Some(m) = self.some_mod(Rarity::Rare) {
+                self.spill(p, Loot::Mod(m));
+            }
+        }
+        if boss || self.rng.chance(0.03 + luck) {
+            let t = self.some_tool(&[]);
+            self.spill(p, Loot::Tool(t));
+        }
+    }
+
     fn learn(&mut self, xp: f32) {
-        self.hero.xp += xp;
+        self.hero.xp += xp * (1.0 + worth::SCHOLAR * self.hero.boon(Boon::Scholar));
         while self.hero.xp >= need(self.hero.level) {
             self.hero.xp -= need(self.hero.level);
             self.hero.level += 1;
             self.hero.owed += 1;
             self.heal(self.hero.most() * HEAL);
             self.cue(Cue::Level);
+            if crate::specials::TIERS[1..].contains(&self.hero.level) {
+                self.cue(Cue::Tier(self.hero.class.tiers()[self.hero.tier()]));
+            }
         }
     }
 
@@ -446,7 +521,7 @@ impl Run {
         let k = brunt(self.depth);
         for i in 0..self.foes.len() {
             let f = &mut self.foes[i];
-            for t in [&mut f.chill, &mut f.raw, &mut f.flash] {
+            for t in [&mut f.chill, &mut f.raw, &mut f.flash, &mut f.poison, &mut f.shock, &mut f.bleed, &mut f.frozen] {
                 *t = t.saturating_sub(1);
             }
             let f = &mut self.foes[i];
@@ -485,8 +560,15 @@ impl Run {
                 harm += 1.6;
                 f.raw = f.raw.max(90);
             }
+            let h = &self.hero;
+            if f.poison > 0 {
+                harm += 1.25 * h.blight(Mod::Venom);
+            }
+            if f.bleed > 0 {
+                harm += if f.a.v.flat().len() > 10.0 { 2.2 } else { 1.0 } * h.blight(Mod::Serrated);
+            }
             if f.burn > 0 && !hot {
-                harm += 1.5;
+                harm += 1.5 * h.blight(Mod::Flaming);
                 f.burn -= 1;
             }
             if f.a.stuck > 40 {
@@ -504,7 +586,7 @@ impl Run {
             return false;
         }
         let kit = f.kind.kit();
-        let me = self.me.mid();
+        let (feet, me) = self.prey();
         let to = me - f.a.mid();
         let far = to.len();
         f.t += 1;
@@ -516,7 +598,7 @@ impl Run {
             return false;
         }
         let sees = if f.turn % 8 == 0 {
-            let s = alive && far < 200.0 && self.site.w.sees(f.head(), self.me.p + V3::UP * 11.0);
+            let s = alive && far < 200.0 && self.site.w.sees(f.head(), feet + V3::UP * 11.0);
             if s {
                 f.seen = f.turn;
             }
@@ -543,7 +625,10 @@ impl Run {
         }
         let mut wish = V3::ZERO;
         let mut face = f.yaw;
-        if f.awake && alive {
+        if f.frozen > 0 {
+            f.t -= 1;
+            f.a.v = v3(0.0, f.a.v.y, 0.0);
+        } else if f.awake && alive {
             match f.state {
                 State::Go => {
                     (wish, face) = self.goes(f, to, far, sees, places);
@@ -683,11 +768,11 @@ impl Run {
     /// Whether it does something now.
     fn decides(&mut self, f: &mut Foe, to: V3, far: f32, sees: bool) {
         let kit = f.kind.kit();
-        let off = self.me.off(f.a.mid()) - f.a.r;
+        let off = if self.tricks.decoy.is_some() { (far - 3.0).max(0.0) } else { self.me.off(f.a.mid()) } - f.a.r;
         let level = to.y.abs() < kit.h * 0.7 + 7.0;
         let wind = |f: &mut Foe, run: &mut Run, m: Move, t: u32| {
             f.to(State::Wind(m), t);
-            f.at = run.me.mid();
+            f.at = run.prey().1;
             run.cue(Cue::Wind(f.a.mid(), f.kind));
         };
         // Whoever is slowly followed by many should not be hit by all at once.
@@ -769,7 +854,7 @@ impl Run {
     /// The moment a blow lands or something flies off.
     fn does(&mut self, f: &mut Foe, m: Move) {
         let kit = f.kind.kit();
-        let me = self.me.mid();
+        let me = self.prey().1;
         let harm = self.grade(kit.dmg);
         let ahead = f.ahead();
         match m {
@@ -1033,10 +1118,11 @@ impl Run {
 
     /// Thorns, on one who isn't in the list just now.
     fn sting_back_to(&mut self, f: &mut Foe, harm: f32) {
-        let k = worth::THORNS * self.hero.boon(Boon::Thorns);
+        let _ = harm;
+        let k = worth::THORNS * self.hero.boon(Boon::Thorns) * self.might();
         if k > 0.0 {
             // Never the last of it: that is for a blow.
-            f.hp = (f.hp - harm * k).max(0.5);
+            f.hp = (f.hp - k).max(0.5);
             f.flash = 6;
         }
     }
