@@ -4,7 +4,9 @@
 use crate::arms::*;
 use crate::player::Hero;
 
-const MARK: &[u8; 4] = b"RB32";
+const MARK: &[u8; 4] = b"RB33";
+/// Before there were relics.
+const PLAIN: &[u8; 4] = b"RB32";
 /// Before there were mods and tools: six classes, twenty boons, and bombs.
 const OLD: &[u8; 4] = b"RB31";
 
@@ -53,6 +55,7 @@ impl Kept {
             n(h.element as u32);
             n(h.kills);
             n(h.time);
+            n(h.relics);
             h.boons.iter().chain(&h.mods).for_each(|&b| n(b as u32));
             n(h.tools.len() as u32);
             for &(t, k) in &h.tools {
@@ -65,7 +68,8 @@ impl Kept {
 
     pub fn read(b: &[u8]) -> Option<Kept> {
         let old = b.starts_with(OLD);
-        let mut words = b.get(4..).filter(|_| old || b.starts_with(MARK))?.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]));
+        let plain = b.starts_with(PLAIN);
+        let mut words = b.get(4..).filter(|_| old || plain || b.starts_with(MARK))?.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]));
         let mut n = || words.next();
         let real = |v: u32| Some(f32::from_bits(v)).filter(|v| v.is_finite());
         let mut k = Kept { speed: real(n()?).unwrap_or(1.0).clamp(0.2, 3.0), ..Kept::default() };
@@ -95,6 +99,9 @@ impl Kept {
                 }
                 h.element = *ELEMENTS.get(n()? as usize)?;
                 (h.kills, h.time) = (n()?, n()?);
+                if !old && !plain {
+                    h.relics = n()? & ((1 << crate::relics::RELICS.len()) - 1);
+                }
                 if old {
                     use Boon::*;
                     for b in [Vigor, Edge, Swift, Leech, Breaker, Feather, Focus, Ward, Eye, Thorns, Armour, SecondWind, Crusher, FireHeart, Streak, Sapper] {

@@ -294,6 +294,11 @@ impl Sound {
                 }
             }
             Cue::Unsealed => self.hiss(0.4, 1.4, 300.0, 3200.0, 0.0),
+            Cue::Hiss(p) => {
+                let (v, pan) = Sound::heard(&e, p);
+                self.hiss(v * 0.3, 0.5, 5200.0 * k, 3800.0, pan);
+            }
+            Cue::Say(_) => {}
             Cue::Not => self.tone(&waves::SQUARE, 0.08, 0.12, 130.0, 110.0, 0.0),
         }
     }

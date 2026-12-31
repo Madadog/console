@@ -4,13 +4,15 @@ use crate::arms::*;
 use crate::art::mix;
 use crate::foes::Kind;
 use crate::cells::{NX, NZ};
-use crate::gen::{biome, Room, FLOORS, LAST};
+use crate::dens::Twist;
+use crate::gen::{den, Room, FLOORS, LAST};
 use crate::maths::*;
 use crate::player::Act;
 use crate::run::*;
 use crate::save::Kept;
 use crate::scene::{Scene, H, W};
 use crate::specials::NUMERALS;
+use crate::relics::RELICS;
 use crate::stalls::*;
 use amigo_sdk::*;
 
@@ -163,6 +165,7 @@ impl Hud {
             Cue::Roar(_, k) if self.boss > 0.99 => self.say(k.kit().name, 0xFFB060, true),
             Cue::Unsealed => self.say("THE WAY DOWN IS OPEN", 0xC890FF, true),
             Cue::Not => self.empty = 24,
+            Cue::Say(s) => self.say(s, 0xE8D8B0, false),
             _ => {}
         }
     }
@@ -266,7 +269,10 @@ impl Hud {
                 small("NO TOOLS", x, H - 13, if flash { RED } else { DIM });
             }
         }
-        small(&format!("{}  {}", r.depth, biome(r.depth, r.seed).name), 8, 8, PAPER);
+        small(&format!("{}  {}", r.depth, den(r.depth, r.seed).name), 8, 8, PAPER);
+        if r.layer.twist != Twist::Plain {
+            small(r.layer.twist.text().0, 8, 16, 0xC890FF);
+        }
         if let Some(b) = r.boss() {
             small_mid(b.kit().name, W / 2, 10, 0xFFB060);
             bar(W / 2 - 110, 20, 220, 6, self.boss, 0x802018);
@@ -428,6 +434,7 @@ impl Hud {
                 Card::Boon(b) => (b.rank().0.name(), tint(b), b.text(), b.ladder(class), r.hero.boons[b as usize], b.rank().1),
                 Card::Mod(m) => (m.rarity().name(), tint_mod(m), m.text(), m.ladder(class), r.hero.mods[m as usize], MOD_MAX),
                 Card::Tool(t) => ("TOOL", tint_tool(t), t.text(), Vec::new(), 0, 0),
+                Card::Relic(k) => ("RELIC", k.rgb(), k.text(), Vec::new(), 0, 0),
                 Card::Draught => ("DRINK", 0x70FF90, ("DRAUGHT", "DRINK IT NOW"), Vec::new(), 0, 0),
             };
             rectfill(x + 1, y + 1, w - 2, 4, hex(rgb));
@@ -546,6 +553,11 @@ impl Hud {
                 y += 8;
             }
         }
+        for k in RELICS.into_iter().filter(|&k| r.hero.owns(k)) {
+            small_right(k.text().0, W - 84, y, k.rgb());
+            small("RELIC", W - 80, y, PAPER);
+            y += 8;
+        }
         let tools: Vec<String> = r.hero.tools.iter().map(|&(t, n)| if t == Tool::Grapple { t.text().0.to_string() } else { format!("{n} {}", t.text().0) }).collect();
         small_mid(&tools.join(", "), W / 2, H - 24, 0xE07050);
         let keys = [
@@ -565,7 +577,7 @@ impl Hud {
         rectfill(0, 0, W, H, 0x20080800 | (k * 130.0) as u32);
         if t > 40 {
             big("YOU ARE RUBBLE", W / 2, 84, 3, RED);
-            small_mid(&format!("{} DID IT, ON LAYER {}, {}", r.why, r.depth, biome(r.depth, r.seed).name), W / 2, 120, PAPER);
+            small_mid(&format!("{} DID IT, ON LAYER {}, {}", r.why, r.depth, den(r.depth, r.seed).name), W / 2, 120, PAPER);
             small_mid(&format!("{}, LEVEL {}, {} KILLS, {}", r.hero.class.stats().name, r.hero.level, r.hero.kills, clock(r.hero.time)), W / 2, 132, DIM);
         }
         if t > 80 {
@@ -591,7 +603,11 @@ impl Hud {
         rectfill(0, 0, W, H, 0x0C0A1200 | (k.clamp(0.0, 1.0) * 255.0) as u32);
         if k > 0.6 {
             big(&format!("LAYER {depth}"), W / 2, H / 2 - 24, 3, PAPER);
-            small_mid(biome(depth, seed).name, W / 2, H / 2 + 8, GOLD);
+            small_mid(den(depth, seed).name, W / 2, H / 2 + 8, GOLD);
+            let twist = Twist::of(depth, seed);
+            if twist != Twist::Plain {
+                small_mid(&format!("{}: {}", twist.text().0, twist.text().1), W / 2, H / 2 + 38, 0xC890FF);
+            }
             for i in 0..3 {
                 let on = tick / 12 % 3 == i;
                 rectfill(W / 2 - 10 + i as i32 * 8, H / 2 + 24, 4, 4, if on { 0xFFD060FF } else { 0x504858FF });

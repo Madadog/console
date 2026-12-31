@@ -3,7 +3,6 @@
 //! decides and moves in general is in `foes.rs`.
 
 use crate::cells::*;
-use crate::bodies::*;
 use crate::figure::Pose;
 use crate::foes::{Kind, *};
 use crate::maths::*;
@@ -228,7 +227,7 @@ impl Run {
                         let q = self.foes[k].a.mid();
                         let (fig, pose) = (crate::figure::foe(Kind::Link), self.foes[k].pose());
                         self.foes[k].gone = true;
-                        self.come_apart(&fig, &pose, V3::UP * 30.0);
+                        self.come_apart(&fig, &pose, V3::UP * 30.0, false);
                         self.site.w.splash(q, 2.5, BLOOD, 80);
                     }
                 }
@@ -301,7 +300,7 @@ impl Run {
         }
         f.stretch = 1.0 + 0.06 * (f.t as f32 * 0.02 * (1.0 + f.t as f32 * 0.01)).sin();
         let near = crate::actor::Near::new(&self.site.w, &self.site.bodies.list, f.a.mid(), 12.0);
-        f.a.go(&near, GRAVITY, crate::site::DT);
+        f.a.go(&near, self.falls(), crate::site::DT);
         if f.t > 300 {
             f.gone = true;
             self.site.w.splash(f.a.mid(), 2.5, ACID, 60);

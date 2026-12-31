@@ -137,6 +137,8 @@ pub struct Decoy {
     pub a: Actor,
     pub t: u32,
     pub yaw: f32,
+    /// What a dodge left: it goes off at the end.
+    pub shadow: bool,
 }
 
 /// How far a quick swing of the flail reaches, and a trowel.
@@ -966,7 +968,7 @@ impl Run {
             Tool::Decoy => {
                 let mut a = Actor::new(self.me.p + V3::UP * 1.0, 3.0, 14.0);
                 a.v = self.look().flat() * 70.0 + V3::UP * 35.0;
-                self.tricks.decoy = Some(Decoy { a, t: LASTS, yaw: self.yaw });
+                self.tricks.decoy = Some(Decoy { a, t: LASTS, yaw: self.yaw, shadow: false });
                 true
             }
             _ => {
@@ -1172,11 +1174,15 @@ impl Run {
         if d.a.ground {
             d.a.v = d.a.v * 0.8;
         }
-        d.a.go(&near, GRAVITY, DT);
+        d.a.go(&near, self.falls(), DT);
         if d.t > 0 {
             self.tricks.decoy = Some(d);
         } else {
             self.cue(Cue::Burst(d.a.mid(), 8.0, 0x808090));
+            if d.shadow {
+                let harm = self.might() * 1.2;
+                self.burst(d.a.mid(), 24.0, harm, Effect::Shock, None);
+            }
         }
     }
 

@@ -7,7 +7,9 @@ use crate::cells::*;
 use crate::figure::{self, Figure, Role};
 use crate::foes::{Elite, Kind, Mode, Move, State, KINDS};
 use crate::gen::biome;
+use crate::dens::Twist;
 use crate::light::*;
+use crate::machines::{Beat, Gadget, HEAD};
 use crate::maths::*;
 use crate::mesh;
 use crate::player::Act;
@@ -139,6 +141,12 @@ pub struct Scene {
     ball: Kept,
     lance: Kept,
     borer: Kept,
+    /// A press's head and a length of its rod; a trap; a coil; a slat of a belt.
+    press: Kept,
+    rod: Kept,
+    trap: Kept,
+    coil: Kept,
+    slat: Kept,
     chips: Vec<Chip>,
     puffs: Vec<Puff>,
     flashes: Vec<Flash>,
@@ -214,6 +222,11 @@ fn stall(k: StallKind) -> Kept {
             ([-6.0, 0.0, -4.0], [12.0, 8.0, 8.0], 0x507048), ([-6.3, 0.0, -4.3], [1.2, 8.3, 8.6], 0x9C6838), ([5.1, 0.0, -4.3], [1.2, 8.3, 8.6], 0x9C6838), ([-6.3, 3.4, -4.4], [12.6, 1.2, 8.8], 0x9C6838),
             ([-3.0, 8.0, -2.0], [3.0, 3.0, 3.0], 0x302C38), ([1.0, 8.0, -1.0], [2.4, 3.4, 2.4], 0x90E0FF), ([-1.2, 2.6, -4.7], [2.4, 2.8, 0.6], 0xFFE080),
         ],
+        StallKind::Trial => &[
+            ([-5.0, 0.0, -5.0], [10.0, 2.0, 10.0], 0x5A5068), ([-3.6, 2.0, -3.6], [7.2, 6.0, 7.2], 0x6A6080), ([-4.6, 8.0, -4.6], [9.2, 1.4, 9.2], 0x8A80A0), ([-4.9, 8.2, -4.9], [9.8, 0.5, 9.8], 0xC8A0FF),
+            // A skull with a blade through it.
+            ([-2.4, 9.4, -2.0], [4.8, 4.0, 4.4], 0xE8E0C8), ([-1.7, 11.0, -2.3], [1.2, 1.2, 0.5], 0x201828), ([0.5, 11.0, -2.3], [1.2, 1.2, 0.5], 0x201828), ([-0.5, 13.4, -0.2], [1.0, 9.0, 0.6], 0xD0D8E8), ([-2.0, 19.6, -0.4], [4.0, 1.0, 1.0], 0xC09040),
+        ],
     })
 }
 
@@ -266,6 +279,17 @@ impl Scene {
             ball: boxes(&[([-2.0, -2.0, -2.0], [4.0, 4.0, 4.0], 0x606878), ([-3.0, -0.5, -0.5], [6.0, 1.0, 1.0], 0xB0B8C8), ([-0.5, -3.0, -0.5], [1.0, 6.0, 1.0], 0xB0B8C8), ([-0.5, -0.5, -3.0], [1.0, 1.0, 6.0], 0xB0B8C8)]),
             lance: boxes(&[([-0.4, -0.4, 0.0], [0.8, 0.8, 26.0], 0x8A5A30), ([-0.8, -0.3, -4.0], [1.6, 0.6, 4.5], 0xD8E4F0), ([-0.4, -0.3, -6.0], [0.8, 0.6, 2.2], 0xFFFFFF), ([-0.7, -0.7, 0.6], [1.4, 1.4, 1.4], 0xE84838)]),
             borer: boxes(&[([-2.0, -2.0, 0.0], [4.0, 4.0, 5.0], 0xC09040), ([-1.4, -1.4, -2.2], [2.8, 2.8, 2.2], 0xC8D0D8), ([-0.7, -0.7, -4.2], [1.4, 1.4, 2.0], 0xE8F0F8)]),
+            press: boxes(&[
+                ([-8.0, 0.0, -8.0], [16.0, 3.0, 16.0], 0x9098A8), ([-7.4, 3.0, -7.4], [14.8, 5.5, 14.8], 0xC08840), ([-8.0, 8.5, -8.0], [16.0, 1.5, 16.0], 0xE0B060),
+                ([-8.2, 1.0, -5.0], [16.4, 1.0, 2.0], 0x505868), ([-8.2, 1.0, 3.0], [16.4, 1.0, 2.0], 0x505868),
+            ]),
+            rod: boxes(&[([-2.5, 0.0, -2.5], [5.0, 1.0, 5.0], 0xA0A8B8)]),
+            trap: boxes(&[([-3.0, -3.0, -0.6], [6.0, 6.0, 1.6], 0x8A6A40), ([-1.6, -1.6, -1.0], [3.2, 3.2, 1.0], 0x201810)]),
+            coil: boxes(&[
+                ([-3.6, 3.0, -3.6], [7.2, 1.4, 7.2], 0xE09040), ([-3.6, 7.0, -3.6], [7.2, 1.4, 7.2], 0xE09040), ([-3.6, 11.0, -3.6], [7.2, 1.4, 7.2], 0xE09040), ([-3.6, 15.0, -3.6], [7.2, 1.4, 7.2], 0xE09040),
+                ([-4.2, 23.0, -4.2], [8.4, 5.4, 8.4], 0xB0C8E0), ([-3.0, 28.4, -3.0], [6.0, 1.6, 6.0], 0xD0E4F8),
+            ]),
+            slat: boxes(&[([-5.8, 0.0, -1.3], [11.6, 0.7, 2.6], 0x4A4048)]),
             chips: Vec::new(),
             puffs: Vec::new(),
             flashes: Vec::new(),
@@ -710,7 +734,8 @@ impl Scene {
         self.up = self.right.cross(self.ahead);
         d3::image(&Image::new(&self.atlas, 32, art::SIDE as i32, art::SIDE as i32), self.atlas_version);
         d3::view(&self.view);
-        d3::ambient(0xFFFFFF, 0xFFFFFF);
+        let dim = if r.layer.twist == Twist::Dark { 0x484A58 } else { 0xFFFFFF };
+        d3::ambient(dim, dim);
         d3::fog(fog, 110.0, FAR);
         d3::model(&Mat4::IDENTITY);
         self.lights(r);
@@ -871,6 +896,8 @@ impl Scene {
                     0xA0E0FFFF
                 } else if f.chill > 0 {
                     0x90C0FFFF
+                } else if r.wonders.slow > 0 {
+                    0xE0C890FF
                 } else if f.poison > 0 && self.tick % 24 < 12 {
                     0xA0E070FF
                 } else if f.bleed > 0 && self.tick % 20 < 5 {
@@ -903,6 +930,10 @@ impl Scene {
             (q.right, q.left) = (0.4 + (self.tick as f32 * 0.2).sin() * 0.4, 0.4);
             let cast = &self.heroes[r.hero.class as usize];
             for (k, (m, at)) in cast.figure.stand(&q).into_iter().enumerate() {
+                if d.shadow {
+                    cast.parts[k].draw_at(&[place(&m, at, 0x8060C0B0)], d3::GHOST);
+                    continue;
+                }
                 cast.parts[k].draw_at(&[place(&m, at, if d.t < 60 && d.t % 8 < 4 { 0xFFA0A0FF } else { 0xE8C890FF })], 0);
             }
         }
@@ -918,7 +949,7 @@ impl Scene {
         if blink {
             return;
         }
-        let rgba = if r.arm.flash > 8 { 0xFF8070FF } else if r.arm.frozen > 0 { 0xA0E0FFFF } else { self.shade(r.me.mid()) };
+        let rgba = if r.arm.flash > 8 { 0xFF8070FF } else if r.stony() { 0xB0A898FF } else if r.arm.frozen > 0 { 0xA0E0FFFF } else { self.shade(r.me.mid()) };
         for (k, (m, at)) in cast.figure.stand(&r.stance()).into_iter().enumerate() {
             // The spear that was thrown is no longer in hand.
             if r.tricks.lance.is_some() && cast.figure.parts[k].role == Role::Held {
@@ -948,6 +979,7 @@ impl Scene {
             let rgba = self.shade(s.p + V3::UP * 8.0);
             self.stalls[s.kind as usize].draw_at(&[place(&along(V3::looking(turned(s.p), 0.0), 1.0), s.p, rgba)], 0);
         }
+        self.machines(r);
         let turn = self.tick as f32 * 0.06;
         let (mut hearts, mut coins, mut gems, mut flasks) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for h in r.drops.iter().filter(|h| h.age < 3300 || h.age % 10 < 6) {
@@ -994,6 +1026,46 @@ impl Scene {
         self.arrow.draw_at(&arrows, 0);
         self.bomb.draw_at(&bombs, 0);
         self.bone.draw_at(&bones, 0);
+    }
+
+    fn machines(&mut self, r: &Run) {
+        let (mut heads, mut rods, mut traps, mut coils, mut slats) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        for m in r.machines.iter().filter(|m| !m.broken && (m.p - self.eye).len() < FAR) {
+            match m.what {
+                Gadget::Press(_) => {
+                    let low = m.p.y - HEAD.1 - m.out;
+                    let rgba = self.shade(v3(m.p.x, low - 2.0, m.p.z));
+                    heads.push(place(&along(v3(0.0, 0.0, -1.0), 1.0), v3(m.p.x, low, m.p.z), rgba));
+                    if m.out > 0.1 {
+                        let mut q = along(v3(0.0, 0.0, -1.0), 1.0);
+                        q.0[1] = q.0[1] * m.out;
+                        rods.push(place(&q, v3(m.p.x, low + HEAD.1, m.p.z), rgba));
+                    }
+                }
+                Gadget::Darts => traps.push(place(&along(m.d, 1.0), m.p, if m.beat == Beat::Warn { 0xFFC0A0FF } else { self.shade(m.p + m.d * 2.0) })),
+                Gadget::Dynamo => {
+                    let hot = m.beat == Beat::Warn && m.t % 8 < 4;
+                    coils.push(place(&along(v3(0.0, 0.0, -1.0), 1.0), m.p, if hot { 0xC0E8FFFF } else { self.shade(m.p + V3::UP * 12.0) }));
+                }
+                Gadget::Belt(long) => {
+                    let (long, step) = (long as f32, 4.0);
+                    let off = (self.tick as f32 * 0.4) % step;
+                    let q = along(m.d, 1.0);
+                    let mut t = -long + off;
+                    while t < long {
+                        let p = m.p + m.d * t;
+                        slats.push(place(&q, p, self.shade(p + V3::UP * 3.0)));
+                        t += step;
+                    }
+                }
+                Gadget::Vent | Gadget::Spout(_) => {}
+            }
+        }
+        self.press.draw_at(&heads, 0);
+        self.rod.draw_at(&rods, 0);
+        self.trap.draw_at(&traps, 0);
+        self.coil.draw_at(&coils, 0);
+        self.slat.draw_at(&slats, 0);
     }
 
     /// Where the flail's ball is: on its way, or hanging from the hand.
@@ -1045,6 +1117,7 @@ impl Scene {
                     let rgb = if m == SMOKE { 0x383438 } else { 0xB0C0D0 };
                     self.haze.push(Stamp::new(v(p), 0.75, rgb << 8 | (20.0 + 60.0 * k) as u32));
                 }
+                METHANE => self.haze.push(Stamp::new(v(p), 0.9, 0x90C06018)),
                 _ => {}
             }
         }
@@ -1244,6 +1317,10 @@ impl Scene {
         for s in r.stalls.iter().filter(|s| !s.used) {
             let k = 15.0 + (self.tick as f32 * 0.05 + s.p.x).sin() * 2.0;
             Scene::card(&mut o, s.p + V3::UP * 9.0, right * k, up * k, glow, 64.0, s.kind.rgb() << 8 | 56);
+        }
+        for w in &r.wonders.wisps {
+            Scene::card(&mut o, w.p, right * 5.0, up * 5.0, glow, 64.0, 0x90C8FFD0);
+            Scene::card(&mut o, w.p, right * 2.0, up * 2.0, glow, 64.0, 0xFFFFFFF0);
         }
         for q in &r.tricks.rifts {
             let k = 6.0 + 12.0 * (q.t as f32 / crate::tricks::PULL as f32);

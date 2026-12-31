@@ -1003,6 +1003,7 @@ fourteen of them tall, a crate is eight wide, and a layer has 720 by 320 by 480.
 | ![](../docs/rubble3d-caverns.png) | ![](../docs/rubble3d-court.png) |
 | ![](../docs/rubble3d-classes.png) | ![](../docs/rubble3d-cards.png) |
 | ![](../docs/rubble3d-foes.png) | ![](../docs/rubble3d-fungal.png) |
+| ![](../docs/rubble3d-garden.png) | ![](../docs/rubble3d-colossus.png) |
 
 Each layer has two storeys of six rooms, laid out anew every time. Next to you they are as large as
 RUBBLE's: up to sixteen of you long and ten high, with doors three high. Galleries, bridges and terraces make use of the height, and
@@ -1034,6 +1035,11 @@ again unless they burn. Any of them can be an elite of seven sorts (swift, armor
 great one, larger and with one more trick. Deeper down there are five fiends: the Reaver, the Gazer, the Gravecaller, the Juggernaut and the Stalker.
 Seven bosses take turns: the Warden or the Glutton on the first layer, the Brood Queen or the Worm on the third, the Smelter or the Engine on the fifth, and the Hollow King on the seventh. A shrine in each layer heals once, and a run is kept at the top of the layer it is in.
 
+**What the layers are like.** Each place comes in three kinds, such as the Gaol or the High Towers of the Keep, and each of these 27 has a room of its own and machines that
+belong to it. Many layers have a twist as well: flooded, dark, swarming, rich, light as a feather and so on. On fewer than half
+of them there is one of 16 rare rooms: a garden, a hoard, a stone colossus, a ship, a game of chess, or a lamp, a fuse and a vault. Layers without a boss have
+a trial: strike it, the doors shut, and after three waves you choose one of 13 relics, each of which changes a rule for the rest of the run.
+
 **What you find.** The rules are RUBBLE's, with its numbers brought to scale. Each special grows at levels 4, 8 and 13. Each level gives
 a choice of three boons out of 28. Twenty mods fit the weapon, up to three times each: they set fire, chill until foes freeze, poison, bleed,
 jump as sparks, blow up, echo, fork, dig and so on. Cards say what a thing comes to at every level, for your class. Ten tools go in
@@ -1056,7 +1062,7 @@ and broken gold pay coins. Every layer has an armory (a free mod), a pedlar, and
 **How it is built.** `cells.rs` is the grid and what happens in it by itself: only chunks in which something moves are looked at. `bodies.rs` has the
 pieces that came loose, `site.rs` runs the two together with blasts and finds what hangs on nothing. `gen.rs` makes a layer a bit
 at a time, so that no frame takes too long, and in the memory of the layer before it. `actor.rs` is how anyone moves, `foes.rs`, `shots.rs` and `player.rs` how they fight,
-`kinds.rs` lists them all, `crew.rs` and `lords.rs` hold the tricks of foes and bosses, `arms.rs`, `ladder.rs` and `specials.rs` hold the numbers, `tricks.rs` what mods, specials and tools do, `stalls.rs` the cards and what lies about,
+`kinds.rs` lists them all, `crew.rs` and `lords.rs` hold the tricks of foes and bosses, `dens.rs`, `own.rs`, `machines.rs`, `twists.rs` and `rares.rs` what makes one layer unlike the next, `trial.rs` and `relics.rs` the trials and what they give, `arms.rs`, `ladder.rs` and `specials.rs` hold the numbers, `tricks.rs` what mods, specials and tools do, `stalls.rs` the cards and what lies about,
 `nav.rs` how they find the way, `run.rs` the rules and `bot.rs` plays. None of these call the console. `mesh.rs` turns chunks
 into triangles, `light.rs` works out the light that is painted on them, `figure.rs` and `cast.rs` build everybody out of boxes, and `scene.rs` draws it all in GL mode,
 but for the rooms behind walls: it only goes on from a chunk to those that one can see through it.
@@ -1069,5 +1075,5 @@ SEEDS=8 cargo test -p rubble3d --release --target x86_64-unknown-linux-gnu block
 ```
 
 The tests cover what pours and finds its level, what falls when it is cut off, walking over steps and rubble, jumping and
-climbing, that every layer can be walked from top to pit, that each class can win a fight, that every foe hurts, can be killed and does its trick, that every special grows, every mod and tool does something and stalls take what they ask, that nothing lodges in the way down, what is saved, and
+climbing, that every layer can be walked from top to pit, that each class can win a fight, that every foe hurts, can be killed and does its trick, that every special grows, every mod and tool does something and stalls take what they ask, that machines, twists, relics and trials work and every kind of dungeon has its own room, that nothing lodges in the way down, what is saved, and
 that a bot gets through the first layer.

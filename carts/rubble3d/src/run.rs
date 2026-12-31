@@ -7,6 +7,10 @@ use crate::cells::*;
 use crate::figure::{self, Figure};
 use crate::foes::{Kind, *};
 use crate::gen::*;
+use crate::dens::*;
+use crate::machines::Machine;
+use crate::relics::Wonders;
+use crate::trial::Trial;
 use crate::maths::*;
 use crate::nav::Nav;
 use crate::player::*;
@@ -88,6 +92,10 @@ pub enum Cue {
     Swap,
     Coin,
     Not,
+    /// A machine is about to go off.
+    Hiss(V3),
+    /// Something there is to say about a place.
+    Say(&'static str),
 }
 
 /// What is about to happen somewhere.
@@ -135,6 +143,13 @@ pub struct Run {
     pub stalls: Vec<Stall>,
     pub tricks: Tricks,
     pub omens: Vec<Omen>,
+    pub machines: Vec<Machine>,
+    pub wonders: Wonders,
+    pub trial: Option<Trial>,
+    /// Whether what is out of the ordinary here has been said.
+    pub told: bool,
+    /// Where the tide came up last: the middle, and its floor.
+    pub(crate) tide: Option<Cell>,
     pub chests: Vec<(V3, bool)>,
     pub drunk: bool,
     pub cards: Option<Pick>,
@@ -186,7 +201,7 @@ impl Run {
 
     /// No layer yet, only a place for one.
     pub fn nowhere() -> Run {
-        let layer = Layer { spawn: V3::ZERO, exit: V3::ZERO, rooms: Vec::new(), ways: Vec::new(), chests: Vec::new(), shrine: None, stalls: Vec::new(), foes: Vec::new(), boss: None, nav: Nav::default() };
+        let layer = Layer { spawn: V3::ZERO, exit: V3::ZERO, rooms: Vec::new(), ways: Vec::new(), chests: Vec::new(), shrine: None, stalls: Vec::new(), foes: Vec::new(), elites: Vec::new(), loot: Vec::new(), gadgets: Vec::new(), twist: Twist::Plain, boss: None, nav: Nav::default() };
         Run::within(Hero::new(Class::Sword), 1, 0, (Cells::none(), layer))
     }
 
@@ -215,10 +230,15 @@ impl Run {
             foes: Vec::new(),
             fresh: Vec::new(),
             shots: Vec::new(),
-            drops: Vec::new(),
+            drops: layer.loot.iter().map(|&(what, p)| Drop { p, v: V3::ZERO, age: 0, what, lies: true }).collect(),
             stalls: layer.stalls.iter().map(|&(kind, p)| Stall { kind, p, used: false, offer: None }).collect(),
             tricks: Tricks::default(),
             omens: Vec::new(),
+            tide: None,
+            machines: layer.gadgets.iter().map(|&(g, p, d)| Machine::new(g, p, d)).collect(),
+            wonders: Wonders::default(),
+            trial: None,
+            told: false,
             drunk: false,
             cards: None,
             owed: None,
@@ -240,7 +260,8 @@ impl Run {
             places_raised: 0,
             places_brood: 0,
         };
-        let (great, elite) = odds(depth);
+        r.site.bodies.ease = 1.0 - r.layer.twist.falls();
+        let (great, elite) = r.layer.twist.odds(odds(depth));
         let mut luck = Rng::new(seed as u64 * 31 + depth as u64 * 7 + 5);
         for (k, p) in r.layer.foes.clone() {
             r.spawn(k, p);
@@ -255,6 +276,10 @@ impl Run {
                 f.set_apart(mark);
             }
         }
+        for (k, e, p) in r.layer.elites.clone() {
+            r.spawn(k, p);
+            r.fresh.last_mut().unwrap().set_apart(e);
+        }
         if let Some((k, p)) = r.layer.boss {
             r.spawn(k, p);
         }
@@ -266,13 +291,23 @@ impl Run {
         let id = self.next_id;
         self.next_id += 1;
         let yaw = self.rng.between(-3.1, 3.1);
-        self.fresh.push(Foe::new(k, p, yaw, id, self.depth));
+        let mut f = Foe::new(k, p, yaw, id, self.depth);
+        if !k.boss() {
+            f.most *= self.layer.twist.foes().0;
+            f.hp = f.most;
+        }
+        self.fresh.push(f);
         if k == Kind::Worm {
             for n in 0..crate::lords::PIECES {
                 self.spawn(Kind::Link, p);
                 self.fresh.last_mut().unwrap().tally = n;
             }
         }
+    }
+
+    /// How fast things fall here.
+    pub fn falls(&self) -> f32 {
+        GRAVITY * (1.0 - self.site.bodies.ease)
     }
 
     pub fn head(&self) -> V3 {
@@ -365,6 +400,7 @@ impl Run {
         self.site.tick();
         self.booms();
         if self.phase == Phase::Play {
+            self.wonder(i);
             self.act(i);
             self.trick();
         }
@@ -376,9 +412,22 @@ impl Run {
             let p = self.prey().0;
             self.nav.flood(&self.site.w, p, 64);
         }
+        if !self.told && self.tick % 10 == 0 {
+            if let Some(r) = self.layer.rooms.iter().find(|r| r.rare.is_some() && r.holds(self.me.p)).and_then(|r| r.rare) {
+                self.told = true;
+                self.cue(Cue::Say(r.text()));
+            }
+        }
+        self.twist();
+        self.machines_run();
         self.trails();
-        self.foes_act();
+        if !self.lags() {
+            self.foes_act();
+        }
         self.shots_fly();
+        if self.phase == Phase::Play {
+            self.run_trial();
+        }
         self.gather(i);
         self.omens();
         self.keep_open();
@@ -612,7 +661,7 @@ impl Run {
         if let Some(k) = self.chests.iter().position(|c| !c.1 && near(c.0, 13.0)) {
             return Some(Use::Chest(k));
         }
-        if let Some(k) = self.stalls.iter().position(|s| !s.used && near(s.p, 17.0)) {
+        if let Some(k) = self.stalls.iter().position(|s| !s.used && near(s.p, 17.0) && (s.kind != StallKind::Trial || self.trial.is_none())) {
             return Some(Use::Stall(k));
         }
         if !self.drunk && self.layer.shrine.is_some_and(|p| near(p, 26.0)) {
@@ -663,7 +712,7 @@ impl Run {
     }
 
     /// Parts of whoever died, as bodies.
-    pub fn come_apart(&mut self, fig: &Figure, pose: &figure::Pose, v: V3) {
+    pub fn come_apart(&mut self, fig: &Figure, pose: &figure::Pose, v: V3, gilt: bool) {
         if self.site.bodies.list.len() > 70 {
             return;
         }
@@ -678,8 +727,8 @@ impl Run {
                     for x in 0..nx {
                         let c = part.vox[(y * nz + z) * nx + x];
                         if c != 0 {
-                            cells.push(([x as i16, y as i16, z as i16], fig.mat));
-                            ink.push(c);
+                            cells.push(([x as i16, y as i16, z as i16], if gilt { GILT } else { fig.mat }));
+                            ink.push(if gilt { gild(c) } else { c });
                         }
                     }
                 }
@@ -702,6 +751,12 @@ pub enum Use {
     Chest(usize),
     Stall(usize),
     Spring,
+}
+
+/// The same, but as if it were made of gold.
+fn gild(c: u32) -> u32 {
+    let lum = ((c >> 16 & 255) * 3 + (c >> 8 & 255) * 5 + (c & 255)) / 9;
+    crate::art::mix(0x8A5A10, 0xFFE890, lum as f32 / 255.0)
 }
 
 /// Whether a body is where somebody is.
