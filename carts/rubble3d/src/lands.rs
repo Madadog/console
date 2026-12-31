@@ -8,6 +8,7 @@ use super::*;
 use crate::atlas::{self, Land};
 use crate::sky::Rgb;
 use crate::atlas::{HOME, LANDS};
+use crate::wilds::{dwellers, in_mound, MOUND, POOL};
 
 /// Where the ground lies on the whole.
 const LEVEL: f32 = 88.0;
@@ -430,9 +431,11 @@ impl Making {
         } else if let Some(k) = within(SOW) {
             self.land(|m, g| m.sow(g, k));
         } else if within(1).is_some() {
+            let seed = self.seed;
             self.land(|m, g| {
                 let l = g.lots[1];
                 m.drum(l.x, l.z, 0, l.y + 14, PIT, AIR);
+                m.dens(g, seed);
             });
         } else if let Some(k) = within(ROUSE) {
             self.w.rouse(part(k, ROUSE, NY));
@@ -510,6 +513,11 @@ impl Making {
             match e {
                 Extra::Foe(k) => {
                     let k = k.unwrap_or(g.land.strays());
+                    if matches!(k, Kind::Wight | Kind::Lurker) {
+                        // In its mound, or its pool.
+                        layer.foes.push((k, p));
+                        continue;
+                    }
                     let kit = k.kit();
                     // Beside whatever is in the way there.
                     let round = (0..40).map(|n| (n as f32 * 2.4, (n as f32).sqrt() * 2.6)).flat_map(|(a, d)| [0.1, 2.1, 5.1].map(|up| p + v3(a.cos() * d, up, a.sin() * d)));
@@ -563,6 +571,49 @@ impl Mason<'_> {
             y -= 1;
         }
         y
+    }
+
+    /// Where the beasts are at home, with a mound or a pool for those who sleep
+    /// in one.
+    fn dens(&mut self, g: &Ground, seed: u32) {
+        for (k, x, z) in dwellers(g, seed) {
+            let (cx, cz) = (x as i32, z as i32);
+            let y = g.top(cx, cz);
+            let mut at = v3(x, y as f32, z);
+            match k {
+                Kind::Wight => {
+                    for z in -MOUND.0..=MOUND.0 {
+                        for x in -MOUND.0..=MOUND.0 {
+                            for y0 in (-8..MOUND.1).filter(|&y0| in_mound(x, y0.max(0), z)) {
+                                let c = [cx + x, y + y0, cz + z];
+                                if y0 >= 0 || self.at(c[0], c[1], c[2]) == AIR {
+                                    self.put(c[0], c[1], c[2], if in_mound(x, y0.max(0) + 1, z) { DIRT } else { TURF });
+                                }
+                            }
+                        }
+                    }
+                    // And a stone at its head.
+                    let foot = g.top(cx - MOUND.0 - 4, cz);
+                    self.fill([cx - MOUND.0 - 6, foot - 4, cz - 4], [cx - MOUND.0 - 3, foot + 13, cz + 5], STONE);
+                    self.fill([cx - MOUND.0 - 6, foot + 13, cz - 3], [cx - MOUND.0 - 3, foot + 15, cz + 4], STONE);
+                }
+                Kind::Lurker => {
+                    let (r, deep) = POOL;
+                    for z in -r..=r {
+                        for x in -r..=r {
+                            let d = (x * x + z * z) as f32 / (r * r) as f32;
+                            if d < 1.0 {
+                                self.fill([cx + x, y - 1 - (deep as f32 * (1.0 - d)) as i32, cz + z], [cx + x + 1, y - 1, cz + z + 1], QUICKSAND);
+                                self.fill([cx + x, y - 1, cz + z], [cx + x + 1, y + 9, cz + z + 1], AIR);
+                            }
+                        }
+                    }
+                    at.y -= 3.0;
+                }
+                _ => {}
+            }
+            self.extras.push((Extra::Foe(Some(k)), at));
+        }
     }
 
     /// Caves with something in them, and a winding way down into each.
