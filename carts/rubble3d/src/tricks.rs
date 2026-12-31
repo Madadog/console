@@ -255,7 +255,7 @@ impl Run {
         }
         let n = self.hero.fit(Mod::Gilded);
         if n > 0 && self.rng.int(0, 100) < fitted::gilded(n, dose) as i32 {
-            self.pay_out(p, 1 + self.depth / 3);
+            self.pay_out(p, 1 + self.strong / 3);
         }
         let n = self.hero.fit(Mod::Reaper);
         let f = &mut self.foes[i];

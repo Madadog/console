@@ -17,6 +17,10 @@ pub enum Extra {
     Stall(StallKind),
     /// And which way it points.
     Gadget(Gadget, V3),
+    /// Water that heals.
+    Spring,
+    /// Any of the tools.
+    Tool,
 }
 
 /// Open ground in a part of a room, away from galleries and stairs: its corner by

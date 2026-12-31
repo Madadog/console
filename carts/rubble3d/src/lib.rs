@@ -7,6 +7,9 @@
 
 pub mod actor;
 pub mod arms;
+pub mod airs;
+pub mod atlas;
+pub mod realm;
 pub mod bodies;
 pub mod bot;
 pub mod cast;
@@ -28,6 +31,7 @@ pub mod run;
 pub mod save;
 pub mod shots;
 pub mod site;
+pub mod sky;
 pub mod specials;
 pub mod relics;
 pub mod stalls;
@@ -44,6 +48,8 @@ mod game;
 #[cfg(target_arch = "wasm32")]
 mod hud;
 #[cfg(target_arch = "wasm32")]
+mod outside;
+#[cfg(target_arch = "wasm32")]
 mod scene;
 #[cfg(target_arch = "wasm32")]
 mod sound;
@@ -56,6 +62,8 @@ mod tests_foes;
 mod tests_rooms;
 #[cfg(test)]
 mod tests_relics;
+#[cfg(test)]
+mod tests_lands;
 
 #[cfg(target_arch = "wasm32")]
 mod cart {

@@ -66,7 +66,7 @@ impl Bot {
                 goals.push(t.room.mid() + v3(24.0, 0.0, 0.0));
             }
             let mut chests: Vec<V3> = r.chests.iter().filter(|c| !c.1).map(|c| c.0).collect();
-            chests.extend(r.stalls.iter().filter(|s| !s.used && (s.offer.is_none() || matches!(s.kind, StallKind::Armory | StallKind::Trial)) && (s.kind != StallKind::Shop || r.hero.gold > 60)).map(|s| s.p));
+            chests.extend(r.stalls.iter().filter(|s| !s.used && s.kind != StallKind::Waystone && (s.offer.is_none() || matches!(s.kind, StallKind::Armory | StallKind::Trial)) && (s.kind != StallKind::Shop || r.hero.gold > 60)).map(|s| s.p));
             // The nearest, but once it goes for one it stays with that.
             let far = |p: V3| if self.goal == Some(p) { 0.0 } else { far(p) };
             chests.sort_by(|a, b| far(*a).total_cmp(&far(*b)));

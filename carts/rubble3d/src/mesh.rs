@@ -228,7 +228,7 @@ pub fn chunk(w: &Cells, light: &Light, k: usize) -> Made {
         let to = tile(m, side);
         let q = corners(side, c, size).map(|p| {
             let (u, v) = texel(side, p, c, to);
-            let rgba = if shines(m) { !0 } else { light.paint(p, n, SHADE[side]) };
+            let rgba = if shines(m) { light.glare() } else { light.paint(p, n, SHADE[side]) };
             Corner::new(p.arr(), u, v, if see_through { rgba & !255 | if m == WATER { 165 } else { 110 } } else { rgba })
         });
         quad(if see_through { &mut clear } else { &mut hard }, q);

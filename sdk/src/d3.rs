@@ -26,6 +26,11 @@ pub const TWO_SIDED: u32 = 128;
 pub const GHOST: u32 = 256;
 /// Is not hidden by anything.
 pub const ON_TOP: u32 = 512;
+/// For light that was worked out beforehand, under an open sky. It is solid, and
+/// alpha says how much of its light comes from outside: `ambient` and lights
+/// without a reach count for that much, and the rest of its colour is there at
+/// night as well. So day turns to night without another mesh.
+pub const DAYLIT: u32 = 1024;
 
 pub const LIGHTS: i32 = 16;
 

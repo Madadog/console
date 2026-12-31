@@ -151,7 +151,7 @@ impl Run {
                 };
                 if over(self.me.p, self.me.r, self.me.h) {
                     let d = aside(self.me.p);
-                    self.hurt(SLAM.0 * sting(self.depth), None, "A PRESS");
+                    self.hurt(SLAM.0 * sting(self.strong), None, "A PRESS");
                     self.me.v += d * 90.0;
                 }
                 for i in 0..self.foes.len() {
@@ -159,7 +159,7 @@ impl Run {
                     if f.hp > 0.0 && !f.hidden() && !f.kind.boss() && over(f.a.p, f.a.r, f.a.h) && !f.crushed(self.tick) {
                         self.foes[i].pressed = self.tick;
                         let d = aside(self.foes[i].a.p);
-                        self.strike(i, SLAM.1 * self.hero.crusher() * brunt(self.depth), d * 110.0, Blow::Rubble);
+                        self.strike(i, SLAM.1 * self.hero.crusher() * brunt(self.strong), d * 110.0, Blow::Rubble);
                     }
                 }
                 // It breaks what is weak.
@@ -221,7 +221,7 @@ impl Run {
                     self.me.v.y = (self.me.v.y + 11.0 * (1.0 - high / JET) + 2.0).min(80.0);
                     self.me.ground = false;
                     if high < SCALD && m.t % 10 == 0 {
-                        self.hurt(5.0 * sting(self.depth), None, "STEAM");
+                        self.hurt(5.0 * sting(self.strong), None, "STEAM");
                     }
                 }
                 for i in 0..self.foes.len() {
@@ -230,7 +230,7 @@ impl Run {
                         let high = f.a.p.y - m.p.y;
                         f.a.v.y = (f.a.v.y + 9.0 * (1.0 - high / JET) + 2.0).min(70.0);
                         if high < SCALD && m.t % 15 == 0 {
-                            self.strike(i, 7.0 * brunt(self.depth), V3::ZERO, Blow::Spark);
+                            self.strike(i, 7.0 * brunt(self.strong), V3::ZERO, Blow::Spark);
                         }
                     }
                 }
@@ -261,12 +261,12 @@ impl Run {
             Beat::Warn if m.t > TRAP.1 => {
                 m.turn_to(Beat::Rest);
                 m.out -= 1.0;
-                self.shoot(m.p + m.d * 2.0, m.d * 150.0, Shell::Dart, 7.0 * sting(self.depth), false);
+                self.shoot(m.p + m.d * 2.0, m.d * 150.0, Shell::Dart, 7.0 * sting(self.strong), false);
                 // Foes run into them too.
                 let far = self.site.w.cast(m.p + m.d * 2.0, m.d, TRAP.0).map_or(TRAP.0, |h| h.t);
                 let hit = (0..self.foes.len()).filter_map(|i| self.foes[i].a.ray(m.p, m.d, 1.0).filter(|&t| t < far && self.foes[i].hp > 0.0 && !self.foes[i].hidden()).map(|t| (t, i))).min_by(|a, b| a.0.total_cmp(&b.0));
                 if let Some((_, i)) = hit {
-                    self.strike(i, 14.0 * brunt(self.depth), m.d * 40.0, Blow::Shot);
+                    self.strike(i, 14.0 * brunt(self.strong), m.d * 40.0, Blow::Shot);
                     self.foes[i].ail(Effect::Poison, 120);
                 }
             }
@@ -321,14 +321,14 @@ impl Run {
             if f.hp > 0.0 && !f.hidden() && f.a.ground && (f.a.p - p).len() < far && self.earthed(f.a.p, f.a.wet) {
                 let to = f.a.p;
                 self.cue(Cue::Arc(p + V3::UP * 3.0, to + V3::UP * 2.0));
-                self.strike(i, JOLT.1 * brunt(self.depth), V3::UP * 40.0, Blow::Spark);
+                self.strike(i, JOLT.1 * brunt(self.strong), V3::UP * 40.0, Blow::Spark);
                 self.foes[i].ail(Effect::Shock, 90);
             }
         }
         let me = self.me.p;
         if self.me.ground && (me - p).len() < far && self.earthed(me, self.me.wet) {
             self.cue(Cue::Arc(p + V3::UP * 3.0, me + V3::UP * 2.0));
-            if self.hurt(JOLT.0 * sting(self.depth), None, "A DYNAMO") {
+            if self.hurt(JOLT.0 * sting(self.strong), None, "A DYNAMO") {
                 self.me.v.y = 45.0;
             }
         }

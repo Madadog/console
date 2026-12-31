@@ -299,6 +299,16 @@ impl Sound {
                 self.hiss(v * 0.3, 0.5, 5200.0 * k, 3800.0, pan);
             }
             Cue::Say(_) => {}
+            Cue::Bolt(p) => {
+                let (v, pan) = Sound::heard(&e, p);
+                self.hiss(0.2 + v * 0.5, 0.12, 9000.0, 3000.0, pan);
+                self.hiss(0.3 + v * 0.4, 2.2, 420.0, 90.0, pan * 0.5);
+            }
+            Cue::Stone => {
+                self.bell(62.0, 0.2, -0.2);
+                self.late.push((7, 69.0, 0.18));
+                self.late.push((15, 74.0, 0.16));
+            }
             Cue::Not => self.tone(&waves::SQUARE, 0.08, 0.12, 130.0, 110.0, 0.0),
         }
     }

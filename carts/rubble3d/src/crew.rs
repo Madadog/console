@@ -194,7 +194,7 @@ impl Run {
         } else if great && kind == Kind::Slime {
             again(self, kind, most * 0.3);
         } else if great && kind == Kind::Sporeling {
-            again(self, kind, kind.kit().hp * toughness(self.depth));
+            again(self, kind, kind.kit().hp * toughness(self.strong));
         }
         match elite {
             Some(Elite::Volatile) => self.omens.push(Omen { p, t: 32, what: Portent::Burst }),
@@ -213,7 +213,7 @@ impl Run {
             Kind::Hound | Kind::Sentry | Kind::Coil => self.cue(Cue::Burst(p, 9.0, 0xFFE080)),
             Kind::Bomber if great && state != State::Do(Move::Fuse) => {
                 for k in [-1.0, 1.0] {
-                    self.site.boom(p + V3::looking(self.yaw + 1.57, 0.0) * (k * 12.0), 15.0, 22.0 * sting(self.depth), true, 50);
+                    self.site.boom(p + V3::looking(self.yaw + 1.57, 0.0) * (k * 12.0), 15.0, 22.0 * sting(self.strong), true, 50);
                 }
             }
             Kind::Gravecaller => {

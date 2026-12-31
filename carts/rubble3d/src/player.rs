@@ -48,6 +48,8 @@ pub struct Hero {
     pub winded: bool,
     /// Which relics are owned, a bit for each.
     pub relics: u32,
+    /// Where one has been, and what is gone there.
+    pub realm: crate::realm::Realm,
 }
 
 impl Hero {
@@ -55,7 +57,7 @@ impl Hero {
         Hero {
             class, hp: class.stats().hp, level: 1, xp: 0.0, boons: [0; BOONS.len()], mods: [0; MODS.len()],
             tools: vec![(Tool::Bomb, if class == Class::Pick { 5 } else { 2 })],
-            owed: 0, gold: 0, curses: 0, dues: 0.0, element: Element::Fire, kills: 0, time: 0, winded: false, relics: 0,
+            owed: 0, gold: 0, curses: 0, dues: 0.0, element: Element::Fire, kills: 0, time: 0, winded: false, relics: 0, realm: Default::default(),
         }
     }
     pub fn boon(&self, b: Boon) -> f32 {
@@ -357,7 +359,7 @@ impl Run {
         // Whoever throws the stuff about is used to it.
         let used = if self.hero.class == Class::Staff { 0.4 } else { 1.0 };
         let sour = if self.hero.fit(Mod::Caustic) > 0 { 0.4 } else { 1.0 };
-        let k = sting(self.depth).sqrt() * ward * used;
+        let k = sting(self.strong).sqrt() * ward * used;
         let cold = self.hero.owns(Relic::Salamander);
         let (mut fire, mut acid) = (0, 0);
         for y in 0..5 {

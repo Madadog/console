@@ -12,6 +12,7 @@ use crate::light::*;
 use crate::machines::{Beat, Gadget, HEAD};
 use crate::maths::*;
 use crate::mesh;
+use crate::outside::{self, Look};
 use crate::player::Act;
 use crate::run::*;
 use crate::shots::*;
@@ -163,6 +164,16 @@ pub struct Scene {
     rng: Rng,
     /// How much of the layer has been made, 0 to 1.
     pub ready: f32,
+    /// How it looks outside, if this is.
+    pub look: Option<Look>,
+    /// The flag for whatever is solid.
+    lit: u32,
+    far: f32,
+    /// The land past the edges.
+    beyond: Kept,
+    /// How much sky the eye has, and how bright lightning is just now.
+    open: f32,
+    bolt: f32,
 }
 
 fn v(a: V3) -> [f32; 3] {
@@ -221,6 +232,11 @@ fn stall(k: StallKind) -> Kept {
         StallKind::Cache => &[
             ([-6.0, 0.0, -4.0], [12.0, 8.0, 8.0], 0x507048), ([-6.3, 0.0, -4.3], [1.2, 8.3, 8.6], 0x9C6838), ([5.1, 0.0, -4.3], [1.2, 8.3, 8.6], 0x9C6838), ([-6.3, 3.4, -4.4], [12.6, 1.2, 8.8], 0x9C6838),
             ([-3.0, 8.0, -2.0], [3.0, 3.0, 3.0], 0x302C38), ([1.0, 8.0, -1.0], [2.4, 3.4, 2.4], 0x90E0FF), ([-1.2, 2.6, -4.7], [2.4, 2.8, 0.6], 0xFFE080),
+        ],
+        StallKind::Waystone => &[
+            ([-5.0, 0.0, -4.0], [10.0, 2.0, 8.0], 0x6A7078), ([-3.6, 2.0, -2.4], [7.2, 9.0, 4.8], 0x808890), ([-3.0, 11.0, -2.0], [6.0, 7.0, 4.0], 0x8C949C), ([-2.0, 18.0, -1.5], [4.0, 3.0, 3.0], 0x98A0A8),
+            // What is cut into it shines.
+            ([-0.5, 4.0, -2.8], [1.0, 9.0, 0.6], 0x80F0E0), ([-2.2, 10.6, -2.8], [4.4, 1.0, 0.7], 0x80F0E0), ([-1.6, 14.0, -2.4], [3.2, 0.9, 0.6], 0x80F0E0), ([-0.4, 14.6, -2.4], [0.9, 2.4, 0.6], 0x80F0E0), ([-0.5, 5.0, 2.2], [1.0, 9.0, 0.6], 0x80F0E0),
         ],
         StallKind::Trial => &[
             ([-5.0, 0.0, -5.0], [10.0, 2.0, 10.0], 0x5A5068), ([-3.6, 2.0, -3.6], [7.2, 6.0, 7.2], 0x6A6080), ([-4.6, 8.0, -4.6], [9.2, 1.4, 9.2], 0x8A80A0), ([-4.9, 8.2, -4.9], [9.8, 0.5, 9.8], 0xC8A0FF),
@@ -305,10 +321,22 @@ impl Scene {
             tick: 0,
             rng: Rng::new(11),
             ready: 0.0,
+            look: None,
+            lit: 0,
+            far: FAR,
+            beyond: Kept::new(Vec::new()),
+            open: 1.0,
+            bolt: 0.0,
         }
     }
 
-    pub fn reset(&mut self) {
+    pub fn reset(&mut self, r: &Run) {
+        self.look = r.above().then(|| Look::of(r));
+        self.lit = if r.above() { d3::DAYLIT } else { 0 };
+        self.far = if r.above() { outside::FAR } else { FAR };
+        self.beyond = Kept::new(r.layer.ground.as_ref().map_or(Vec::new(), outside::skirt));
+        self.open = 1.0;
+        self.bolt = 0.0;
         self.hard = (0..CHUNKS).map(|_| Kept::new(Vec::new())).collect();
         self.clear = (0..CHUNKS).map(|_| Kept::new(Vec::new())).collect();
         self.pass = vec![[63; 6]; CHUNKS];
@@ -316,7 +344,7 @@ impl Scene {
         self.later.clear();
         self.missed.clear();
         self.bodies.clear();
-        self.light = Light::new();
+        self.light = if r.above() { Light::under_the_sky() } else { Light::new() };
         self.chips.clear();
         self.puffs.clear();
         self.flashes.clear();
@@ -642,6 +670,26 @@ impl Scene {
                 }
             }
             Cue::Wake(p, k) => self.puff(p + V3::UP * k.kit().h, V3::UP * 6.0, 1.6, 2.0, 0xFF5040, 0.5, art::GLOW),
+            Cue::Bolt(p) => {
+                self.bolt = 1.3;
+                self.flashes.push(Flash { p: p + V3::UP * 6.0, rgb: 0xC0D8FF, power: 16.0, reach: 120.0 });
+                // From the clouds down, not straight.
+                let mut q = p;
+                for _ in 0..26 {
+                    let n = q + V3::UP * 10.0 + self.rng.ball().flat() * 7.0;
+                    for k in 0..6 {
+                        self.puff(q.mix(n, k as f32 / 6.0), V3::ZERO, 1.9, -1.0, 0xE0ECFF, 0.3, art::GLOW);
+                    }
+                    q = n;
+                }
+                self.burst(p, 24, 0xFFE8A0, 70.0, 0.5);
+            }
+            Cue::Stone => {
+                for s in r.stalls.iter().filter(|s| s.kind == StallKind::Waystone) {
+                    self.puff(s.p + V3::UP * 12.0, V3::ZERO, 6.0, 60.0, 0x80F0E0, 0.5, art::RING);
+                    self.burst(s.p + V3::UP * 14.0, 20, 0xF0FFF8, 40.0, 0.4);
+                }
+            }
             Cue::Fizz(p) => self.puff(p, V3::ZERO, 2.0, 7.0, 0xD8D0E0, 0.25, art::GLOW),
             Cue::Tier(_) => self.flashes.push(Flash { p: r.me.mid(), rgb: 0x90D8F0, power: 6.0, reach: 60.0 }),
             Cue::Arc(a, b) => {
@@ -702,13 +750,24 @@ impl Scene {
     /// What something there is multiplied by to be lit as its surroundings are.
     fn shade(&self, p: V3) -> u32 {
         // Never so bright that a lantern on top of it is too much.
-        let c = self.light.on(p, V3::UP) * 1.1 + v3(0.06, 0.06, 0.07);
+        let (l, sky) = self.light.both(p, V3::UP);
+        let c = (l + v3(sky, sky, sky)) * 1.1 + v3(0.06, 0.06, 0.07);
         let most = c.x.max(c.y).max(c.z);
-        colour(c * (0.72 / most.max(0.72)), 255)
+        // Outside the last is how much of it is the sky's.
+        let day = if self.look.is_some() { (sky * 3.3 / (c.x + c.y + c.z)).clamp(0.0, 1.0) * 254.0 + 1.0 } else { 255.0 };
+        colour(c * (0.72 / most.max(0.72)), day as u32)
     }
 
     pub fn draw(&mut self, r: &Run) {
-        let fog = mix(biome(r.depth, r.seed).fog, 0, 0.35);
+        self.look = r.above().then(|| Look::of(r));
+        let (mut fog, mut near) = (mix(biome(r.depth, r.seed).fog, 0, 0.35), 110.0);
+        if let Some(l) = &self.look {
+            // In a hole in the ground it is dark whatever the hour.
+            let o = self.light.both(self.eye, V3::UP).1 / 0.9;
+            self.open += (o.min(1.0) - self.open) * 0.06;
+            fog = outside::hue(v3(0.03, 0.035, 0.05).mix(l.sky[2], self.open.powf(0.6)));
+            (near, self.far) = (l.near, l.far);
+        }
         cls(hex(fog));
         if self.ready < 1.0 {
             return;
@@ -727,37 +786,53 @@ impl Scene {
             let d = r.me.mid() - self.eye;
             (yaw, pitch) = (d.yaw(), d.unit().y.asin());
         }
-        let lens = Mat4::perspective(LENS, W as f32 / H as f32, 0.7, 600.0);
+        let lens = Mat4::perspective(LENS, W as f32 / H as f32, 0.7, if r.above() { 1600.0 } else { 600.0 });
         self.view = lens.then_first(&Mat4::eye(v(self.eye), yaw, pitch));
         self.right = V3::looking(yaw + std::f32::consts::FRAC_PI_2, 0.0);
         self.ahead = V3::looking(yaw, pitch);
         self.up = self.right.cross(self.ahead);
         d3::image(&Image::new(&self.atlas, 32, art::SIDE as i32, art::SIDE as i32), self.atlas_version);
         d3::view(&self.view);
+        let flash = self.bolt;
+        self.bolt *= 0.8;
+        if let Some(l) = &mut self.look {
+            for c in &mut l.sky {
+                *c = c.mix(v3(0.9, 0.93, 1.0), flash.min(0.8));
+            }
+            l.light = l.light.mix(v3(1.2, 1.25, 1.4), flash.min(1.0));
+        }
+        if let Some(l) = &self.look {
+            outside::dome(l, self.eye, self.tick, self.right, self.up);
+            outside::clouds(l, self.eye, self.ahead, self.tick, crate::atlas::world(r.seed));
+        }
         let dim = if r.layer.twist == Twist::Dark { 0x484A58 } else { 0xFFFFFF };
-        d3::ambient(dim, dim);
-        d3::fog(fog, 110.0, FAR);
+        match &self.look {
+            Some(l) => d3::ambient(outside::hue(l.light * 0.84), outside::hue(l.light.mix(l.sky[2], 0.2) * 0.62)),
+            None => d3::ambient(dim, dim),
+        }
+        d3::fog(fog, near, self.far);
         d3::model(&Mat4::IDENTITY);
         self.lights(r);
         let row = |i: usize| v3(self.view.0[i], self.view.0[4 + i], self.view.0[8 + i]);
         let edges = [row(3) + row(0), row(3) - row(0), row(3) + row(1), row(3) - row(1)].map(V3::unit);
-        let (eye, ahead) = (self.eye, self.ahead);
+        let (eye, ahead, far) = (self.eye, self.ahead, self.far);
         let seen = |mid: V3, r: f32| {
             let to = mid - eye;
-            to.dot(ahead) > -r && to.len2() < (FAR + r) * (FAR + r) && edges.iter().all(|e| to.dot(*e) > -r)
+            to.dot(ahead) > -r && to.len2() < (far + r) * (far + r) && edges.iter().all(|e| to.dot(*e) > -r)
         };
         let mut near = self.open_to(eye, &seen);
         self.missed = near.iter().copied().filter(|n| self.due[n.1] == 3).collect();
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
         for &(_, k) in &near {
-            self.hard[k].draw(0);
+            self.hard[k].draw(self.lit);
         }
         for b in &r.site.bodies.list {
             let Some((_, m)) = self.bodies.get(&b.id) else { continue };
             if seen(b.pos, b.radius) {
-                m.draw_at(&[place(&b.rot, b.pos - b.rot.apply(b.com), self.shade(b.pos + V3::UP * 2.0))], 0);
+                m.draw_at(&[place(&b.rot, b.pos - b.rot.apply(b.com), self.shade(b.pos + V3::UP * 2.0))], self.lit);
             }
         }
+        self.beyond.draw(self.lit);
         self.folk(r, &seen);
         self.things(r);
         self.little(r);
@@ -820,7 +895,9 @@ impl Scene {
         let flick = 1.0 + (self.tick as f32 * 0.13).sin() * 0.04 + (self.tick as f32 * 0.31).sin() * 0.03;
         // It hangs back a little, or the nearest wall would be all there is.
         let p = r.head() + (self.eye - r.head()) * 0.45 + V3::UP * 2.0;
-        d3::light(0, v(p), 110.0, 0xFFD8A0, 1.9 * flick);
+        // By day nobody needs it.
+        let dark = self.look.as_ref().map_or(1.0, |l| 1.0 - (l.light.y - 0.2).clamp(0.0, 0.8) / 0.8 * (self.light.both(r.head(), V3::UP).1 / 0.75).min(1.0));
+        d3::light(0, v(p), 110.0, 0xFFD8A0, 1.9 * flick * dark);
         let mut all: Vec<(f32, V3, u32, f32, f32)> = Vec::new();
         let far = |p: V3| (p - self.eye).len();
         for f in &self.flashes {
@@ -877,7 +954,12 @@ impl Scene {
             all.push((far(q.p) - 30.0, q.p, 0xA060FF, 5.0 + (self.tick as f32 * 0.7).sin(), 60.0));
         }
         all.sort_by(|a, b| a.0.total_cmp(&b.0));
-        for i in 1..d3::LIGHTS as usize {
+        let mut most = d3::LIGHTS as usize;
+        if let Some(l) = &self.look {
+            most -= 1;
+            d3::light(most as i32, v(l.sun), 0.0, if l.night > 0.7 { 0xA8C0FF } else { mix(0xFF9850, 0xFFF4DC, (l.sun.y * 1.8).min(1.0)) }, l.power);
+        }
+        for i in 1..most {
             match all.get(i - 1) {
                 Some(l) => d3::light(i as i32, v(l.1), l.4, l.2, l.3),
                 None => d3::light(i as i32, [0.0; 3], 0.0, 0, 0.0),
@@ -916,11 +998,11 @@ impl Scene {
                 let alpha = f.faint();
                 let to = if alpha < 255 { &mut faint } else { &mut places };
                 for (k, (m, at)) in cast.figure.stand(&f.pose()).into_iter().enumerate() {
-                    to[k].push(place(&m, at, rgba & !0xFF | alpha));
+                    to[k].push(place(&m, at, if alpha < 255 { rgba & !0xFF | alpha } else { rgba }));
                 }
             }
             for (k, p) in places.iter().enumerate() {
-                cast.parts[k].draw_at(p, 0);
+                cast.parts[k].draw_at(p, self.lit);
                 cast.parts[k].draw_at(&faint[k], d3::GHOST);
             }
         }
@@ -934,7 +1016,7 @@ impl Scene {
                     cast.parts[k].draw_at(&[place(&m, at, 0x8060C0B0)], d3::GHOST);
                     continue;
                 }
-                cast.parts[k].draw_at(&[place(&m, at, if d.t < 60 && d.t % 8 < 4 { 0xFFA0A0FF } else { 0xE8C890FF })], 0);
+                cast.parts[k].draw_at(&[place(&m, at, if d.t < 60 && d.t % 8 < 4 { 0xFFA0A0FF } else { 0xE8C890FF })], self.lit);
             }
         }
         if matches!(r.phase, Phase::Dead(_)) {
@@ -961,7 +1043,7 @@ impl Scene {
             }
             // And that further out, or it would fill half the view.
             let at = if close { at + V3::looking(r.yaw, r.pitch) * 8.0 + V3::looking(r.yaw + std::f32::consts::FRAC_PI_2, 0.0) * 1.5 - V3::UP * 3.0 } else { at };
-            cast.parts[k].draw_at(&[place(&m, at, rgba)], 0);
+            cast.parts[k].draw_at(&[place(&m, at, rgba)], self.lit);
         }
     }
 
@@ -970,14 +1052,14 @@ impl Scene {
             let rgba = self.shade(*p + V3::UP * 5.0);
             // Its front to the middle of the room, more or less: to whoever comes.
             let m = along(V3::looking((p.x * 0.37).sin() * 0.4, 0.0), 1.0);
-            self.chest.draw_at(&[place(&m, *p, rgba)], 0);
+            self.chest.draw_at(&[place(&m, *p, rgba)], self.lit);
             let (s, c) = (if *open { -1.75f32 } else { 0.0 }).sin_cos();
             let lid = M3([m.0[0], m.0[1] * c - m.0[2] * s, m.0[1] * s + m.0[2] * c]);
-            self.lid.draw_at(&[place(&lid, *p + m.apply(v3(0.0, 4.0, 3.0)), rgba)], 0);
+            self.lid.draw_at(&[place(&lid, *p + m.apply(v3(0.0, 4.0, 3.0)), rgba)], self.lit);
         }
         for s in &r.stalls {
             let rgba = self.shade(s.p + V3::UP * 8.0);
-            self.stalls[s.kind as usize].draw_at(&[place(&along(V3::looking(turned(s.p), 0.0), 1.0), s.p, rgba)], 0);
+            self.stalls[s.kind as usize].draw_at(&[place(&along(V3::looking(turned(s.p), 0.0), 1.0), s.p, rgba)], self.lit);
         }
         self.machines(r);
         let turn = self.tick as f32 * 0.06;
@@ -1009,28 +1091,28 @@ impl Scene {
                 Shell::Borer => {
                     let m = along(s.v.unit(), 1.4);
                     let (sin, cos) = (s.age as f32 * 0.9).sin_cos();
-                    self.borer.draw_at(&[place(&M3([m.0[0] * cos + m.0[1] * sin, m.0[1] * cos - m.0[0] * sin, m.0[2]]), s.p, rgba)], 0);
+                    self.borer.draw_at(&[place(&M3([m.0[0] * cos + m.0[1] * sin, m.0[1] * cos - m.0[0] * sin, m.0[2]]), s.p, rgba)], self.lit);
                 }
                 Shell::Bone => bones.push(place(&along(V3::looking(s.age as f32 * 0.5, 0.3), 1.0), s.p, 0xE8D8FFFF)),
                 _ => {}
             }
         }
-        self.flask.draw_at(&flasks, 0);
+        self.flask.draw_at(&flasks, self.lit);
         if r.hero.class == Class::Flail && !(r.first && r.tricks.ball.way == Swung::Rest) {
-            self.ball.draw_at(&[place(&along(V3::looking(r.tricks.ball.turn, 0.4), if r.tricks.ball.way == Swung::Rest { 0.8 } else { 1.0 }), self.ball_at(r), self.shade(r.me.mid()))], 0);
+            self.ball.draw_at(&[place(&along(V3::looking(r.tricks.ball.turn, 0.4), if r.tricks.ball.way == Swung::Rest { 0.8 } else { 1.0 }), self.ball_at(r), self.shade(r.me.mid()))], self.lit);
         }
         if let Some(l) = &r.tricks.lance {
             // `p` is where its point is.
-            self.lance.draw_at(&[place(&along(l.d, 1.0), l.p - l.d * 5.0, self.shade(l.p - l.d * 8.0))], 0);
+            self.lance.draw_at(&[place(&along(l.d, 1.0), l.p - l.d * 5.0, self.shade(l.p - l.d * 8.0))], self.lit);
         }
-        self.arrow.draw_at(&arrows, 0);
-        self.bomb.draw_at(&bombs, 0);
-        self.bone.draw_at(&bones, 0);
+        self.arrow.draw_at(&arrows, self.lit);
+        self.bomb.draw_at(&bombs, self.lit);
+        self.bone.draw_at(&bones, self.lit);
     }
 
     fn machines(&mut self, r: &Run) {
         let (mut heads, mut rods, mut traps, mut coils, mut slats) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
-        for m in r.machines.iter().filter(|m| !m.broken && (m.p - self.eye).len() < FAR) {
+        for m in r.machines.iter().filter(|m| !m.broken && (m.p - self.eye).len() < self.far) {
             match m.what {
                 Gadget::Press(_) => {
                     let low = m.p.y - HEAD.1 - m.out;
@@ -1061,11 +1143,11 @@ impl Scene {
                 Gadget::Vent | Gadget::Spout(_) => {}
             }
         }
-        self.press.draw_at(&heads, 0);
-        self.rod.draw_at(&rods, 0);
-        self.trap.draw_at(&traps, 0);
-        self.coil.draw_at(&coils, 0);
-        self.slat.draw_at(&slats, 0);
+        self.press.draw_at(&heads, self.lit);
+        self.rod.draw_at(&rods, self.lit);
+        self.trap.draw_at(&traps, self.lit);
+        self.coil.draw_at(&coils, self.lit);
+        self.slat.draw_at(&slats, self.lit);
     }
 
     /// Where the flail's ball is: on its way, or hanging from the hand.
@@ -1102,7 +1184,7 @@ impl Scene {
         for &i in w.gas.iter().skip(self.tick as usize % step).step_by(step) {
             let (m, life) = (w.mat[i as usize], w.aux[i as usize] & 127);
             let p = middle(crate::cells::place(i as usize));
-            if (p - self.eye).len2() > FAR * FAR || (p - self.eye).dot(self.ahead) < 0.0 {
+            if (p - self.eye).len2() > self.far * self.far || (p - self.eye).dot(self.ahead) < 0.0 {
                 continue;
             }
             let h = hash(i as i32, self.tick as i32 / 3, 5);
@@ -1327,6 +1409,11 @@ impl Scene {
             Scene::card(&mut o, q.p, right * k, up * k, art::soft(art::RING), 64.0, 0xA060FFD0);
             Scene::card(&mut o, q.p, right * 6.0, up * 6.0, glow, 64.0, 0x301050FF);
             Scene::card(&mut o, q.p, right * 11.0, up * 11.0, glow, 64.0, 0xC090FF90);
+        }
+        if let Some(l) = &self.look {
+            let mut bits = Vec::new();
+            outside::Fall { look: l, light: &self.light, eye: self.eye, ahead: self.ahead, tick: self.tick }.draw(&mut o, &mut bits);
+            d3::shapes(&d3::CUBE, &bits, d3::UNLIT);
         }
         let mut far: Vec<(f32, &Puff)> = self.puffs.iter().map(|p| ((p.p - self.eye).len2(), p)).collect();
         far.sort_by(|a, b| b.0.total_cmp(&a.0));

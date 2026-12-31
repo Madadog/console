@@ -8,6 +8,7 @@
 //! The yardstick for sizes is RUBBLE, whose rooms are 16 of its players long and
 //! 10 high, with doors of 3: here that is 228, 140 and 42 cells.
 
+use crate::atlas::{biome_at, guard};
 use crate::cells::*;
 use crate::dens::*;
 use crate::foes::{Elite, Kind, FIENDS};
@@ -38,6 +39,12 @@ const DEEP: i32 = 18;
 mod own;
 pub use own::Extra;
 use own::Yard;
+#[path = "lands.rs"]
+mod lands;
+#[path = "marks.rs"]
+mod marks;
+pub use lands::*;
+pub use marks::doorsteps;
 #[path = "rares.rs"]
 mod rares;
 pub use rares::*;
@@ -189,34 +196,6 @@ pub fn den(depth: u32, seed: u32) -> &'static Den {
     Den::of(biome_at(depth, seed), depth, seed)
 }
 
-fn biome_at(depth: u32, seed: u32) -> usize {
-    if depth <= 1 {
-        return 0;
-    }
-    if depth % LAST == 0 {
-        return 9;
-    }
-    // All nine in a row before one comes again.
-    let mut all: Vec<usize> = (0..9).collect();
-    let mut rng = Rng::new(seed as u64 * 977 + (depth / 9) as u64);
-    mix(&mut rng, &mut all);
-    all[(depth % 9) as usize]
-}
-
-/// Who guards the way out of a layer: one of two, but for the last.
-pub fn guard(depth: u32, seed: u32) -> Option<Kind> {
-    let h = hash(depth as i32, 77, seed as i32) >> 5;
-    let of = |v: &[Kind]| Some(v[h as usize % v.len()]);
-    match depth {
-        1 => of(&[Kind::Warden, Kind::Glutton]),
-        3 => of(&[Kind::Queen, Kind::Worm]),
-        5 => of(&[Kind::Smelter, Kind::Engine]),
-        d if d % LAST == 0 => Some(Kind::King),
-        d if d > LAST && d % 2 == 1 => of(&[Kind::Warden, Kind::Glutton, Kind::Queen, Kind::Worm, Kind::Smelter, Kind::Engine]),
-        _ => None,
-    }
-}
-
 #[derive(Clone, Copy, Debug)]
 pub struct Place {
     pub kind: Room,
@@ -263,10 +242,18 @@ pub struct Layer {
     pub boss: Option<(Kind, V3)>,
     /// Knows the ways already.
     pub nav: Nav,
+    /// The lie of the land, if this is one.
+    pub ground: Option<Ground>,
+}
+
+impl Layer {
+    pub fn none() -> Layer {
+        Layer { spawn: V3::ZERO, exit: V3::ZERO, rooms: Vec::new(), ways: Vec::new(), chests: Vec::new(), shrine: None, stalls: Vec::new(), foes: Vec::new(), elites: Vec::new(), loot: Vec::new(), gadgets: Vec::new(), twist: Twist::Plain, boss: None, nav: Nav::default(), ground: None }
+    }
 }
 
 /// Smooth noise in space, 0 to 1.
-fn noise(p: V3, seed: i32) -> f32 {
+pub fn noise(p: V3, seed: i32) -> f32 {
     let c = cell(p);
     let f = p - low(c);
     let s = |t: f32| t * t * (3.0 - 2.0 * t);
@@ -1387,6 +1374,7 @@ pub struct Making {
     perches: Vec<V3>,
     extras: Vec<(Extra, V3)>,
     nav: Nav,
+    ground: Option<Ground>,
     step: usize,
 }
 
@@ -1417,7 +1405,8 @@ const LEARN: usize = PARTS;
 const STEPS: usize = 1 + FILL + ROOMS * THIRDS + 1 + HOLD + ROOMS + 1 + WAKE + POUR + LEARN + 1;
 
 fn part(k: usize, n: usize, of: usize) -> std::ops::Range<usize> {
-    k * of / n..(k + 1) * of / n
+    let at = |k: usize| (k as u64 * of as u64 / n as u64) as usize;
+    at(k)..at(k + 1)
 }
 
 impl Making {
@@ -1426,12 +1415,12 @@ impl Making {
         let mut rng = Rng::new(seed as u64 * 131 + depth as u64);
         let w = Cells::over(rng.next(), old);
         let s = (rng.next() & 0xFFF) as i32;
-        Making { depth, seed, hands: Rng::new(rng.next() as u64), rng, w, patch: Vec::new(), s, r: 0, plan: Plan::default(), prizes: Vec::new(), perches: Vec::new(), extras: Vec::new(), nav: Nav::default(), step: 0 }
+        Making { depth, seed, hands: Rng::new(rng.next() as u64), rng, w, patch: Vec::new(), s, r: 0, plan: Plan::default(), prizes: Vec::new(), perches: Vec::new(), extras: Vec::new(), nav: Nav::default(), ground: None, step: 0 }
     }
 
     /// How far it is, 0 to 1.
     pub fn done(&self) -> f32 {
-        self.step as f32 / STEPS as f32
+        self.step as f32 / if self.depth == 0 { lands::STEPS } else { STEPS } as f32
     }
 
     /// Takes the world back, if this layer isn't wanted after all.
@@ -1441,6 +1430,9 @@ impl Making {
 
     /// Goes on. Gives the layer once it is there.
     pub fn go_on(&mut self) -> Option<(Cells, Layer)> {
+        if self.depth == 0 {
+            return self.go_on_above();
+        }
         let mut k = self.step;
         self.step += 1;
         let mut within = |n: usize| {
@@ -1618,17 +1610,12 @@ impl Making {
             spawn: v3(rooms[start].cx as f32, (FLOORS[1] + 110) as f32, rooms[start].cz as f32),
             exit: v3(pit.cx as f32, pit.f as f32, pit.cz as f32),
             ways: ways.iter().chain(&extra).copied().collect(),
-            chests: Vec::new(),
             shrine: Some(v3((s.cx + WAY + (s.hx - WAY) / 2) as f32, s.f as f32, (s.cz + WAY + (s.hz - WAY) / 2) as f32)),
-            stalls: Vec::new(),
-            foes: Vec::new(),
-            elites: Vec::new(),
-            loot: Vec::new(),
-            gadgets: Vec::new(),
             twist: Twist::of(depth, self.seed),
             boss: guard(depth, self.seed).map(|k| (k, pit.mid() + v3(0.0, 0.5, if k == Kind::Engine { -84.0 } else { -46.0 }))),
             nav: std::mem::take(&mut self.nav),
             rooms,
+            ..Layer::none()
         };
         let rooms = &layer.rooms;
         mix(&mut rng, &mut prizes);
@@ -1659,6 +1646,15 @@ impl Making {
                 Extra::Chest => layer.chests.push(p),
                 Extra::Stall(k) => layer.stalls.push((k, p)),
                 Extra::Gadget(g, d) => layer.gadgets.push((g, p, d)),
+                Extra::Spring | Extra::Tool => {}
+            }
+        }
+        // Its waystone, where one comes in: not right under that, though.
+        for _ in 0..12 {
+            let Some(p) = spot(&w, &mut rng, &rooms[start], 8.0, 24.0) else { break };
+            if (p - layer.spawn).flat().len() > 24.0 {
+                layer.stalls.push((StallKind::Waystone, v3(p.x, p.y.floor(), p.z)));
+                break;
             }
         }
         // An armory and a pedlar on each layer, and one or two of the others.
