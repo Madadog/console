@@ -167,6 +167,8 @@ pub struct Cells {
     held: Vec<u64>,
     /// How many cells moved in the last step.
     pub moved: u32,
+    /// How it was before anything happened, where something did.
+    pub scars: crate::keep::Scars,
 }
 
 impl Grid for Cells {
@@ -180,7 +182,7 @@ impl Cells {
     pub fn none() -> Cells {
         Cells {
             mat: Vec::new(), aux: Vec::new(), awake: Vec::new(), dirty: Vec::new(), changes: Vec::new(), odd: 0, rng: 1, gas: Vec::new(), riches: 0, vein: V3::ZERO,
-            loose: Vec::new(), lit: Vec::new(), own: Vec::new(), held: Vec::new(), moved: 0,
+            loose: Vec::new(), lit: Vec::new(), own: Vec::new(), held: Vec::new(), moved: 0, scars: Default::default(),
         }
     }
 
@@ -208,6 +210,7 @@ impl Cells {
             own: vec![0; CELLS / 64],
             held: vec![0; CELLS / 64],
             moved: 0,
+            scars: Default::default(),
         }
     }
 
@@ -269,6 +272,7 @@ impl Cells {
     /// Changes a cell, whatever was there.
     pub fn put(&mut self, i: usize, m: Mat, life: u8) {
         let was = self.mat[i];
+        self.scars.note(&self.mat, chunk_of(i));
         self.mat[i] = m;
         self.aux[i] = life & 127 | self.odd;
         if firm(was) != firm(m) {
@@ -277,6 +281,7 @@ impl Cells {
             // Grass doesn't outlive the ground it grew on.
             let mut up = i + DY;
             while !firm(m) && up < CELLS && weed(self.mat[up]) {
+                self.scars.note(&self.mat, chunk_of(up));
                 self.mat[up] = AIR;
                 self.stir(up, true);
                 up += DY;
@@ -308,6 +313,8 @@ impl Cells {
 
     fn swap(&mut self, i: usize, j: usize) {
         let seen = !(is(self.mat[i], F_OPEN) && is(self.mat[j], F_OPEN));
+        self.scars.note(&self.mat, chunk_of(i));
+        self.scars.note(&self.mat, chunk_of(j));
         self.mat.swap(i, j);
         self.aux.swap(i, j);
         self.aux[i] = self.aux[i] & 127 | self.odd;

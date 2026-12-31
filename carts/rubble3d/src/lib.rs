@@ -22,6 +22,8 @@ pub mod gen;
 pub mod kinds;
 pub mod ladder;
 pub mod light;
+pub mod keep;
+pub mod squeeze;
 pub mod limp;
 pub mod hang;
 pub mod lords;
@@ -77,6 +79,8 @@ mod tests_wilds;
 mod tests_town;
 #[cfg(test)]
 mod tests_limp;
+#[cfg(test)]
+mod tests_keep;
 
 #[cfg(target_arch = "wasm32")]
 mod cart {

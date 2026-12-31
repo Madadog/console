@@ -1,5 +1,5 @@
-//! What is kept: settings, how deep one has come, and the run at the start of
-//! the layer it is in.
+//! What is kept: settings, how deep one has come, and the run as it was not long
+//! ago.
 
 use crate::arms::*;
 use crate::player::Hero;
@@ -28,11 +28,13 @@ pub struct Kept {
     /// Who was last chosen.
     pub class: u32,
     pub run: Option<(u32, u32, Hero)>,
+    /// The place it is in, as it was left: see `keep.rs`.
+    pub place: Option<Vec<u8>>,
 }
 
 impl Default for Kept {
     fn default() -> Kept {
-        Kept { speed: 1.0, upside: false, music: true, first: false, best: 0, wins: 0, class: 0, run: None }
+        Kept { speed: 1.0, upside: false, music: true, first: false, best: 0, wins: 0, class: 0, run: None, place: None }
     }
 }
 
@@ -86,6 +88,9 @@ impl Kept {
                 c.gone.iter().for_each(|&g| n(g));
             }
             h.town.pack().into_iter().for_each(&mut n);
+            if let Some(p) = self.place.as_ref().filter(|p| p.len() + out.len() <= 64 * 1024) {
+                out.extend(p);
+            }
         }
         out
     }
@@ -95,8 +100,8 @@ impl Kept {
         let plain = b.starts_with(PLAIN);
         let buried = old || plain || b.starts_with(BURIED);
         let quiet = buried || b.starts_with(QUIET);
-        let mut words = b.get(4..).filter(|_| quiet || b.starts_with(MARK))?.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]));
-        let mut n = || words.next();
+        let mut words = b.get(4..).filter(|_| quiet || b.starts_with(MARK))?.chunks_exact(4);
+        let mut n = || words.next().map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]));
         let real = |v: u32| Some(f32::from_bits(v)).filter(|v| v.is_finite());
         let mut k = Kept { speed: real(n()?).unwrap_or(1.0).clamp(0.2, 3.0), ..Kept::default() };
         let flags = n()?;
@@ -168,6 +173,9 @@ impl Kept {
                 h.hp = h.hp.clamp(1.0, h.most());
                 (0..1000).contains(&depth).then_some((seed, depth, h))
             })();
+            // What is left is about the place.
+            let left = words.len() * 4 + words.remainder().len();
+            k.place = Some(b[b.len() - left..].to_vec()).filter(|p| !p.is_empty() && k.run.is_some());
         }
         Some(k)
     }
