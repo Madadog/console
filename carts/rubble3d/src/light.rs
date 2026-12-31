@@ -33,6 +33,11 @@ fn fits(c: [i32; 3]) -> bool {
     (c[0] as u32) < LX as u32 && (c[1] as u32) < LY as u32 && (c[2] as u32) < LZ as u32
 }
 
+fn share(k: u8) -> f32 {
+    let k = k as f32 * (1.0 / 255.0);
+    k * k
+}
+
 /// The box around two others.
 fn join(a: [[i32; 3]; 2], b: [[i32; 3]; 2]) -> [[i32; 3]; 2] {
     [std::array::from_fn(|k| a[0][k].min(b[0][k])), std::array::from_fn(|k| a[1][k].max(b[1][k]))]
@@ -47,27 +52,64 @@ pub fn rgb3(c: u32) -> V3 {
 }
 
 #[derive(Clone, Copy)]
+struct Way {
+    i: u32,
+    /// How far off, along each axis, and by which way.
+    d: [i8; 3],
+    way: u8,
+}
+
+#[derive(Clone, Copy, PartialEq)]
 struct Lamp {
     at: [i32; 3],
     rgb: V3,
 }
 
+/// What a lamp gives to the blocks around it, so that it can be taken away
+/// again: rows of blocks along x, each the number of the first and in the low
+/// bits how many there are, and for every block the root of its share.
+#[derive(Default, PartialEq)]
+struct Glow {
+    rows: Vec<u32>,
+    shares: Vec<u8>,
+}
+const LONG: u32 = 6;
+const _: () = assert!(BLOCKS < 1 << (32 - LONG) && 2 * MOST < 1 << LONG);
+
+struct Lit {
+    lamp: Lamp,
+    reach: i32,
+    on: Glow,
+}
+
 pub struct Light {
     /// Solid cells in each block.
     full: Vec<u8>,
+    /// The light there is, and what of it is shown: that lags behind by as
+    /// little as nobody sees.
+    sum: Vec<V3>,
     now: Vec<V3>,
-    next: Vec<V3>,
-    /// The lamps in each chunk.
-    lamps: Vec<Vec<Lamp>>,
+    /// The lamp in each chunk, and what it was counted with last.
+    lamps: Vec<Option<Lamp>>,
+    lit: Vec<Option<Lit>>,
     seen: Vec<u16>,
     stamp: u16,
-    todo: Vec<Lamp>,
-    busy: bool,
-    /// The blocks that changed, from the lowest to the highest, and those that
-    /// may be lit another way for it.
+    /// Chunks with a lamp to be counted anew.
+    todo: Vec<u32>,
+    waits: Vec<bool>,
+    /// Those that something got in the way of, or out of it.
+    barred: Vec<bool>,
+    /// Blocks through which light goes now and didn't, or the other way round, a
+    /// box for each chunk.
+    turned: Vec<[[i32; 3]; 2]>,
+    /// The box around those for which the sky hasn't been looked at.
     stale: Option<[[i32; 3]; 2]>,
+    rest: u32,
     part: [[i32; 3]; 2],
-    ways: Vec<([i32; 3], i32)>,
+    ways: Vec<Way>,
+    other: Vec<bool>,
+    spare_room: Glow,
+    shares: Vec<u8>,
     /// How open to the sky each block is, if there is one at all, and over each
     /// column the first block above whatever stands there.
     sky: Vec<u8>,
@@ -86,16 +128,23 @@ impl Light {
     pub fn new() -> Light {
         Light {
             full: vec![0; BLOCKS],
+            sum: vec![V3::ZERO; BLOCKS],
             now: vec![V3::ZERO; BLOCKS],
-            next: vec![V3::ZERO; BLOCKS],
-            lamps: vec![Vec::new(); CHUNKS],
+            lamps: vec![None; CHUNKS],
+            lit: (0..CHUNKS).map(|_| None).collect(),
             seen: vec![0; BLOCKS],
             stamp: 0,
             todo: Vec::new(),
-            busy: false,
+            waits: vec![false; CHUNKS],
+            barred: vec![false; CHUNKS],
+            turned: Vec::new(),
             stale: None,
+            rest: 0,
             part: [[0; 3]; 2],
             ways: Vec::new(),
+            other: vec![false; CHUNKS],
+            spare_room: Glow::default(),
+            shares: vec![0; BLOCKS],
             sky: Vec::new(),
             was: Vec::new(),
             tops: Vec::new(),
@@ -235,134 +284,270 @@ impl Light {
             }
         }
         // Those that are close are taken together: a pool of lava has many.
+        let mut lamp = lamps.first().copied();
         if lamps.len() > 1 {
             let n = lamps.len() as i32;
             let mid: [i32; 3] = std::array::from_fn(|k| lamps.iter().map(|l| l.at[k]).sum::<i32>() / n);
             let rgb = lamps.iter().fold(V3::ZERO, |s, l| s + l.rgb * 0.8).at_most(1.6);
             let off = |l: &Lamp| (0..3).map(|k| (l.at[k] - mid[k]).abs()).sum::<i32>();
             let at = lamps.iter().min_by_key(|l| off(l)).map_or(mid, |l| l.at);
-            lamps = vec![Lamp { at, rgb }];
+            lamp = Some(Lamp { at, rgb });
         }
-        let sum = |l: &Vec<Lamp>| l.iter().map(|l| l.rgb.x + l.rgb.z).sum::<f32>();
-        if lamps.len() != self.lamps[k].len() || (sum(&lamps) - sum(&self.lamps[k])).abs() > 0.25 {
-            let all = at.map(|v| v / 4);
-            far = Some([all, all.map(|v| v + 3)]);
+        let strong = |l: &Option<Lamp>| l.map_or(0.0, |l| l.rgb.x + l.rgb.z);
+        let was = self.lamps[k];
+        // Flames flicker, and lava runs to and fro: that alone is no other light.
+        if let (Some(l), Some(o)) = (&mut lamp, was) {
+            if (0..3).map(|k| (l.at[k] - o.at[k]).abs()).sum::<i32>() <= 2 && self.full[block(o.at)] <= SHUT {
+                l.at = o.at;
+            }
         }
-        self.lamps[k] = lamps;
+        if lamp.is_some() != was.is_some() || lamp.zip(was).is_some_and(|(l, o)| l.at != o.at) || (strong(&lamp) - strong(&was)).abs() > 0.25 {
+            self.lamps[k] = lamp;
+            self.again(k);
+        }
         if let Some(f) = far {
-            self.stale = Some(self.stale.map_or(f, |s| join(s, f)));
+            self.turned.push(f);
+            if !self.sky.is_empty() {
+                self.stale = Some(self.stale.map_or(f, |s| join(s, f)));
+            }
+        }
+    }
+
+    fn again(&mut self, k: usize) {
+        if !std::mem::replace(&mut self.waits[k], true) {
+            self.todo.push(k as u32);
         }
     }
 
     /// Whether there is nothing left to work out.
     pub fn settled(&self) -> bool {
-        !self.busy && self.stale.is_none()
+        self.todo.is_empty() && self.turned.is_empty() && self.stale.is_none()
     }
 
-    /// Works on, for so many lamps of the usual size. Once all are done, says which chunks have
+    /// Works on, for so many lamps of the usual size. Says which chunks have
     /// another light than before.
     pub fn work(&mut self, lamps: usize) -> Vec<usize> {
-        if !self.busy {
-            let Some(s) = self.stale.take() else { return Vec::new() };
-            self.busy = true;
-            // Only as far as light goes from there, and only what shines so far.
-            let most = [LX, LY, LZ].map(|v| v as i32 - 1);
-            self.part = [s[0].map(|v| (v - MOST).max(0)), std::array::from_fn(|k| (s[1][k] + MOST).min(most[k]))];
-            let part = self.part;
-            let near = |l: &&Lamp| (0..3).all(|k| l.at[k] + reach(l) >= part[0][k] && l.at[k] - reach(l) <= part[1][k]);
-            self.todo = self.lamps.iter().flatten().filter(near).copied().collect();
-            for y in part[0][1]..=part[1][1] {
-                for z in part[0][2]..=part[1][2] {
-                    self.next[block([part[0][0], y, z])..=block([part[1][0], y, z])].fill(V3::ZERO);
-                }
-            }
-            if !self.sky.is_empty() {
-                self.was.clear();
-                self.was.extend_from_slice(&self.sky);
-                self.look_up();
-            }
-            return Vec::new();
-        }
-        if !self.todo.is_empty() {
-            // Those that reach far count for more, as they take longer.
-            let mut left = lamps as f32;
-            while left > 0.0 {
-                let Some(l) = self.todo.pop() else { break };
-                left -= (reach(&l) as f32 / REACH as f32).powi(3);
-                self.spread(l);
-            }
-            return Vec::new();
-        }
-        self.busy = false;
-        let mut other = vec![false; CHUNKS];
-        let part = self.part.map(|c| c.map(|v| v as usize));
-        for y in part[0][1]..=part[1][1] {
-            for z in part[0][2]..=part[1][2] {
-                let row = (y * LZ + z) * LX;
-                let row = row + part[0][0]..row + part[1][0] + 1;
-                for (x, (now, next)) in self.now[row.clone()].iter_mut().zip(&self.next[row]).enumerate() {
-                    // What is too little to see stays, or it would add up unseen.
-                    let i = (y * LZ + z) * LX + part[0][0] + x;
-                    let same = self.sky.is_empty() || self.sky[i] == self.was[i];
-                    if same && (now.x - next.x).abs() <= 0.035 && (now.y - next.y).abs() <= 0.035 && (now.z - next.z).abs() <= 0.035 {
-                        continue;
-                    }
-                    *now = *next;
-                    let x = x + part[0][0];
-                    // A block lights what is next to it as well.
-                    for (x, y, z) in [(x, y, z), (x.saturating_sub(1), y, z), (x + 1, y, z), (x, y.saturating_sub(1), z), (x, y + 1, z), (x, y, z.saturating_sub(1)), (x, y, z + 1)] {
-                        if x < LX && y < LY && z < LZ {
-                            other[(y / 4 * CZ + z / 4) * CX + x / 4] = true;
-                        }
-                    }
+        self.rest = self.rest.saturating_sub(1);
+        let mut any = false;
+        if !self.turned.is_empty() {
+            let turned = std::mem::take(&mut self.turned);
+            // While a world is made that's nearly all of it.
+            let all = turned.len() > 400;
+            for k in 0..CHUNKS {
+                let Some(l) = self.lamps[k] else { continue };
+                let r = reach(&l);
+                if all || turned.iter().any(|b| (0..3).all(|k| l.at[k] + r >= b[0][k] && l.at[k] - r <= b[1][k])) {
+                    self.barred[k] = true;
+                    self.again(k);
                 }
             }
         }
-        (0..CHUNKS).filter(|&k| other[k]).collect()
+        if self.rest == 0 {
+            if let Some(s) = self.stale.take() {
+                self.look_at_the_sky(s);
+                self.rest = 6;
+                any = true;
+            }
+        }
+        let mut left = lamps as f32;
+        while left > 0.0 && !self.todo.is_empty() {
+            // Whoever waits longest comes first.
+            let k = self.todo.remove(0) as usize;
+            self.waits[k] = false;
+            left -= self.count(k);
+            any = true;
+        }
+        if !any {
+            return Vec::new();
+        }
+        let all = (0..CHUNKS).filter(|&k| self.other[k]).collect();
+        self.other.fill(false);
+        all
     }
 
-    fn spread(&mut self, l: Lamp) {
+    fn look_at_the_sky(&mut self, s: [[i32; 3]; 2]) {
+        // Only as far as light goes from there.
+        let most = [LX, LY, LZ].map(|v| v as i32 - 1);
+        self.part = [s[0].map(|v| (v - MOST).max(0)), std::array::from_fn(|k| (s[1][k] + MOST).min(most[k]))];
+        let [lo, hi] = self.part;
+        let rows = |y: i32, z: i32| block([lo[0], y, z])..block([hi[0], y, z]) + 1;
+        self.was.clear();
+        for y in lo[1]..=hi[1] {
+            for z in lo[2]..=hi[2] {
+                self.was.extend_from_slice(&self.sky[rows(y, z)]);
+            }
+        }
+        self.look_up();
+        let mut n = 0;
+        for y in lo[1]..=hi[1] {
+            for z in lo[2]..=hi[2] {
+                for i in rows(y, z) {
+                    if self.sky[i] != self.was[n] {
+                        self.now[i] = self.sum[i];
+                        Light::shows(&mut self.other, i);
+                    }
+                    n += 1;
+                }
+            }
+        }
+    }
+
+    /// A block looks different, and lights what is next to it as well.
+    fn shows(other: &mut [bool], i: usize) {
+        let (x, z, y) = (i % LX, i / LX % LZ, i / (LX * LZ));
+        let k = (y / 4 * CZ + z / 4) * CX + x / 4;
+        other[k] = true;
+        if x % 4 == 0 && x > 0 { other[k - 1] = true }
+        if x % 4 == 3 && x + 1 < LX { other[k + 1] = true }
+        if z % 4 == 0 && z > 0 { other[k - CX] = true }
+        if z % 4 == 3 && z + 1 < LZ { other[k + CX] = true }
+        if y % 4 == 0 && y > 0 { other[k - CX * CZ] = true }
+        if y % 4 == 3 && y + 1 < LY { other[k + CX * CZ] = true }
+    }
+
+    /// Counts a chunk's lamp anew. Says what that took, in lamps of the usual
+    /// size.
+    fn count(&mut self, k: usize) -> f32 {
+        let old = self.lit[k].take();
+        let Some(l) = self.lamps[k] else {
+            let Some(o) = old else { return 0.01 };
+            self.give(&o.on, o.lamp.rgb * -1.0);
+            return 0.1;
+        };
+        let barred = std::mem::take(&mut self.barred[k]);
+        let old = match old {
+            // Brighter or darker, and all else as it was.
+            Some(mut o) if !barred && o.lamp.at == l.at && (o.reach - reach(&l)).abs() <= 2 => {
+                self.give(&o.on, l.rgb - o.lamp.rgb);
+                o.lamp = l;
+                self.lit[k] = Some(o);
+                return 0.12;
+            }
+            old => old,
+        };
+        let mut on = std::mem::take(&mut self.spare_room);
+        on.rows.clear();
+        on.shares.clear();
+        self.spread(l, &mut on);
+        match old {
+            // Where nothing got in the way, there is little to do.
+            Some(o) if o.on == on => self.give(&on, l.rgb - o.lamp.rgb),
+            Some(o) => {
+                self.take_away(&o.on, o.lamp.rgb);
+                self.give(&on, l.rgb);
+                // What it gave and gives no more.
+                self.give(&o.on, V3::ZERO);
+            }
+            None => self.give(&on, l.rgb),
+        }
+        self.lit[k] = Some(Lit { lamp: l, reach: reach(&l), on: Glow { rows: on.rows.as_slice().to_vec(), shares: on.shares.as_slice().to_vec() } });
+        self.spare_room = on;
+        (reach(&l) as f32 / REACH as f32).powi(3)
+    }
+
+    fn take_away(&mut self, on: &Glow, rgb: V3) {
+        let mut n = 0;
+        for &r in &on.rows {
+            let (i, long) = ((r >> LONG) as usize, (r & ((1 << LONG) - 1)) as usize);
+            for (s, &k) in self.sum[i..i + long].iter_mut().zip(&on.shares[n..]) {
+                *s -= rgb * share(k);
+            }
+            n += long;
+        }
+    }
+
+    /// Adds that light, and shows what can be told from before.
+    fn give(&mut self, on: &Glow, rgb: V3) {
+        let mut n = 0;
+        for &r in &on.rows {
+            let (i, long) = ((r >> LONG) as usize, (r & ((1 << LONG) - 1)) as usize);
+            for (at, &k) in (i..i + long).zip(&on.shares[n..]) {
+                let s = self.sum[at] + rgb * share(k);
+                self.sum[at] = s;
+                let o = self.now[at];
+                if (o.x - s.x).abs().max((o.y - s.y).abs()).max((o.z - s.z).abs()) > 0.035 {
+                    self.now[at] = s;
+                    Light::shows(&mut self.other, at);
+                }
+            }
+            n += long;
+        }
+    }
+
+    /// Which blocks a lamp gets to, and how much of it.
+    fn spread(&mut self, l: Lamp, on: &mut Glow) {
         self.stamp = self.stamp.wrapping_add(1);
         if self.stamp == 0 {
             self.seen.fill(0);
             self.stamp = 1;
         }
         let reach = reach(&l) as f32;
-        let part = self.part;
+        let lo = l.at.map(|v| -v.min(100));
+        let hi: [i32; 3] = std::array::from_fn(|k| ([LX, LY, LZ][k] as i32 - 1 - l.at[k]).min(100));
+        let mut most = [(0, 0); 3];
         let mut ways = std::mem::take(&mut self.ways);
         ways.clear();
-        ways.push((l.at, 0));
+        ways.push(Way { i: block(l.at) as u32, d: [0; 3], way: 0 });
         self.seen[block(l.at)] = self.stamp;
         let mut k = 0;
         while k < ways.len() {
-            let (c, way) = ways[k];
+            let Way { i, d, way } = ways[k];
             k += 1;
-            let d = [c[0] - l.at[0], c[1] - l.at[1], c[2] - l.at[2]];
-            let straight = ((d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) as f32).sqrt();
-            let least = (d[0].abs() + d[1].abs() + d[2].abs()).max(1);
-            let round = (way.max(1) as f32 / least as f32).powi(2);
-            let far = straight * round / reach;
+            let e = d.map(|v| v as i32);
+            let straight = ((e[0] * e[0] + e[1] * e[1] + e[2] * e[2]) as f32).sqrt();
+            let least = (e[0].abs() + e[1].abs() + e[2].abs()).max(1);
+            let round = way.max(1) as f32 / least as f32;
+            let far = straight * round * round / reach;
             if far >= 1.0 {
                 continue;
             }
-            let i = block(c);
-            if (0..3).all(|k| (part[0][k]..=part[1][k]).contains(&c[k])) {
-                self.next[i] += l.rgb * ((1.0 - far) * (1.0 - far));
+            self.shares[i as usize] = ((1.0 - far) * 255.0) as u8;
+            for k in 0..3 {
+                most[k] = (most[k].0.min(e[k]), most[k].1.max(e[k]));
             }
-            if self.full[i] > SHUT && way > 0 {
+            if way == 255 {
                 continue;
             }
-            for s in SIDES {
-                let n = [c[0] + s[0], c[1] + s[1], c[2] + s[2]];
-                if fits(n) && self.seen[block(n)] != self.stamp {
-                    self.seen[block(n)] = self.stamp;
-                    if self.full[block(n)] <= SHUT {
-                        ways.push((n, way + 1));
+            let at = i as usize;
+            let mut go = |n: usize, d: [i8; 3]| {
+                let seen = &mut self.seen[n];
+                if *seen != self.stamp {
+                    *seen = self.stamp;
+                    if self.full[n] <= SHUT {
+                        ways.push(Way { i: n as u32, d, way: way + 1 });
                     }
                 }
-            }
+            };
+            let [x, y, z] = d;
+            if e[0] < hi[0] { go(at + 1, [x + 1, y, z]) }
+            if e[0] > lo[0] { go(at - 1, [x - 1, y, z]) }
+            if e[1] < hi[1] { go(at + LX * LZ, [x, y + 1, z]) }
+            if e[1] > lo[1] { go(at - LX * LZ, [x, y - 1, z]) }
+            if e[2] < hi[2] { go(at + LX, [x, y, z + 1]) }
+            if e[2] > lo[2] { go(at - LX, [x, y, z - 1]) }
         }
         self.ways = ways;
+        // Put in order, and in less room.
+        let from = |y: i32, z: i32| block([l.at[0] + most[0].0, l.at[1] + y, l.at[2] + z]);
+        let long = (most[0].1 - most[0].0 + 1) as usize;
+        for y in most[1].0..=most[1].1 {
+            for z in most[2].0..=most[2].1 {
+                let i = from(y, z);
+                let row = &mut self.shares[i..i + long];
+                let mut x = 0;
+                while x < long {
+                    if row[x] == 0 {
+                        x += 1;
+                        continue;
+                    }
+                    let n = row[x..].iter().position(|&k| k == 0).unwrap_or(long - x);
+                    on.rows.push(((i + x) as u32) << LONG | n as u32);
+                    on.shares.extend_from_slice(&row[x..x + n]);
+                    x += n;
+                }
+                row.fill(0);
+            }
+        }
     }
 
     /// The light on something at `p` that faces `n`: what there is always, and

@@ -192,6 +192,53 @@ fn everybody_stands_and_comes_apart() {
     assert!(r.site.bodies.list.len() > 30, "{}", r.site.bodies.list.len());
 }
 
+/// Lamps that come, go and are walled in are put right one by one: that has to
+/// come to what counting all of them would.
+#[test]
+fn light_that_changes_is_right_in_the_end() {
+    let mut w = Cells::new(5);
+    let put = |w: &mut Cells, l: &mut Light, lo: Cell, hi: Cell, m: Mat| {
+        for y in lo[1]..=hi[1] {
+            for z in lo[2]..=hi[2] {
+                for x in lo[0]..=hi[0] {
+                    w.set([x, y, z], m);
+                }
+            }
+        }
+        for k in 0..CHUNKS {
+            if std::mem::take(&mut w.dirty[k]) {
+                l.look(w, k);
+            }
+        }
+        l.work(1);
+    };
+    let mut l = Light::new();
+    put(&mut w, &mut l, [80, 80, 80], [200, 84, 200], STONE);
+    put(&mut w, &mut l, [120, 90, 120], [123, 93, 123], TORCH);
+    put(&mut w, &mut l, [160, 90, 130], [163, 93, 133], TORCH);
+    put(&mut w, &mut l, [138, 85, 100], [145, 110, 170], STONE);
+    put(&mut w, &mut l, [120, 90, 120], [123, 92, 123], AIR);
+    put(&mut w, &mut l, [100, 90, 150], [103, 93, 153], LAVA);
+    put(&mut w, &mut l, [138, 88, 128], [145, 98, 138], AIR);
+    while !l.settled() {
+        l.work(3);
+    }
+    let mut new = Light::new();
+    (0..CHUNKS).for_each(|k| new.look(&w, k));
+    while !new.settled() {
+        new.work(3);
+    }
+    let mut most = 0.0f32;
+    for k in 0..4000 {
+        let p = v3(90.0 + (k % 20) as f32 * 5.0, 87.0 + (k / 400) as f32 * 4.0, 90.0 + (k / 20 % 20) as f32 * 5.0);
+        let (a, b) = (l.on(p, V3::UP), new.on(p, V3::UP));
+        most = most.max((a - b).len());
+        // A lamp that is a little brighter than it was isn't counted again.
+        assert!((a - b).len() < 0.06 + b.len() * 0.08, "{p:?}: {a:?} instead of {b:?}");
+    }
+    println!("off by {most} at most");
+}
+
 #[test]
 fn light_falls_off() {
     let mut w = plain();

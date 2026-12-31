@@ -412,7 +412,7 @@ impl Scene {
                     part(n, 20).for_each(|k| self.light.look(w, k));
                 }
                 20..=29 => {
-                    self.light.work(24);
+                    self.light.work(20);
                     if !self.light.settled() {
                         self.ready = (self.ready + 0.01).min(0.28);
                         return false;
@@ -452,7 +452,7 @@ impl Scene {
                 self.due[k] = 2;
             }
         }
-        for k in self.light.work(10) {
+        for k in self.light.work(3) {
             self.due[k] = self.due[k].max(1);
         }
         let eye = self.eye;

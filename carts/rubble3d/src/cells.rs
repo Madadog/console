@@ -26,6 +26,13 @@ pub const CHUNKS: usize = CX * CY * CZ;
 
 /// Steps for which a chunk is looked at after something moved in it.
 const AWAKE: u8 = 24;
+/// The mark of a row in which there is only gas that stays: looked at in every
+/// fourth step.
+const HAZE: u8 = 128;
+/// Cells in a row, and steps from one row to the next.
+const ROW: usize = 16;
+const RY: usize = DY / ROW;
+const RZ: usize = DZ / ROW;
 /// What hangs together with more cells than this is held by the world.
 const HELD: usize = 26_000;
 /// How far a liquid looks for a way down.
@@ -146,12 +153,16 @@ pub struct Cells {
     /// How long it still burns or drifts, in seven bits. The highest one says
     /// in which kind of step it last moved.
     pub aux: Vec<u8>,
+    /// For how many more steps each chunk is looked at, and in there each row of
+    /// 16 cells along x: in a lake most of them lie still.
     awake: Vec<u8>,
+    rows: Vec<u8>,
     /// Chunks that look different from when they were last drawn.
     pub dirty: Vec<bool>,
     /// Counts what became of the solids in each chunk, for the way on foot.
     pub changes: Vec<u32>,
     odd: u8,
+    beat: usize,
     pub rng: u32,
     /// Flames, smoke and steam, after each step.
     pub gas: Vec<u32>,
@@ -189,7 +200,7 @@ impl Cells {
     /// No world at all, to stand in for one.
     pub fn none() -> Cells {
         Cells {
-            mat: Vec::new(), aux: Vec::new(), awake: Vec::new(), dirty: Vec::new(), changes: Vec::new(), odd: 0, rng: 1, gas: Vec::new(), riches: 0, vein: V3::ZERO,
+            mat: Vec::new(), aux: Vec::new(), awake: Vec::new(), rows: Vec::new(), dirty: Vec::new(), changes: Vec::new(), odd: 0, beat: 0, rng: 1, gas: Vec::new(), riches: 0, vein: V3::ZERO,
             loose: Vec::new(), lit: Vec::new(), own: Vec::new(), held: Vec::new(), moved: 0, scars: Default::default(),
         }
     }
@@ -206,9 +217,11 @@ impl Cells {
             mat,
             aux,
             awake: vec![0; CHUNKS],
+            rows: vec![0; CELLS / ROW],
             dirty: vec![true; CHUNKS],
             changes: vec![0; CHUNKS],
             odd: 0,
+            beat: 0,
             rng: seed | 1,
             gas: Vec::new(),
             riches: 0,
@@ -238,12 +251,35 @@ impl Cells {
             self.dirty[k] |= seen;
         };
         near(k);
+        if !seen {
+            // Air for smoke, or one gas for another: that's nobody else's way.
+            self.rows[i / ROW] = AWAKE;
+            return;
+        }
         if x == 0 && k % CX > 0 { near(k - 1) }
         if x == 15 && k % CX < CX - 1 { near(k + 1) }
         if z == 0 && k / CX % CZ > 0 { near(k - CX) }
         if z == 15 && k / CX % CZ < CZ - 1 { near(k + CX) }
         if y == 0 && k >= CX * CZ { near(k - CX * CZ) }
-        if y == 15 && k + CX * CZ < CHUNKS { near(k + CX * CZ) }
+        if y >= 14 && k + CX * CZ < CHUNKS { near(k + CX * CZ) }
+        // Whoever stands on it, next to it or slid past it may go on from here.
+        let r = i / ROW;
+        let mut wake = |r: usize| if let Some(t) = self.rows.get_mut(r) { *t = AWAKE };
+        for r in [r.wrapping_sub(RY), r, r + RY, r + 2 * RY] {
+            wake(r);
+            if x == 0 { wake(r.wrapping_sub(1)) }
+            if x == 15 { wake(r + 1) }
+        }
+        for r in [r, r + RY, r + 2 * RY] {
+            wake(r.wrapping_sub(RZ));
+            wake(r + RZ);
+        }
+    }
+
+    /// The row of `i` goes on being looked at.
+    fn keep(&mut self, i: usize) {
+        self.awake[chunk_of(i)] = AWAKE;
+        self.rows[i / ROW] = AWAKE;
     }
 
     /// After cells were written without a word: wakes those that may move.
@@ -271,6 +307,7 @@ impl Cells {
                     };
                     if some.iter().enumerate().any(moves) {
                         self.awake[(y / 16 * CZ + z / 16) * CX + x] = AWAKE;
+                        self.rows[row / ROW + x] = AWAKE;
                     }
                 }
             }
@@ -360,8 +397,13 @@ impl Cells {
             self.aux[i as usize] = life;
         }
         self.awake.clone_from(&c.awake);
+        self.rows.fill(0);
+        for k in (0..CHUNKS).filter(|&k| c.awake[k] > 0) {
+            let base = index(chunk_at(k)) / ROW;
+            (0..256).for_each(|n| self.rows[base + n / 16 * RY + n % 16 * RZ] = AWAKE);
+        }
         self.changes.clone_from(&c.changes);
-        (self.odd, self.rng, self.riches, self.vein, self.moved) = (0, c.rng, 0, V3::ZERO, 0);
+        (self.odd, self.beat, self.rng, self.riches, self.vein, self.moved) = (0, 0, c.rng, 0, V3::ZERO, 0);
         self.gas.clear();
         self.loose.clear();
         self.lit.clear();
@@ -371,6 +413,7 @@ impl Cells {
     /// One step of everything that moves.
     pub fn step(&mut self) {
         self.odd ^= 128;
+        self.beat += 1;
         self.gas.clear();
         self.moved = 0;
         for k in 0..CHUNKS {
@@ -379,29 +422,50 @@ impl Cells {
             }
             self.awake[k] -= 1;
             let flip = self.roll();
-            let base = index(chunk_at(k));
+            let base = index(chunk_at(k)) / ROW;
+            let (x, z) = (k % CX, k / CX % CZ);
+            let edge = x == 0 || x == CX - 1 || z == 0 || z == CZ - 1;
             for y in 0..16 {
                 for z in 0..16 {
                     let z = if flip & 1 != 0 { 15 - z } else { z };
-                    let row = base + y * DY + z * DZ;
+                    let row = base + y * RY + z * RZ;
+                    let t = self.rows[row];
+                    if t == 0 || t & HAZE != 0 && (y * 7 + z + self.beat) % 4 != 0 {
+                        continue;
+                    }
+                    self.rows[row] = 0;
+                    let (at, row) = (row, row * ROW);
+                    let mut sort = 0;
                     for x in 0..16 {
                         let i = row + if flip & 2 != 0 { 15 - x } else { x };
                         let m = self.mat[i];
                         if FACTS[m as usize] & F_ACTIVE != 0 && self.aux[i] & 128 != self.odd {
-                            self.act(i, m);
+                            sort |= match m {
+                                METHANE => 1,
+                                ACID | LAVA | QUICKSAND => 2,
+                                _ => 4,
+                            };
+                            self.act(i, m, edge);
                         }
                     }
+                    // What can go nowhere from where it lies finds that out in a
+                    // few steps, but for the slow ones. Something may have moved
+                    // here while it was looked at.
+                    self.rows[at] = match sort {
+                        1 => AWAKE | HAZE,
+                        _ => self.rows[at].max(t.saturating_sub(if sort & 2 != 0 { 1 } else { 2 })),
+                    };
                 }
             }
         }
     }
 
-    fn act(&mut self, i: usize, m: Mat) {
+    fn act(&mut self, i: usize, m: Mat, edge: bool) {
         if i < DY {
             // Out through the bottom of the world.
             return self.put(i, AIR, 0);
         }
-        if rim(i) {
+        if edge && rim(i) {
             // The cell next to it is on the far side of the world. Under the
             // open sky, where no wall runs along here, all this may do is fall.
             if is(m, F_GAS) || matches!(m, FIRE | EMBER) {
@@ -430,9 +494,9 @@ impl Cells {
             METHANE => {
                 let r = self.roll();
                 self.gas.push(i as u32);
-                self.awake[chunk_of(i)] = AWAKE;
-                if r & 31 == 0 {
-                    self.rise(i, r >> 5 | 1);
+                self.keep(i);
+                if r & 7 == 0 {
+                    self.rise(i, r >> 3 | 1);
                 }
             }
             QUICKSAND => {
@@ -482,11 +546,18 @@ impl Cells {
             return self.swap(i, under);
         }
         let r = self.roll() as usize;
+        let mut shut = true;
         for k in 0..4 {
             let n = i.wrapping_add(LEVEL[(r + k) & 3]);
-            if self.passes(n) && self.passes(n - DY) {
-                return self.swap(i, n - DY);
+            if self.passes(n) {
+                if self.passes(n - DY) {
+                    return self.swap(i, n - DY);
+                }
+                shut = false;
             }
+        }
+        if shut {
+            return;
         }
         // Under others of its kind it is pressed outwards; on top it goes where
         // there is a way down, if one is near.
@@ -609,7 +680,7 @@ impl Cells {
         }
         self.aux[i] = life - 1 | self.odd;
         self.gas.push(i as u32);
-        self.awake[chunk_of(i)] = AWAKE;
+        self.keep(i);
         self.rise(i, r >> 18);
     }
 
@@ -635,14 +706,14 @@ impl Cells {
         }
         self.aux[i] = life - (r & 1) as u8 | self.odd;
         self.gas.push(i as u32);
-        self.awake[chunk_of(i)] = AWAKE;
+        self.keep(i);
         self.rise(i, r >> 4);
     }
 
     fn ember(&mut self, i: usize) {
         let life = self.aux[i] & 127;
         let r = self.roll();
-        self.awake[chunk_of(i)] = AWAKE;
+        self.keep(i);
         let n = i.wrapping_add(AROUND[(r % 6) as usize]);
         if n < CELLS {
             let o = self.mat[n];
