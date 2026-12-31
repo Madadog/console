@@ -90,10 +90,26 @@ pub enum Cue {
     Not,
 }
 
-/// A place where something comes down soon.
+/// What is about to happen somewhere.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Portent {
+    /// A lump of the ceiling comes down.
+    Fall,
+    /// The ground jumps.
+    Jolt,
+    /// A block of iron comes down.
+    Press,
+    /// It goes off.
+    Burst,
+    /// Only shows where.
+    Mark,
+}
+
+/// A place where something happens soon.
 pub struct Omen {
     pub p: V3,
     pub t: u32,
+    pub what: Portent,
 }
 
 pub struct Run {
@@ -138,6 +154,17 @@ pub struct Run {
     /// Ticks for which the world holds its breath after a good hit.
     pub pause: u32,
     pub sealed: bool,
+    /// How much of a blow gets through to the worm by way of a piece of it.
+    pub(crate) through: Option<f32>,
+    /// Where the worm's head has been, and how fast.
+    pub trail: std::collections::VecDeque<(V3, V3)>,
+    /// Whoever is hurt and could be healed, and who heals: where, not whom, and
+    /// what share.
+    pub(crate) hurting: Vec<(V3, u32)>,
+    pub(crate) mends: Vec<(V3, u32, f32)>,
+    /// How many were raised or hatched by somebody.
+    pub(crate) places_raised: usize,
+    pub(crate) places_brood: usize,
 }
 
 /// How much more health foes have at a depth, and how much harder they hit.
@@ -206,9 +233,27 @@ impl Run {
             winding: 0,
             pause: 0,
             layer,
+            through: None,
+            trail: Default::default(),
+            hurting: Vec::new(),
+            mends: Vec::new(),
+            places_raised: 0,
+            places_brood: 0,
         };
+        let (great, elite) = odds(depth);
+        let mut luck = Rng::new(seed as u64 * 31 + depth as u64 * 7 + 5);
         for (k, p) in r.layer.foes.clone() {
             r.spawn(k, p);
+            let (roll, mark) = (luck.f() * 100.0, luck.pick(&ELITES));
+            let f = r.fresh.last_mut().unwrap();
+            if roll < great * 0.6 && k.great().is_some() {
+                let big = kit_of(k, true);
+                if r.site.w.free(p - v3(big.r, -0.1, big.r), p + v3(big.r, big.h, big.r)) {
+                    f.grow();
+                }
+            } else if roll > 100.0 - elite {
+                f.set_apart(mark);
+            }
         }
         if let Some((k, p)) = r.layer.boss {
             r.spawn(k, p);
@@ -222,6 +267,12 @@ impl Run {
         self.next_id += 1;
         let yaw = self.rng.between(-3.1, 3.1);
         self.fresh.push(Foe::new(k, p, yaw, id, self.depth));
+        if k == Kind::Worm {
+            for n in 0..crate::lords::PIECES {
+                self.spawn(Kind::Link, p);
+                self.fresh.last_mut().unwrap().tally = n;
+            }
+        }
     }
 
     pub fn head(&self) -> V3 {
@@ -269,7 +320,7 @@ impl Run {
         let mut who = None;
         for f in &self.foes {
             if let Some(t) = f.a.ray(from, d, 0.8) {
-                if t < far && f.hp > 0.0 {
+                if t < far && f.hp > 0.0 && !f.hidden() {
                     far = t;
                     who = Some(f.id);
                 }
@@ -325,6 +376,7 @@ impl Run {
             let p = self.prey().0;
             self.nav.flood(&self.site.w, p, 64);
         }
+        self.trails();
         self.foes_act();
         self.shots_fly();
         self.gather(i);
@@ -469,11 +521,48 @@ impl Run {
         self.omens.retain_mut(|o| {
             o.t -= 1;
             if o.t == 0 {
-                due.push(o.p);
+                due.push((o.p, o.what));
             }
             o.t > 0
         });
-        for p in due {
+        for (p, what) in due {
+            match what {
+                Portent::Mark => continue,
+                Portent::Burst => {
+                    self.site.boom(p, 17.0, 16.0 * sting(self.depth), false, 1);
+                    continue;
+                }
+                Portent::Jolt => {
+                    self.cue(Cue::Burst(p + V3::UP * 2.0, 6.0, 0xA89880));
+                    self.site.knock(p, 7.0);
+                    self.site.shove(p, 8.0, V3::UP * 60.0, false);
+                    let d = self.me.p - p;
+                    if self.me.ground && d.flat().len() < 9.0 && d.y.abs() < 7.0 && self.hurt(7.0 * sting(self.depth), Some(p), "A TREMOR") {
+                        self.me.v.y = 48.0;
+                    }
+                    continue;
+                }
+                Portent::Press => {
+                    let Some(h) = self.site.w.cast(p + V3::UP * 4.0, V3::UP, 200.0) else { continue };
+                    let mut cells = Vec::new();
+                    for y in 0..9i16 {
+                        for z in 0..15i16 {
+                            for x in 0..15i16 {
+                                if y == 0 || y == 8 || x == 0 || x == 14 || z == 0 || z == 14 || (x + z) % 5 == 0 {
+                                    cells.push(([x, y, z], BLOCK));
+                                }
+                            }
+                        }
+                    }
+                    let mut b = Body::new(cells);
+                    b.pos = p + V3::UP * (h.t.min(110.0) - 4.0);
+                    b.vel = V3::UP * -110.0;
+                    b.thrown = 0.4;
+                    self.site.bodies.add(b);
+                    continue;
+                }
+                Portent::Fall => {}
+            }
             // A lump of whatever the ceiling is made of.
             let Some(h) = self.site.w.cast(p + V3::UP * 4.0, V3::UP, 90.0) else { continue };
             let r = self.rng.int(3, 5);

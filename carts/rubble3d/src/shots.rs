@@ -24,6 +24,14 @@ pub enum Shell {
     Fire,
     Slag,
     Bone,
+    /// A spider's web, a ball of lightning or a curse that follows, ice, acid, a
+    /// sentry's darts and a lump of sand.
+    Web,
+    Orb,
+    Shard,
+    Spit,
+    Dart,
+    Clod,
 }
 
 #[derive(Clone, Debug)]
@@ -49,7 +57,7 @@ impl Shell {
     fn falls(self) -> f32 {
         match self {
             Shell::Arrow => 0.35,
-            Shell::Bomb | Shell::Slag | Shell::Flask(_) => 0.8,
+            Shell::Bomb | Shell::Slag | Shell::Flask(_) | Shell::Spit | Shell::Clod => 0.8,
             Shell::Fire => 0.45,
             Shell::Bolt(Element::Sand) => 0.3,
             _ => 0.0,
@@ -76,7 +84,8 @@ impl Run {
     pub fn shoot(&mut self, p: V3, v: V3, kind: Shell, harm: f32, mine: bool) {
         let wide = match kind {
             Shell::Crescent => 5.0,
-            Shell::Arrow => 0.8,
+            Shell::Arrow | Shell::Dart => 0.8,
+            Shell::Web | Shell::Orb => 2.4,
             _ => 1.6,
         };
         self.shots.push(Shot { p, v, kind, mine, harm, age: 0, lit: false, hit: Vec::new(), stuck: None, keep: 0.0, lasts: kind.lasts(), wide });
@@ -108,6 +117,11 @@ impl Run {
             return false;
         }
         s.v.y -= GRAVITY * s.kind.falls() * DT;
+        if s.kind == Shell::Orb {
+            // It comes after you, but not round corners.
+            let to = (self.prey().1 - s.p).unit() * s.v.len();
+            s.v = s.v.mix(to, 0.02).unit() * s.v.len();
+        }
         let d = s.v.unit();
         let step = s.v.len() * DT;
         let here = self.site.w.get(cell(s.p));
@@ -141,7 +155,7 @@ impl Run {
         if s.mine {
             for i in 0..self.foes.len() {
                 let f = &self.foes[i];
-                if f.hp <= 0.0 || s.hit.contains(&f.id) || f.a.ray(s.p, d, wide).is_none_or(|t| t > far + 1.0) {
+                if f.hp <= 0.0 || f.hidden() || s.hit.contains(&f.id) || f.a.ray(s.p, d, wide).is_none_or(|t| t > far + 1.0) {
                     continue;
                 }
                 s.hit.push(f.id);
@@ -179,11 +193,23 @@ impl Run {
                 Shell::Fire => ("AN IMP'S FIRE", true),
                 Shell::Slag => ("THE SMELTER'S SLAG", true),
                 Shell::Bone => ("THE KING'S BONES", false),
+                Shell::Web => ("A WEB", false),
+                Shell::Orb => ("A SPARK", false),
+                Shell::Shard => ("ICE", false),
+                Shell::Spit => ("ACID", false),
+                Shell::Dart => ("A DART", false),
+                Shell::Clod => ("A LUMP OF SAND", false),
                 _ => ("AN ARROW", s.lit),
             };
             if self.arm.dash == 0 {
-                if self.hurt(s.harm, Some(s.p - d * 10.0), who) && burns {
-                    self.arm.burn = self.arm.burn.max(70);
+                if self.hurt(s.harm, Some(s.p - d * 10.0), who) {
+                    match s.kind {
+                        _ if burns => self.ail_me(Effect::Burn, 70),
+                        Shell::Web => self.arm.web = 130,
+                        Shell::Shard => self.ail_me(Effect::Chill, 60),
+                        Shell::Clod => self.me.v += d.flat() * 60.0,
+                        _ => {}
+                    }
                 }
                 self.spend(s, s.p, d);
                 return false;
@@ -265,6 +291,9 @@ impl Run {
                 w.splash(p, 2.6, LAVA, 200);
                 heat(w, p, 5.0);
             }
+            Shell::Spit => w.splash(p, 2.4, ACID, 130),
+            Shell::Clod => w.splash(p, 2.6, SAND, 170),
+            Shell::Shard => w.splash(p, 1.6, SNOW, 90),
             Shell::Bone => {
                 self.site.dig(p + d * 1.5, 2.2, 2);
             }

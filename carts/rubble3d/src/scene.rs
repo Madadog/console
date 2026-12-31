@@ -5,7 +5,7 @@ use crate::art::{self, mix};
 use crate::bodies::*;
 use crate::cells::*;
 use crate::figure::{self, Figure, Role};
-use crate::foes::{Kind, Move, State, KINDS};
+use crate::foes::{Elite, Kind, Mode, Move, State, KINDS};
 use crate::gen::biome;
 use crate::light::*;
 use crate::maths::*;
@@ -684,7 +684,7 @@ impl Scene {
     }
 
     pub fn draw(&mut self, r: &Run) {
-        let fog = mix(biome(r.depth).fog, 0, 0.35);
+        let fog = mix(biome(r.depth, r.seed).fog, 0, 0.35);
         cls(hex(fog));
         if self.ready < 1.0 {
             return;
@@ -826,6 +826,9 @@ impl Scene {
                 Shell::Arrow if s.lit => (0xFF9040, 3.0),
                 Shell::Flask(t) => (crate::hud::tint_tool(t), 2.0),
                 Shell::Borer => (0xFFC060, 3.0),
+                Shell::Orb => (0xA070FF, 4.0),
+                Shell::Shard => (0x90D8FF, 2.0),
+                Shell::Spit => (0xA0E040, 2.5),
                 _ => continue,
             };
             all.push((far(s.p), s.p, rgb, k, 42.0));
@@ -834,6 +837,10 @@ impl Scene {
             match f.kind {
                 Kind::Smelter => all.push((far(f.a.mid()), f.a.mid() + V3::looking(f.yaw, 0.0) * 9.0, 0xFF7020, 4.0, 60.0)),
                 Kind::King => all.push((far(f.a.mid()), f.a.mid() + V3::looking(f.yaw, 0.0) * 8.0, 0xA060FF, 3.0, 55.0)),
+                Kind::Engine => all.push((far(f.a.mid()), f.a.p + V3::UP * 12.0 + V3::looking(f.yaw, 0.0) * 20.0, 0xFF8030, 4.0 + (self.tick as f32 * 0.3).sin(), 70.0)),
+                Kind::Gazer if matches!(f.state, State::Wind(_) | State::Do(_)) => all.push((far(f.a.mid()), f.a.mid() + V3::looking(f.yaw, 0.0) * 9.0, 0xFFA040, 3.5, 50.0)),
+                Kind::Coil if matches!(f.state, State::Wind(_)) => all.push((far(f.a.mid()), f.a.p + V3::UP * 20.0, 0x90D0FF, 1.0 + f.t as f32 * 0.06, 50.0)),
+                _ if f.elite == Some(Elite::Molten) => all.push((far(f.a.mid()) + 15.0, f.a.mid(), 0xFF7020, 2.0, 34.0)),
                 Kind::Bomber if matches!(f.state, State::Wind(_)) => all.push((far(f.a.mid()), f.a.mid(), 0xFF6040, 3.0 + 2.0 * (f.t as f32 * 0.8).sin(), 40.0)),
                 _ => {}
             }
@@ -856,7 +863,8 @@ impl Scene {
     fn folk(&mut self, r: &Run, seen: &dyn Fn(V3, f32) -> bool) {
         for (n, cast) in self.foes.iter().enumerate() {
             let mut places: Vec<Vec<Place>> = vec![Vec::new(); cast.parts.len()];
-            for f in r.foes.iter().filter(|f| f.kind as usize == n && seen(f.a.mid(), f.a.h)) {
+            let mut faint: Vec<Vec<Place>> = vec![Vec::new(); cast.parts.len()];
+            for f in r.foes.iter().filter(|f| f.kind as usize == n && !f.hidden() && seen(f.a.mid(), f.a.h.max(18.0))) {
                 let rgba = if f.flash > 3 {
                     !0
                 } else if f.frozen > 0 {
@@ -869,15 +877,24 @@ impl Scene {
                     0xFF7070FF
                 } else if f.state == State::Wind(Move::Fuse) && f.t % 8 < 4 {
                     0xFF9080FF
+                } else if let Some(e) = f.elite {
+                    // Its mark shows in all of it, more and less.
+                    let k = 0.45 + 0.2 * (self.tick as f32 * 0.08 + f.id as f32).sin();
+                    let s = self.shade(f.a.mid());
+                    mix(s >> 8, e.text().1, k) << 8 | 255
                 } else {
                     self.shade(f.a.mid())
                 };
+                // Some can hardly be seen, until they strike.
+                let alpha = f.faint();
+                let to = if alpha < 255 { &mut faint } else { &mut places };
                 for (k, (m, at)) in cast.figure.stand(&f.pose()).into_iter().enumerate() {
-                    places[k].push(place(&m, at, rgba));
+                    to[k].push(place(&m, at, rgba & !0xFF | alpha));
                 }
             }
             for (k, p) in places.iter().enumerate() {
-                cast.parts[k].draw_at(p, if cast.figure.mat == SLIME { 0 } else { 0 });
+                cast.parts[k].draw_at(p, 0);
+                cast.parts[k].draw_at(&faint[k], d3::GHOST);
             }
         }
         if let Some(d) = &r.tricks.decoy {
@@ -1043,7 +1060,39 @@ impl Scene {
             match s.kind {
                 Shell::Bolt(e) => self.stamps.push(Stamp::new(v(s.p), 1.1, mix(e.rgb(), 0xFFFFFF, 0.5) << 8 | 255)),
                 Shell::Fire | Shell::Slag => self.stamps.push(Stamp::new(v(s.p), 1.3, 0xFFD070FF)),
+                Shell::Orb => self.stamps.push(Stamp::new(v(s.p), 1.0, 0xE8D8FFFF)),
+                Shell::Spit => self.stamps.push(Stamp::new(v(s.p), 1.2, 0xB8F060FF)),
+                Shell::Clod => self.stamps.push(Stamp::new(v(s.p), 2.0, colour(rgb3(0xD8B060) * 0.7, 255))),
+                Shell::Shard | Shell::Dart => {
+                    let (d, rgb) = (s.v.unit(), if s.kind == Shell::Shard { 0xD0F4FFFF } else { 0xE0C8A0FF });
+                    for k in 0..5 {
+                        self.stamps.push(Stamp::new(v(s.p - d * (k as f32 * 0.8)), 0.55 - 0.07 * k as f32, rgb));
+                    }
+                }
+                Shell::Web => {
+                    for k in 0..12 {
+                        let a = k as f32 * 0.52 + s.age as f32 * 0.1;
+                        let o = (self.right * a.cos() + self.up * a.sin()) * if k % 2 == 0 { 3.2 } else { 1.7 };
+                        self.stamps.push(Stamp::new(v(s.p + o), 0.35, 0xF0F0F8FF));
+                    }
+                }
                 _ => {}
+            }
+        }
+        for f in &r.foes {
+            // What some hang on, and what one looks out with.
+            let top = f.a.p + V3::UP * f.a.h;
+            if f.kind == Kind::Sentry && f.mode == Mode::Hang && f.home.y > top.y {
+                self.string(top, v3(top.x, f.home.y, top.z), 0x8890A0, 0.0);
+            }
+            if f.kind == Kind::Spider && f.state == State::Do(Move::Drop) && f.home.y > top.y {
+                self.string(top, v3(top.x, f.home.y + 8.0, top.z), 0xD8D8E0, 0.0);
+            }
+            if r.arm.web > 0 && f.id == r.foes[0].id {
+                for k in 0..10 {
+                    let a = k as f32 * 0.63;
+                    self.stamps.push(Stamp::new(v(r.me.p + v3(a.cos() * 3.6, 2.0 + (k * 7 % 10) as f32, a.sin() * 3.6)), 0.4, 0xE8E8F0FF));
+                }
             }
         }
         d3::shapes(&d3::CUBE, &self.stamps, d3::UNLIT);
@@ -1110,16 +1159,29 @@ impl Scene {
         }
         for f in &r.foes {
             let to = V3::looking(f.yaw, 0.0);
-            if let State::Do(m @ (Move::Hit | Move::Cut(_))) = f.state {
+            if let State::Do(m @ (Move::Hit | Move::Cut(_) | Move::Slash(_) | Move::Stab(_))) = f.state {
                 let k = (f.t as f32 / f.lasts.max(1) as f32).min(1.0);
                 let side = V3::looking(f.yaw + std::f32::consts::FRAC_PI_2, 0.0);
-                let reach = f.kind.kit().reach;
+                let reach = f.kit().reach;
                 let p = f.a.p + V3::UP * (f.a.h * 0.55);
-                let rgb = if matches!(m, Move::Cut(_)) { 0xC070FF } else { 0xFF8060 };
-                if f.kind.boss() {
+                let rgb = match m { Move::Cut(_) => 0xC070FF, Move::Stab(_) => 0x80F0D0, _ => 0xFF8060 };
+                if f.kind.boss() || matches!(m, Move::Slash(_)) {
                     Scene::arc(&mut o, p, to, side, (1.4, 1.4 - 2.8 * k), (reach * 0.5, reach * 1.05), rgb, 0.8);
                 } else {
                     Scene::arc(&mut o, p, to, V3::UP, (1.8, 1.8 - 2.2 * k), (reach * 0.55, reach), rgb, 0.6);
+                }
+            }
+            if f.kind == Kind::Gazer && matches!(f.state, State::Wind(Move::Beam) | State::Do(Move::Beam)) {
+                let on = f.state == State::Do(Move::Beam);
+                let from = f.a.mid();
+                let d = if on { f.at } else { (f.at - from).unit() };
+                let t = r.site.w.cast(from + d * f.a.r, d, 170.0).map_or(170.0, |h| h.t) + f.a.r;
+                let side = d.cross(from - self.eye).unit() * if on { 2.6 + (self.tick as f32 * 0.9).sin() * 0.6 } else { 0.35 };
+                let (mid, half) = (from + d * ((t + f.a.r) * 0.5), d * ((t - f.a.r) * 0.5));
+                Scene::card(&mut o, mid, half, side, glow, 1.0, if on { 0xFFB060F0 } else { 0xFF604090 });
+                if on {
+                    Scene::card(&mut o, mid, half, side * 0.4, glow, 1.0, 0xFFFFFFF0);
+                    Scene::card(&mut o, from + d * t, right * 7.0, up * 7.0, glow, 64.0, 0xFFA040E0);
                 }
             }
             // A blow that is on its way: a spark over the one who deals it.
@@ -1149,6 +1211,13 @@ impl Scene {
                 Shell::Bolt(e) => Scene::card(&mut o, s.p, right * 4.0, up * 4.0, glow, 64.0, e.rgb() << 8 | 200),
                 Shell::Fire | Shell::Slag => Scene::card(&mut o, s.p, right * 4.4, up * 4.4, glow, 64.0, 0xFF8030C8),
                 Shell::Bone => Scene::card(&mut o, s.p, right * 4.0, up * 4.0, glow, 64.0, 0xA050FF90),
+                Shell::Orb => {
+                    let k = 5.0 + (self.tick as f32 * 0.4).sin();
+                    Scene::card(&mut o, s.p, right * k, up * k, glow, 64.0, 0xA878FFD0);
+                }
+                Shell::Shard => Scene::card(&mut o, s.p, right * 2.6, up * 2.6, glow, 64.0, 0x90D8FFB0),
+                Shell::Spit => Scene::card(&mut o, s.p, right * 3.0, up * 3.0, glow, 64.0, 0xB0F050A0),
+                Shell::Web => Scene::card(&mut o, s.p, right * 4.5, up * 4.5, art::soft(art::RING), 64.0, 0xE8E8F0C0),
                 _ => {}
             }
         }

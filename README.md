@@ -377,7 +377,7 @@ and what their tests cover.
 | [RUBBLE](carts/README.md#rubble-the-falling-sand-dungeon) | A falling-sand world of seven lands and the dungeons under them, where anything solid can be broken off and becomes a rigid body |
 | [OCTAVE](carts/README.md#octave-the-dungeon-in-3d) | A 3D dungeon of seven floors, built of octahedra that can all be broken |
 | [TOPPLE](carts/README.md#topple-down-before-it-falls) | Run, climb and swing down a tower on a floating island while it is being knocked down round you |
-| [RUBBLE 3D](carts/README.md#rubble-3d-the-falling-sand-dungeon-from-inside) | RUBBLE seen from inside: dig, burn and flood your way down six layers made of a hundred million small voxels |
+| [RUBBLE 3D](carts/README.md#rubble-3d-the-falling-sand-dungeon-from-inside) | RUBBLE seen from inside: dig, burn and flood your way down seven layers made of a hundred million small voxels |
 | `c/hello.c`, `wat/bounce.wat` | The same ABI from C and from raw WebAssembly text |
 
 ## In the browser

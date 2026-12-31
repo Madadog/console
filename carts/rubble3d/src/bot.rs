@@ -5,7 +5,7 @@ use crate::cells::Grid;
 use crate::foes::{Kind, Move, State};
 use crate::maths::*;
 use crate::nav::*;
-use crate::player::Act;
+use crate::player::{Act, Hero};
 use crate::run::*;
 use crate::stalls::*;
 
@@ -159,7 +159,7 @@ impl Bot {
             if r.site.w.cast(at, -V3::UP, 26.0).is_none_or(|h| h.m == crate::stuff::LAVA) {
                 way = -way;
             }
-            i.dodge = wound && off < f.kind.kit().reach + 5.0 && r.rng.chance(0.09);
+            i.dodge = wound && off < f.kit().reach + 5.0 && r.rng.chance(0.09);
             let facing = turn_to(r.yaw, look).abs() < 0.3;
             if class == Class::Flail && off < 17.0 {
                 i.strike = facing && r.tick % 16 < 8;
@@ -194,4 +194,27 @@ impl Bot {
         (i.ahead, i.side) = (way.dot(a), way.dot(b));
         i
     }
+}
+
+/// Somebody as strong as one is by a depth.
+pub fn veteran(depth: u32, seed: u32) -> Hero {
+    let mut h = Hero::new(CLASSES[(seed >> 8) as usize % 9]);
+    // As strong as one is by then.
+    h.level = 1 + (depth - 1) * 3;
+    let mut rng = Rng::new(seed as u64);
+    for _ in 0..(depth - 1) * 5 {
+        let b = rng.pick(&BOONS);
+        if h.boons[b as usize] < b.rank().1 {
+            h.boons[b as usize] += 1;
+        }
+        if h.mods.iter().sum::<u8>() < depth as u8 * 2 {
+            h.mods[rng.pick(&MODS) as usize] += 1;
+        }
+    }
+    h.mods.iter_mut().for_each(|m| *m = (*m).min(MOD_MAX));
+    for _ in 0..depth.min(3) {
+        h.give(rng.pick(&TOOLS));
+    }
+    h.hp = h.most();
+    h
 }

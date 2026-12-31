@@ -15,13 +15,13 @@ use crate::site::*;
 use crate::stuff::*;
 
 /// A floor of rock and nothing on it.
-fn plain() -> Cells {
+pub fn plain() -> Cells {
     let mut w = Cells::new(1);
     fill(&mut w, [0, 1, 0], [320, 10, 320], ROCK);
     w.begin();
     w
 }
-fn fill(w: &mut Cells, a: Cell, b: Cell, m: Mat) {
+pub fn fill(w: &mut Cells, a: Cell, b: Cell, m: Mat) {
     for y in a[1]..b[1] {
         for z in a[2]..b[2] {
             for x in a[0]..b[0] {
@@ -30,11 +30,11 @@ fn fill(w: &mut Cells, a: Cell, b: Cell, m: Mat) {
         }
     }
 }
-fn count(w: &Cells, m: Mat) -> usize {
+pub fn count(w: &Cells, m: Mat) -> usize {
     w.mat.iter().filter(|&&n| n == m).count()
 }
 /// A run on that floor with nobody there.
-fn field(class: Class) -> Run {
+pub fn field(class: Class) -> Run {
     let mut r = Run::new(class, 1);
     r.site = Site::new(plain(), 1);
     r.foes.clear();

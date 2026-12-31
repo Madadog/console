@@ -14,80 +14,7 @@ use crate::site::*;
 use crate::stuff::*;
 use crate::stalls::Loot;
 use crate::tricks::Effect;
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
-pub enum Kind {
-    Slime,
-    Bat,
-    Skeleton,
-    Archer,
-    Guard,
-    Imp,
-    Bomber,
-    Brute,
-    Golem,
-    Warden,
-    Smelter,
-    King,
-}
-
-pub const KINDS: [Kind; 12] = [
-    Kind::Slime, Kind::Bat, Kind::Skeleton, Kind::Archer, Kind::Guard, Kind::Imp, Kind::Bomber, Kind::Brute, Kind::Golem,
-    Kind::Warden, Kind::Smelter, Kind::King,
-];
-
-pub struct Kit {
-    pub name: &'static str,
-    /// Who did it, once the player is dead.
-    pub by: &'static str,
-    pub r: f32,
-    pub h: f32,
-    pub hp: f32,
-    pub speed: f32,
-    pub dmg: f32,
-    pub reach: f32,
-    /// Ticks between raising the arm and the blow.
-    pub wind: u32,
-    /// How little a shove moves it.
-    pub weight: f32,
-}
-
-impl Kind {
-    pub fn kit(self) -> &'static Kit {
-        const fn k(name: &'static str, by: &'static str, r: f32, h: f32, hp: f32, speed: f32, dmg: f32, reach: f32, wind: u32, weight: f32) -> Kit {
-            Kit { name, by, r, h, hp, speed, dmg, reach, wind, weight }
-        }
-        static KITS: [Kit; 12] = [
-            k("SLIME", "A SLIME", 5.0, 8.0, 26.0, 52.0, 6.0, 10.0, 18, 1.0),
-            k("BAT", "A BAT", 3.5, 6.0, 14.0, 63.0, 5.0, 9.0, 20, 0.6),
-            k("SKELETON", "A SKELETON", 3.0, 14.0, 36.0, 38.0, 8.0, 15.0, 26, 1.0),
-            k("ARCHER", "AN ARCHER", 3.0, 14.0, 26.0, 34.0, 6.0, 130.0, 42, 1.0),
-            k("GUARD", "A GUARD", 3.5, 16.0, 46.0, 29.0, 9.0, 20.0, 30, 1.5),
-            k("IMP", "AN IMP", 3.0, 13.0, 28.0, 39.0, 5.5, 105.0, 34, 0.9),
-            k("BOMBER", "A BOMBER", 3.0, 14.0, 24.0, 48.0, 22.0, 13.0, 40, 1.0),
-            k("BRUTE", "A BRUTE", 6.0, 21.0, 105.0, 29.0, 15.0, 20.0, 38, 3.0),
-            k("GOLEM", "A GOLEM", 6.5, 24.0, 90.0, 20.0, 14.0, 21.0, 42, 5.0),
-            k("THE WARDEN", "THE WARDEN", 7.0, 29.0, 460.0, 33.0, 13.0, 29.0, 34, 9.0),
-            k("THE SMELTER", "THE SMELTER", 9.0, 33.0, 560.0, 24.0, 13.0, 28.0, 40, 14.0),
-            k("THE HOLLOW KING", "THE HOLLOW KING", 5.0, 30.0, 900.0, 40.0, 15.0, 34.0, 30, 7.0),
-        ];
-        &KITS[self as usize]
-    }
-    /// Whether it shrugs an effect off.
-    pub fn immune(self, e: Effect) -> bool {
-        use self::Kind::*;
-        match e {
-            Effect::Burn => matches!(self, Imp | Smelter | Golem),
-            Effect::Poison => matches!(self, Skeleton | Archer | Golem | King | Smelter),
-            Effect::Bleed => matches!(self, Skeleton | Archer | Golem | Slime | King | Smelter),
-            Effect::Raw => self == Slime,
-            Effect::Chill | Effect::Shock => false,
-        }
-    }
-    pub fn boss(self) -> bool {
-        matches!(self, Kind::Warden | Kind::Smelter | Kind::King)
-    }
-}
+pub use crate::kinds::{kit_of, odds, Elite, Kind, Kit, ELITES, FIENDS, KINDS};
 
 /// What somebody is hurt by.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -117,6 +44,59 @@ pub enum Move {
     Cut(u8),
     Raise,
     Fan,
+    // The others': see `crew.rs`.
+    Leap,
+    Web,
+    Drop,
+    Dash,
+    Erupt,
+    Heal,
+    Orb,
+    Shards,
+    Nova,
+    Spores,
+    Darts,
+    Ram,
+    Jolt,
+    Gust,
+    Clods,
+    Slash(u8),
+    Pounce,
+    Beam,
+    Tremor,
+    Stomp,
+    Rush,
+    Stab(u8),
+    /// A husk in a heap, about to get up again.
+    Heap,
+    // And those of the greatest: see `lords.rs`.
+    Flop,
+    Gulp,
+    Spit,
+    Surge,
+    Lay,
+    Climb,
+    Breach,
+    Rear,
+    Press,
+    Flames,
+    Gears,
+    Sparks,
+    Hounds,
+    Vent,
+}
+
+/// How it gets about just now.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mode {
+    Walk,
+    Fly,
+    /// Along the ceiling.
+    Hang,
+    /// Through walls as well.
+    Drift,
+    /// Below the floor, where nothing reaches it.
+    Under,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -158,11 +138,21 @@ pub struct Foe {
     /// Which way a charge goes, or where something is aimed at.
     pub at: V3,
     /// Already hit somebody with this blow.
-    hit: bool,
-    turn: u32,
+    pub(crate) hit: bool,
+    pub(crate) turn: u32,
     /// When it last saw the player.
-    seen: u32,
+    pub(crate) seen: u32,
     pub phase: u32,
+    pub great: bool,
+    pub elite: Option<Elite>,
+    pub mode: Mode,
+    /// Ticks for which it is faster than usual.
+    pub haste: u32,
+    /// Counts whatever its kind counts, and ticks since it last changed that.
+    pub tally: u32,
+    pub since: u32,
+    /// Where it came into the world.
+    pub home: V3,
     /// Who was raised by somebody and is worth nothing.
     pub raised: bool,
     pub gone: bool,
@@ -172,21 +162,77 @@ impl Foe {
     pub fn new(kind: Kind, p: V3, yaw: f32, id: u32, depth: u32) -> Foe {
         let k = kind.kit();
         let mut a = Actor::new(p, k.r, k.h);
-        a.flies = kind == Kind::Bat;
+        let mode = match kind {
+            Kind::Wraith | Kind::Link => Mode::Drift,
+            Kind::Spider | Kind::Sentry => Mode::Hang,
+            Kind::Burrower | Kind::Scarab | Kind::Worm => Mode::Under,
+            k if k.flies() => Mode::Fly,
+            _ => Mode::Walk,
+        };
+        a.flies = mode != Mode::Walk;
         // Later visits by the same three are tougher by the layer, as all are.
         let most = k.hp * toughness(depth);
         Foe {
             id, kind, a, yaw, hp: most, most, awake: false, state: State::Go, t: 0, lasts: 0, burn: 0, chill: 0, raw: 0, poison: 0, shock: 0, bleed: 0, frozen: 0, flash: 0,
             wait: 60 + id * 17 % 80, walk: id as f32, pace: 0.0, stretch: 1.0, at: V3::ZERO, hit: false, turn: id, seen: 0, phase: 0, raised: false, gone: false,
+            great: false, elite: None, mode, haste: 0, tally: 0, since: 0, home: p,
         }
+    }
+
+    /// A great one of its kind, if there is one.
+    pub fn grow(&mut self) {
+        if self.kind.great().is_none() {
+            return;
+        }
+        let was = self.kit().hp;
+        self.great = true;
+        let k = self.kit();
+        self.most *= k.hp / was;
+        self.hp = self.most;
+        (self.a.r, self.a.h) = (k.r, k.h);
+    }
+
+    pub fn set_apart(&mut self, e: Elite) {
+        self.elite = Some(e);
+        self.most *= e.health();
+        self.hp = self.most;
+    }
+
+    /// Its numbers.
+    pub fn kit(&self) -> Kit {
+        kit_of(self.kind, self.great)
+    }
+
+    /// Either of two, for a great one and any other.
+    pub(crate) fn if_great<T>(&self, great: T, other: T) -> T {
+        if self.great { great } else { other }
+    }
+
+    /// Nobody sees it, and nothing gets at it.
+    pub fn hidden(&self) -> bool {
+        self.mode == Mode::Under
+    }
+
+    pub(crate) fn go_by(&mut self, m: Mode) {
+        self.mode = m;
+        self.a.flies = m != Mode::Walk;
+        self.since = 0;
+    }
+
+    /// Does what it does over again in this many ticks.
+    fn heavy(&self) -> bool {
+        self.great || self.kit().weight >= 3.0
     }
 
     /// Out of what it was doing, for a while. Great ones shrug that off.
     pub fn stun(&mut self, n: u32) {
-        if self.kind.boss() || self.hp <= 0.0 {
+        if self.kind.boss() || self.kind.thing() || self.hp <= 0.0 || matches!(self.state, State::Do(Move::Heap)) {
             return;
         }
-        let n = if self.kind == Kind::Golem || self.kind == Kind::Brute { n / 2 } else { n };
+        let n = if self.heavy() { n / 2 } else { n };
+        if self.mode == Mode::Hang && self.kind != Kind::Sentry {
+            self.go_by(Mode::Walk);
+        }
         if self.state != State::Dazed || self.lasts - self.t < n {
             self.to(State::Dazed, n);
         }
@@ -219,15 +265,15 @@ impl Foe {
         }
     }
 
-    fn to(&mut self, s: State, lasts: u32) {
+    pub(crate) fn to(&mut self, s: State, lasts: u32) {
         (self.state, self.t, self.lasts, self.hit) = (s, 0, lasts, false);
     }
 
-    fn head(&self) -> V3 {
+    pub(crate) fn head(&self) -> V3 {
         self.a.p + V3::UP * (self.a.h * 0.85)
     }
 
-    fn ahead(&self) -> V3 {
+    pub(crate) fn ahead(&self) -> V3 {
         V3::looking(self.yaw, 0.0)
     }
 
@@ -241,6 +287,7 @@ impl Foe {
         q.walk = self.walk;
         q.pace = self.pace;
         q.stretch = self.stretch;
+        q.size = self.kit().r / self.kind.kit().r;
         q.lean = self.pace * 0.12;
         let k = if self.lasts > 0 { (self.t as f32 / self.lasts as f32).min(1.0) } else { 0.0 };
         match self.kind {
@@ -249,6 +296,7 @@ impl Foe {
             Kind::Archer => (q.right, q.wrist) = (0.7, 1.57),
             Kind::Guard => (q.right, q.left, q.wrist) = (0.9, 0.75, 0.75),
             Kind::Bomber | Kind::Imp | Kind::Skeleton | Kind::King => q.right = 0.4,
+            _ => return self.pose_crew(q, k),
         }
         match self.state {
             State::Wind(m) => {
@@ -293,14 +341,24 @@ impl Foe {
 }
 
 impl Run {
-    fn grade(&self, of: f32) -> f32 {
+    pub(crate) fn grade(&self, of: f32) -> f32 {
         of * sting(self.depth)
     }
 
     /// Hurts a foe. False if nothing came of it.
     pub fn strike(&mut self, i: usize, harm: f32, v: V3, by: Blow) -> bool {
+        if self.foes[i].kind == Kind::Link {
+            // Hard all along, but for the end of its tail.
+            let soft = self.foes[i].tally + 1 >= self.links();
+            let Some(head) = self.foes.iter().position(|f| f.kind == Kind::Worm) else { return false };
+            self.foes[i].flash = 6;
+            self.through = Some(if soft { 1.0 } else { 0.3 });
+            let hurt = self.strike(head, harm, V3::ZERO, by);
+            self.through = None;
+            return hurt;
+        }
         let f = &mut self.foes[i];
-        if f.hp <= 0.0 || harm <= 0.0 {
+        if f.hp <= 0.0 || harm <= 0.0 || f.hidden() && self.through.is_none() || f.gone {
             return false;
         }
         let mine = matches!(by, Blow::Blade | Blow::Shot);
@@ -324,18 +382,20 @@ impl Run {
             if f.shock > 0 {
                 harm *= 1.2;
             }
-            if f.kind.boss() || f.kind.kit().weight >= 3.0 {
+            if f.kind.boss() || f.kit().weight >= 3.0 {
                 harm *= 1.0 + worth::GIANT * self.hero.boon(Boon::Giant);
             }
         }
         harm *= match (f.kind, by) {
             (Kind::Golem, Blow::Blade | Blow::Shot) if self.hero.class != Class::Hammer && self.hero.class != Class::Pick => 0.6,
-            (Kind::Golem, Blow::Rubble) => 1.7,
+            (Kind::Golem | Kind::Juggernaut, Blow::Rubble) => 1.7,
             (Kind::Smelter, Blow::Spark) if f.poison + f.bleed == 0 => 0.0,
             // Glowing, it shrugs off half. Wet or worn out, it doesn't.
             (Kind::Smelter, _) if f.chill == 0 && !matches!(f.state, State::Rest | State::Dazed) => 0.6,
             _ => 1.0,
         };
+        harm *= self.plates(i, v, by);
+        let f = &mut self.foes[i];
         if f.kind.boss() && matches!(by, Blow::Rubble | Blow::Boom) {
             // So that one roof isn't all it takes.
             harm = harm.min(f.most * 0.12);
@@ -350,15 +410,19 @@ impl Run {
         f.awake = true;
         let had = f.hp;
         f.hp -= harm;
+        if f.hp <= 0.0 && f.gets_up(harm) {
+            self.cue(Cue::Wind(self.foes[i].a.mid(), Kind::Husk));
+            return true;
+        }
         f.flash = 6;
-        let heavy = f.kind.kit().weight;
+        let heavy = f.kit().weight;
         if by != Blow::Spark {
             f.a.v += v * (0.8 / heavy);
             if f.a.v.y > 20.0 {
                 f.a.ground = false;
             }
             // A blow that takes a good share of it stops what it was doing.
-            if harm > f.most * 0.16 / heavy.max(1.0).sqrt() && heavy < 3.0 && f.kind != Kind::Bomber || harm > f.most * 0.3 {
+            if harm > f.most * 0.16 / heavy.max(1.0).sqrt() && !f.heavy() && f.kind != Kind::Bomber || harm > f.most * 0.3 {
                 f.stun(18);
             }
         }
@@ -398,8 +462,9 @@ impl Run {
         let (p, kind, raised, pose, most) = (f.a.mid(), f.kind, f.raised, f.pose(), f.most);
         let v = f.a.v * 0.5 + v * 0.4;
         self.cue(Cue::Slain(p, kind));
+        self.passing(i);
         let fig = figure::foe(kind);
-        if kind == Kind::Slime {
+        if kind == Kind::Slime || kind == Kind::Glutton {
             self.site.w.splash(p, 3.4, ACID, 150);
         } else {
             self.come_apart(&fig, &pose, v.at_most(150.0));
@@ -414,6 +479,9 @@ impl Run {
             self.site.boom(p, 16.0, 26.0 * sting(self.depth), true, 26);
         }
         self.splinter(p);
+        if kind.thing() {
+            return;
+        }
         self.hero.kills += 1;
         if self.hero.boon(Boon::Leech) > 0.0 && !raised {
             self.hero.hp = (self.hero.hp + worth::LEECH * self.hero.boon(Boon::Leech)).min(self.hero.most());
@@ -421,7 +489,7 @@ impl Run {
         self.arm.streak.push(360);
         if !raised {
             self.learn(most.min(220.0) * (1.0 + 0.25 * (self.depth - 1) as f32) / toughness(self.depth).max(1.0));
-            self.leave_behind(kind, p);
+            self.leave_behind(i, p);
         }
         if kind.boss() {
             self.unseal();
@@ -440,23 +508,25 @@ impl Run {
     }
 
     /// What the dead leave: hearts, coins, now and then a tool, and bosses a mod.
-    fn leave_behind(&mut self, kind: Kind, p: V3) {
+    fn leave_behind(&mut self, i: usize, p: V3) {
+        let f = &self.foes[i];
+        let (kind, great, elite) = (f.kind, f.great, f.elite.is_some());
         let luck = worth::LUCK.1 as f32 * 0.01 * self.hero.boon(Boon::Luck);
         let boss = kind.boss();
         for _ in 0..if boss { 5 } else { self.rng.chance(0.22 + luck) as i32 } {
             self.spill(p, Loot::Heart);
         }
-        let worth = if boss { 60.0 } else { 2.0 + kind.kit().hp * 0.05 } * (1.0 + 0.18 * (self.depth - 1) as f32);
+        let worth = if boss { 60.0 } else { 2.0 + kit_of(kind, great).hp * 0.05 } * if elite || kind == Kind::Mimic { 2.5 } else { 1.0 } * (1.0 + 0.18 * (self.depth - 1) as f32);
         let coins = (worth * self.rng.between(0.5, 1.3)) as u32;
-        if boss || self.rng.chance(0.6 + luck) {
+        if boss || great || elite || self.rng.chance(0.6 + luck) {
             self.pay_out(p, coins.max(1));
         }
-        if boss {
-            if let Some(m) = self.some_mod(Rarity::Rare) {
+        if boss || elite && self.rng.chance(0.45 + luck) {
+            if let Some(m) = self.some_mod(if boss { Rarity::Rare } else { Rarity::Common }) {
                 self.spill(p, Loot::Mod(m));
             }
         }
-        if boss || self.rng.chance(0.03 + luck) {
+        if boss || self.rng.chance(if elite || great { 0.3 } else { 0.03 } + luck) {
             let t = self.some_tool(&[]);
             self.spill(p, Loot::Tool(t));
         }
@@ -495,6 +565,9 @@ impl Run {
 
     pub fn foes_act(&mut self) {
         self.winding = self.foes.iter().filter(|f| matches!(f.state, State::Wind(Move::Hit) | State::Do(Move::Hit))).count() as u32;
+        self.hurting = self.foes.iter().filter(|f| f.hp < f.most * 0.75 && f.awake && !f.kind.boss() && !f.kind.thing()).map(|f| (f.a.p, f.id)).collect();
+        self.places_raised = self.foes.iter().filter(|f| f.raised).count();
+        self.places_brood = self.foes.iter().filter(|f| matches!(f.kind, Kind::Spider | Kind::Egg)).count();
         let mut all = std::mem::take(&mut self.foes);
         let places: Vec<(V3, f32, u32)> = all.iter().map(|f| (f.a.p, f.a.r, f.id)).collect();
         // One at a time, with the others out of the way: nobody here hurts
@@ -503,6 +576,14 @@ impl Run {
         for f in &mut all {
             if self.acts(f, &places) {
                 roused.push(f.id);
+            }
+        }
+        for (p, id, share) in std::mem::take(&mut self.mends) {
+            for f in all.iter_mut().filter(|f| f.id != id && f.hp > 0.0 && !f.kind.thing() && (f.a.p - p).len() < 95.0) {
+                let k = if f.kind.boss() { 0.04 } else { share };
+                f.hp = (f.hp + f.most * k).min(f.most);
+                f.haste = 300;
+                self.cues.push(Cue::Burst(f.a.mid(), 6.0, 0x60F090));
             }
         }
         all.append(&mut self.fresh);
@@ -525,6 +606,11 @@ impl Run {
                 *t = t.saturating_sub(1);
             }
             let f = &mut self.foes[i];
+            f.haste = f.haste.saturating_sub(1);
+            if f.hidden() || f.kind == Kind::Link || f.mode == Mode::Drift && f.kind == Kind::Worm {
+                (f.burn, f.poison) = (0, 0);
+                continue;
+            }
             if f.a.p.y < -8.0 {
                 f.gone = true;
                 f.hp = 0.0;
@@ -535,7 +621,8 @@ impl Run {
                 f.burn = f.burn.saturating_sub(1);
                 continue;
             }
-            let hot = matches!(f.kind, Kind::Imp | Kind::Smelter);
+            let hot = f.kind.immune(Effect::Burn) || f.elite == Some(Elite::Molten);
+            let imp = matches!(f.kind, Kind::Imp | Kind::Smelter);
             let mut harm = 0.0;
             let w = &self.site.w;
             let (mut fire, mut acid) = (false, false);
@@ -549,14 +636,14 @@ impl Run {
                 f.burn = 120;
             } else if f.a.wet > 0.3 && f.a.liquid != LAVA {
                 f.burn = 0;
-                if hot {
+                if imp {
                     f.chill = 60;
                     harm += 1.5;
                 }
             } else if fire && !hot {
                 f.burn = f.burn.max(90);
             }
-            if acid && f.kind != Kind::Slime {
+            if acid && !f.kind.immune(Effect::Raw) {
                 harm += 1.6;
                 f.raw = f.raw.max(90);
             }
@@ -571,7 +658,7 @@ impl Run {
                 harm += 1.5 * h.blight(Mod::Flaming);
                 f.burn -= 1;
             }
-            if f.a.stuck > 40 {
+            if f.a.stuck > 40 && matches!(f.mode, Mode::Walk | Mode::Fly) && !f.kind.thing() {
                 harm += 3.0;
             }
             if harm > 0.0 {
@@ -585,16 +672,21 @@ impl Run {
         if f.gone {
             return false;
         }
-        let kit = f.kind.kit();
+        let kit = f.kit();
         let (feet, me) = self.prey();
         let to = me - f.a.mid();
         let far = to.len();
         f.t += 1;
         f.turn += 1;
         f.wait = f.wait.saturating_sub(1);
+        f.since += 1;
+        if f.kind.thing() {
+            return self.lies(f);
+        }
+        let still = f.a.ground || f.mode != Mode::Walk;
         let alive = self.phase == Phase::Play;
         // Those who are far off don't do anything until something moves them.
-        if !f.awake && f.turn % 8 != 0 && f.a.ground {
+        if !f.awake && f.turn % 8 != 0 && still {
             return false;
         }
         let sees = if f.turn % 8 == 0 {
@@ -608,17 +700,20 @@ impl Run {
         };
         let mut noticed = false;
         if !f.awake && alive {
-            let ahead = f.ahead().dot(to.flat().unit()) > -0.2;
-            if sees && (far < 105.0 && ahead || far < 36.0) || far < 16.0 && f.kind != Kind::Bat {
+            let ahead = f.mode == Mode::Hang || f.ahead().dot(to.flat().unit()) > -0.2;
+            let wakes = f.wakes(to, sees);
+            if wakes.unwrap_or(sees && (far < 105.0 && ahead || far < 36.0) || far < 16.0 && f.kind != Kind::Bat) {
                 f.awake = true;
                 noticed = true;
                 f.wait = f.wait.max(40);
             }
         }
-        if !f.awake && f.a.ground && self.site.w.solid(f.a.p - V3::UP * 0.6) {
+        if !f.awake && (f.mode != Mode::Walk || f.a.ground && self.site.w.solid(f.a.p - V3::UP * 0.6)) {
             return noticed;
         }
-        let slow = if f.chill > 0 { 0.5 } else { 1.0 } * if f.a.wet > 0.4 { 0.6 } else { 1.0 };
+        let slow = if f.chill > 0 { 0.5 } else { 1.0 } * if f.a.wet > 0.4 { 0.6 } else { 1.0 }
+            * if f.elite == Some(Elite::Swift) { 1.45 } else { 1.0 } * if f.haste > 0 { 1.4 } else { 1.0 };
+        self.leaves_marks(f);
         // Chilled ones are slower in all they do.
         if f.chill > 0 && f.turn % 2 == 0 && !matches!(f.state, State::Dazed) {
             f.t -= 1;
@@ -628,6 +723,8 @@ impl Run {
         if f.frozen > 0 {
             f.t -= 1;
             f.a.v = v3(0.0, f.a.v.y, 0.0);
+        } else if let State::Do(Move::Heap) = f.state {
+            self.heaps(f);
         } else if f.awake && alive {
             match f.state {
                 State::Go => {
@@ -661,9 +758,22 @@ impl Run {
         // --------------------------------------------------------------- moving
         let near = Near::new(&self.site.w, &self.site.bodies.list, f.a.mid(), f.a.h + 8.0);
         let mut gravity = GRAVITY;
-        if f.kind == Kind::Bat {
+        if matches!(f.mode, Mode::Drift | Mode::Under) {
+            // Nothing is in its way.
+            if !matches!(f.state, State::Do(_)) {
+                f.a.v += (wish * (kit.speed * slow) - f.a.v) * 0.08;
+            }
+            f.a.p += f.a.v * DT;
+            f.walk += 0.1;
+            return noticed;
+        } else if f.mode == Mode::Hang {
             let v = wish * (kit.speed * slow);
-            if f.state != State::Do(Move::Hop) && f.state != State::Dazed {
+            f.a.v += (v3(v.x, 50.0, v.z) - f.a.v) * 0.15;
+            gravity = 0.0;
+            f.walk += f.a.v.flat().len() * DT * 0.3;
+        } else if f.mode == Mode::Fly {
+            let v = wish * (kit.speed * slow);
+            if !matches!(f.state, State::Dazed | State::Do(Move::Hop | Move::Drop | Move::Flop)) {
                 f.a.v += (v - f.a.v) * 0.08;
             }
             gravity = if f.state == State::Dazed { GRAVITY * 0.5 } else { 0.0 };
@@ -681,6 +791,9 @@ impl Run {
             f.walk += speed * DT * (2.4 / f.a.h.max(8.0)).max(0.1);
             f.pace += ((speed / 40.0).min(1.0) * f.a.ground as u32 as f32 - f.pace) * 0.2;
         }
+        if f.kind == Kind::Engine {
+            f.a.v = v3(0.0, f.a.v.y, 0.0);
+        }
         f.a.go(&near, gravity, DT);
         if f.a.landed > 150.0 {
             // They fall as hard as anybody.
@@ -695,7 +808,7 @@ impl Run {
             }
         }
         // Great ones go through what is in their way.
-        if f.a.bumped.is_some() && f.awake && (f.kind.boss() || f.kind == Kind::Brute) && f.turn % 10 == 0 && wish.len2() > 0.1 {
+        if f.a.bumped.is_some() && f.awake && (f.kind.boss() || f.kind == Kind::Brute || f.kind == Kind::Juggernaut) && f.turn % 10 == 0 && wish.len2() > 0.1 {
             let p = f.a.mid() + wish.unit() * f.a.r;
             self.site.dig(p, f.a.r + 3.0, if f.kind.boss() { 3 } else { 2 });
             self.site.shove(p, f.a.r + 5.0, wish.unit() * 60.0, false);
@@ -707,6 +820,9 @@ impl Run {
     fn goes(&mut self, f: &mut Foe, to: V3, far: f32, sees: bool, places: &[(V3, f32, u32)]) -> (V3, f32) {
         let flat = to.flat();
         let mut wish;
+        if let Some(own) = self.crew_goes(f, to, far, sees) {
+            return own;
+        }
         if f.kind == Kind::Bat {
             // Round about, a little above.
             let side = flat.unit().cross(V3::UP) * ((f.turn as f32 * 0.02 + f.id as f32).sin() * 1.2);
@@ -724,11 +840,13 @@ impl Run {
         let keeps = match f.kind {
             Kind::Archer => 62.0,
             Kind::Imp => 48.0,
+            Kind::Shaman | Kind::Gravecaller => 66.0,
+            Kind::Frost => 54.0,
             _ => 0.0,
         };
         let mut face = to.yaw();
-        let reach = f.kind.kit().reach;
-        let near = if keeps > 0.0 { keeps } else { reach * 0.62 + f.a.r };
+        let reach = f.kit().reach;
+        let near = if keeps > 0.0 { keeps } else { reach.min(26.0) * 0.62 + f.a.r };
         if sees && to.y.abs() < 14.0 && far < near {
             wish = if keeps > 0.0 && far < keeps * 0.6 { -flat.unit() * 0.8 } else { V3::ZERO };
             // Not backwards over an edge.
@@ -767,7 +885,7 @@ impl Run {
 
     /// Whether it does something now.
     fn decides(&mut self, f: &mut Foe, to: V3, far: f32, sees: bool) {
-        let kit = f.kind.kit();
+        let kit = f.kit();
         let off = if self.tricks.decoy.is_some() { (far - 3.0).max(0.0) } else { self.me.off(f.a.mid()) } - f.a.r;
         let level = to.y.abs() < kit.h * 0.7 + 7.0;
         let wind = |f: &mut Foe, run: &mut Run, m: Move, t: u32| {
@@ -848,12 +966,13 @@ impl Run {
                 };
                 wind(f, self, m, t(48));
             }
+            _ => self.crew_decides(f, to, far, off, level && sees && room, sees),
         }
     }
 
     /// The moment a blow lands or something flies off.
     fn does(&mut self, f: &mut Foe, m: Move) {
-        let kit = f.kind.kit();
+        let kit = f.kit();
         let me = self.prey().1;
         let harm = self.grade(kit.dmg);
         let ahead = f.ahead();
@@ -867,19 +986,24 @@ impl Run {
                     Kind::Skeleton => {
                         self.site.dig(f.a.mid() + ahead * 13.0, 2.2, 1);
                     }
-                    Kind::Guard => {}
+                    Kind::Warden | Kind::King | Kind::Smelter | Kind::Glutton => {
+                        let mid = f.a.p + V3::UP * 11.0;
+                        self.site.slice(mid, ahead, V3::UP, kit.reach + 4.0, 2);
+                        self.site.shove(mid + ahead * 16.0, 16.0, ahead * 90.0, false);
+                    }
                     // Craters.
                     Kind::Brute | Kind::Golem => {
                         self.site.dig(p + V3::UP, 6.0, 3);
                         self.site.knock(p, 12.0);
                         self.site.shove(p, 13.0, ahead * 60.0 + V3::UP * 50.0, false);
                         self.shake += 1.2 * (1.0 - (p - me).len() / 90.0).max(0.0);
+                        if f.great && f.kind == Kind::Golem {
+                            self.bring_down(3);
+                        } else if f.great {
+                            self.ripple(f.a.p, ahead, 4);
+                        }
                     }
-                    _ => {
-                        let mid = f.a.p + V3::UP * 11.0;
-                        self.site.slice(mid, ahead, V3::UP, kit.reach + 4.0, 2);
-                        self.site.shove(mid + ahead * 16.0, 16.0, ahead * 90.0, false);
-                    }
+                    _ => {}
                 }
             }
             Move::Shoot => {
@@ -887,10 +1011,11 @@ impl Run {
                 let from = f.a.p + V3::UP * 10.0 + ahead * 4.0;
                 // Where the player will be, more or less.
                 let lead = self.me.v.flat() * ((me - from).len() / 190.0 * self.rng.between(0.2, 0.8));
-                if f.kind == Kind::Archer {
-                    self.shoot(from, lob(from, me + lead, 185.0, 0.35), Shell::Arrow, harm, false);
-                } else {
-                    self.shoot(from, lob(from, me + lead * 0.8, 120.0, 0.45), Shell::Fire, harm, false);
+                // Great ones send three at once.
+                for k in f.if_great(-1..=1, 0..=0) {
+                    let v = if f.kind == Kind::Archer { lob(from, me + lead, 185.0, 0.35) } else { lob(from, me + lead * 0.8, 120.0, 0.45) };
+                    let v = turn(v, k as f32 * 0.14);
+                    self.shoot(from, v, if f.kind == Kind::Archer { Shell::Arrow } else { Shell::Fire }, harm, false);
                 }
             }
             Move::Hop => {
@@ -943,14 +1068,13 @@ impl Run {
                 self.site.knock(p, 34.0);
                 self.site.shove(p, 34.0, V3::UP * 60.0, false);
                 // Whoever isn't in the air feels it.
-                if self.me.ground && (self.me.p - p).len() < 36.0 && self.hurt(harm, Some(p), kit.by) {
+                if self.me.ground && (self.me.p - p).len() < 36.0 && self.maul(f, harm) {
                     self.me.v.y = 60.0;
-                    self.sting_back_to(f, harm);
                 }
                 let n = 4 + f.phase * 2;
                 for k in 0..n {
                     let o = if k == 0 { V3::ZERO } else { self.rng.ball().flat() * 42.0 };
-                    self.omens.push(Omen { p: self.me.p + o, t: 34 + k * 11 });
+                    self.omens.push(Omen { p: self.me.p + o, t: 34 + k * 11, what: Portent::Fall });
                 }
             }
             Move::Ring => {
@@ -1020,19 +1144,19 @@ impl Run {
                     self.cue(Cue::Fizz(p + V3::UP * 12.0));
                 }
             }
+            _ => self.crew_does(f, m, harm),
         }
     }
 
     /// While it goes on.
     fn doing(&mut self, f: &mut Foe, m: Move, wish: &mut V3) {
-        let kit = f.kind.kit();
+        let kit = f.kit();
         let harm = self.grade(kit.dmg);
         match m {
             Move::Hop => {
-                if !f.hit && self.me.off(f.a.mid()) < f.a.r + 1.5 && f.t > 2 && self.hurt(harm, Some(f.a.mid()), kit.by) {
+                if !f.hit && self.me.off(f.a.mid()) < f.a.r + 1.5 && f.t > 2 && self.maul(f, harm) {
                     f.hit = true;
                     f.a.v = f.a.v * -0.4 + V3::UP * 20.0;
-                    self.sting_back_to(f, harm);
                 }
                 if f.a.ground && f.t > 4 || f.t >= f.lasts {
                     let rest = if f.kind == Kind::Bat { 30 } else { 14 };
@@ -1043,10 +1167,9 @@ impl Run {
                 *wish = f.at * 3.3;
                 f.yaw = f.at.yaw();
                 let p = f.a.p + V3::UP * 12.0 + f.at * (f.a.r + 2.0);
-                if !f.hit && self.me.off(p) < 8.0 && self.hurt(harm * 1.2, Some(f.a.mid()), kit.by) {
+                if !f.hit && self.me.off(p) < 8.0 && self.maul(f, harm * 1.2) {
                     f.hit = true;
                     self.me.v += f.at * 90.0 + V3::UP * 40.0;
-                    self.sting_back_to(f, harm);
                 }
                 if f.t % 5 == 0 {
                     self.site.shove(p, 13.0, f.at * 110.0, false);
@@ -1093,27 +1216,68 @@ impl Run {
                     }
                 }
             }
-            _ => {
+            Move::Hit => {
                 if f.t >= f.lasts {
+                    // The great ones of the dead swing twice.
+                    if f.great && f.kind == Kind::Skeleton && f.tally == 0 {
+                        f.tally = 1;
+                        f.to(State::Wind(Move::Hit), 16);
+                        return;
+                    }
+                    f.tally = 0;
                     let rest = if f.kind.boss() { 44 } else { 24 + kit.wind / 2 };
                     f.to(State::Rest, rest);
                 }
             }
+            _ => self.crew_doing(f, m, harm, wish),
         }
     }
 
     /// Hits the player if they are in front and near enough.
-    fn reaches(&mut self, f: &mut Foe, reach: f32, arc: f32, harm: f32, by: &'static str) {
+    pub(crate) fn reaches(&mut self, f: &mut Foe, reach: f32, arc: f32, harm: f32, by: &'static str) {
         let from = v3(f.a.p.x, self.me.mid().y.clamp(f.a.p.y, f.a.p.y + f.a.h), f.a.p.z);
         let to = self.me.mid() - f.a.mid();
         let slack = (self.me.r / to.flat().len().max(1.0)).atan();
         if self.me.off(from) > reach || f.ahead().dot(to.flat().unit()).clamp(-1.0, 1.0).acos() > arc + slack || !self.site.w.sees(f.head(), self.me.mid()) {
             return;
         }
-        if self.hurt(harm, Some(f.a.mid()), by) {
-            self.me.v += f.ahead() * (30.0 * f.kind.kit().weight.sqrt()) + V3::UP * 20.0;
-            self.sting_back_to(f, harm);
+        let _ = by;
+        if self.maul(f, harm) {
+            f.hit = true;
+            self.me.v += f.ahead() * (30.0 * f.kind.kit().weight.min(9.0).sqrt()) + V3::UP * 20.0;
         }
+    }
+
+    /// Hurts the player, with whatever sets this one apart.
+    pub(crate) fn maul(&mut self, f: &mut Foe, harm: f32) -> bool {
+        let kit = f.kit();
+        if !self.hurt(harm, Some(f.a.mid()), kit.by) {
+            return false;
+        }
+        match f.elite {
+            Some(Elite::Molten) => self.ail_me(Effect::Burn, 90),
+            Some(Elite::Frosted) => self.ail_me(Effect::Chill, 100),
+            Some(Elite::Vampiric) => f.hp = (f.hp + f.most * 0.2).min(f.most),
+            _ => {}
+        }
+        if f.great && f.kind == Kind::Bat {
+            f.hp = (f.hp + f.most * 0.2).min(f.most);
+        }
+        self.sting_back_to(f, harm);
+        true
+    }
+
+    /// Something that lingers, on the player.
+    pub fn ail_me(&mut self, e: Effect, n: u32) {
+        let a = &mut self.arm;
+        let t = match e {
+            Effect::Burn => &mut a.burn,
+            Effect::Chill => &mut a.chill,
+            Effect::Poison => &mut a.poison,
+            Effect::Bleed => &mut a.bleed,
+            Effect::Shock | Effect::Raw => return,
+        };
+        *t = (*t).max(n);
     }
 
     /// Thorns, on one who isn't in the list just now.
@@ -1126,6 +1290,12 @@ impl Run {
             f.flash = 6;
         }
     }
+}
+
+/// The same way, turned about the upright.
+pub fn turn(v: V3, by: f32) -> V3 {
+    let (s, c) = by.sin_cos();
+    v3(v.x * c - v.z * s, v.y, v.x * s + v.z * c)
 }
 
 /// A round lump of something.

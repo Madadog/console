@@ -9,7 +9,7 @@
 //! 10 high, with doors of 3: here that is 228, 140 and 42 cells.
 
 use crate::cells::*;
-use crate::foes::Kind;
+use crate::foes::{Kind, FIENDS};
 use crate::maths::*;
 use crate::nav::{Nav, PARTS};
 use crate::stalls::StallKind;
@@ -33,7 +33,7 @@ const GALLERY: i32 = 46;
 /// How deep galleries are.
 const DEEP: i32 = 18;
 /// The last layer that has a name; the ones below are for whoever goes on.
-pub const LAST: u32 = 6;
+pub const LAST: u32 = 7;
 
 pub struct Biome {
     pub name: &'static str,
@@ -76,45 +76,97 @@ pub enum Room {
 }
 use Room::*;
 
-pub static BIOMES: [Biome; 6] = [
-    Biome {
-        name: "THE KEEP", rock: ROCK, pockets: [DIRT, ORE, SAND], wall: BRICK, floor: FLAG, trim: STONE, caves: 0, fog: 0x0C0A12,
-        rooms: &[Hall, Store, Hopper, Library, Kiosk, Weights, Scaffold, Pool, Store, Magazine],
-        foes: &[Kind::Slime, Kind::Skeleton, Kind::Skeleton, Kind::Bat, Kind::Archer],
-    },
-    Biome {
-        name: "THE CAVERNS", rock: ROCK, pockets: [DIRT, CLAY, ORE], wall: ROCK, floor: MOSS, trim: STONE, caves: 85, fog: 0x0A0E12,
-        rooms: &[Grove, Crystals, Boulders, Hopper, Pool, Grove, Scaffold, Crystals, Oil],
-        foes: &[Kind::Slime, Kind::Bat, Kind::Bat, Kind::Brute, Kind::Bomber, Kind::Archer],
-    },
-    Biome {
-        name: "THE SUNKEN HALLS", rock: ROCK, pockets: [CLAY, MOSS, SAND], wall: STONE, floor: MOSS, trim: MARBLE, caves: 25, fog: 0x08101A,
-        rooms: &[Pool, Tank, Hall, Grove, Pool, Tank, Kiosk, Oil, Crypt],
-        foes: &[Kind::Slime, Kind::Skeleton, Kind::Guard, Kind::Archer, Kind::Bat, Kind::Bomber],
-    },
-    Biome {
-        name: "THE FOUNDRY", rock: BASALT, pockets: [ORE, OBSIDIAN, IRON], wall: BASALT, floor: FLAG, trim: IRON, caves: 15, fog: 0x140A08,
-        rooms: &[Lava, Weights, Magazine, Oil, Scaffold, Store, Lava, Weights, Boulders],
-        foes: &[Kind::Imp, Kind::Skeleton, Kind::Guard, Kind::Bomber, Kind::Golem, Kind::Brute],
-    },
-    Biome {
-        name: "THE OSSUARY", rock: ROCK, pockets: [BONE, CLAY, SAND], wall: BRICK, floor: MARBLE, trim: BONE, caves: 20, fog: 0x100E10,
-        rooms: &[Crypt, Kiosk, Hopper, Library, Hall, Crypt, Weights, Boulders],
-        foes: &[Kind::Skeleton, Kind::Skeleton, Kind::Archer, Kind::Guard, Kind::Golem, Kind::Bat],
-    },
-    Biome {
-        name: "THE HOLLOW COURT", rock: BASALT, pockets: [OBSIDIAN, GOLD, CRYSTAL], wall: MARBLE, floor: FLAG, trim: GOLD, caves: 0, fog: 0x0E0A16,
-        rooms: &[Hall, Kiosk, Weights, Lava, Library, Crypt, Tank, Magazine],
-        foes: &[Kind::Guard, Kind::Imp, Kind::Golem, Kind::Brute, Kind::Archer, Kind::Bomber],
-    },
-];
+/// The first is where every run begins, and the last where it ends.
+pub static BIOMES: [Biome; 10] = {
+    use Kind::*;
+    [
+        Biome {
+            name: "THE KEEP", rock: ROCK, pockets: [DIRT, ORE, SAND], wall: BRICK, floor: FLAG, trim: STONE, caves: 0, fog: 0x0C0A12,
+            rooms: &[Hall, Store, Hopper, Library, Kiosk, Weights, Scaffold, Pool, Store, Magazine],
+            foes: &[Slime, Slime, Skeleton, Skeleton, Skeleton, Bat, Bat, Archer, Archer, Spider],
+        },
+        Biome {
+            name: "THE CAVERNS", rock: ROCK, pockets: [DIRT, CLAY, ORE], wall: ROCK, floor: MOSS, trim: STONE, caves: 85, fog: 0x0A0E12,
+            rooms: &[Grove, Crystals, Boulders, Hopper, Pool, Grove, Scaffold, Crystals, Oil],
+            foes: &[Bat, Bat, Bat, Spider, Spider, Spider, Burrower, Burrower, Slime, Brute, Bomber, Golem, Shaman, Skeleton],
+        },
+        Biome {
+            name: "THE SUNKEN HALLS", rock: ROCK, pockets: [CLAY, MOSS, SAND], wall: STONE, floor: MOSS, trim: MARBLE, caves: 25, fog: 0x08101A,
+            rooms: &[Pool, Tank, Hall, Grove, Pool, Tank, Kiosk, Oil, Crypt],
+            foes: &[Slime, Slime, Slime, Skeleton, Skeleton, Guard, Guard, Archer, Bat, Brute, Wraith, Shaman, Sporeling, Frost, Coil],
+        },
+        Biome {
+            name: "THE FOUNDRY", rock: BASALT, pockets: [ORE, OBSIDIAN, IRON], wall: BASALT, floor: FLAG, trim: IRON, caves: 15, fog: 0x140A08,
+            rooms: &[Lava, Weights, Magazine, Oil, Scaffold, Store, Lava, Weights, Boulders],
+            foes: &[Imp, Imp, Imp, Bomber, Bomber, Bomber, Golem, Golem, Brute, Skeleton, Guard, Archer, Sentry, Shaman],
+        },
+        Biome {
+            name: "THE OSSUARY", rock: ROCK, pockets: [BONE, CLAY, SAND], wall: BRICK, floor: MARBLE, trim: BONE, caves: 20, fog: 0x100E10,
+            rooms: &[Crypt, Kiosk, Hopper, Library, Hall, Crypt, Weights, Boulders],
+            foes: &[Skeleton, Skeleton, Skeleton, Wraith, Wraith, Wraith, Archer, Archer, Guard, Bat, Spider, Shaman, Husk, Golem],
+        },
+        Biome {
+            name: "THE GLACIAL HALLS", rock: STONE, pockets: [ICE, SNOW, CRYSTAL], wall: ICE, floor: STONE, trim: MARBLE, caves: 40, fog: 0x101A26,
+            rooms: &[Pool, Crystals, Hall, Weights, Kiosk, Crystals, Scaffold, Boulders, Crypt],
+            foes: &[Frost, Frost, Frost, Skeleton, Skeleton, Archer, Brute, Golem, Bat, Guard, Burrower, Slime, Wraith, Shaman],
+        },
+        Biome {
+            name: "THE FUNGAL DEEP", rock: ROCK, pockets: [FUNGUS, MOSS, DIRT], wall: MOSS, floor: MOSS, trim: BEAM, caves: 75, fog: 0x0E0C16,
+            rooms: &[Grove, Grove, Pool, Hopper, Crystals, Oil, Boulders, Scaffold],
+            foes: &[Sporeling, Sporeling, Sporeling, Sporeling, Slime, Slime, Spider, Spider, Burrower, Bat, Shaman, Brute, Bomber],
+        },
+        Biome {
+            name: "THE CLOCKWORKS", rock: BASALT, pockets: [IRON, ORE, COPPER], wall: STONE, floor: FLAG, trim: COPPER, caves: 0, fog: 0x12100C,
+            rooms: &[Weights, Scaffold, Tank, Store, Weights, Oil, Hall, Magazine, Kiosk],
+            foes: &[Hound, Hound, Hound, Sentry, Sentry, Sentry, Coil, Coil, Golem, Golem, Guard, Bomber, Archer, Brute],
+        },
+        Biome {
+            name: "THE BURIED CITY", rock: SANDROCK, pockets: [SAND, CLAY, GOLD], wall: SANDROCK, floor: SANDROCK, trim: MARBLE, caves: 15, fog: 0x1A140C,
+            rooms: &[Hopper, Crypt, Kiosk, Hall, Hopper, Library, Boulders, Crypt, Store],
+            foes: &[Scarab, Scarab, Husk, Husk, Husk, Dervish, Dervish, Dervish, Skeleton, Archer, Guard, Burrower, Wraith, Golem, Shaman],
+        },
+        Biome {
+            name: "THE HOLLOW COURT", rock: BASALT, pockets: [OBSIDIAN, GOLD, CRYSTAL], wall: MARBLE, floor: FLAG, trim: GOLD, caves: 0, fog: 0x0E0A16,
+            rooms: &[Hall, Kiosk, Weights, Lava, Library, Crypt, Tank, Magazine],
+            foes: &[Guard, Guard, Imp, Golem, Brute, Archer, Archer, Bomber, Wraith, Wraith, Shaman, Husk, Hound, Coil],
+        },
+    ]
+};
 
-pub fn biome(depth: u32) -> &'static Biome {
-    &BIOMES[(depth - 1) as usize % 6]
+fn mix<T>(rng: &mut Rng, all: &mut [T]) {
+    for k in (1..all.len()).rev() {
+        all.swap(k, rng.int(0, k as i32 + 1) as usize);
+    }
 }
-/// Who guards the way out of a layer.
-pub fn guard(depth: u32) -> Option<Kind> {
-    (depth % 2 == 0).then(|| [Kind::King, Kind::Warden, Kind::Smelter][(depth / 2 % 3) as usize])
+
+/// What a layer is made of: the keep first, the court of the king last, and all
+/// that is between in another order each time.
+pub fn biome(depth: u32, seed: u32) -> &'static Biome {
+    if depth <= 1 {
+        return &BIOMES[0];
+    }
+    if depth % LAST == 0 {
+        return &BIOMES[9];
+    }
+    // All eight in a row before one comes again.
+    let mut all: Vec<usize> = (1..9).collect();
+    let mut rng = Rng::new(seed as u64 * 977 + (depth / 8) as u64);
+    mix(&mut rng, &mut all);
+    &BIOMES[all[(depth % 8) as usize]]
+}
+
+/// Who guards the way out of a layer: one of two, but for the last.
+pub fn guard(depth: u32, seed: u32) -> Option<Kind> {
+    let h = hash(depth as i32, 77, seed as i32) >> 5;
+    let of = |v: &[Kind]| Some(v[h as usize % v.len()]);
+    match depth {
+        1 => of(&[Kind::Warden, Kind::Glutton]),
+        3 => of(&[Kind::Queen, Kind::Worm]),
+        5 => of(&[Kind::Smelter, Kind::Engine]),
+        d if d % LAST == 0 => Some(Kind::King),
+        d if d > LAST && d % 2 == 1 => of(&[Kind::Warden, Kind::Glutton, Kind::Queen, Kind::Worm, Kind::Smelter, Kind::Engine]),
+        _ => None,
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -676,6 +728,8 @@ impl Mason<'_> {
             }
         }
         if p.kind == Start {
+            // Lined, or what is loose in the rock would pour in.
+            self.drum(cx, cz, f + h, NY as i32 - 1, 17.5, self.b.rock);
             self.drum(cx, cz, f + h - 1, NY as i32 - 1, 14.0, AIR);
         }
     }
@@ -1149,6 +1203,7 @@ pub fn spot(w: &Cells, rng: &mut Rng, p: &Place, r: f32, h: f32) -> Option<V3> {
 /// fits in a tick.
 pub struct Making {
     pub depth: u32,
+    pub seed: u32,
     rng: Rng,
     w: Cells,
     patch: Vec<Mat>,
@@ -1195,7 +1250,7 @@ impl Making {
         let mut rng = Rng::new(seed as u64 * 131 + depth as u64);
         let w = Cells::over(rng.next(), old);
         let s = (rng.next() & 0xFFF) as i32;
-        Making { depth, hands: Rng::new(rng.next() as u64), rng, w, patch: Vec::new(), s, r: 0, plan: Plan::default(), prizes: Vec::new(), perches: Vec::new(), nav: Nav::default(), step: 0 }
+        Making { depth, seed, hands: Rng::new(rng.next() as u64), rng, w, patch: Vec::new(), s, r: 0, plan: Plan::default(), prizes: Vec::new(), perches: Vec::new(), nav: Nav::default(), step: 0 }
     }
 
     /// How far it is, 0 to 1.
@@ -1222,7 +1277,7 @@ impl Making {
         };
         if within(1).is_some() {
             self.rock();
-            self.plan = plan(self.depth, &mut self.rng);
+            self.plan = plan(self.depth, self.seed, &mut self.rng);
         } else if let Some(k) = within(FILL) {
             self.fill(part(k, FILL, NY));
             // What the world before this one left there.
@@ -1267,7 +1322,7 @@ impl Making {
 
     fn build(&mut self, f: impl FnOnce(&mut Mason, &Plan)) {
         let mut m = Mason {
-            m: &mut self.w.mat, rng: Rng(self.hands.0), b: biome(self.depth), seed: self.s,
+            m: &mut self.w.mat, rng: Rng(self.hands.0), b: biome(self.depth, self.seed), seed: self.s,
             prizes: std::mem::take(&mut self.prizes), perches: std::mem::take(&mut self.perches),
         };
         f(&mut m, &self.plan);
@@ -1276,7 +1331,7 @@ impl Making {
 
     /// The rock, with ragged patches of other things in it.
     fn rock(&mut self) {
-        let (b, s) = (biome(self.depth), self.s);
+        let (b, s) = (biome(self.depth, self.seed), self.s);
         let mut patch = vec![b.rock; 64 * 32 * 64];
         for (i, m) in patch.iter_mut().enumerate() {
             let p = v3((i % 64) as f32, (i / 4096) as f32, (i / 64 % 64) as f32);
@@ -1293,7 +1348,7 @@ impl Making {
     /// Row by row: rock, and over it what is in that row of patches. They go on
     /// as in a mirror where they end.
     fn fill(&mut self, ys: std::ops::Range<usize>) {
-        let (mut r, patch, rock) = (self.r, &self.patch, biome(self.depth).rock);
+        let (mut r, patch, rock) = (self.r, &self.patch, biome(self.depth, self.seed).rock);
         let mirror = |v: usize, n: usize| if v / n % 2 == 0 { v % n } else { n - 1 - v % n };
         for y in ys {
             for z in 0..NZ {
@@ -1318,7 +1373,7 @@ impl Making {
     /// What would trickle out of the walls and ceilings and stop up the ways is
     /// rock where it shows. Dig behind that and it still does.
     fn hold(&mut self, ys: std::ops::Range<usize>) {
-        let b = biome(self.depth);
+        let b = biome(self.depth, self.seed);
         let mut loose = [false; 256];
         for &m in &b.pockets {
             loose[m as usize] = is(m, F_POWDER | F_LIQUID);
@@ -1367,17 +1422,12 @@ impl Making {
 
     /// Who is there, and what is to be had.
     fn people(&mut self) -> (Cells, Layer) {
-        let (depth, b) = (self.depth, biome(self.depth));
+        let (depth, b) = (self.depth, biome(self.depth, self.seed));
         let w = std::mem::replace(&mut self.w, Cells::none());
         let mut prizes = std::mem::take(&mut self.prizes);
         let mut perches = std::mem::take(&mut self.perches);
         let Plan { rooms, exit, start, shrine, ways, extra, .. } = std::mem::take(&mut self.plan);
         let mut rng = Rng(self.rng.0);
-        fn mix<T>(rng: &mut Rng, all: &mut [T]) {
-            for k in (1..all.len()).rev() {
-                all.swap(k, rng.int(0, k as i32 + 1) as usize);
-            }
-        }
         let pit = rooms[exit];
         // The third part of its room, as `furnish` counts them.
         let s = rooms[shrine];
@@ -1389,7 +1439,7 @@ impl Making {
             shrine: Some(v3((s.cx + WAY + (s.hx - WAY) / 2) as f32, s.f as f32, (s.cz + WAY + (s.hz - WAY) / 2) as f32)),
             stalls: Vec::new(),
             foes: Vec::new(),
-            boss: guard(depth).map(|k| (k, pit.mid() + v3(0.0, 0.5, -46.0))),
+            boss: guard(depth, self.seed).map(|k| (k, pit.mid() + v3(0.0, 0.5, if k == Kind::Engine { -84.0 } else { -46.0 }))),
             nav: std::mem::take(&mut self.nav),
             rooms,
         };
@@ -1444,10 +1494,17 @@ impl Making {
                 continue;
             }
             for _ in 0..rng.int(2, 5) {
-                let k = rng.pick(b.foes);
+                // Further down than the king lives other things have moved in.
+                let k = if depth > LAST && rng.chance(0.3) { rng.pick(&FIENDS) } else { rng.pick(b.foes) };
                 let kit = k.kit();
-                if let Some(p) = spot(&w, &mut rng, &rooms[i], kit.r + 0.5, kit.h) {
-                    layer.foes.push((k, p));
+                let Some(p) = spot(&w, &mut rng, &rooms[i], kit.r + 0.5, kit.h) else { continue };
+                layer.foes.push((k, p));
+                if k == Kind::Scarab {
+                    // Never one alone.
+                    for a in 0..5 {
+                        let a = a as f32 * 1.26;
+                        layer.foes.push((k, p + v3(a.cos(), 0.0, a.sin()) * 8.0));
+                    }
                 }
             }
         }
@@ -1466,9 +1523,9 @@ pub fn build(depth: u32, seed: u32) -> (Cells, Layer) {
 }
 
 /// Which rooms there are, and which lead to which.
-fn plan(depth: u32, rng: &mut Rng) -> Plan {
-    let b = biome(depth);
-    let boss = guard(depth).is_some();
+fn plan(depth: u32, seed: u32, rng: &mut Rng) -> Plan {
+    let b = biome(depth, seed);
+    let boss = guard(depth, seed).is_some();
     let at = |x: i32, z: i32, l: i32| (l * RX * RZ + z * RX + x) as usize;
     let mut rooms: Vec<Place> = (0..ROOMS as i32).map(|i| {
         let (x, z, l) = (i % RX, i / RX % RZ, i / (RX * RZ));

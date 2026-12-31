@@ -66,8 +66,8 @@ fn shade(m: Mat, top: bool, x: i32, y: i32) -> f32 {
     };
     match m {
         BRICK if !top => blocks(8, 4, 0.0),
-        STONE | MARBLE | BASALT if !top => blocks(16, 8, 0.05),
-        FLAG | BRICK | STONE | MARBLE | BASALT => blocks(8, 8, 0.05),
+        STONE | MARBLE | BASALT | SANDROCK if !top => blocks(16, 8, 0.05),
+        FLAG | BRICK | STONE | MARBLE | BASALT | SANDROCK => blocks(8, 8, 0.05),
         WOOD | SHELF => boards(4, true),
         BEAM => boards(4, top),
         CRATE | BOX => {
