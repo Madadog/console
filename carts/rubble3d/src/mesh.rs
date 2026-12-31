@@ -209,31 +209,98 @@ pub fn chunk(w: &Cells, light: &Light, k: usize) -> Made {
     if !near.iter().any(|&m| is(m, F_CLEAR)) {
         return Made::default();
     }
-    let (mut hard, mut clear) = (Vec::new(), Vec::new());
-    let at = |x: i32, y: i32, z: i32| {
-        let m = near[(((y + 1) * 18 + z + 1) * 18 + x + 1) as usize];
-        // Gases are drawn one by one.
-        if is(m, F_GAS) { AIR } else { m }
-    };
-    join([16; 3], at, seen, start, |side, c, size, m| {
-        let n = low(SIDES[side]);
-        let see_through = matches!(m, WATER | GLASS);
-        if m == WATER && side != 2 {
-            // Against walls it would only flicker.
-            let d = SIDES[side];
-            if w.get([c[0] + d[0], c[1] + d[1], c[2] + d[2]]) != AIR {
-                return;
+    let pass = passes(&near);
+    let (mut hard, mut clear) = (Vec::with_capacity(1024), Vec::new());
+    // Gases are drawn one by one.
+    near.iter_mut().filter(|m| is(**m, F_GAS)).for_each(|m| *m = AIR);
+    // The same as `join`, but every cell is looked at only once: for each side
+    // and each slice of the chunk, what is seen there.
+    let mut masks = [[AIR; 256]; 6 * 16];
+    let mut any = [false; 6 * 16];
+    const NEXT: [usize; 6] = [1, 1usize.wrapping_neg(), 324, 324usize.wrapping_neg(), 18, 18usize.wrapping_neg()];
+    for y in 0..16 {
+        for z in 0..16 {
+            let row = ((y + 1) * 18 + z + 1) * 18 + 1;
+            for x in 0..16 {
+                let n = row + x;
+                let m = near[n];
+                if m == AIR {
+                    continue;
+                }
+                let c = [x, y, z];
+                for side in 0..6 {
+                    if seen(m, near[n.wrapping_add(NEXT[side]) % near.len()]) {
+                        let axis = side / 2;
+                        let slice = side * 16 + c[axis];
+                        masks[slice][c[(axis + 2) % 3] * 16 + c[(axis + 1) % 3]] = m;
+                        any[slice] = true;
+                    }
+                }
             }
         }
-        let to = tile(m, side);
-        let q = corners(side, c, size).map(|p| {
-            let (u, v) = texel(side, p, c, to);
-            let rgba = if shines(m) { light.glare() } else { light.paint(p, n, SHADE[side]) };
-            Corner::new(p.arr(), u, v, if see_through { rgba & !255 | if m == WATER { 165 } else { 110 } } else { rgba })
-        });
-        quad(if see_through { &mut clear } else { &mut hard }, q);
-    });
-    Made { hard, clear, pass: passes(&near), looked: true }
+    }
+    // The light on the corners in a slice: most of them belong to several.
+    let mut shades = [0u32; 17 * 17];
+    for slice in (0..6 * 16).filter(|&k| any[k]) {
+        let (side, mask) = (slice / 16, &mut masks[slice]);
+        let axis = side / 2;
+        let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+        let n = low(SIDES[side]);
+        let d = SIDES[side];
+        shades.fill(0);
+        for j in 0..16 {
+            let mut i = 0;
+            while i < 16 {
+                let m = mask[j * 16 + i];
+                if m == AIR {
+                    i += 1;
+                    continue;
+                }
+                let (most_u, most_v) = (CUT - i % CUT, CUT - j % CUT);
+                let mut wide = 1;
+                while wide < most_u && mask[j * 16 + i + wide] == m {
+                    wide += 1;
+                }
+                let mut tall = 1;
+                while tall < most_v && mask[(j + tall) * 16 + i..(j + tall) * 16 + i + wide].iter().all(|&o| o == m) {
+                    tall += 1;
+                }
+                for t in 0..tall {
+                    mask[(j + t) * 16 + i..(j + t) * 16 + i + wide].fill(AIR);
+                }
+                let mut c = start;
+                c[axis] += (slice % 16) as i32;
+                c[u] += i as i32;
+                c[v] += j as i32;
+                let at = (i, j);
+                i += wide;
+                let see_through = matches!(m, WATER | GLASS);
+                // Against walls it would only flicker.
+                if m == WATER && side != 2 && w.get([c[0] + d[0], c[1] + d[1], c[2] + d[2]]) != AIR {
+                    continue;
+                }
+                let to = tile(m, side);
+                let q = corners(side, c, [wide, tall]).map(|p| {
+                    let (a, b) = texel(side, p, c, to);
+                    let rgba = if shines(m) {
+                        light.glare()
+                    } else {
+                        let k = p.arr();
+                        let far = |k: f32, from: i32, at: usize, size: usize| if k > from as f32 + size as f32 * 0.5 { at + size } else { at };
+                        let (a, b) = (far(k[u], c[u], at.0, wide), far(k[v], c[v], at.1, tall));
+                        let s = &mut shades[b * 17 + a];
+                        if *s == 0 {
+                            *s = light.paint(p, n, SHADE[side]);
+                        }
+                        *s
+                    };
+                    Corner::new(p.arr(), a, b, if see_through { rgba & !255 | if m == WATER { 165 } else { 110 } } else { rgba })
+                });
+                quad(if see_through { &mut clear } else { &mut hard }, q);
+            }
+        }
+    }
+    Made { hard, clear, pass, looked: true }
 }
 
 /// The triangles of a body, in its own grid. Its light comes when it is drawn.
