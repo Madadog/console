@@ -333,3 +333,47 @@ pub fn crew(k: Kind) -> Figure {
         _ => unreachable!(),
     }
 }
+
+/// The people of the village, by number: see `folk.rs`.
+pub fn villager(who: usize) -> Figure {
+    let small = who == crate::folk::PIP;
+    let b = if small { Build { leg: [2, 3, 2], trunk: [4, 3, 3], arm: [1, 3, 1], head: [4, 4, 4] } } else { Build { leg: [2, 5, 2], trunk: [6, 5, 3], arm: [2, 5, 2], head: [5, 4, 5] } };
+    let head = |hair: u32, skin: u32| Make::new(7, 8, 7).b([1, 0, 1], [6, 4, 6], skin).b([1, 3, 1], [6, 5, 6], hair).b([1, 1, 4], [6, 4, 6], hair).b([1, 0, 1], [6, 3, 2], skin).dot(2, 1, 1, INK).dot(4, 1, 1, INK);
+    let trunk = |c: u32| Make::new(6, 5, 3).b([0, 0, 0], [6, 5, 3], c);
+    let held = |m: Make, k: f32, at: [f32; 3]| m.small(k, Role::Held, at, grip(&b));
+    let parts = match who {
+        crate::folk::HESTER => {
+            // Grey hair in a bun, a long blue dress, and a list.
+            let h = head(0xB8B4B8, SKIN).b([2, 4, 5], [5, 7, 7], 0xA8A4AC);
+            let mut p = robed(&b, 0x3A5488, 0x2A3C64, trunk(0x4464A0).b([1, 0, 0], [5, 4, 1], 0xE8E0D0), 0x4464A0, SKIN, h);
+            p.push(held(Make::new(5, 6, 1).b([0, 0, 0], [5, 6, 1], 0xE8DCC0).b([1, 1, 0], [4, 2, 1], 0x8A7A60).b([1, 3, 0], [4, 4, 1], 0x8A7A60), 0.8, [2.5, 1.0, 0.5]));
+            p
+        }
+        crate::folk::BRAM => {
+            // Bald, with a red beard, an apron and a hammer.
+            let h = head(0xD89A78, 0xE0A080).b([1, 0, 0], [6, 2, 1], 0xB8502A).b([1, 0, 1], [6, 1, 3], 0xB8502A);
+            let mut p = folk(&b, 0x4A4048, LEATHER, trunk(0x8A7A68).b([1, 0, 0], [5, 4, 1], LEATHER), 0xE0A080, 0xE0A080, h);
+            p.push(held(Make::new(3, 10, 5).b([1, 0, 2], [2, 9, 3], HAFT).b([0, 7, 0], [3, 10, 5], DARK), 0.9, [1.5, 1.5, 2.5]));
+            p
+        }
+        crate::folk::TILDA => {
+            // Under a white cap, with a green dress and a ladle.
+            let h = head(0xC87838, SKIN).b([1, 4, 1], [6, 6, 6], 0xF4F0E8).b([0, 4, 0], [7, 5, 7], 0xE0DCD0);
+            let mut p = robed(&b, 0x4A7A48, 0x365A36, trunk(0x5A9054).b([1, 0, 0], [5, 4, 1], 0xF4F0E8), 0x5A9054, SKIN, h);
+            p.push(held(Make::new(3, 9, 3).b([1, 0, 1], [2, 8, 2], HAFT).b([0, 7, 0], [3, 9, 3], HAFT), 0.8, [1.5, 1.0, 1.5]));
+            p
+        }
+        crate::folk::OSRIC => {
+            // An old soldier with a hat and a stick.
+            let h = head(0xE0E0E0, 0xD8A888).b([0, 4, 0], [7, 5, 7], 0x4A5A3A).b([1, 5, 1], [6, 7, 6], 0x4A5A3A).b([2, 0, 0], [5, 1, 1], 0xE0E0E0);
+            let mut p = folk(&b, 0x5A4A3A, 0x3A2E26, trunk(0x6A7A50).b([0, 0, 0], [6, 1, 3], LEATHER), 0x6A7A50, 0xD8A888, h);
+            p.push(held(Make::new(1, 14, 1).b([0, 0, 0], [1, 14, 1], HAFT), 0.9, [0.5, 11.0, 0.5]));
+            p
+        }
+        _ => {
+            let h = Make::new(6, 6, 6).b([1, 0, 1], [5, 4, 5], SKIN).b([1, 3, 0], [5, 5, 5], 0xE0A030).b([0, 2, 2], [6, 5, 5], 0xE0A030).dot(2, 1, 1, INK).dot(3, 1, 1, INK).b([2, 5, 2], [4, 6, 4], 0xE0A030);
+            folk(&b, 0x3A5488, LEATHER, Make::new(4, 3, 3).b([0, 0, 0], [4, 3, 3], 0xC84838), 0xC84838, SKIN, h)
+        }
+    };
+    Figure { parts, mat: FLESH }
+}

@@ -244,11 +244,13 @@ pub struct Layer {
     pub nav: Nav,
     /// The lie of the land, if this is one.
     pub ground: Option<Ground>,
+    /// How the village was built, where there is one.
+    pub plan: Option<crate::mend::Plan>,
 }
 
 impl Layer {
     pub fn none() -> Layer {
-        Layer { spawn: V3::ZERO, exit: V3::ZERO, rooms: Vec::new(), ways: Vec::new(), chests: Vec::new(), shrine: None, stalls: Vec::new(), foes: Vec::new(), elites: Vec::new(), loot: Vec::new(), gadgets: Vec::new(), twist: Twist::Plain, boss: None, nav: Nav::default(), ground: None }
+        Layer { spawn: V3::ZERO, exit: V3::ZERO, rooms: Vec::new(), ways: Vec::new(), chests: Vec::new(), shrine: None, stalls: Vec::new(), foes: Vec::new(), elites: Vec::new(), loot: Vec::new(), gadgets: Vec::new(), twist: Twist::Plain, boss: None, nav: Nav::default(), ground: None, plan: None }
     }
 }
 

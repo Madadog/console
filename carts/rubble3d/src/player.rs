@@ -50,6 +50,8 @@ pub struct Hero {
     pub relics: u32,
     /// Where one has been, and what is gone there.
     pub realm: crate::realm::Realm,
+    /// What the village thinks one is worth, and has to do.
+    pub town: crate::town::Town,
 }
 
 impl Hero {
@@ -57,7 +59,7 @@ impl Hero {
         Hero {
             class, hp: class.stats().hp, level: 1, xp: 0.0, boons: [0; BOONS.len()], mods: [0; MODS.len()],
             tools: vec![(Tool::Bomb, if class == Class::Pick { 5 } else { 2 })],
-            owed: 0, gold: 0, curses: 0, dues: 0.0, element: Element::Fire, kills: 0, time: 0, winded: false, relics: 0, realm: Default::default(),
+            owed: 0, gold: 0, curses: 0, dues: 0.0, element: Element::Fire, kills: 0, time: 0, winded: false, relics: 0, realm: Default::default(), town: Default::default(),
         }
     }
     pub fn boon(&self, b: Boon) -> f32 {
@@ -463,7 +465,7 @@ impl Run {
         let lust = (self.arm.streak.len() as f32).min(worth::STREAK.1 as f32) * worth::STREAK.0 * h.boon(Boon::Streak);
         let rich = (h.gold as f32 / worth::GILT.0 / 100.0).min(worth::GILT.1) * h.boon(Boon::Gilt);
         let lost = (1.0 - h.hp / h.most()).clamp(0.0, 1.0);
-        h.class.stats().damage * h.grown()
+        h.class.stats().damage * h.grown() * h.town.keen()
             * (1.0 + worth::EDGE * h.boon(Boon::Edge))
             * (1.0 + rich)
             * (1.0 + lust)

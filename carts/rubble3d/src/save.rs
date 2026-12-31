@@ -5,7 +5,9 @@ use crate::arms::*;
 use crate::player::Hero;
 use crate::realm::{Came, Chart};
 
-const MARK: &[u8; 4] = b"RB34";
+const MARK: &[u8; 4] = b"RB35";
+/// Before the village had anything to say.
+const QUIET: &[u8; 4] = b"RB34";
 /// Before there was anything above ground.
 const BURIED: &[u8; 4] = b"RB33";
 /// Before there were relics.
@@ -83,6 +85,7 @@ impl Kept {
                 n((c.loot >> 32) as u32);
                 c.gone.iter().for_each(|&g| n(g));
             }
+            h.town.pack().into_iter().for_each(&mut n);
         }
         out
     }
@@ -91,7 +94,8 @@ impl Kept {
         let old = b.starts_with(OLD);
         let plain = b.starts_with(PLAIN);
         let buried = old || plain || b.starts_with(BURIED);
-        let mut words = b.get(4..).filter(|_| buried || b.starts_with(MARK))?.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]));
+        let quiet = buried || b.starts_with(QUIET);
+        let mut words = b.get(4..).filter(|_| quiet || b.starts_with(MARK))?.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]));
         let mut n = || words.next();
         let real = |v: u32| Some(f32::from_bits(v)).filter(|v| v.is_finite());
         let mut k = Kept { speed: real(n()?).unwrap_or(1.0).clamp(0.2, 3.0), ..Kept::default() };
@@ -157,6 +161,9 @@ impl Kept {
                         }
                         h.realm.note(c);
                     }
+                }
+                if !quiet {
+                    h.town = crate::town::Town::unpack(&mut n)?;
                 }
                 h.hp = h.hp.clamp(1.0, h.most());
                 (0..1000).contains(&depth).then_some((seed, depth, h))

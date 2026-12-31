@@ -128,10 +128,12 @@ pub struct Scene {
     light: Light,
     heroes: Vec<Cast>,
     foes: Vec<Cast>,
+    folk: Vec<Cast>,
     chest: Kept,
     lid: Kept,
     heart: Kept,
     meat: Kept,
+    bag: Kept,
     arrow: Kept,
     bomb: Kept,
     bone: Kept,
@@ -192,6 +194,20 @@ fn boxes(all: &[([f32; 3], [f32; 3], u32)]) -> Kept {
             }
         }
         o.extend(one);
+    }
+    Kept::new(o)
+}
+
+/// A bundle, tied at the top.
+fn bag() -> Kept {
+    let mut o = Vec::new();
+    let at = |x: i32, y: i32, z: i32| {
+        let r = [2.2, 3.1, 3.4, 3.1, 2.3, 1.1, 2.0][y as usize];
+        if (x as f32 - 3.0).hypot(z as f32 - 3.0) > r { 0 } else if y == 5 { 0xC84838 | 1 << 24 } else if (x + y * 2 + z) % 4 == 0 { 0xE8D8A8 | 1 << 24 } else { 0xC8A868 | 1 << 24 }
+    };
+    mesh::inked([7, 7, 7], at, [0; 3], &mut o);
+    for c in &mut o {
+        c.at = [c.at[0] - 3.5, c.at[1] - 3.0, c.at[2] - 3.5];
     }
     Kept::new(o)
 }
@@ -296,6 +312,7 @@ impl Scene {
             bodies: HashMap::new(),
             light: Light::new(),
             heroes: CLASSES.iter().map(|&c| Cast::new(figure::hero(c))).collect(),
+            folk: (0..crate::folk::FOLK).map(|k| Cast::new(crate::cast::villager(k))).collect(),
             foes: KINDS.iter().map(|&k| Cast::new(figure::foe(k))).collect(),
             chest: boxes(&[
                 ([-4.0, 0.0, -3.0], [8.0, 4.0, 6.0], 0x8A5A30), ([-4.3, 0.0, -3.3], [1.2, 4.2, 6.6], 0xD8A840), ([3.1, 0.0, -3.3], [1.2, 4.2, 6.6], 0xD8A840),
@@ -307,6 +324,7 @@ impl Scene {
             ]),
             heart: heart(),
             meat: meat(),
+            bag: bag(),
             arrow: boxes(&[([-0.25, -0.25, -1.0], [0.5, 0.5, 8.0], 0xC8A878), ([-0.5, -0.5, -2.4], [1.0, 1.0, 1.6], 0xD8E0E8), ([-0.8, -0.1, 5.4], [1.6, 0.2, 1.8], 0xE84848), ([-0.1, -0.8, 5.4], [0.2, 1.6, 1.8], 0xE84848)]),
             bomb: boxes(&[([-1.5, -1.5, -1.5], [3.0, 3.0, 3.0], 0x302C38), ([-0.5, 1.5, -0.5], [1.0, 1.0, 1.0], 0xC8A060), ([-1.6, -0.5, -1.6], [3.2, 0.8, 3.2], 0xC03A28)]),
             bone: boxes(&[([-0.6, -0.6, -2.5], [1.2, 1.2, 5.0], 0xEAE3CC), ([-1.2, -0.7, -3.4], [2.4, 1.4, 1.4], 0xEAE3CC), ([-1.2, -0.7, 2.0], [2.4, 1.4, 1.4], 0xEAE3CC)]),
@@ -1028,6 +1046,30 @@ impl Scene {
                 cast.parts[k].draw_at(&faint[k], d3::GHOST);
             }
         }
+        for f in r.folk.there.iter().filter(|f| !f.inside && seen(f.a.p + V3::UP * f.up, 20.0)) {
+            let mut q = crate::figure::Pose::at(f.a.p + V3::UP * f.up, f.yaw);
+            (q.walk, q.pace) = (f.walk, if f.up > 0.0 { 0.5 } else { f.pace });
+            let beat = self.tick as f32 * 0.05 + f.who as f32 * 1.7;
+            q.look = beat.sin() * 0.06;
+            let talks = r.folk.said.as_ref().is_some_and(|s| s.who == f.who && s.t < 90);
+            if f.scared > 0 {
+                (q.right, q.left) = (2.7, 2.7);
+            } else if f.chore.is_some_and(|c| c.t > 0) && f.pace < 0.3 {
+                // Up it goes, and down on the nail.
+                let k = (self.tick as f32 / crate::mend::STROKE as f32).fract();
+                (q.right, q.left) = (0.6 + 1.6 * if k < 0.7 { k / 0.7 } else { (1.0 - k) / 0.3 }, 0.9);
+            } else if talks {
+                q.right = 0.6 + (self.tick as f32 * 0.25).sin() * 0.4;
+                q.look += (self.tick as f32 * 0.3).sin() * 0.1;
+            } else if f.who == crate::folk::HESTER {
+                q.right = 0.8;
+            }
+            let rgba = self.shade(f.a.mid() + V3::UP * f.up);
+            let cast = &self.folk[f.who];
+            for (k, (m, at)) in cast.figure.stand(&q).into_iter().enumerate() {
+                cast.parts[k].draw_at(&[place(&m, at, rgba)], self.lit);
+            }
+        }
         if let Some(d) = &r.tricks.decoy {
             // Somebody very like the player, but of straw.
             let mut q = crate::figure::Pose::at(d.a.p, d.yaw);
@@ -1085,12 +1127,14 @@ impl Scene {
         }
         self.machines(r);
         let turn = self.tick as f32 * 0.06;
+        let mut bags = Vec::new();
         let (mut hearts, mut meat, mut coins, mut gems, mut flasks) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for h in r.drops.iter().filter(|h| h.age < 3300 || h.age % 10 < 6) {
             let bob = (h.age as f32 * 0.08).sin() * 0.5;
             let m = |k: f32| along(V3::looking(turn + h.p.x, 0.0), k);
             match h.what {
                 Loot::Morsel => meat.push(place(&m(0.8), h.p + V3::UP * (2.0 + bob), !0)),
+                Loot::Keepsake => bags.push(place(&m(1.2), h.p + V3::UP * (3.0 + bob), !0)),
                 Loot::Heart => hearts.push(place(&m(0.75), h.p + V3::UP * (2.6 + bob), !0)),
                 Loot::Coins(n) => coins.push(place(&m((0.7 + n as f32 * 0.03).min(1.3)), h.p + V3::UP * (1.6 + bob * 0.5), !0)),
                 Loot::Mod(k) => gems.push(place(&m(1.1), h.p + V3::UP * (3.4 + bob), crate::hud::tint_mod(k) << 8 | 255)),
@@ -1099,6 +1143,7 @@ impl Scene {
         }
         self.heart.draw_at(&hearts, d3::UNLIT);
         self.meat.draw_at(&meat, d3::UNLIT);
+        self.bag.draw_at(&bags, d3::UNLIT);
         self.coin.draw_at(&coins, d3::UNLIT);
         self.gem.draw_at(&gems, d3::UNLIT);
         let (mut arrows, mut bombs, mut bones) = (Vec::new(), Vec::new(), Vec::new());
@@ -1234,6 +1279,21 @@ impl Scene {
         }
         if let Some(h) = &r.tricks.hook {
             self.string(r.me.p + side * 3.5 + V3::UP * 9.0, h.p, 0xA8B0C0, 0.0);
+        }
+        for f in r.folk.there.iter().filter(|f| f.up > 0.0 && !f.inside) {
+            // Two rails and the rungs between them.
+            let (d, side) = (V3::looking(f.yaw, 0.0), V3::looking(f.yaw + std::f32::consts::FRAC_PI_2, 0.0));
+            let (foot, top) = (f.a.p + d * 3.0, f.a.p + d * 4.5 + V3::UP * (f.ladder + 6.0));
+            for s in [-2.6, 2.6] {
+                self.string(foot + side * s, top + side * s, 0x9A7248, 0.0);
+            }
+            let n = (f.ladder / 3.5) as i32 + 1;
+            for k in 1..=n {
+                let p = foot.mix(top, k as f32 / (n + 1) as f32);
+                for i in -2..=2 {
+                    self.stamps.push(Stamp::new(v(p + side * i as f32), 0.45, 0xB08858FF));
+                }
+            }
         }
         for s in &r.shots {
             match s.kind {
@@ -1424,6 +1484,7 @@ impl Scene {
             let (rgb, k) = match h.what {
                 Loot::Heart => (0xFF4050, 4.0),
                 Loot::Morsel => (0xE09050, 3.0),
+                Loot::Keepsake => (0xFFE8A0, 14.0 + (self.tick as f32 * 0.08).sin() * 3.0),
                 Loot::Coins(_) => (0xFFC040, 2.6),
                 Loot::Mod(m) => (crate::hud::tint_mod(m), 6.0),
                 Loot::Tool(t) => (crate::hud::tint_tool(t), 4.5),

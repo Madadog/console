@@ -304,6 +304,26 @@ impl Sound {
                 self.hiss(0.2 + v * 0.5, 0.12, 9000.0, 3000.0, pan);
                 self.hiss(0.3 + v * 0.4, 2.2, 420.0, 90.0, pan * 0.5);
             }
+            Cue::Talk(who, p) => {
+                // Each has a voice, of a few notes.
+                let (v, pan) = Sound::heard(&e, p);
+                let low = [330.0, 170.0, 390.0, 210.0, 560.0][who % 5];
+                for i in 0..4 {
+                    let f = low * self.rng.between(0.85, 1.2);
+                    self.late.push((i * 5, 69.0 + 12.0 * (f / 440.0f32).log2(), 0.1 * v));
+                }
+                self.tone(&waves::TRIANGLE, 0.16 * v, 0.12, low, low * 0.85, pan);
+            }
+            Cue::Hammer(p) => {
+                let (v, pan) = Sound::heard(&e, p);
+                self.hiss(0.16 * v, 0.05, 2600.0 * k, 700.0, pan);
+                self.tone(&waves::SINE, 0.2 * v, 0.09, 420.0 * k, 260.0, pan);
+            }
+            Cue::Paid => {
+                for (i, n) in [0.0, 4.0, 7.0, 12.0].into_iter().enumerate() {
+                    self.late.push((i as u32 * 6, ROOT + 36.0 + n, 0.18));
+                }
+            }
             Cue::Stone => {
                 self.bell(62.0, 0.2, -0.2);
                 self.late.push((7, 69.0, 0.18));
