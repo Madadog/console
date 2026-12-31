@@ -141,6 +141,14 @@ impl Make {
     pub(crate) fn new(x: usize, y: usize, z: usize) -> Make {
         Make { size: [x, y, z], vox: vec![0; x * y * z] }
     }
+    pub(crate) fn size(&self) -> [usize; 3] {
+        self.size
+    }
+    /// The other way round from left to right.
+    pub(crate) fn turned(mut self) -> Make {
+        self.vox.chunks_mut(self.size[0]).for_each(|r| r.reverse());
+        self
+    }
     pub(crate) fn put(&mut self, x: i32, y: i32, z: i32, c: u32) {
         let [a, b, d] = self.size;
         if x >= 0 && y >= 0 && z >= 0 && (x as usize) < a && (y as usize) < b && (z as usize) < d {
@@ -412,6 +420,7 @@ pub fn foe(k: Kind) -> Figure {
             p.push(Make::new(12, 19, 1).b([0, 0, 0], [12, 19, 1], 0x4A2A6A).b([0, 0, 0], [12, 2, 1], BRASS).part(Role::Cape, [6.0, 19.0, 0.0], [0.0, 18.6, 2.6]));
             fig(p, BONE)
         }
+        k if k.wild() => crate::pelts::beast(k),
         _ => crate::cast::crew(k),
     }
 }

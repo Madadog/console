@@ -44,13 +44,26 @@ pub enum Kind {
     /// A piece of the worm behind its head, and an egg of the queen's.
     Link,
     Egg,
+    // Who lives under the open sky: see `wilds.rs`.
+    Wolf,
+    Boar,
+    Crow,
+    Lurker,
+    Skate,
+    Wisp,
+    Troll,
+    Wight,
+    Deer,
+    Hare,
+    Bird,
 }
 
-pub const KINDS: [Kind; 36] = [
+pub const KINDS: [Kind; 47] = [
     Kind::Slime, Kind::Bat, Kind::Skeleton, Kind::Archer, Kind::Guard, Kind::Imp, Kind::Bomber, Kind::Brute, Kind::Golem,
     Kind::Spider, Kind::Wraith, Kind::Burrower, Kind::Mimic, Kind::Shaman, Kind::Frost, Kind::Sporeling, Kind::Sentry, Kind::Hound,
     Kind::Coil, Kind::Scarab, Kind::Husk, Kind::Dervish, Kind::Reaver, Kind::Gazer, Kind::Gravecaller, Kind::Juggernaut, Kind::Stalker,
     Kind::Warden, Kind::Glutton, Kind::Queen, Kind::Worm, Kind::Smelter, Kind::Engine, Kind::King, Kind::Link, Kind::Egg,
+    Kind::Wolf, Kind::Boar, Kind::Crow, Kind::Lurker, Kind::Skate, Kind::Wisp, Kind::Troll, Kind::Wight, Kind::Deer, Kind::Hare, Kind::Bird,
 ];
 
 /// Who comes only below the last named layer.
@@ -143,7 +156,7 @@ impl Kind {
         const fn k(name: &'static str, by: &'static str, r: f32, h: f32, hp: f32, speed: f32, dmg: f32, reach: f32, wind: u32, weight: f32) -> Kit {
             Kit { name, by, r, h, hp, speed, dmg, reach, wind, weight }
         }
-        static KITS: [Kit; 36] = [
+        static KITS: [Kit; 47] = [
             k("SLIME", "A SLIME", 5.0, 8.0, 26.0, 52.0, 6.0, 10.0, 18, 1.0),
             k("BAT", "A BAT", 3.5, 6.0, 14.0, 63.0, 5.0, 9.0, 20, 0.6),
             k("SKELETON", "A SKELETON", 3.0, 14.0, 36.0, 38.0, 8.0, 15.0, 26, 1.0),
@@ -180,6 +193,17 @@ impl Kind {
             k("THE HOLLOW KING", "THE HOLLOW KING", 5.0, 30.0, 900.0, 40.0, 15.0, 34.0, 30, 7.0),
             k("THE WORM", "THE WORM", 6.0, 12.0, 1.0, 0.0, 9.0, 8.0, 30, 50.0),
             k("AN EGG", "AN EGG", 3.5, 8.0, 12.0, 0.0, 0.0, 0.0, 30, 50.0),
+            k("WOLF", "A WOLF", 4.0, 10.0, 26.0, 60.0, 8.0, 12.0, 30, 1.0),
+            k("BOAR", "A BOAR", 5.0, 11.0, 64.0, 28.0, 13.0, 12.0, 38, 2.5),
+            k("CROW", "A CROW", 3.0, 6.0, 8.0, 56.0, 3.0, 9.0, 26, 0.5),
+            k("BOG LURKER", "A BOG LURKER", 6.0, 9.0, 46.0, 18.0, 5.0, 26.0, 36, 2.0),
+            k("DUNE SKATE", "A DUNE SKATE", 6.0, 5.0, 34.0, 46.0, 10.0, 12.0, 36, 1.2),
+            k("ASH WISP", "AN ASH WISP", 3.5, 9.0, 18.0, 34.0, 8.0, 10.0, 38, 0.7),
+            k("TROLL", "A TROLL", 7.0, 26.0, 130.0, 20.0, 14.0, 23.0, 44, 4.0),
+            k("WIGHT", "A WIGHT", 3.5, 16.0, 42.0, 28.0, 12.0, 19.0, 32, 1.2),
+            k("DEER", "A DEER", 4.0, 15.0, 20.0, 78.0, 0.0, 0.0, 30, 1.2),
+            k("HARE", "A HARE", 2.0, 5.0, 5.0, 68.0, 0.0, 0.0, 30, 0.4),
+            k("BIRD", "A BIRD", 1.8, 4.0, 3.0, 52.0, 0.0, 0.0, 30, 0.3),
         ];
         &KITS[self as usize]
     }
@@ -209,6 +233,14 @@ impl Kind {
             Kind::Scarab => ("SCARAB KING", "A SCARAB KING", 1.9, 6.0, 2.0, 0.85),
             Kind::Husk => ("PHARAOH", "A PHARAOH", 1.4, 2.2, 1.3, 1.05),
             Kind::Dervish => ("SANDSTORM", "A SANDSTORM", 1.45, 2.3, 1.3, 0.95),
+            Kind::Wolf => ("DIRE WOLF", "A DIRE WOLF", 1.45, 2.8, 1.35, 0.95),
+            Kind::Boar => ("GREAT TUSKER", "A GREAT TUSKER", 1.5, 2.4, 1.25, 0.95),
+            Kind::Crow => ("VULTURE", "A VULTURE", 1.6, 4.0, 2.0, 0.95),
+            Kind::Lurker => ("MIRE MAW", "A MIRE MAW", 1.45, 2.4, 1.3, 1.0),
+            Kind::Skate => ("DUNE SHARK", "A DUNE SHARK", 1.5, 2.6, 1.3, 1.05),
+            Kind::Wisp => ("PYRE", "A PYRE", 1.6, 3.0, 1.3, 0.95),
+            Kind::Troll => ("FROST GIANT", "A FROST GIANT", 1.25, 2.0, 1.15, 0.95),
+            Kind::Wight => ("BARROW KING", "A BARROW KING", 1.4, 2.4, 1.25, 1.0),
             _ => return None,
         };
         Some(Great { name, by, size, hp, bite, speed })
@@ -220,9 +252,9 @@ impl Kind {
         let bones = matches!(self, Skeleton | Archer | King | Gravecaller);
         let stuff = matches!(self, Golem | Smelter | Engine | Sentry | Hound | Coil | Juggernaut);
         match e {
-            Effect::Burn => matches!(self, Imp | Smelter | Golem | Engine | Wraith | Reaver),
-            Effect::Poison => bones || stuff || matches!(self, Wraith | Husk | Spider | Queen | Egg | Sporeling),
-            Effect::Bleed => bones || stuff || matches!(self, Slime | Glutton | Wraith | Husk | Dervish | Egg | Sporeling),
+            Effect::Burn => matches!(self, Imp | Smelter | Golem | Engine | Wraith | Reaver | Wisp),
+            Effect::Poison => bones || stuff || matches!(self, Wraith | Husk | Spider | Queen | Egg | Sporeling | Wisp | Wight),
+            Effect::Bleed => bones || stuff || matches!(self, Slime | Glutton | Wraith | Husk | Dervish | Egg | Sporeling | Wisp | Wight),
             Effect::Raw => matches!(self, Slime | Glutton),
             Effect::Chill => matches!(self, Frost),
             Effect::Shock => false,
@@ -233,7 +265,7 @@ impl Kind {
     }
     /// Gets about without its feet.
     pub fn flies(self) -> bool {
-        matches!(self, Kind::Bat | Kind::Wraith | Kind::Gazer)
+        matches!(self, Kind::Bat | Kind::Wraith | Kind::Gazer | Kind::Wisp)
     }
     /// Part of somebody else, or not worth anything.
     pub fn thing(self) -> bool {

@@ -176,6 +176,9 @@ impl Mason<'_> {
         }
         match kind {
             Rare::Garden => {
+                for (at, k) in [([-20, 1, 24], Kind::Deer), ([-34, 1, 12], Kind::Deer), ([16, 1, -34], Kind::Hare), ([-60, 1, -8], Kind::Hare)] {
+                    self.give(o, at, Extra::Foe(Some(k)));
+                }
                 self.clear(o, 84.0, 40, MOSS);
                 self.drum(o.x, o.z, o.y - 7, o.y - 2, 82.0, DIRT);
                 for k in 0..11 {
@@ -578,8 +581,8 @@ impl Mason<'_> {
                 self.ball(o, [-44, 24, -44], [6.0, 4.0, 5.0], BONE);
                 self.give(o, [-58, 23, -44], Extra::Chest);
                 self.pile(o, 56, 52, 14, 8, BONE);
-                let e = self.rng.pick(&ELITES);
-                self.give(o, [52, 1, -44], Extra::Elite(Kind::Brute, e));
+                // Whose kitchen it is.
+                self.give(o, [52, 1, -44], Extra::Foe(Some(Kind::Troll)));
             }
             Rare::Wishes => {
                 self.drum(o.x, o.z, o.y - 9, o.y, 46.0, STONE);

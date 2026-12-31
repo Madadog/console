@@ -5,7 +5,6 @@ use crate::atlas::*;
 use crate::cells::*;
 use crate::gen::*;
 use crate::maths::*;
-use crate::nav::*;
 use crate::player::*;
 use crate::realm::*;
 use crate::run::*;
@@ -48,7 +47,8 @@ fn walks(land: usize) {
         for s in &r.stalls {
             assert!(r.site.w.solid(s.p - V3::UP * 0.6), "{name} {world}: {:?} at {:?} hangs in the air", s.kind, s.p);
         }
-        for f in &r.foes {
+        // Whoever lies in the ground is meant to.
+        for f in r.foes.iter().filter(|f| !f.hidden() && f.kind != crate::kinds::Kind::Lurker) {
             let (p, k) = (f.a.p, f.a.r);
             assert!(r.site.w.free(p + v3(-k, 0.2, -k), p + v3(k, f.a.h, k)), "{name} {world}: {:?} at {p:?} is stuck", f.kind);
         }

@@ -12,6 +12,8 @@ use crate::site::DT;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Loot {
     Heart,
+    /// Something to eat, from what one has hunted.
+    Morsel,
     Coins(u32),
     Tool(Tool),
     Mod(Mod),
@@ -349,7 +351,7 @@ impl Run {
         self.drops.retain_mut(|d| {
             d.age += 1;
             let to = me - d.p;
-            let wanted = d.age > 24 && !(d.what == Loot::Heart && full);
+            let wanted = d.age > 24 && !(matches!(d.what, Loot::Heart | Loot::Morsel) && full);
             if wanted && to.len() < if drawn && matches!(d.what, Loot::Coins(_)) { far + DRAWN } else { far } {
                 d.v = to.unit() * 95.0;
             } else {
@@ -371,6 +373,7 @@ impl Run {
         for g in got {
             match g {
                 Loot::Heart => self.heal(self.hero.most() * 0.12),
+                Loot::Morsel => self.heal(10.0),
                 Loot::Coins(n) => {
                     self.hero.gold += n;
                     self.cue(Cue::Coin);

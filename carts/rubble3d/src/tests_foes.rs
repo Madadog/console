@@ -34,7 +34,7 @@ fn put(r: &mut Run, k: Kind, p: V3) -> u32 {
 fn everybody_hurts() {
     let mut idle = Vec::new();
     for kind in KINDS {
-        if matches!(kind, Kind::Egg | Kind::Link) {
+        if matches!(kind, Kind::Egg | Kind::Link) || kind.wild() {
             continue;
         }
         let mut r = hall(Class::Sword);
@@ -85,7 +85,7 @@ fn trace() {
 #[test]
 fn everybody_can_be_killed() {
     for kind in KINDS {
-        if matches!(kind, Kind::Egg | Kind::Link) {
+        if matches!(kind, Kind::Egg | Kind::Link) || kind.wild() {
             continue;
         }
         let mut r = hall(Class::Hammer);

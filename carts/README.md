@@ -17,7 +17,7 @@ single file) that builds to a WebAssembly module.
 | [`rubble/`](#rubble-the-falling-sand-dungeon) | A falling-sand world and the dungeons under it, with rigid bodies |
 | [`octave/`](#octave-the-dungeon-in-3d) | A 3D dungeon of seven floors in which every cell can be broken |
 | [`topple/`](#topple-down-before-it-falls) | A tower to get down from while it is brought down: parkour, and stone that bears weight |
-| [`rubble3d/`](#rubble-3d-the-falling-sand-dungeon-from-inside) | RUBBLE in three dimensions: small voxels that pour, burn and break off, nine classes, 27 kinds of foe, seven layers |
+| [`rubble3d/`](#rubble-3d-the-falling-sand-dungeon-from-inside) | RUBBLE in three dimensions: small voxels that pour, burn and break off, nine classes, 35 kinds of foe, seven layers |
 | `c/hello.c` | The same ABI from C, through `sdk/amigo.h` |
 | `wat/bounce.wat` | The raw ABI in WebAssembly text; Amigo loads `.wat` files as they are |
 
@@ -1000,6 +1000,7 @@ fourteen of them tall, a crate is eight wide, and a layer has 720 by 320 by 480.
 | | |
 |---|---|
 | ![](../docs/rubble3d-village.png) | ![](../docs/rubble3d-peaks.png) |
+| ![](../docs/rubble3d-wolves.png) | ![](../docs/rubble3d-troll.png) |
 | ![](../docs/rubble3d-hall.png) | ![](../docs/rubble3d-boulder.png) |
 | ![](../docs/rubble3d-caverns.png) | ![](../docs/rubble3d-court.png) |
 | ![](../docs/rubble3d-classes.png) | ![](../docs/rubble3d-cards.png) |
@@ -1012,6 +1013,10 @@ a waystone, and several places of its own, out of 30 in all, such as a watchtowe
 rises and sets, and lamps matter at night. Rain douses fires, thunderstorms set trees alight, and there is snow, ash, fog and wind.
 Waystones, one in each land and on each layer, take you to any other you have touched, and sell one draught each. What you broke, opened or killed stays that way, but
 holes you dug are filled in when you come back.
+
+Wolves surround you and leap when you look away, but keep from fire. Boars charge, and run their heads into walls. Crows fly off with your gold. Lurkers lie in
+the bog and pull you in with their tongues, skates swim through sand, and ash wisps go out in water. A troll's wounds close unless you burn it. The dead in the mounds rise at night, and go back unless
+the sun or a fire gets them, or you dig the mound up. Deer, hares and birds run from all of them, and make a meal. More beasts wander in with time.
 
 **Below.** Each layer has two storeys of six rooms, laid out anew every time. Next to you they are as large as
 RUBBLE's: up to sixteen of you long and ten high, with doors three high. Galleries, bridges and terraces make use of the height, and
@@ -1038,7 +1043,7 @@ comes at you by itself hurts you, not what you walk into or jump on.
 
 **Who lives there.** The first layer is the Keep and the seventh the Hollow Court. Between them come five of the other eight places of RUBBLE, in an order of
 their own each run: the Fungal Deep, the Sunken Halls, the Foundry, the Ossuary, the Glacial Halls, the Clockworks, the Buried City and the Caverns.
-22 kinds of foe live in them, each with a trick of its own: spiders drop from the ceiling, burrowers come up under you, chests bite, shamans heal the others, husks get up
+22 kinds of foe live down there, each with a trick of its own: spiders drop from the ceiling, burrowers come up under you, chests bite, shamans heal the others, husks get up
 again unless they burn. Any of them can be an elite of seven sorts (swift, armored, molten, volatile, vampiric, frosted, splitting) or a
 great one, larger and with one more trick. Deeper down there are five fiends: the Reaver, the Gazer, the Gravecaller, the Juggernaut and the Stalker.
 Seven bosses take turns: the Warden or the Glutton on the first layer, the Brood Queen or the Worm on the third, the Smelter or the Engine on the fifth, and the Hollow King on the seventh. A shrine in each layer heals once, and a run is kept at the top of the layer it is in.
@@ -1070,9 +1075,9 @@ and broken gold pay coins. Every layer has an armory (a free mod), a pedlar, and
 **How it is built.** `cells.rs` is the grid and what happens in it by itself: only chunks in which something moves are looked at. `bodies.rs` has the
 pieces that came loose, `site.rs` runs the two together with blasts and finds what hangs on nothing. `gen.rs` makes a layer, and `atlas.rs`, `lands.rs` and `marks.rs` a land and what stands on it, a bit
 at a time, so that no frame takes too long, and in the memory of the layer before it. `actor.rs` is how anyone moves, `foes.rs`, `shots.rs` and `player.rs` how they fight,
-`kinds.rs` lists them all, `crew.rs` and `lords.rs` hold the tricks of foes and bosses, `dens.rs`, `own.rs`, `machines.rs`, `twists.rs` and `rares.rs` what makes one layer unlike the next, `trial.rs` and `relics.rs` the trials and what they give, `arms.rs`, `ladder.rs` and `specials.rs` hold the numbers, `tricks.rs` what mods, specials and tools do, `stalls.rs` the cards and what lies about,
+`kinds.rs` lists them all, `crew.rs`, `lords.rs` and `wilds.rs` hold the tricks of foes, bosses and beasts, `dens.rs`, `own.rs`, `machines.rs`, `twists.rs` and `rares.rs` what makes one layer unlike the next, `trial.rs` and `relics.rs` the trials and what they give, `arms.rs`, `ladder.rs` and `specials.rs` hold the numbers, `tricks.rs` what mods, specials and tools do, `stalls.rs` the cards and what lies about,
 `nav.rs` how they find the way, `run.rs` the rules, `realm.rs` what is remembered of each place, `sky.rs` and `airs.rs` the hours and the weather, and `bot.rs` plays. None of these call the console. `mesh.rs` turns chunks
-into triangles, `light.rs` works out the light that is painted on them, `figure.rs` and `cast.rs` build everybody out of boxes, and `scene.rs` draws it all in GL mode,
+into triangles, `light.rs` works out the light that is painted on them, `figure.rs`, `cast.rs` and `pelts.rs` build everybody out of boxes, and `scene.rs` draws it all in GL mode,
 but for the rooms behind walls: it only goes on from a chunk to those that one can see through it.
 
 ```sh

@@ -159,6 +159,11 @@ pub struct Foe {
     pub gone: bool,
     /// The tick in which a press last came down on it.
     pub pressed: u32,
+    /// Of those in the open country: how long something is on its mind, what it
+    /// carries, and a place it thinks of.
+    pub mood: u32,
+    pub load: u32,
+    pub mark: V3,
 }
 
 impl Foe {
@@ -168,7 +173,7 @@ impl Foe {
         let mode = match kind {
             Kind::Wraith | Kind::Link => Mode::Drift,
             Kind::Spider | Kind::Sentry => Mode::Hang,
-            Kind::Burrower | Kind::Scarab | Kind::Worm => Mode::Under,
+            Kind::Burrower | Kind::Scarab | Kind::Worm | Kind::Wight | Kind::Skate => Mode::Under,
             k if k.flies() => Mode::Fly,
             _ => Mode::Walk,
         };
@@ -178,7 +183,7 @@ impl Foe {
         Foe {
             id, kind, a, yaw, hp: most, most, awake: false, state: State::Go, t: 0, lasts: 0, burn: 0, chill: 0, raw: 0, poison: 0, shock: 0, bleed: 0, frozen: 0, flash: 0,
             wait: 60 + id * 17 % 80, walk: id as f32, pace: 0.0, stretch: 1.0, at: V3::ZERO, hit: false, turn: id, seen: 0, phase: 0, raised: false, gone: false,
-            great: false, elite: None, mode, haste: 0, tally: 0, since: 0, home: p, pressed: 0,
+            great: false, elite: None, mode, haste: 0, tally: 0, since: 0, home: p, pressed: 0, mood: 0, load: 0, mark: V3::ZERO,
         }
     }
 
@@ -304,6 +309,7 @@ impl Foe {
             Kind::Archer => (q.right, q.wrist) = (0.7, 1.57),
             Kind::Guard => (q.right, q.left, q.wrist) = (0.9, 0.75, 0.75),
             Kind::Bomber | Kind::Imp | Kind::Skeleton | Kind::King => q.right = 0.4,
+            k0 if k0.wild() => return self.wild_pose(q, k),
             _ => return self.pose_crew(q, k),
         }
         match self.state {
@@ -422,6 +428,10 @@ impl Run {
             self.cue(Cue::Wind(self.foes[i].a.mid(), Kind::Husk));
             return true;
         }
+        if self.foes[i].hp <= 0.0 && self.regraves(i, harm) {
+            return true;
+        }
+        let f = &mut self.foes[i];
         f.flash = 6;
         let heavy = f.kit().weight;
         if by != Blow::Spark {
@@ -456,15 +466,20 @@ impl Run {
     /// One noticed, and so do those next to it.
     fn rouse(&mut self, p: V3, i: usize) {
         let k = self.foes[i].kind;
+        if k.tame() {
+            return;
+        }
         self.cue(if k.boss() { Cue::Roar(p, k) } else { Cue::Wake(p, k) });
         for f in &mut self.foes {
-            if !f.awake && !f.kind.boss() && (f.a.mid() - p).len() < 42.0 && self.site.w.sees(p, f.a.mid()) {
+            // A whole pack hears a howl.
+            let far = if k == Kind::Wolf && f.kind == k { 120.0 } else { 42.0 };
+            if !f.awake && !f.kind.boss() && !f.kind.tame() && f.kind != Kind::Wight && (f.a.mid() - p).len() < far && (far > 100.0 || self.site.w.sees(p, f.a.mid())) {
                 f.awake = true;
             }
         }
     }
 
-    fn slay(&mut self, i: usize, v: V3) {
+    pub(crate) fn slay(&mut self, i: usize, v: V3) {
         let f = &mut self.foes[i];
         f.gone = true;
         let (p, kind, raised, pose, most) = (f.a.mid(), f.kind, f.raised, f.pose(), f.most);
@@ -472,7 +487,9 @@ impl Run {
         self.cue(Cue::Slain(p, kind));
         self.passing(i);
         let fig = figure::foe(kind);
-        if kind == Kind::Slime || kind == Kind::Glutton {
+        if kind == Kind::Wisp {
+            self.site.w.splash(p, 3.0, ASH, 60);
+        } else if kind == Kind::Slime || kind == Kind::Glutton {
             self.site.w.splash(p, 3.4, ACID, 150);
         } else {
             self.come_apart(&fig, &pose, v.at_most(150.0), self.hero.owns(Relic::Midas) && !raised);
@@ -489,6 +506,15 @@ impl Run {
         self.splinter(p);
         if kind.thing() {
             return;
+        }
+        if self.foes[i].load > 0 && kind == Kind::Crow {
+            // It drops what it took.
+            let n = self.foes[i].load;
+            self.pay_out(p, n);
+        }
+        self.count_kill(kind);
+        if kind.tame() {
+            return self.feast(kind, p);
         }
         self.hero.kills += 1;
         self.kindle(p);
@@ -582,6 +608,7 @@ impl Run {
         self.hurting = self.foes.iter().filter(|f| f.hp < f.most * 0.75 && f.awake && !f.kind.boss() && !f.kind.thing()).map(|f| (f.a.p, f.id)).collect();
         self.places_raised = self.foes.iter().filter(|f| f.raised).count();
         self.places_brood = self.foes.iter().filter(|f| matches!(f.kind, Kind::Spider | Kind::Egg)).count();
+        self.herd();
         let mut all = std::mem::take(&mut self.foes);
         let places: Vec<(V3, f32, u32)> = all.iter().map(|f| (f.a.p, f.a.r, f.id)).collect();
         // One at a time, with the others out of the way: nobody here hurts
@@ -602,6 +629,12 @@ impl Run {
         }
         all.append(&mut self.fresh);
         self.foes = all;
+        self.fed();
+        for id in std::mem::take(&mut self.fallen) {
+            if let Some(i) = self.foes.iter().position(|f| f.id == id && !f.gone) {
+                self.slay(i, V3::ZERO);
+            }
+        }
         for id in roused {
             if let Some(i) = self.foes.iter().position(|f| f.id == id) {
                 self.rouse(self.foes[i].a.mid(), i);
@@ -700,7 +733,8 @@ impl Run {
         let still = f.a.ground || f.mode != Mode::Walk;
         let alive = self.phase == Phase::Play;
         // Those who are far off don't do anything until something moves them.
-        if !f.awake && f.turn % 8 != 0 && still {
+        let near = f.kind.wild() && far < 270.0;
+        if !f.awake && f.turn % 8 != 0 && still && !near {
             return false;
         }
         let sees = if f.turn % 8 == 0 {
@@ -723,7 +757,12 @@ impl Run {
             }
         }
         if !f.awake && (f.mode != Mode::Walk || f.a.ground && self.site.w.solid(f.a.p - V3::UP * 0.6)) {
-            return noticed;
+            if !near {
+                return noticed;
+            }
+        }
+        if f.kind.wild() {
+            self.wild_ticks(f);
         }
         let slow = if f.chill > 0 { 0.5 } else { 1.0 } * if f.a.wet > 0.4 { 0.6 } else { 1.0 }
             * if f.elite == Some(Elite::Swift) { 1.45 } else { 1.0 } * if f.haste > 0 { 1.4 } else { 1.0 };
@@ -739,6 +778,8 @@ impl Run {
             f.a.v = v3(0.0, f.a.v.y, 0.0);
         } else if let State::Do(Move::Heap) = f.state {
             self.heaps(f);
+        } else if near && !f.awake && matches!(f.state, State::Go) {
+            (wish, face) = self.idles(f, to, far);
         } else if f.awake && alive {
             match f.state {
                 State::Go => {
@@ -752,10 +793,13 @@ impl Run {
                         face = to.yaw();
                         f.at = me;
                     }
+                    if f.kind.wild() {
+                        self.wild_winds(f, m);
+                    }
                     if m == Move::Fuse {
                         wish = to.flat().unit() * 0.75;
                     }
-                    if f.t >= f.lasts {
+                    if f.t >= f.lasts && matches!(f.state, State::Wind(_)) {
                         self.does(f, m);
                     }
                 }
@@ -770,6 +814,9 @@ impl Run {
         let turn = if f.kind.boss() { 0.09 } else { 0.14 } * slow;
         f.yaw += turn_to(f.yaw, face).clamp(-turn, turn);
         // --------------------------------------------------------------- moving
+        if self.wild_holds(f) {
+            return noticed;
+        }
         let near = Near::new(&self.site.w, &self.site.bodies.list, f.a.mid(), f.a.h + 8.0);
         let mut gravity = self.falls();
         if matches!(f.mode, Mode::Drift | Mode::Under) {
@@ -834,6 +881,11 @@ impl Run {
     fn goes(&mut self, f: &mut Foe, to: V3, far: f32, sees: bool, places: &[(V3, f32, u32)]) -> (V3, f32) {
         let flat = to.flat();
         let mut wish;
+        if f.kind.wild() {
+            if let Some(own) = self.wild_goes(f, to, far, sees) {
+                return own;
+            }
+        }
         if let Some(own) = self.crew_goes(f, to, far, sees) {
             return own;
         }
@@ -909,6 +961,9 @@ impl Run {
         };
         // Whoever is slowly followed by many should not be hit by all at once.
         let room = self.winding < 2;
+        if f.kind.wild() {
+            return self.wild_decides(f, to, far, off, level && sees && room, sees);
+        }
         let rng = self.rng.f();
         match f.kind {
             Kind::Slime => {
@@ -990,6 +1045,9 @@ impl Run {
         let me = self.prey().1;
         let harm = self.grade(kit.dmg);
         let ahead = f.ahead();
+        if f.kind.wild() {
+            return self.wild_does(f, m, harm);
+        }
         match m {
             Move::Hit => {
                 f.to(State::Do(Move::Hit), if f.kind.boss() { 12 } else { 8 });
@@ -1166,6 +1224,9 @@ impl Run {
     fn doing(&mut self, f: &mut Foe, m: Move, wish: &mut V3) {
         let kit = f.kit();
         let harm = self.grade(kit.dmg);
+        if f.kind.wild() {
+            return self.wild_doing(f, m, harm, wish);
+        }
         match m {
             Move::Hop => {
                 if !f.hit && self.me.off(f.a.mid()) < f.a.r + 1.5 && f.t > 2 && self.maul(f, harm) {

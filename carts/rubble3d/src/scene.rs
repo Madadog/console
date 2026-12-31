@@ -131,6 +131,7 @@ pub struct Scene {
     chest: Kept,
     lid: Kept,
     heart: Kept,
+    meat: Kept,
     arrow: Kept,
     bomb: Kept,
     bone: Kept,
@@ -191,6 +192,26 @@ fn boxes(all: &[([f32; 3], [f32; 3], u32)]) -> Kept {
             }
         }
         o.extend(one);
+    }
+    Kept::new(o)
+}
+
+/// A joint on its bone.
+fn meat() -> Kept {
+    let mut v = vec![0u32; 5 * 9 * 5];
+    for (y, z, x) in (0..9).flat_map(|y| (0..5).flat_map(move |z| (0..5).map(move |x| (y, z, x)))) {
+        let d = (x as f32 - 2.0).hypot(z as f32 - 2.0);
+        let r = [0.0, 0.0, 0.0, 1.6, 2.4, 2.6, 2.4, 2.0, 1.2][y];
+        if y < 4 && d < 0.6 || y == 0 && d < 1.2 && z == 2 {
+            v[(y * 5 + z) * 5 + x] = 0xE8E0C8 | 1 << 24;
+        } else if d < r {
+            v[(y * 5 + z) * 5 + x] = if (x + y + z) % 5 == 0 { 0xE0A070 } else { 0xB06038 } | 1 << 24;
+        }
+    }
+    let mut o = Vec::new();
+    mesh::inked([5, 9, 5], |x, y, z| v[((y * 5 + z) * 5 + x) as usize], [0; 3], &mut o);
+    for c in &mut o {
+        c.at = [c.at[0] - 2.5, c.at[1] - 4.0, c.at[2] - 2.5];
     }
     Kept::new(o)
 }
@@ -285,6 +306,7 @@ impl Scene {
                 ([-0.8, -1.0, -6.6], [1.6, 2.2, 1.0], 0xFFE080),
             ]),
             heart: heart(),
+            meat: meat(),
             arrow: boxes(&[([-0.25, -0.25, -1.0], [0.5, 0.5, 8.0], 0xC8A878), ([-0.5, -0.5, -2.4], [1.0, 1.0, 1.6], 0xD8E0E8), ([-0.8, -0.1, 5.4], [1.6, 0.2, 1.8], 0xE84848), ([-0.1, -0.8, 5.4], [0.2, 1.6, 1.8], 0xE84848)]),
             bomb: boxes(&[([-1.5, -1.5, -1.5], [3.0, 3.0, 3.0], 0x302C38), ([-0.5, 1.5, -0.5], [1.0, 1.0, 1.0], 0xC8A060), ([-1.6, -0.5, -1.6], [3.2, 0.8, 3.2], 0xC03A28)]),
             bone: boxes(&[([-0.6, -0.6, -2.5], [1.2, 1.2, 5.0], 0xEAE3CC), ([-1.2, -0.7, -3.4], [2.4, 1.4, 1.4], 0xEAE3CC), ([-1.2, -0.7, 2.0], [2.4, 1.4, 1.4], 0xEAE3CC)]),
@@ -1063,11 +1085,12 @@ impl Scene {
         }
         self.machines(r);
         let turn = self.tick as f32 * 0.06;
-        let (mut hearts, mut coins, mut gems, mut flasks) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let (mut hearts, mut meat, mut coins, mut gems, mut flasks) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for h in r.drops.iter().filter(|h| h.age < 3300 || h.age % 10 < 6) {
             let bob = (h.age as f32 * 0.08).sin() * 0.5;
             let m = |k: f32| along(V3::looking(turn + h.p.x, 0.0), k);
             match h.what {
+                Loot::Morsel => meat.push(place(&m(0.8), h.p + V3::UP * (2.0 + bob), !0)),
                 Loot::Heart => hearts.push(place(&m(0.75), h.p + V3::UP * (2.6 + bob), !0)),
                 Loot::Coins(n) => coins.push(place(&m((0.7 + n as f32 * 0.03).min(1.3)), h.p + V3::UP * (1.6 + bob * 0.5), !0)),
                 Loot::Mod(k) => gems.push(place(&m(1.1), h.p + V3::UP * (3.4 + bob), crate::hud::tint_mod(k) << 8 | 255)),
@@ -1075,6 +1098,7 @@ impl Scene {
             }
         }
         self.heart.draw_at(&hearts, d3::UNLIT);
+        self.meat.draw_at(&meat, d3::UNLIT);
         self.coin.draw_at(&coins, d3::UNLIT);
         self.gem.draw_at(&gems, d3::UNLIT);
         let (mut arrows, mut bombs, mut bones) = (Vec::new(), Vec::new(), Vec::new());
@@ -1243,6 +1267,15 @@ impl Scene {
             if f.kind == Kind::Spider && f.state == State::Do(Move::Drop) && f.home.y > top.y {
                 self.string(top, v3(top.x, f.home.y + 8.0, top.z), 0xD8D8E0, 0.0);
             }
+            if f.kind == Kind::Lurker && matches!(f.state, State::Do(_)) {
+                let from = r.mouth(f);
+                let to = if f.state == State::Do(Move::Gulp) { r.me.mid() } else { from + f.at * (f.tally as f32 * 0.1) };
+                self.string(from, to, 0xE06078, 0.0);
+                self.stamps.push(Stamp::new(v(to), 1.3, 0xF08090FF));
+            }
+            if f.kind == Kind::Crow && f.load > 0 {
+                self.stamps.push(Stamp::new(v(f.a.p + f.ahead() * 3.5 + V3::UP), 0.8, 0xFFD35AFF));
+            }
             if r.arm.web > 0 && f.id == r.foes[0].id {
                 for k in 0..10 {
                     let a = k as f32 * 0.63;
@@ -1390,6 +1423,7 @@ impl Scene {
         for h in &r.drops {
             let (rgb, k) = match h.what {
                 Loot::Heart => (0xFF4050, 4.0),
+                Loot::Morsel => (0xE09050, 3.0),
                 Loot::Coins(_) => (0xFFC040, 2.6),
                 Loot::Mod(m) => (crate::hud::tint_mod(m), 6.0),
                 Loot::Tool(t) => (crate::hud::tint_tool(t), 4.5),

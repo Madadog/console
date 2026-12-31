@@ -199,6 +199,13 @@ pub struct Run {
     /// How many were raised or hatched by somebody.
     pub(crate) places_raised: usize,
     pub(crate) places_brood: usize,
+    /// Where game is, whoever hunts it, and the wolves that are awake; who was
+    /// eaten this tick, and who died of something else than a blow.
+    pub(crate) game: Vec<(V3, u32)>,
+    pub(crate) fangs: Vec<(V3, u32)>,
+    pub(crate) pack: Vec<(V3, u32)>,
+    pub(crate) eaten: Vec<u32>,
+    pub(crate) fallen: Vec<u32>,
 }
 
 /// How much more health foes have at a depth, and how much harder they hit.
@@ -283,6 +290,11 @@ impl Run {
             mends: Vec::new(),
             places_raised: 0,
             places_brood: 0,
+            game: Vec::new(),
+            fangs: Vec::new(),
+            pack: Vec::new(),
+            eaten: Vec::new(),
+            fallen: Vec::new(),
         };
         r.site.bodies.ease = 1.0 - r.layer.twist.falls();
         let (great, elite) = r.layer.twist.odds(odds(depth));
@@ -291,11 +303,13 @@ impl Run {
             r.spawn(k, p);
             let (roll, mark) = (luck.f() * 100.0, luck.pick(&ELITES));
             let f = r.fresh.last_mut().unwrap();
-            if roll < great * 0.6 && k.great().is_some() {
-                let big = kit_of(k, true);
-                if r.site.w.free(p - v3(big.r, -0.1, big.r), p + v3(big.r, big.h, big.r)) {
+            let far = depth == 0 && r.strong > 1;
+            if roll < if far && k.wild() { 8.0 + r.strong as f32 } else { great * 0.6 } && k.great().is_some() {
+                if f.hidden() || k == Kind::Lurker || r.site.w.free(p - v3(kit_of(k, true).r, -0.1, kit_of(k, true).r), p + v3(kit_of(k, true).r, kit_of(k, true).h, kit_of(k, true).r)) {
                     f.grow();
                 }
+            } else if far && matches!(k, Kind::Wolf | Kind::Boar | Kind::Troll) && roll > 92.0 {
+                f.set_apart(luck.pick(&[Elite::Swift, Elite::Armored, Elite::Vampiric]));
             } else if roll > 100.0 - elite {
                 f.set_apart(mark);
             }
@@ -477,6 +491,7 @@ impl Run {
         if !self.lags() {
             self.foes_act();
         }
+        self.wander();
         self.shots_fly();
         if self.phase == Phase::Play {
             self.run_trial();

@@ -39,6 +39,9 @@ pub mod trial;
 pub mod stuff;
 pub mod tricks;
 pub mod twists;
+pub mod wilds;
+pub mod pelts;
+pub mod folk;
 
 pub mod art;
 pub mod mesh;
@@ -64,6 +67,8 @@ mod tests_rooms;
 mod tests_relics;
 #[cfg(test)]
 mod tests_lands;
+#[cfg(test)]
+mod tests_wilds;
 
 #[cfg(target_arch = "wasm32")]
 mod cart {

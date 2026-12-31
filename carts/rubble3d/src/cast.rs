@@ -13,7 +13,7 @@ const WRAP: u32 = 0xC8B890;
 const FLESHY: u32 = 0xB06A72;
 
 /// A round lump, filled by how far each cell is from the middle.
-fn blob(x: usize, y: usize, z: usize, tint: impl Fn(f32, i32, i32, i32) -> u32) -> Make {
+pub(crate) fn blob(x: usize, y: usize, z: usize, tint: impl Fn(f32, i32, i32, i32) -> u32) -> Make {
     let mut m = Make::new(x, y, z);
     let h = [x as f32 / 2.0, y as f32 / 2.0, z as f32 / 2.0];
     for j in 0..y as i32 {
@@ -56,7 +56,7 @@ fn eight(out: &mut Vec<Part>, long: i32, up: i32, thick: i32, spread: f32, y: f3
 }
 
 /// A long coat instead of legs.
-fn robed(b: &Build, coat: u32, hem: u32, trunk: Make, arm: u32, hand: u32, head: Make) -> Vec<Part> {
+pub(crate) fn robed(b: &Build, coat: u32, hem: u32, trunk: Make, arm: u32, hand: u32, head: Make) -> Vec<Part> {
     let mut p = folk(b, coat, hem, trunk, arm, hand, head);
     p.retain(|p| !matches!(p.role, Role::LegL | Role::LegR));
     let (w, h, d) = (b.trunk[0] + 1, b.leg[1] + 1, b.trunk[2] + 2);
@@ -66,7 +66,7 @@ fn robed(b: &Build, coat: u32, hem: u32, trunk: Make, arm: u32, hand: u32, head:
 }
 
 /// Four legs under a body.
-fn four(out: &mut Vec<Part>, size: [i32; 3], at: (f32, f32), c: u32, end: u32) {
+pub(crate) fn four(out: &mut Vec<Part>, size: [i32; 3], at: (f32, f32), c: u32, end: u32) {
     let f = size.map(|v| v as f32);
     for (z, a, b) in [(-at.1, Role::LegL, Role::LegR), (at.1, Role::LegR, Role::LegL)] {
         for (role, x) in [(a, -at.0), (b, at.0)] {
