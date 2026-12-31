@@ -59,16 +59,11 @@ impl Nav {
         let mut room = 0;
         let mut y = NY as i32 - 2;
         while y >= 1 {
-            let mut full = false;
-            for dz in 0..6 {
-                let z = z as i32 * 4 + dz;
-                if z < 0 || z >= NZ as i32 {
-                    continue;
-                }
-                let (from, to) = (x * 4, (x * 4 + 6).min(NX));
-                let i = index([0, y, z]);
-                full |= w.mat[i + from..i + to].iter().any(|&m| firm(m));
-            }
+            let (from, to) = (x * 4, (x * 4 + 6).min(NX));
+            let full = (z * 4..(z * 4 + 6).min(NZ)).any(|z| {
+                let row = index([0, y, z as i32]);
+                w.mat[row + from..row + to].iter().any(|&m| firm(m))
+            });
             if full {
                 if room >= 14 {
                     c.floors.push((y as u16 + 1, FAR, room as u16));
@@ -102,6 +97,12 @@ impl Nav {
 
     /// Looks for the ways to `goal`, from as far as `most` steps away.
     pub fn flood(&mut self, w: &Cells, goal: V3, most: u16) {
+        self.flood_to(w, goal, most, None);
+    }
+
+    /// The same, but not much further than to where `who` is.
+    pub fn flood_to(&mut self, w: &Cells, goal: V3, mut most: u16, who: Option<V3>) {
+        let who = who.map(|p| (at(p), p.y));
         self.count(w);
         for c in &mut self.cols {
             c.floors.iter_mut().for_each(|f| f.1 = FAR);
@@ -139,6 +140,9 @@ impl Nav {
             // Somebody was here by a shorter way.
             if self.cols[z as usize * N + x as usize].floors.iter().any(|f| f.0 as i32 == y && f.1 < d) {
                 continue;
+            }
+            if who.is_some_and(|(c, h)| c == (x, z) && (h - y as f32).abs() < 6.0) {
+                most = most.min(d + 16);
             }
             for (dx, dz) in [(1, 0), (0, 1), (-1, 0), (0, -1)] {
                 let (nx, nz) = (x + dx, z + dz);

@@ -200,7 +200,9 @@ fn light_falls_off() {
     for k in 0..CHUNKS {
         l.look(&w, k);
     }
-    l.work(1000);
+    while !l.settled() {
+        l.work(1000);
+    }
     let near = l.on(v3(100.0, 10.0, 104.0), V3::UP).x;
     let far = l.on(v3(100.0, 10.0, 150.0), V3::UP).x;
     assert!(near > far && near > 0.3, "{near} and {far}");
@@ -222,7 +224,7 @@ fn boons_say_what_they_do() {
 fn each_class_fells_a_skeleton() {
     for class in CLASSES {
         let mut r = field(class);
-        r.spawn(Kind::Skeleton, v3(100.0, 10.0, 60.0));
+        r.spawn(Kind::Skeleton, v3(100.0, 10.0, 70.0));
         r.hero.hp = 1000.0;
         let mut t = 0;
         while r.hero.kills == 0 && t < 1500 {
@@ -270,7 +272,9 @@ fn times() {
     (0..CHUNKS).for_each(|k| l.look(&w, k));
     eprintln!("look {:?}", t.elapsed());
     let t = std::time::Instant::now();
-    l.work(usize::MAX);
+    while !l.settled() {
+        l.work(1000);
+    }
     eprintln!("work {:?}", t.elapsed());
     let t = std::time::Instant::now();
     let n: usize = (0..CHUNKS).map(|k| crate::mesh::chunk(&w, &l, k).hard.len()).sum();

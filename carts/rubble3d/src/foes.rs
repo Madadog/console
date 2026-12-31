@@ -59,14 +59,14 @@ impl Kind {
             k("SLIME", "A SLIME", 5.0, 8.0, 26.0, 52.0, 6.0, 10.0, 18, 1.0),
             k("BAT", "A BAT", 3.5, 6.0, 14.0, 63.0, 5.0, 9.0, 20, 0.6),
             k("SKELETON", "A SKELETON", 3.0, 14.0, 36.0, 38.0, 8.0, 15.0, 26, 1.0),
-            k("ARCHER", "AN ARCHER", 3.0, 14.0, 26.0, 34.0, 7.0, 130.0, 42, 1.0),
+            k("ARCHER", "AN ARCHER", 3.0, 14.0, 26.0, 34.0, 6.0, 130.0, 42, 1.0),
             k("GUARD", "A GUARD", 3.5, 16.0, 46.0, 29.0, 9.0, 20.0, 30, 1.5),
-            k("IMP", "AN IMP", 3.0, 13.0, 28.0, 39.0, 7.0, 105.0, 34, 0.9),
+            k("IMP", "AN IMP", 3.0, 13.0, 28.0, 39.0, 5.5, 105.0, 34, 0.9),
             k("BOMBER", "A BOMBER", 3.0, 14.0, 24.0, 48.0, 22.0, 13.0, 40, 1.0),
             k("BRUTE", "A BRUTE", 6.0, 21.0, 105.0, 29.0, 15.0, 20.0, 38, 3.0),
             k("GOLEM", "A GOLEM", 6.5, 24.0, 90.0, 20.0, 14.0, 21.0, 42, 5.0),
             k("THE WARDEN", "THE WARDEN", 7.0, 29.0, 460.0, 33.0, 13.0, 29.0, 34, 9.0),
-            k("THE SMELTER", "THE SMELTER", 9.0, 33.0, 620.0, 24.0, 15.0, 28.0, 40, 14.0),
+            k("THE SMELTER", "THE SMELTER", 9.0, 33.0, 560.0, 24.0, 13.0, 28.0, 40, 14.0),
             k("THE HOLLOW KING", "THE HOLLOW KING", 5.0, 30.0, 900.0, 40.0, 15.0, 34.0, 30, 7.0),
         ];
         &KITS[self as usize]
@@ -516,7 +516,7 @@ impl Run {
             return false;
         }
         let sees = if f.turn % 8 == 0 {
-            let s = alive && far < 230.0 && self.site.w.sees(f.head(), self.me.p + V3::UP * 11.0);
+            let s = alive && far < 200.0 && self.site.w.sees(f.head(), self.me.p + V3::UP * 11.0);
             if s {
                 f.seen = f.turn;
             }
@@ -527,7 +527,7 @@ impl Run {
         let mut noticed = false;
         if !f.awake && alive {
             let ahead = f.ahead().dot(to.flat().unit()) > -0.2;
-            if sees && (far < 135.0 && ahead || far < 45.0) || far < 16.0 && f.kind != Kind::Bat {
+            if sees && (far < 105.0 && ahead || far < 36.0) || far < 16.0 && f.kind != Kind::Bat {
                 f.awake = true;
                 noticed = true;
                 f.wait = f.wait.max(40);

@@ -58,6 +58,8 @@ impl Bot {
                 goals.push(p);
             }
             let mut chests: Vec<V3> = r.chests.iter().filter(|c| !c.1).map(|c| c.0).collect();
+            // The nearest, but once it goes for one it stays with that.
+            let far = |p: V3| if self.goal == Some(p) { 0.0 } else { far(p) };
             chests.sort_by(|a, b| far(*a).total_cmp(&far(*b)));
             goals.extend(chests);
             if let Some(b) = r.foes.iter().find(|f| f.kind.boss()) {
@@ -73,7 +75,7 @@ impl Bot {
                 self.skip.push(goal);
             }
             self.goal = Some(goal);
-            self.nav.flood(&r.site.w, goal, 4000);
+            self.nav.flood_to(&r.site.w, goal, 4000, Some(me));
             self.side = if r.rng.chance(0.5) { 1.0 } else { -1.0 };
             if self.nav.far(me).is_none() && r.me.ground && goal != r.layer.exit && self.spent > 90 {
                 self.skip.push(goal);

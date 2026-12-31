@@ -94,7 +94,7 @@ pub static BIOMES: [Biome; 6] = [
     Biome {
         name: "THE FOUNDRY", rock: BASALT, pockets: [ORE, OBSIDIAN, IRON], wall: BASALT, floor: FLAG, trim: IRON, caves: 15, fog: 0x140A08,
         rooms: &[Lava, Weights, Magazine, Oil, Scaffold, Store, Lava, Weights, Boulders],
-        foes: &[Kind::Imp, Kind::Imp, Kind::Guard, Kind::Bomber, Kind::Golem, Kind::Brute],
+        foes: &[Kind::Imp, Kind::Skeleton, Kind::Guard, Kind::Bomber, Kind::Golem, Kind::Brute],
     },
     Biome {
         name: "THE OSSUARY", rock: ROCK, pockets: [BONE, CLAY, SAND], wall: BRICK, floor: MARBLE, trim: BONE, caves: 20, fog: 0x100E10,

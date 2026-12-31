@@ -149,7 +149,7 @@ impl Light {
         !self.busy && self.stale.is_none()
     }
 
-    /// Works on, for so many lamps. Once all are done, says which chunks have
+    /// Works on, for so many lamps of the usual size. Once all are done, says which chunks have
     /// another light than before.
     pub fn work(&mut self, lamps: usize) -> Vec<usize> {
         if !self.busy {
@@ -166,12 +166,16 @@ impl Light {
                     self.next[block([part[0][0], y, z])..=block([part[1][0], y, z])].fill(V3::ZERO);
                 }
             }
-        }
-        for _ in 0..lamps {
-            let Some(l) = self.todo.pop() else { break };
-            self.spread(l);
+            return Vec::new();
         }
         if !self.todo.is_empty() {
+            // Those that reach far count for more, as they take longer.
+            let mut left = lamps as f32;
+            while left > 0.0 {
+                let Some(l) = self.todo.pop() else { break };
+                left -= (reach(&l) as f32 / REACH as f32).powi(3);
+                self.spread(l);
+            }
             return Vec::new();
         }
         self.busy = false;
