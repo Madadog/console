@@ -8,7 +8,8 @@ use crate::font;
 use crate::input::{self, key};
 use crate::post::{self, Shader};
 use crate::replay::{clock, Replay};
-use crate::shell::Shell;
+use crate::settings::Settings;
+use crate::shell::{Front, Shell};
 use crate::watch::{Deck, Wish, SLICE};
 use crate::Args;
 use std::path::{Path, PathBuf};
@@ -29,6 +30,8 @@ pub struct HostInput {
     pub mouse_buttons: u32,
     /// Wheel clicks since the last tick (positive = away from the user).
     pub wheel: i32,
+    /// Letters typed since the last tick. The backend clears them after each.
+    pub typed: Vec<char>,
     /// Drawable size of the window, in the same pixels as `mouse`.
     pub window: (f32, f32),
     /// Pointer motion since the last tick, in window pixels (raw device
@@ -38,7 +41,7 @@ pub struct HostInput {
 
 impl Default for HostInput {
     fn default() -> Self {
-        HostInput { keys: [false; 256], pad: 0, mouse: None, mouse_buttons: 0, wheel: 0, window: (1.0, 1.0), motion: (0.0, 0.0) }
+        HostInput { keys: [false; 256], pad: 0, mouse: None, mouse_buttons: 0, wheel: 0, typed: Vec::new(), window: (1.0, 1.0), motion: (0.0, 0.0) }
     }
 }
 
@@ -82,14 +85,12 @@ pub struct Frontend {
     pub screen: Vec<u32>,
     pub screen_w: usize,
     pub screen_h: usize,
-    pub shader: Shader,
-    /// The backend should switch fullscreen to this value.
-    pub fullscreen: bool,
+    /// Letters that no frame has had yet.
+    typed: Vec<char>,
     pub quit: bool,
     paused: bool,
     step: bool,
     fast: bool,
-    slot: u8,
     osd: Option<(String, Instant)>,
     perf: bool,
     prev_keys: [bool; 256],
@@ -97,7 +98,8 @@ pub struct Frontend {
     /// Console frames owed to real time.
     due: f64,
     last: Option<Instant>,
-    watched: Option<(PathBuf, Option<SystemTime>)>,
+    /// The cart whose file is watched, as it was, and which start of one it was.
+    watched: Option<(PathBuf, Option<SystemTime>, u32)>,
     watch_check: Instant,
     meter: (Instant, u32, f32),
     cart_ms: f32,
@@ -146,15 +148,23 @@ impl Frontend {
             SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(7)
         });
         let opts = Options { fuel: a.fuel, seed, persist: true, record: !a.no_record };
-        let shell = match &a.replay {
-            Some(p) => open_replay(p, a, opts)?,
-            None => Shell::new(a.cart.as_deref(), opts),
+        let mut settings = a.settings.as_ref().map_or_else(Settings::default, |f| Settings::load(f, caps.default_shader));
+        if a.settings.is_none() || !caps.shaders.contains(&settings.shader) {
+            settings.shader = caps.default_shader;
+        }
+        (settings.shaders, settings.can_fill) = (caps.shaders, caps.fullscreen);
+        settings.fullscreen &= caps.fullscreen;
+        let opts = Options { record: opts.record && settings.record, ..opts };
+        let mut shell = match (&a.replay, &a.edit) {
+            (Some(p), _) => open_replay(p, a, opts)?,
+            (None, Some(p)) => Shell::editing(p, opts, false)?,
+            _ => Shell::new(a.cart.as_deref(), opts),
         };
-        let mut shader = caps.default_shader;
+        shell.menus = true;
         let mut osd = None;
         if let Some(s) = a.shader {
             if caps.shaders.contains(&s) {
-                shader = s;
+                settings.shader = s;
             } else {
                 osd = Some((format!("{} SHADER NEEDS THE GL BACKEND", s.name().to_uppercase()), Instant::now()));
             }
@@ -171,6 +181,18 @@ impl Frontend {
                 }
             }
         };
+        #[cfg(feature = "audio")]
+        {
+            settings.has_sound = audio.is_some();
+        }
+        // The list opens where one was last.
+        if let (Some(b), Some(last)) = (&mut shell.browser, &settings.last) {
+            b.select_path(last);
+        }
+        if let (Some(_), Some(p)) = (&shell.cart, &a.cart) {
+            settings.played(p);
+        }
+        shell.settings = settings;
         let mut f = Frontend {
             shell,
             caps,
@@ -179,13 +201,11 @@ impl Frontend {
             screen: Vec::new(),
             screen_w: 1,
             screen_h: 1,
-            shader,
-            fullscreen: false,
+            typed: Vec::new(),
             quit: false,
             paused: false,
             step: false,
             fast: false,
-            slot: 1,
             osd,
             perf: false,
             prev_keys: [false; 256],
@@ -211,6 +231,21 @@ impl Frontend {
         let msg = msg.into();
         eprintln!("amigo: {}", msg.to_lowercase());
         self.osd = Some((msg, Instant::now()));
+    }
+
+    /// How large to open the window: as asked for, or about the same for every
+    /// screen.
+    pub fn window_scale(&self, a: &Args) -> usize {
+        if a.scale > 0 { a.scale } else { (960 / self.screen_w.max(1)).clamp(1, 3) }
+    }
+
+    pub fn shader(&self) -> Shader {
+        self.shell.settings.shader
+    }
+
+    /// Whether the window should fill the display.
+    pub fn fullscreen(&self) -> bool {
+        self.shell.settings.fullscreen
     }
 
     /// Console frames per second of whatever is on screen.
@@ -268,6 +303,7 @@ impl Frontend {
     /// Advance real time to `now`: handle hotkeys, run the console frames
     /// that are due, and rebuild [`Frontend::screen`].
     pub fn tick(&mut self, inp: &HostInput, now: Instant) {
+        self.typed.extend(&inp.typed);
         let before = deck_keys(&self.prev_keys, self.prev_pad);
         self.hotkeys(inp);
         self.watch_replay(inp, &before);
@@ -309,6 +345,9 @@ impl Frontend {
                 }
                 self.feed_input(inp, i == 0);
                 self.shell.frame();
+                for a in std::mem::take(&mut self.shell.asks) {
+                    self.action(a);
+                }
             }
             self.cart_ms = self.cart_ms * 0.9 + t0.elapsed().as_secs_f32() * 100.0;
             let samples = self.shell.take_audio();
@@ -432,13 +471,24 @@ impl Frontend {
     fn play(&mut self, samples: &[f32]) {
         #[cfg(feature = "audio")]
         if let Some(a) = &self.audio {
-            a.push(samples);
+            // Loudness is felt as steps of a ratio, more or less.
+            let v = (self.shell.settings.volume as f32 / 10.0).powi(2);
+            a.push(&samples.iter().map(|s| s * v).collect::<Vec<_>>());
         }
     }
 
     fn hotkeys(&mut self, inp: &HostInput) {
         let pressed = |k: u8| inp.keys[k as usize] && !self.prev_keys[k as usize];
         let ctrl = inp.keys[key::CTRL as usize];
+        // Which of them mean something here. The workshop has its own.
+        let front = self.shell.front();
+        let play = front == Front::Cart;
+        let typing = self.shell.typing();
+        if self.paused && play && self.shell.film().is_none() {
+            // Esc in a frozen cart opens the menu like in any other.
+            let esc = pressed(key::ESCAPE) || inp.pad & !self.prev_pad & 1 << input::PAD_MENU != 0;
+            self.paused = !esc;
+        }
         let mut actions = Vec::new();
         for (k, name) in [
             (key::f(5), "reload"),
@@ -451,23 +501,29 @@ impl Frontend {
             (key::f(12), "shot"),
             (key::PAUSE, "pause"),
         ] {
-            if pressed(k) {
+            let here = match name {
+                "pause" => play,
+                "save" | "load" | "slot" => play || front == Front::Menu,
+                "reload" => front != Front::List || !typing,
+                _ => true,
+            };
+            if here && pressed(k) {
                 actions.push(name);
             }
         }
-        if ctrl && pressed(b'P') {
+        if play && ctrl && pressed(b'P') {
             actions.push("pause");
         }
-        if ctrl && pressed(b'N') {
+        if play && ctrl && pressed(b'N') {
             actions.push("step");
         }
-        if ctrl && pressed(b'B') {
+        if play && ctrl && pressed(b'B') {
             actions.push("mark");
         }
         if ctrl && pressed(b'Q') {
             actions.push("quit");
         }
-        self.fast = inp.keys[key::BACKQUOTE as usize] && !self.paused;
+        self.fast = play && inp.keys[key::BACKQUOTE as usize] && !self.paused;
         self.prev_keys = inp.keys;
         self.prev_pad = inp.pad;
         for a in actions {
@@ -482,29 +538,32 @@ impl Frontend {
             "reload" | "load" if self.shell.film().is_some() => self.say("NOT DURING A REPLAY"),
             "mark" => self.mark(""),
             "reload" => {
-                self.shell.reload();
-                if let Some((p, t)) = &mut self.watched {
+                let s = self.shell.reload();
+                if let Some((p, t, _)) = &mut self.watched {
                     *t = mtime(p);
                 }
-                self.say(if self.shell.browsing() { "RESCANNED" } else { "RELOADED" });
+                if !s.is_empty() {
+                    self.say(s);
+                }
             }
             "save" => self.save_state(),
             "load" => self.load_state(),
             "slot" => {
-                self.slot = self.slot % SLOTS + 1;
-                let used = self.shell.cart_path().is_some_and(|p| state_path(p, self.slot).exists());
-                self.say(format!("SLOT {}{}", self.slot, if used { "" } else { " (EMPTY)" }));
+                let slot = self.shell.settings.slot % SLOTS + 1;
+                self.shell.settings.slot = slot;
+                let used = self.shell.cart_path().is_some_and(|p| state_path(p, slot).exists());
+                self.say(format!("SLOT {}{}", slot, if used { "" } else { " (EMPTY)" }));
             }
             "shader" => {
-                let list = self.caps.shaders;
-                let i = list.iter().position(|s| *s == self.shader).unwrap_or(0);
-                self.shader = list[(i + 1) % list.len()];
-                self.say(format!("SHADER: {}", self.shader.name().to_uppercase()));
+                self.shell.settings.next_shader(1);
+                self.shell.settings.save();
+                self.say(format!("SHADER: {}", self.shader().name().to_uppercase()));
             }
             "perf" => self.perf = !self.perf,
             "fullscreen" => {
                 if self.caps.fullscreen {
-                    self.fullscreen = !self.fullscreen;
+                    self.shell.settings.fullscreen = !self.shell.settings.fullscreen;
+                    self.shell.settings.save();
                 } else {
                     self.say(format!("NO FULLSCREEN ON {}", self.caps.name.to_uppercase()));
                 }
@@ -533,7 +592,7 @@ impl Frontend {
     }
 
     fn save_state(&mut self) {
-        let slot = self.slot;
+        let slot = self.shell.settings.slot;
         let Some(c) = &self.shell.cart else {
             return self.say("NO CART RUNNING");
         };
@@ -546,7 +605,7 @@ impl Frontend {
     }
 
     fn load_state(&mut self) {
-        let slot = self.slot;
+        let slot = self.shell.settings.slot;
         let Some(c) = &mut self.shell.cart else {
             return self.say("NO CART RUNNING");
         };
@@ -581,31 +640,44 @@ impl Frontend {
     }
 
     fn hot_reload(&mut self, now: Instant) {
+        let n = self.shell.launches;
         let current = self.shell.cart_path().map(Path::to_path_buf);
-        if self.watched.as_ref().map(|w| &w.0) != current.as_ref() {
+        if self.watched.as_ref().map(|w| (&w.0, w.2)) != current.as_ref().map(|p| (p, n)) {
             self.watched = current.map(|p| {
                 let t = mtime(&p);
-                (p, t)
+                (p, t, n)
             });
         }
         if !self.watch || now.saturating_duration_since(self.watch_check) < Duration::from_millis(500) {
             return;
         }
         self.watch_check = now;
-        if self.watched.as_ref().is_some_and(|(p, t)| mtime(p) != *t) {
-            self.action("reload");
+        let Some((p, t, _)) = &mut self.watched else { return };
+        let new = mtime(p);
+        // The workshop starts what it builds itself.
+        if new != *t && self.shell.studio.is_none() && self.shell.film().is_none() {
+            *t = new;
+            if self.shell.menu.is_some() {
+                self.shell.resume();
+            }
+            self.shell.restart();
+            self.say("RELOADED");
         }
     }
 
     fn feed_input(&mut self, inp: &HostInput, first: bool) {
+        let play = self.shell.front() == Front::Cart;
         let sh = &mut self.shell;
         let i = sh.input_mut();
         i.begin_frame();
+        if first {
+            i.typed = std::mem::take(&mut self.typed);
+        }
         for (k, (dst, &src)) in i.keys.iter_mut().zip(&inp.keys).enumerate() {
             *dst = src && !host_key(k);
         }
         // Ctrl+B is a mark, and no key of the cart's.
-        if i.keys[key::CTRL as usize] {
+        if play && i.keys[key::CTRL as usize] {
             i.keys[b'B' as usize] = false;
         }
         i.keys[key::ESCAPE as usize] |= inp.pad & 1 << input::PAD_MENU != 0;
@@ -664,7 +736,7 @@ impl Frontend {
                 self.cart_ms,
                 self.shell.fuel_used() / 1000,
                 self.caps.name.to_uppercase(),
-                self.shader.name().to_uppercase(),
+                self.shader().name().to_uppercase(),
             );
             self.label(&text, 1, 1, 0x9be564);
         }
@@ -682,6 +754,8 @@ impl Frontend {
             Some("PAUSED".to_string())
         } else if self.fast {
             Some(">> X4".to_string())
+        } else if self.shell.front() == Front::Cart && self.shell.studio.as_ref().is_some_and(|s| s.building()) {
+            Some("BUILDING".to_string())
         } else {
             None
         };
@@ -1030,11 +1104,11 @@ mod tests {
         tick(&mut f, &inp);
         assert!(input(&f).btnp(BTN_START));
 
-        // The menu button opens the list and closes it, once for each press.
+        // The menu button opens the menu and closes it, once for each press.
         for open in [true, false] {
             inp.pad = 1 << PAD_MENU;
             (0..5).for_each(|_| tick(&mut f, &inp));
-            assert_eq!(f.shell.overlay, open);
+            assert_eq!(f.shell.browsing(), open);
             assert_eq!(input(&f).buttons, 0, "carts don't get the bit");
             inp.pad = 0;
             tick(&mut f, &inp);

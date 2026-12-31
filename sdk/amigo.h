@@ -17,7 +17,7 @@ enum { AMIGO_INDEXED = 0, AMIGO_RGBA = 1, AMIGO_GL = 2 /* RGBA, with the 3D draw
 enum { BTN_LEFT, BTN_RIGHT, BTN_UP, BTN_DOWN, BTN_A, BTN_B, BTN_X, BTN_Y, BTN_START, BTN_SELECT };
 enum { FLIP_X = 1, FLIP_Y = 2, ROT_90 = 4 };
 enum { BLEND_REPLACE, BLEND_ALPHA, BLEND_ADD, BLEND_MULTIPLY };
-enum { FONT_8X8 = 0, FONT_MICRO = 1 };
+enum { FONT_8X8 = 0, FONT_MICRO = 1, FONT_SMALL = 2 };
 
 /* system */
 AMIGO_IMPORT(set_mode)   int32_t set_mode(int32_t w, int32_t h, int32_t mode);

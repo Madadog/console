@@ -330,7 +330,7 @@ impl Gfx {
     }
 
     pub fn set_font(&mut self, id: i32, scale: i32) {
-        self.font = id.clamp(0, 1) as u8;
+        self.font = id.clamp(0, font::FONTS as i32 - 1) as u8;
         self.font_scale = scale.clamp(1, 16);
     }
 
@@ -799,7 +799,7 @@ impl Gfx {
         let m = font::metrics(self.font);
         let scale = self.font_scale;
         let font = self.font;
-        let (gw, gh) = if font == font::FONT_MICRO { (3, 5) } else { (8, 8) };
+        let (gw, gh) = font::glyph(font);
         let (mut cx, mut cy) = (x, y);
         for ch in s.chars() {
             if ch == '\n' {

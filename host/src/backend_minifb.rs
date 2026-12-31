@@ -6,6 +6,7 @@ use crate::input::key;
 use crate::post::{self, Shader};
 use crate::Args;
 use minifb::{Key, MouseButton, MouseMode, Scale, ScaleMode, Window, WindowOptions};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 const SHADERS: &[Shader] = &[Shader::Nearest, Shader::Scanlines, Shader::Lcd, Shader::Crt];
@@ -36,19 +37,30 @@ fn map_key(k: Key) -> Option<u8> {
     Some(code)
 }
 
+/// Collects the letters that are typed.
+struct Typed(Arc<Mutex<Vec<char>>>);
+
+impl minifb::InputCallback for Typed {
+    fn add_char(&mut self, c: u32) {
+        self.0.lock().unwrap().extend(char::from_u32(c));
+    }
+}
+
 pub fn run(a: &Args) -> Result<(), String> {
     let caps = Caps { name: "minifb", shaders: SHADERS, default_shader: Shader::Nearest, fullscreen: false };
     let mut fe = Frontend::new(a, caps)?;
     let mut title = fe.title();
     let mut window = Window::new(
         &title,
-        fe.screen_w * a.scale,
-        fe.screen_h * a.scale,
+        fe.screen_w * fe.window_scale(a),
+        fe.screen_h * fe.window_scale(a),
         WindowOptions { resize: true, scale: Scale::X1, scale_mode: ScaleMode::AspectRatioStretch, ..Default::default() },
     )
     .map_err(|e| format!("cannot open window: {e}"))?;
     // The frontend paces frames itself.
     window.set_target_fps(0);
+    let typed = Arc::new(Mutex::new(Vec::new()));
+    window.set_input_callback(Box::new(Typed(typed.clone())));
     let mut cursor = true;
     let mut out = Vec::new();
     let mut inp = HostInput::default();
@@ -84,6 +96,9 @@ pub fn run(a: &Args) -> Result<(), String> {
         {
             inp.pad = pads.poll(window.is_active());
         }
+        let ctrl = inp.keys[key::CTRL as usize] != inp.keys[key::ALT as usize];
+        inp.typed = std::mem::take(&mut *typed.lock().unwrap());
+        inp.typed.retain(|c| !c.is_control() && !ctrl);
         fe.tick(&inp, Instant::now());
         if fe.title() != title {
             title = fe.title();
@@ -98,8 +113,8 @@ pub fn run(a: &Args) -> Result<(), String> {
         }
 
         let (w, h) = (fe.screen_w, fe.screen_h);
-        let s = post::cpu_scale(fe.shader, ww, wh, w, h);
-        post::apply(fe.shader, &fe.screen, w, h, s, &mut out);
+        let s = post::cpu_scale(fe.shader(), ww, wh, w, h);
+        post::apply(fe.shader(), &fe.screen, w, h, s, &mut out);
         window.update_with_buffer(&out, w * s, h * s).map_err(|e| e.to_string())?;
         std::thread::sleep(fe.until_next_frame());
     }
