@@ -8,6 +8,7 @@ use crate::gen::Making;
 use crate::hud::*;
 use crate::player::Hero;
 use crate::run::*;
+use crate::keep::{Packer, Past};
 use crate::save::*;
 use crate::scene::*;
 use crate::sound::Sound;
@@ -67,6 +68,12 @@ pub struct Game {
     /// The next layer, who goes there, and its seed.
     making: Option<(Making, Hero, u32)>,
     kept: Kept,
+    /// The place being written down, and the hero at that moment; ticks since the
+    /// last time; and a place that is about to be put back.
+    packing: Option<(Packer, Hero)>,
+    since: u32,
+    past: Option<Vec<u8>>,
+    opened: Option<Past>,
     scene: Scene,
     hud: Hud,
     sound: Sound,
@@ -89,6 +96,9 @@ pub struct Game {
     /// The waystone was touched.
     asked: bool,
 }
+
+/// Ticks from one time that a run is written down to the next.
+const KEEPS: u32 = 20 * 60;
 
 fn letter(c: char) -> u32 {
     c as u32
@@ -124,6 +134,10 @@ impl Game {
             run: Run::nowhere(),
             making: None,
             kept,
+            packing: None,
+            since: 0,
+            past: None,
+            opened: None,
             scene: Scene::new(),
             hud: Hud::new(),
             sound: Sound::new(),
@@ -169,6 +183,7 @@ impl Game {
         self.scene.ready = 0.0;
         self.falling = 0;
         self.seen = 0;
+        (self.packing, self.since) = (None, 0);
     }
 
     /// Goes on with whatever has to be there before anything is seen.
@@ -178,9 +193,14 @@ impl Game {
             self.scene.refresh(&mut self.run);
             return;
         };
+        if let Some(b) = self.past.take() {
+            // This takes a while, so nothing else is done along with it.
+            self.opened = Past::open(&b);
+            return;
+        }
         if let Some(made) = m.go_on() {
             let (m, hero, seed) = self.making.take().unwrap();
-            self.run = Run::within(hero, m.depth, seed, made);
+            self.run = Run::as_left(hero, m.depth, seed, made, self.opened.take().as_ref());
             self.run.first = self.kept.first && self.state == State::Play;
             self.enter();
         }
@@ -216,9 +236,54 @@ impl Game {
         self.kept.best = self.kept.best.max(depth);
         self.kept.class = hero.class as u32;
         self.kept.run = Some((seed, depth, hero.clone()));
+        self.kept.place = None;
+        (self.past, self.opened) = (None, None);
         self.keep();
         self.go(State::Play);
         self.make(hero, depth, seed);
+    }
+
+    /// Goes on with a run from where it was left.
+    fn resume(&mut self, hero: Hero, depth: u32, seed: u32) {
+        let place = self.kept.place.take();
+        self.go(State::Play);
+        self.make(hero, depth, seed);
+        self.past = place.clone();
+        self.opened = None;
+        self.kept.place = place;
+    }
+
+    /// Writes down where everything is, some of it each tick. True once it is
+    /// done, or can't be done now.
+    fn jot(&mut self, chunks: usize) -> bool {
+        if self.scene.ready < 1.0 {
+            return true;
+        }
+        if self.packing.is_none() {
+            if !self.run.at_peace() {
+                return true;
+            }
+            let mut h = self.run.hero.clone();
+            h.realm.note(self.run.chart());
+            self.packing = Some((Packer::new(&self.run), h));
+            return false;
+        }
+        if self.packing.as_mut().is_some_and(|p| !p.0.go_on(&self.run.site.w, chunks)) {
+            return false;
+        }
+        if let Some((p, h)) = self.packing.take() {
+            self.kept.run = Some((self.run.seed, self.run.depth, h));
+            self.kept.place = Some(p.finish());
+            self.keep();
+        }
+        self.since = 0;
+        true
+    }
+
+    /// No run is kept any more.
+    fn forget(&mut self) {
+        (self.kept.run, self.kept.place, self.packing) = (None, None, None);
+        self.keep();
     }
 
     /// Off to somewhere else, with all that is known of here.
@@ -463,7 +528,7 @@ impl Game {
                 self.hover = self.kept.class as usize;
             } else if let Some((seed, depth, h)) = self.kept.run.clone() {
                 self.hint = if depth > 1 || h.realm.charts.len() > 1 { HINTS.len() } else { 0 };
-                self.start(h, depth, seed);
+                self.resume(h, depth, seed);
             }
         }
     }
@@ -499,6 +564,13 @@ impl Game {
     }
 
     fn paused(&mut self) {
+        // The moment is written down while nothing moves.
+        if self.age == 1 {
+            (self.packing, self.since) = (None, 1);
+        }
+        if self.since > 0 {
+            self.jot(48);
+        }
         let yes = self.pick(7, 1, |p| menu_at(p.0, p.1, 40, 7));
         let by = (btnp(RIGHT) as i32 - btnp(LEFT) as i32) as f32 * 0.1;
         let turned = by != 0.0 || yes;
@@ -519,12 +591,14 @@ impl Game {
                 self.keep();
             }
             5 if yes => {
-                self.kept.run = None;
-                self.keep();
+                self.forget();
                 return self.go(State::Title);
             }
-            // The run is there again from the start of this layer.
-            6 if yes => return self.go(State::Title),
+            6 if yes => {
+                // It goes on from right here, some other time.
+                while !self.jot(64) {}
+                return self.go(State::Title);
+            }
             _ => {}
         }
         if self.age > 8 && self.back() {
@@ -586,8 +660,7 @@ impl Game {
             }
             Phase::Dead(t) => {
                 if t == 0 {
-                    self.kept.run = None;
-                    self.keep();
+                    self.forget();
                 }
                 if t > 80 && self.confirm() {
                     let class = self.run.hero.class;
@@ -600,8 +673,7 @@ impl Game {
             Phase::Won(t) => {
                 if t == 0 {
                     self.kept.wins += 1;
-                    self.kept.run = None;
-                    self.keep();
+                    self.forget();
                 }
                 if t > 150 && (keyp(letter('E')) || self.pad.hit(BTN_B)) {
                     self.run.phase = Phase::Play;
@@ -611,6 +683,10 @@ impl Game {
             }
         }
         self.step(&i);
+        self.since += 1;
+        if self.since > KEEPS && self.run.phase == Phase::Play {
+            self.jot(12);
+        }
         if self.asked {
             self.asked = false;
             return self.go(State::Travel);

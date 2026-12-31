@@ -243,8 +243,19 @@ impl Run {
         Run::within(hero, depth, seed, build(depth, seed))
     }
 
-    pub fn within(mut hero: Hero, depth: u32, seed: u32, (w, mut layer): (Cells, Layer)) -> Run {
+    pub fn within(hero: Hero, depth: u32, seed: u32, made: (Cells, Layer)) -> Run {
+        Run::as_left(hero, depth, seed, made, None)
+    }
+
+    /// The same, but as it was left.
+    pub fn as_left(mut hero: Hero, depth: u32, seed: u32, (mut w, mut layer): (Cells, Layer), past: Option<&crate::keep::Past>) -> Run {
         hero.winded = false;
+        if !w.mat.is_empty() {
+            w.scars.begin();
+        }
+        if let Some(p) = past {
+            p.mark(&mut w);
+        }
         let me = Actor::new(layer.spawn, 3.0, 14.0);
         let to = layer.exit - layer.spawn;
         let mut r = Run {
@@ -335,6 +346,9 @@ impl Run {
         r.first_id = r.next_id;
         r.remember();
         r.arrive();
+        if let Some(p) = past {
+            p.recall(&mut r);
+        }
         r
     }
 

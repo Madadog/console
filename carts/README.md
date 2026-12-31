@@ -1054,7 +1054,8 @@ their own each run: the Fungal Deep, the Sunken Halls, the Foundry, the Ossuary,
 22 kinds of foe live down there, each with a trick of its own: spiders drop from the ceiling, burrowers come up under you, chests bite, shamans heal the others, husks get up
 again unless they burn. Any of them can be an elite of seven sorts (swift, armored, molten, volatile, vampiric, frosted, splitting) or a
 great one, larger and with one more trick. Deeper down there are five fiends: the Reaver, the Gazer, the Gravecaller, the Juggernaut and the Stalker.
-Seven bosses take turns: the Warden or the Glutton on the first layer, the Brood Queen or the Worm on the third, the Smelter or the Engine on the fifth, and the Hollow King on the seventh. A shrine in each layer heals once, and a run is kept at the top of the layer it is in.
+Seven bosses take turns: the Warden or the Glutton on the first layer, the Brood Queen or the Worm on the third, the Smelter or the Engine on the fifth, and the Hollow King on the seventh. A shrine in each layer heals once. A run is written down every 20 seconds and when you pause: where everybody is, what is dug,
+burnt and flooded, and what hangs or falls, so it goes on from there.
 
 **What the layers are like.** Each place comes in three kinds, such as the Gaol or the High Towers of the Keep, and each of these 27 has a room of its own and machines that
 belong to it. Many layers have a twist as well: flooded, dark, swarming, rich, light as a feather and so on. On fewer than half
@@ -1084,7 +1085,7 @@ and broken gold pay coins. Every layer has an armory (a free mod), a pedlar, and
 pieces that came loose and the hinges between some of them, `limp.rs` makes dolls of these and `hang.rs` chains, `site.rs` runs the two together with blasts and finds what hangs on nothing. `gen.rs` makes a layer, and `atlas.rs`, `lands.rs` and `marks.rs` a land and what stands on it, a bit
 at a time, so that no frame takes too long, and in the memory of the layer before it. `actor.rs` is how anyone moves, `foes.rs`, `shots.rs` and `player.rs` how they fight,
 `kinds.rs` lists them all, `crew.rs`, `lords.rs` and `wilds.rs` hold the tricks of foes, bosses and beasts, `dens.rs`, `own.rs`, `machines.rs`, `twists.rs` and `rares.rs` what makes one layer unlike the next, `trial.rs` and `relics.rs` the trials and what they give, `arms.rs`, `ladder.rs` and `specials.rs` hold the numbers, `tricks.rs` what mods, specials and tools do, `stalls.rs` the cards and what lies about,
-`nav.rs` how they find the way, `run.rs` the rules, `realm.rs` what is remembered of each place, `folk.rs`, `town.rs` and `mend.rs` the villagers, their jobs and their repairs, `sky.rs` and `airs.rs` the hours and the weather, and `bot.rs` plays. None of these call the console. `mesh.rs` turns chunks
+`nav.rs` how they find the way, `run.rs` the rules, `realm.rs` what is remembered of each place, `keep.rs` how the one you are in is saved, `folk.rs`, `town.rs` and `mend.rs` the villagers, their jobs and their repairs, `sky.rs` and `airs.rs` the hours and the weather, and `bot.rs` plays. None of these call the console. `mesh.rs` turns chunks
 into triangles, `light.rs` works out the light that is painted on them, `figure.rs`, `cast.rs` and `pelts.rs` build everybody out of boxes, and `scene.rs` draws it all in GL mode,
 but for the rooms behind walls: it only goes on from a chunk to those that one can see through it.
 
