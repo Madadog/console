@@ -380,14 +380,13 @@ impl Studio {
             let file = self.project.dir.join(file);
             file.exists().then(|| (file, line.saturating_sub(1), col.saturating_sub(1)))
         });
-        let first = error.lines().find(|l| !l.trim().is_empty()).unwrap_or("It halted.");
+        // A panic says the place first, which the editor shows anyway.
+        let first = error.lines().find(|l| !l.trim().is_empty() && !l.starts_with("panicked at")).unwrap_or(error);
         self.say(format!("It halted: {first}"), true);
         self.log = error.lines().map(str::to_string).collect();
         self.log_top = 0;
         if let Some((file, line, col)) = place {
-            // What it said may be on the line after the place.
-            let message = error.lines().filter(|l| !l.trim().is_empty()).take(2).collect::<Vec<_>>().join(" ");
-            self.problems.push(Problem { error: true, file: file.clone(), line, col, end: col + 1, message: format!("It halted here: {message}") });
+            self.problems.push(Problem { error: true, file: file.clone(), line, col, end: col + 1, message: format!("It halted here: {first}") });
             self.code.show(&file, line, col);
             self.tool = Tool::Code;
         }
@@ -398,7 +397,7 @@ impl Studio {
     pub fn frame(&mut self) -> Want {
         self.ui.begin();
         // Files that other programs change come in once a second.
-        if self.ui.t % 60 == 0 {
+        if self.ui.t.is_multiple_of(60) {
             self.refresh();
         }
         let mut want = self.work();
@@ -535,8 +534,14 @@ impl Studio {
             let at = (ui.t as i32 % 104 - 52).abs();
             ui.fill((run.0 + at, run.1 + 9, 12, 1), ACCENT);
             ui.micro(run.0 + 4, run.1 + 3, TEXT, &format!("{} {secs}S", if self.adding { "ADDING" } else { "BUILDING" }));
-        } else if ui.button_tip(run, "RUN  F5", false, "Save, build and run the cart (F5 or Ctrl+R)") {
-            go = true;
+        } else {
+            let hot = ui.over(run);
+            ui.panel(run, if hot { 0x4a9a55ff } else { 0x2f7a4aff });
+            ui.micro(run.0 + 17, run.1 + 3, TEXT, "RUN  F5");
+            if hot {
+                ui.tip = Some("Save, build and run the cart (F5 or Ctrl+R)".into());
+            }
+            go = ui.click(run);
         }
         // Which of several files of this kind is open.
         let several = match self.tool {
@@ -687,11 +692,11 @@ impl Studio {
         };
 
         // Sharing.
-        let y = y + 36;
+        let y = y + 44;
         ui.text(10, y, TEXT, "Give it to others");
         ui.text(10, y + 11, SOFT, "One file that Amigo plays, in share/.");
-        ui.text(10, y + 20, SOFT, "With its source inside, whoever has it can");
-        ui.text(10, y + 29, SOFT, "open it here and change it.");
+        ui.text(10, y + 20, SOFT, "With its source inside, they can open");
+        ui.text(10, y + 29, SOFT, "it here too, and change it.");
         if ui.button_tip((10, y + 42, 106, 14), "WITH ITS SOURCE", false, "Everything in src/ and assets/, and Cargo.toml, goes into the file") {
             build = Some(After::Share { source: true });
         }
@@ -700,7 +705,7 @@ impl Studio {
         }
 
         // The SDK.
-        let y = y + 62;
+        let y = y + 74;
         if y + 24 < FOOT {
             match self.project.own_sdk() {
                 Some(true) => ui.text(10, y, DIM, "Its copy of the SDK is up to date."),

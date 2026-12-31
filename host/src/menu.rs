@@ -32,10 +32,14 @@ pub struct Menu {
 }
 
 impl Menu {
-    /// `edit` for a cart that the workshop can open.
-    pub fn new(name: &str, backdrop: Shot, input: Input, edit: bool) -> Menu {
+    /// `edit` for a cart that the workshop can open, `fill` for a window that
+    /// can go fullscreen.
+    pub fn new(name: &str, backdrop: Shot, input: Input, edit: bool, fill: bool) -> Menu {
         use Choice::*;
-        let mut rows = vec![Resume, Restart, Save, Load, Setting(0), Setting(1), Setting(2)];
+        let mut rows = vec![Resume, Restart, Save, Load, Setting(0), Setting(1)];
+        if fill {
+            rows.push(Setting(2));
+        }
         if edit {
             rows.push(Edit);
         }
@@ -66,7 +70,8 @@ impl Menu {
         }
 
         ui.gfx.cls(DEEP);
-        self.backdrop.draw_fit(&mut ui.gfx, (0, 0, W, H), true);
+        self.backdrop.draw_fit(&mut ui.gfx, (0, 0, W, H), false);
+        ui.dim();
         let tall = n as i32 * ROW + 32;
         let (x, y) = ((W - WIDE) / 2, (H - tall) / 2);
         ui.panel((x - 1, y - 1, WIDE + 2, tall + 2), EDGE);

@@ -529,7 +529,7 @@ impl Text {
                 k if k == n => if back { *i >= from.1 } else { *i < from.1 },
                 _ => true,
             };
-            let hit = if back { hits.filter(ok).last() } else { hits.filter(ok).min() };
+            let hit = if back { hits.filter(ok).next_back() } else { hits.filter(ok).min() };
             if let Some(i) = hit {
                 return Some(((l, i), (l, i + w.len())));
             }

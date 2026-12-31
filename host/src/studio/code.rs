@@ -415,7 +415,7 @@ impl Code {
         } else if self.dragging && ui.input.mouse_buttons & MOUSE_LEFT != 0 {
             if at != d.text.caret {
                 d.text.go(at, true);
-                if my < CODE_Y || my >= HELP_Y {
+                if !(CODE_Y..HELP_Y).contains(&my) {
                     d.follow();
                 }
             }
@@ -523,7 +523,7 @@ impl Code {
             }
             let n = (l + 1).to_string();
             ui.micro_right(GUTTER - 6, y + 1, if here { TEXT } else if worst.is_some() { SOFT } else { 0x5a5e7cff }, &n);
-            if here && self.ask == Ask::Nothing && (ui.t / 24 % 2 == 0 || self.dragging) {
+            if here && self.ask == Ask::Nothing && ((ui.t / 24).is_multiple_of(2) || self.dragging) {
                 let x = to_x(d.text.see(d.text.caret));
                 ui.fill((x - 1, y - 1, 1, LINE), ACCENT);
             }
@@ -572,7 +572,7 @@ impl Code {
             ui.text(4, HELP_Y + 2, SKY, &truncate(&sig, 78));
             ui.text(4, HELP_Y + 2 + LINE, SOFT, &truncate(&i.about, 78));
         } else {
-            let keys = if ui.t / 600 % 2 == 0 {
+            let keys = if (ui.t / 600).is_multiple_of(2) {
                 ["F5 RUN    CTRL+S SAVE    CTRL+P FILES    CTRL+F FIND    CTRL+H REPLACE    CTRL+L LINE", "CTRL+E NEXT PROBLEM    CTRL+T TIDY UP    CTRL+/ COMMENT    CTRL+G DECLARATION"]
             } else {
                 ["CTRL+Z UNDO    CTRL+Y REDO    CTRL+D DOUBLE THE LINE    ALT+UP/DOWN MOVE THE LINE", "WHAT THE CONSOLE HAS IS EXPLAINED HERE WHEN THE CARET IS ON IT, SUCH AS ON CIRCFILL"]

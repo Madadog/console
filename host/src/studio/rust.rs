@@ -228,11 +228,9 @@ pub fn sdk() -> &'static [Item] {
             }
         }
         // `snd` passes these on.
-        for name in ["note_hz"] {
-            if let Some(mut i) = all.iter().find(|i| i.name == name).cloned() {
-                i.module = "snd".into();
-                all.push(i);
-            }
+        if let Some(mut i) = all.iter().find(|i| i.name == "note_hz").cloned() {
+            i.module = "snd".into();
+            all.push(i);
         }
         all
     })

@@ -413,9 +413,16 @@ fn run_headless(a: &Args) -> Result<(), String> {
         if sh.error().is_some() || sh.quit {
             break;
         }
+        // On the console's own screens keys are buttons too, as in a window.
+        let ours = sh.browsing();
         let inp = sh.input_mut();
         inp.begin_frame();
         scripted(a, f, inp);
+        if ours {
+            let held = inp.buttons;
+            inp.map_buttons();
+            inp.buttons |= held;
+        }
         // The one key of the console's own that does more than to show something.
         if inp.keyp(input::key::f(5) as u32) && sh.browser.is_some() | sh.studio.is_some() {
             sh.reload();

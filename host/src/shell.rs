@@ -283,7 +283,10 @@ impl Shell {
             self.quit = true;
         }
         if let (Some(e), Some(s)) = (c.rt.error.clone(), &mut self.studio) {
-            s.halted(&e);
+            // A panic says where it was before it halts the cart.
+            let log: Vec<&str> = c.rt.console().log.iter().map(String::as_str).collect();
+            let said = log.iter().rposition(|l| l.starts_with("panic: ")).map_or(String::new(), |i| log[i..].join("\n"));
+            s.halted(if said.is_empty() { &e } else { said.trim_start_matches("panic: ") });
             self.back_to_studio();
         }
     }
@@ -420,7 +423,7 @@ impl Shell {
         let shot = Shot::of(&c.rt.console().gfx, None);
         let (path, name) = (c.path.clone(), c.path.file_stem().unwrap_or_default().to_string_lossy().into_owned());
         let edit = self.source(&path).is_some() || std::fs::read(&path).is_ok_and(|b| project::has_source(&b));
-        self.menu = Some(Menu::new(&name, shot, input, edit));
+        self.menu = Some(Menu::new(&name, shot, input, edit, self.settings.can_fill));
     }
 
     /// Opens the list over a cart or a replay, even if there was none before.
@@ -615,6 +618,62 @@ mod tests {
         assert!(sh.browser.as_ref().unwrap().backdrop.is_none());
         std::fs::remove_dir_all(&dir).ok();
     }
+
+    #[test]
+    fn the_workshop_is_entered_and_left() {
+        let dir = std::env::temp_dir().join(format!("amigo-shell-w-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        let p = project::create(&dir, "one", &project::TEMPLATES[1]).unwrap();
+        // In place of what a build would have made.
+        std::fs::write(p.dir.join("one.wat"), crate::cart::tests::STATEFUL).unwrap();
+        let opts = Options { seed: 1, fuel: 10_000_000, persist: false, record: false };
+        let mut sh = Shell::new(Some(&dir), opts);
+        sh.browser.as_mut().unwrap().wait_for_previews();
+
+        // From the list, with E, which isn't written into the code.
+        tap(&mut sh, Some(b'E' as u32), None);
+        assert_eq!(sh.front(), Front::Studio);
+        assert!(!sh.studio.as_ref().unwrap().dirty());
+        // What is written there is saved on the way out.
+        sh.input_mut().begin_frame();
+        sh.input_mut().typed = "// Hi".chars().collect();
+        sh.frame();
+        assert!(sh.studio.as_ref().unwrap().dirty());
+        // Esc first closes the suggestions, if there are any.
+        for _ in 0..2 {
+            if sh.front() == Front::Studio {
+                tap(&mut sh, Some(key::ESCAPE as u32), None);
+            }
+        }
+        assert_eq!(sh.front(), Front::List);
+        assert!(std::fs::read_to_string(p.dir.join("src/lib.rs")).unwrap().starts_with("// Hi//!"));
+
+        // From the pause menu: three up from the top.
+        let b = sh.browser.as_mut().unwrap();
+        b.wait_for_previews();
+        b.page = crate::browser::CARTS;
+        tap(&mut sh, None, Some(BTN_A));
+        assert_eq!(sh.front(), Front::Cart);
+        tap(&mut sh, Some(key::ESCAPE as u32), None);
+        (0..3).for_each(|_| tap(&mut sh, None, Some(BTN_UP)));
+        tap(&mut sh, None, Some(BTN_A));
+        assert_eq!((sh.front(), sh.cart.is_some()), (Front::Studio, false));
+
+        // Esc in a cart that it has started comes back to it, and so does a crash.
+        sh.try_out(p.dir.join("one.wat"));
+        step(&mut sh, None, None);
+        assert_eq!(sh.front(), Front::Cart);
+        tap(&mut sh, Some(key::ESCAPE as u32), None);
+        assert_eq!(sh.front(), Front::Studio);
+        let bad = p.dir.join("bad.wat");
+        std::fs::write(&bad, r#"(module (func (export "update") unreachable))"#).unwrap();
+        sh.try_out(bad);
+        step(&mut sh, None, None);
+        assert_eq!(sh.front(), Front::Studio);
+        drop(sh);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     #[test]
     fn replays_are_found_watched_and_left() {
         let dir = std::env::temp_dir().join(format!("amigo-shell-r-{}", std::process::id()));

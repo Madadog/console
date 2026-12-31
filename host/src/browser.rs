@@ -365,7 +365,9 @@ impl Page {
 
     fn lay_out(&mut self, tiles: bool) {
         (self.places, self.headings) = (Vec::new(), Vec::new());
-        let several = self.entries.windows(2).any(|e| e[0].dir != e[1].dir);
+        // Sources have a folder each, which is said beside them.
+        let grouped = tiles || self.entries.iter().any(|e| e.film.is_some());
+        let several = grouped && self.entries.windows(2).any(|e| e[0].dir != e[1].dir);
         let (mut y, mut col) = (2, 0);
         for (i, e) in self.entries.iter().enumerate() {
             if several && (i == 0 || self.entries[i - 1].dir != e.dir) {
@@ -929,7 +931,7 @@ impl Browser {
         let off = LIST.1 - page.scroll;
         for &(y, i) in &page.headings {
             let y = y + off;
-            if y > LIST.1 - HEADING && y < LIST.1 + LIST.3 && k != MAKE {
+            if y > LIST.1 - HEADING && y < LIST.1 + LIST.3 {
                 let dir = truncate(&called(&self.root, &page.entries[i].dir), 50);
                 let x = ui.micro(LIST.0 + 4, y + 4, ACCENT, &dir);
                 ui.fill((x + 4, y + 6, LIST.0 + LIST.2 - 12 - x, 1), EDGE);
@@ -1206,15 +1208,15 @@ impl Browser {
             ("Z or Space / X / A / S", "A / B / X / Y"),
             ("Enter / Tab", "Start / Select"),
             ("Esc, or Guide", "Pause: the menu"),
-            ("F5", "Start the cart again"),
-            ("F6 / F7 / F8", "Save / load / next slot"),
+            ("F5", "Start again"),
+            ("F6 / F7 / F8", "Save, load, slot"),
             ("F9", "Another screen"),
             ("F10", "How fast it runs"),
             ("F11", "Fullscreen"),
             ("F12", "Screenshot"),
-            ("Ctrl+P / Ctrl+N", "Freeze / one frame"),
+            ("Ctrl+P / Ctrl+N", "Freeze, step"),
             ("Ctrl+B", "Mark this moment"),
-            ("` held", "Four times as fast"),
+            ("` held", "Fast forward"),
             ("Ctrl+Q", "Quit"),
         ];
         for (i, (k, what)) in keys.iter().enumerate() {
@@ -1265,7 +1267,7 @@ impl Browser {
                     ui.text(r.0 + 10, r.1 + 90 + i as i32 * 10, SOFT, l);
                 }
                 let place = self.root.join(if name.is_empty() { "..." } else { name.as_str() });
-                ui.micro(r.0 + 10, r.1 + 138, DIM, &format!("GOES INTO {}", truncate(&place.display().to_string(), 74)));
+                ui.text(r.0 + 10, r.1 + 136, DIM, &format!("Goes into {}", truncate(&place.display().to_string(), 46)));
                 let bad = (!name.is_empty()).then(|| project::bad_name(name)).flatten();
                 let said = if trouble.is_empty() { bad.unwrap_or_default().to_string() } else { trouble.clone() };
                 ui.text(r.0 + 10, r.1 + 152, BAD, &truncate(&said, 56));

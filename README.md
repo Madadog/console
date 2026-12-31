@@ -45,17 +45,30 @@ both at any time:
 
 ![dodge](docs/dodge.png)
 
+Carts can be made and changed in the console itself, in [the workshop](#the-workshop):
+
+| Code, with what Rust says about it in place | Sprites |
+|---|---|
+| ![](docs/workshop-code.png) | ![](docs/workshop-sprites.png) |
+
+| Maps | Sounds, and music |
+|---|---|
+| ![](docs/workshop-map.png) | ![](docs/workshop-sounds.png) |
+
 ## Features
 
 * **Carts are plain `.wasm` files** (or `.wat` text, loaded as-is). You can
   write them in any language that targets wasm32: Rust (SDK included), C
   (header included), Zig, AssemblyScript, or hand-written WAT.
+* **[A workshop](#the-workshop) for making carts:** a code editor, a sprite editor, a
+  map editor, a sound editor and a tracker. With Rust installed, F5 builds the cart
+  and runs it. A cart can carry its source, for others to open and change.
 * **Any resolution from 16x16 to 1280x720**, switchable at runtime. Presets
   are in `amigo_sdk::res`. The window scales with letterboxing, and the mouse
   is mapped back to screen pixels.
 * **Drawing:** pixels, lines, rects, rounded rects, circles, ellipses,
   triangles, and polygons (outline and filled), gradients, 4x4 fill patterns,
-  clip, camera, and two built-in fonts (8x8 and 3x5) with integer scaling.
+  clip, camera, and three built-in fonts (8x8, 5x7 and 3x5) with integer scaling.
 * **3D:** triangles and stamped shapes with depth, 16 lights and fog, in the manner of
   OpenGL but drawn by the console, so that every machine shows the same. Or, in
   [GL mode](#gl-mode), drawn by the graphics card, for bigger scenes.
@@ -79,7 +92,7 @@ both at any time:
   with raw motion for mouse-look).
 * **Playing together:** in the browser, up to four people can play one cart by
   [opening a link](#playing-together). There is no server and nothing to set up.
-* **Emulator comforts:** pause and frame step, fast forward, four save-state
+* **Emulator comforts:** a pause menu, frame step, fast forward, four save-state
   slots per cart, and screen shaders (sharp pixels, scanlines, LCD grid, CRT).
 * **Backends chosen at compile time:** an OpenGL window (miniquad) that scales
   on the GPU and runs the shaders as GLSL, and a software window (minifb).
@@ -103,7 +116,7 @@ cargo build --release
 # Example carts (needs the wasm target once: rustup target add wasm32-unknown-unknown)
 carts/build.sh
 
-# Opens the cart browser on the current folder
+# Opens the list of carts on the current folder
 target/release/amigo
 
 # Or run a cart directly / browse another folder
@@ -120,6 +133,8 @@ target/release/amigo carts/out/solids.wasm
 target/release/amigo carts/out/topple.wasm
 target/release/amigo carts/wat/bounce.wat
 ```
+
+To make a cart of your own, start amigo, turn to MAKE with Tab, and press N.
 
 ### Backends and build features
 
@@ -163,8 +178,9 @@ a web canvas, is one file of about 200 lines.
 
 | Action | Keys |
 |---|---|
-| Pause / resume | Ctrl+P or Pause |
-| Step one frame (pauses first) | Ctrl+N |
+| The pause menu, and back | Esc |
+| Freeze / resume | Ctrl+P or Pause |
+| Step one frame (freezes first) | Ctrl+N |
 | Fast forward ×4 | hold ` (backquote) |
 | Save state to the current slot | F6 |
 | Load state from the current slot | F7 |
@@ -197,7 +213,7 @@ still play after it has been rebuilt. A mark also keeps the state the cart was i
 all with marks; delete those by hand. Runs under five seconds are only kept if
 they have marks or the cart halted. `--no-record` turns it off.
 
-The browser lists them too, by cart and newest first: Tab goes there, and R goes
+The list of carts has them too, by cart and newest first: Tab goes there, and R goes
 to those of the highlighted cart. The preview plays the first minute, sped up;
 next to it are the length and the marks. Z or Enter watches one:
 
@@ -245,27 +261,92 @@ the same way. With another build of the cart it does until something changes
 what happens in the game. Adding `trace` calls changes nothing, which makes them
 good for looking into a moment.
 
-### Cart browser
+### The list of carts
 
-Started without a cart file, amigo opens a browser that lists every `.wasm`
-and `.wat` file under the current folder, or under the folder you pass, grouped
-by folder. It looks up to four levels deep, skipping hidden folders, `target`
-and `node_modules`. The highlighted cart shows a live preview, with its
-resolution and colour mode. Previews are made by running each cart for two
-seconds in the background, with saving turned off.
+Started without a cart file, amigo shows every `.wasm` and `.wat` file under the
+current folder, or under the folder you pass, each with a picture of it. It looks up
+to four levels deep, skipping hidden folders, `target` and `node_modules`. The
+pictures are made by running each cart for two seconds in the background, with
+saving turned off.
 
-Arrow keys choose a cart; Z or Enter plays it, and so does a double-click or a
-click on the preview. F5 rescans the folder, and Esc in the list quits. Tab turns
-to the [replays](#replays).
+![the list of carts](docs/browser.png)
 
-Esc in a cart opens the list over it, with the cart paused and dimmed
-behind it, so a stray Esc costs nothing: Esc again (or choosing the cart,
-tagged PAUSED) carries on where it stopped. Choosing another cart closes the
-paused one. While the list is open over a cart, Ctrl+Q quits.
+| Key | |
+|---|---|
+| Arrows, PgUp, PgDn, Home, End | Choose |
+| Z or Enter, a double-click, or a click on the large picture | Play |
+| E | Open its source in [the workshop](#the-workshop) |
+| R | Its [replays](#replays), and back |
+| / or Ctrl+F | Find by name. Esc shows everything again |
+| Tab | The next page: carts, replays, sources, settings |
+| F5 | Look through the folder again |
+| Esc | Quit, or go on with the cart that is paused |
 
-![cart browser over a paused cart](docs/overlay.png)
+The settings are the volume, the shader, fullscreen, and whether runs are recorded.
+They are kept in `amigo/settings.txt` where your system keeps such things
+(`~/.config` on Linux, `Application Support` on a Mac, `%APPDATA%` on Windows),
+with the cart that was played last, which is where the list opens.
 
-![cart browser](docs/browser.png)
+Esc in a cart pauses it and opens a menu: go on, start again, save or load a state,
+change the volume or the shader, open the cart in the workshop, or go to the list.
+Esc again goes on where it stopped. From the list, choosing the paused cart goes on
+with it, and choosing another one closes it.
+
+![the pause menu](docs/overlay.png)
+
+### The workshop
+
+Everything a cart is made of can be written, drawn and composed in the console. The
+tools work for everybody. Building the cart takes [Rust](https://rustup.rs): the
+workshop finds it, says what is missing, and can add the WebAssembly target for you.
+
+On the MAKE page, N makes a new cart: nothing but a moving circle, a platformer or a
+shooter, each small enough to read through. E on any cart whose source is nearby
+opens that, and so does `amigo --edit FOLDER`. F5 saves, builds and runs the cart, and
+Esc comes back. A mistake is marked in the line it is in. If the cart halts while
+it runs, the editor goes to the line where that happened.
+
+| Tool | Keys | |
+|---|---|---|
+| Code | F1 | Colours, undo, find and replace, all files of the cart. Knows the SDK: it completes names, and explains the function that the caret is on |
+| Sprites | F2 | Pen, line, box, oval, fill, and moving, flipping and turning a part. Several cells at once, and a preview that moves |
+| Map | F3 | Stamps of one tile or many, boxes, fill, and any size up to 1024x1024 |
+| Sounds | F4 | 32 sounds of twelve sliders each, and buttons that make up a coin, a jump, an explosion |
+| Song | F4 again | A tracker: four tracks, patterns of 32 rows, played on the keys Z to M and Q to P |
+| Cart | | The build, what Rust said, and sharing |
+
+![the tracker](docs/workshop-song.png)
+
+| Everywhere | | In the code | |
+|---|---|---|---|
+| F5 or Ctrl+R | Build and run | Ctrl+P | Another file, or a new one |
+| Ctrl+B | Only build | Ctrl+F / Ctrl+H | Find / replace |
+| Ctrl+S | Save (F5 and leaving do too) | Ctrl+E | The next mistake |
+| Ctrl+Z / Ctrl+Y | Undo / redo | Ctrl+T | Tidy up with rustfmt |
+| Esc | Back to the list | Ctrl+G | To where a name is declared |
+| | | Ctrl+/ , Ctrl+D | Comment out, double the line |
+
+A cart's source is an ordinary Cargo project, so any other editor works on it too, also
+at the same time: what another program changes is loaded, and if both have changed
+something, the other version is kept as `FILE.other`.
+
+```
+my-game/
+  Cargo.toml
+  src/lib.rs            the code
+  assets/sprites.bmp    256 colours, for any paint program that keeps a palette
+  assets/map.csv        as Tiled writes them, with tiles counted from 0
+  assets/sounds.txt     sounds and music, as text
+  sdk/                  a copy of the SDK, so that it builds anywhere, offline
+  my-game.wasm          the cart
+```
+
+**Giving it to others.** The CART tool writes one `.wasm` into `share/`, which plays like
+any other cart. If you choose so, `src/`, `assets/` and `Cargo.toml` are inside of it,
+and whoever has it can press E to unpack and change it. That is safe to do with a
+stranger's cart: only code and assets come out. Building Rust can run programs, through
+build scripts and macros from other crates, so none of those are taken along. If
+the cart used other crates, they are listed in `Cargo.theirs.toml`, for you to decide.
 
 Headless (no window), for example in CI:
 
@@ -280,16 +361,18 @@ input sequence. `--mouse N[-M]:X,Y[:LRM]` places the pointer (and holds mouse
 buttons) on given frames, `--mouse-move N[-M]:DX,DY` moves it by DX,DY on
 each of those frames (what a cart with a grabbed pointer reads), and
 `--key N[-M]:KEYS` holds keyboard keys (`--key 10-90:W,SHIFT`). `--wav FILE`
-records the sound.
+records the sound. `--type N:TEXT` types into the list and the workshop, a letter a
+frame.
 
 ```sh
 amigo carts/out/sixfold.wasm --headless --frames 200 --at 10:A --at 60:RIGHT \
       --screenshot select.png --shot-scale 2
 ```
 
-Without a cart, a headless run drives the browser instead (it waits for every
-preview first, so screenshots are repeatable). Pressing A there launches the
-highlighted cart, so one run can go from the browser into a game.
+Without a cart, a headless run drives the list instead (it waits for every
+picture first, so screenshots are repeatable). Pressing A there launches the
+highlighted cart, so one run can go from the list into a game. With `--edit` it is in the workshop, where
+F5 waits for the build.
 
 Exit status is non-zero if the cart traps.
 
@@ -332,7 +415,7 @@ do". Exit status is non-zero only for errors.
 | | | | Pause / step | Ctrl+P / Ctrl+N |
 | | | | Mark this moment in the replay | Ctrl+B |
 | | | | Fast forward | hold ` |
-| | | | Release a grabbed mouse, then open the browser over the cart (Esc again resumes) | Esc |
+| | | | Release a grabbed mouse, then open the pause menu (Esc again resumes) | Esc |
 | | | | Quit | Ctrl+Q |
 
 Carts see F1–F4; F5–F12, Pause and ` belong to the host.
@@ -348,7 +431,7 @@ same pad, and nothing has to be set up.
 | A / B | bottom / right button | Pause / back to the list |
 | X / Y | left / top button | |
 | Start / Select | Start / Select (Menu / View, Options / Create) | Play on from here (Start) |
-| Esc | Guide (Xbox, PS, Home), or Start and Select together | Back to the list (Guide) |
+| Esc: the pause menu | Guide (Xbox, PS, Home), or Start and Select together | Back to the list (Guide) |
 
 The buttons go by place, so on a Nintendo pad A is the one marked B. In the
 list, Select turns to the replays. As with Esc, Guide there quits when no cart is
@@ -438,6 +521,8 @@ A cart needs a little for this: see [the calls](#playing-together-1). All of it 
 
 ## Writing a cart in Rust
 
+[The workshop](#the-workshop) sets all of this up. By hand:
+
 ```toml
 # Cargo.toml
 [lib]
@@ -479,6 +564,11 @@ The SDK also has:
 * `art::<N>("...")`, which turns hex pixel art into palette indices at compile time
 * `text!`/`log!`, which format text without allocating
 * `Image`, a helper for blits, sprite sheets and textured shapes
+* `include_sheet!`, `include_map!` and `include_tunes!`, which build in what the workshop
+  makes: `static SPRITES: Image = include_sheet!("../assets/sprites.bmp");`, then
+  `SPRITES.use_as_sheet(8, 8)`, `LEVEL.draw(-cam_x, 0)`, `LEVEL.at(x, y)`,
+  `TUNES.play("jump")`. `Music` plays the song. `include_palette!` takes the colours of
+  a `.bmp`, for a cart with a palette of its own
 * `Xform`, 2D affine transforms: `Xform::translate(-8.0, -8.0).rotate(a).then_translate(x, y)`
 * `rgba`/`hex` colour helpers
 * `math::sin`/`cos`, which work without libm
@@ -550,7 +640,7 @@ nothing for guests.
 | `blend(mode)` | RGBA mode: 0 replace, 1 alpha (default), 2 add, 3 multiply |
 | `pal(from, to)`, `palt(c, t)`, `pal_reset()` | Index remap applied when drawing. `palt` sets transparency for images (index 0 by default) |
 | `palette_set(i, 0xRRGGBB)`, `palette_get(i)`, `palette_load(ptr, n)`, `palette_reset()` | Display palette. Also used when drawing indexed images in RGBA mode |
-| `font(id, scale)` | 0 = 8x8, 1 = 3x5 micro |
+| `font(id, scale)` | 0 = 8x8, 1 = 3x5 micro (capitals only), 2 = 5x7 |
 
 ### Primitives
 `pset`, `pget` (screen coordinates), `line`, `rect`, `rectfill`, `rrect`,
@@ -655,7 +745,7 @@ What GL mode can't promise:
   software. A cart shouldn't decide anything by `pget` or `fb_read` of 3D, or
   its replays go astray.
 * **That there is a card.** Headless runs (so also `--video` and tests), the
-  previews in the cart browser, the `minifb` window, OpenGL older than 3 and browsers
+  pictures in the list of carts, the `minifb` window, OpenGL older than 3 and browsers
   without WebGL 2 draw the same calls in software: the same picture but for
   those details, and slower for big scenes. Carts aren't told. The overlay (F10)
   says `GL`, or `GL (IN SOFTWARE)`.
@@ -691,7 +781,7 @@ motion. Motion is in host pixels: raw, unaccelerated device motion while
 grabbed on the gl backend, so sensitivity doesn't change with the window
 size. The player can always take the pointer back with Esc: the cart sees
 the Esc press and `mouse_grabbed()` turn false, and should pause. A second
-Esc opens the browser over the paused cart as usual. Pausing the console (Ctrl+P) and minimising
+Esc opens the pause menu as usual. Pausing the console (Ctrl+P) and minimising
 the window also let go of the pointer. minifb can't hold the pointer, so
 there the grab only hides it, and motion comes from its movement over the
 window.
@@ -911,10 +1001,20 @@ host/     the console
   src/backend_gl.rs, src/backend_minifb.rs   window backends
   src/post.rs      shaders (GLSL and CPU versions)
   src/audio_out.rs sound output (cpal) with drift-correcting resampling
-  src/browser.rs   cart browser (shown when no cart is given)
-  src/shell.rs     switches between the browser and a running cart
+  src/browser.rs   the list of carts, replays, sources and settings
+  src/menu.rs      the pause menu
+  src/settings.rs  what the player has set
+  src/ui.rs        buttons, text fields and the clipboard, for the console's own screens
+  src/shell.rs     switches between the list, a running cart, its menu and the workshop
+  src/studio/      the workshop
+    cargo.rs       finding Rust, building, and what it says
+    project.rs     making carts, finding their sources, packing them into carts
+    code.rs, text.rs, rust.rs   the editor, its undo, and what it knows of Rust and the SDK
+    paint.rs, tiles.rs, sound.rs   the other tools; sheet.rs and tunes_file.rs write their files
+  templates/       what new carts start from
   src/bench.rs     `--bench`
 sdk/      amigo-sdk crate (Rust bindings) + amigo.h (C bindings)
+  src/assets.rs, src/tunes.rs   read sheets, maps and sounds, for carts and the workshop
 carts/    example carts: showcase, plasma, dodge, sixfold, loopbox, relay, glean, dreamlog, rubble, octave, solids, topple, rubble3d (Rust), wat/, c/
   README.md              what each cart is and how it plays
   sixfold/src/sim.rs     platformer rules and physics (native-testable)
@@ -966,6 +1066,8 @@ Run the tests with `cargo test`. They cover:
   any place one goes to, and which are kept;
 * the frontend: pause, step, fast forward, save slots, mouse mapping
   through the letterbox, and the pointer grab (motion, Esc, pause);
+* the workshop: that every template builds, undo, that files are written as they are
+  read, that a stranger's cart brings nothing that runs, and going in and out of it;
 * gamepads: which button is which, the stick, playing beside the keyboard, and
   going along a replay. What gilrs reads from a real pad is not covered.
 

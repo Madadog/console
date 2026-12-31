@@ -188,7 +188,7 @@ fn heard(line: &str, name: &str, dir: &Path, tx: &Sender<News>) {
     match v["reason"].as_str() {
         Some("compiler-artifact") if v["target"]["name"].as_str().is_some_and(|n| n.replace('-', "_") == name) => {
             let files = v["filenames"].as_array().into_iter().flatten().filter_map(Value::as_str);
-            if let Some(f) = files.filter(|f| f.ends_with(".wasm")).last() {
+            if let Some(f) = files.filter(|f| f.ends_with(".wasm")).next_back() {
                 tx.send(News::Cart(PathBuf::from(f))).ok();
             }
         }

@@ -39,6 +39,8 @@ pub fn within((x, y, w, h): Rect, (px, py): (i32, i32)) -> bool {
 /// Frames a key is held for before it repeats, and between repeats.
 const HOLD: u16 = 18;
 const AGAIN: u16 = 2;
+/// In place of how long: since before this screen was there.
+const STALE: u16 = u16::MAX;
 /// Frames within which a second click makes it a double click.
 const DOUBLE: u32 = 20;
 
@@ -79,12 +81,17 @@ impl Ui {
     pub fn begin(&mut self) {
         self.t += 1;
         for (h, &k) in self.held.iter_mut().zip(&self.input.keys) {
-            *h = if k { h.saturating_add(1) } else { 0 };
+            *h = match *h {
+                _ if !k => 0,
+                STALE => STALE,
+                h => (h + 1).min(STALE - 1),
+            };
         }
-        // Keys that were down when this screen came up are no presses.
+        // Keys that were down when this screen came up are no presses, nor do
+        // they repeat.
         for (h, (&k, &p)) in self.held.iter_mut().zip(self.input.keys.iter().zip(&self.input.prev_keys)) {
             if k && p && *h == 1 {
-                *h = 2;
+                *h = STALE;
             }
         }
         self.clicked = self.input.mouse_pressed() & MOUSE_LEFT != 0;
@@ -105,7 +112,7 @@ impl Ui {
     /// Whether a key was pressed, or is held for long enough to repeat.
     pub fn hit(&self, k: u8) -> bool {
         let h = self.held[k as usize];
-        h == 1 || h > HOLD && (h - HOLD).is_multiple_of(AGAIN)
+        h == 1 || h != STALE && h > HOLD && (h - HOLD).is_multiple_of(AGAIN)
     }
 
     pub fn down(&self, k: u8) -> bool {
@@ -253,7 +260,7 @@ impl Ui {
         let n = s.chars().count();
         let shown: String = s.chars().skip(n.saturating_sub(fits)).collect();
         let end = self.text(r.0 + 3, r.1 + (r.3 - 7) / 2, TEXT, &shown);
-        if focus && self.t / 20 % 2 == 0 {
+        if focus && (self.t / 20).is_multiple_of(2) {
             self.fill((end, r.1 + 2, 1, r.3 - 4), ACCENT);
         }
         changed || s.len() != was
