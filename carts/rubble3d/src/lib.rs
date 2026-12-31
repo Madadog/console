@@ -30,6 +30,9 @@ pub mod lords;
 pub mod machines;
 pub mod maths;
 pub mod nav;
+pub mod party;
+pub mod hand;
+pub mod wire;
 pub mod player;
 pub mod run;
 pub mod save;
@@ -57,6 +60,8 @@ mod game;
 #[cfg(target_arch = "wasm32")]
 mod hud;
 #[cfg(target_arch = "wasm32")]
+mod together;
+#[cfg(target_arch = "wasm32")]
 mod outside;
 #[cfg(target_arch = "wasm32")]
 mod scene;
@@ -81,6 +86,8 @@ mod tests_town;
 mod tests_limp;
 #[cfg(test)]
 mod tests_keep;
+#[cfg(test)]
+mod tests_party;
 
 #[cfg(target_arch = "wasm32")]
 mod cart {

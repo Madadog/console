@@ -400,7 +400,7 @@ has to be added to `web/src/lib.rs` as well, and a new cart to
 
 ### Playing together
 
-Press **Play together** under a cart that allows it (RUBBLE so far), and send the
+Press **Play together** under a cart that allows it (RUBBLE and RUBBLE 3D so far), and send the
 link to a friend. Whoever opens it joins the game that is on. The link works for as
 long as your page is open, and it is your game: it is saved in your browser, and
 ends when you close the page.
@@ -528,6 +528,10 @@ By a link, [in the browser](#in-the-browser). On the desktop everyone is alone:
 | `net_read(seat, ptr, cap) -> i32` | What came from a seat for this frame, one packet after the other. Returns how many bytes. Give it room for 2000 |
 | `net_pending() -> i32` | How many of the packets this player sent haven't come back yet |
 | `net_spare() -> i32` | How much of this computer's time is left over, in percent. Only for what is shown on it |
+| `net_open(2)` | The same as 1, for carts with too much memory to copy: see below |
+| `net_hand(kind, ptr, len)` | `kind` 0: what whoever joins should get ready first. `kind` 1: all the rest they need, when bit 9 of `net_seats` asks for it |
+| `net_take(ptr, cap) -> i32` | What `net_hand` was given on the host's computer. Returns how many bytes, or 0 |
+| `net_ready()` | What was taken last is done |
 | `net_check(hash)` | A number made of what everyone shares, now and then, to tell whether the copies still agree |
 
 While `net_seats` isn't 0, `update` has to do the same on every computer, so it may
@@ -537,6 +541,15 @@ the camera, can go by anything. To answer to a key at once, a cart can keep the 
 `net_pending` packets, work out from a copy of its state where they lead, and draw
 that. When somebody joins, their cart goes on with a
 copy of the host's memory, and `net_me` says something else than it did a frame ago.
+
+A cart that needs hundreds of megabytes can't be copied like that. RUBBLE 3D says
+`net_open(2)` instead, and with `net_hand(0, ..)` from which seed its world is made.
+Whoever joins makes the same world, and says `net_ready`. Then bit 9 of `net_seats`
+is set for one frame, the same for everyone, and the host hands over with
+`net_hand(1, ..)` what is different from how it was made. In that frame all the
+others put their game down and take it up again from the same bytes, so that
+everyone goes on from the very same state.
+
 Packets come from other people's computers, so check what is in them. `save` does
 nothing for guests.
 

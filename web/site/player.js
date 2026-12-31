@@ -251,7 +251,7 @@ export class Player {
       room.set(data.subarray(0, n));
       return n;
     };
-    api.net_open = (open) => void (this.door = !!open);
+    api.net_open = (open) => void (this.door = open);
     api.net_seats = () => this.together?.seats() ?? 0;
     api.net_me = () => this.together?.seat ?? 0;
     api.net_token = (seat) => this.together?.tokenOf(seat) ?? 0;
@@ -264,6 +264,9 @@ export class Player {
     api.net_read = (seat, ptr, cap) => this.together?.read(seat, at(ptr, cap)) ?? 0;
     api.net_pending = () => this.together?.pending() ?? 0;
     api.net_spare = () => Math.round((1 - this.busy) * 100);
+    api.net_hand = (kind, ptr, len) => void this.together?.hand?.(kind, at(ptr, len).slice());
+    api.net_take = (ptr, cap) => this.together?.take?.(at(ptr, cap)) ?? 0;
+    api.net_ready = () => void this.together?.ready?.();
     api.net_check = (hash) => void this.together?.checked(hash);
     // Carts from when the console was called Lumen ask for the old name.
     return { amigo: api, lumen: api };

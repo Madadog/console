@@ -225,6 +225,7 @@ impl Place {
     }
 }
 
+#[derive(Clone)]
 pub struct Layer {
     pub spawn: V3,
     pub exit: V3,

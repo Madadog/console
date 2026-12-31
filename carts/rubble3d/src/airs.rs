@@ -39,9 +39,11 @@ impl Run {
                 }
             }
             if self.tick % 12 == 0 {
-                if self.arm.burn > 0 && self.exposed(self.head() + V3::UP * 3.0) {
-                    self.arm.burn = self.arm.burn.saturating_sub(24);
-                }
+                self.each_up(|r| {
+                    if r.arm.burn > 0 && r.exposed(r.head() + V3::UP * 3.0) {
+                        r.arm.burn = r.arm.burn.saturating_sub(24);
+                    }
+                });
                 for i in 0..self.foes.len() {
                     if self.foes[i].burn > 0 && self.exposed(self.foes[i].a.p + V3::UP * (self.foes[i].a.h + 1.0)) {
                         self.foes[i].burn = self.foes[i].burn.saturating_sub(24);
@@ -77,7 +79,7 @@ impl Run {
             }
         }
         // On open ground that may well be somebody's head.
-        for p in self.foes.iter().map(|f| f.a.p + V3::UP * f.a.h).chain([self.me.p + V3::UP * self.me.h]) {
+        for p in self.foes.iter().map(|f| f.a.p + V3::UP * f.a.h).chain(self.bodies_up().map(|a| a.p + V3::UP * a.h)) {
             if (p - at).flat().len() < 24.0 && self.exposed(p + V3::UP) {
                 try_at(p);
             }
@@ -100,10 +102,12 @@ impl Run {
                 self.strike(i, 34.0 * brunt(self.strong), d, Blow::Spark);
             }
         }
-        if self.me.off(p) < SCORCH && self.hurt(12.0 * sting(self.strong), Some(p), "LIGHTNING") {
-            self.me.v += (self.me.mid() - p).flat().unit() * 90.0 + V3::UP * 50.0;
-        }
-        self.shake += (1.0 - (p - self.me.p).len() / 200.0).max(0.0) * 3.0;
+        self.each(|r| {
+            if r.me.off(p) < SCORCH && r.hurt(12.0 * sting(r.strong), Some(p), "LIGHTNING") {
+                r.me.v += (r.me.mid() - p).flat().unit() * 90.0 + V3::UP * 50.0;
+            }
+            r.shake += (1.0 - (p - r.me.p).len() / 200.0).max(0.0) * 3.0;
+        });
     }
 
     /// Whether it is night, up here.

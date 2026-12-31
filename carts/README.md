@@ -1029,6 +1029,15 @@ what is up there is worth the climb. An arrow points to the pit that leads down;
 and so does a hole of your own. On every odd layer a boss guards the pit, which is sealed until it is dead. After the seventh
 layer you can leave with the crown or go on, and below that it never ends.
 
+**Together.** On the [web site](https://madadog.github.io/console/play.html?cart=rubble3d), up to four can play one run: press *Play together* and send the link.
+Whoever opens it picks a class and stands next to you, at your level and with the boons still to choose. Names show where everyone is. Menus, maps and cards don't stop the others. Gold and finds go
+to whoever is nearest, and everyone learns from every kill. Hold `E` next to a fallen friend for two seconds to bring them back with two fifths of their health; the run is over when nobody is left standing.
+Whoever drops into the next layer, walks into the next land or uses a waystone takes everyone along. Nobody can come in during a trial. The run is saved with whoever sent the link.
+
+![](../docs/rubble3d-together.png)
+
+A world is too large to send, so whoever joins makes the same one from its number, and gets only what has changed there since, in a few kilobytes.
+
 **What it is made of.** Sand and gravel pour and heap up, water and acid find their level, oil floats and burns, lava sets where water
 meets it, fire climbs along beams and vines. What is cut off from everything else falls as one piece: it tumbles, breaks, settles and becomes
 part of the ground. Hoppers of sand, tanks of water, boulders on stands and weights on chains hang where foes walk. Only what

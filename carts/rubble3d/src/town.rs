@@ -278,7 +278,7 @@ impl Run {
         let here = number(self.seed);
         self.hero.town.jobs.iter().flatten().filter(|j| !j.is_done()).find_map(|j| {
             let Task::Cull(f, l) = j.task else { return None };
-            let there: Vec<f32> = self.foes.iter().filter(|m| m.kind == f).map(|m| (m.a.p - self.me.p).len()).collect();
+            let there: Vec<f32> = self.foes.iter().filter(|m| m.kind == f).map(|m| self.off_all(m.a.p)).collect();
             (self.above() && l == here && there.len() < 2 * j.need as usize + 2 && there.iter().all(|d| *d > SIGHT)).then_some(f)
         })
     }

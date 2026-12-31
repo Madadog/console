@@ -30,6 +30,7 @@ pub struct Scars {
     /// Where in `all` each is, from 1 on.
     of: Vec<u32>,
     all: Vec<Mat>,
+    over: bool,
 }
 
 /// So many chunks are remembered.
@@ -39,6 +40,7 @@ impl Scars {
     pub fn begin(&mut self) {
         self.of = vec![0; CHUNKS];
         self.all = Vec::new();
+        self.over = false;
     }
     pub fn stop(&mut self) {
         *self = Scars::default();
@@ -46,12 +48,37 @@ impl Scars {
     /// Something is about to change in this chunk.
     #[inline]
     pub fn note(&mut self, mat: &[Mat], k: usize) {
-        if self.of.get(k) == Some(&0) && self.all.len() < MOST * 4096 {
+        if self.of.get(k) == Some(&0) {
             self.copy(mat, k);
+        }
+    }
+    /// Whether some of what happened is not remembered.
+    pub fn too_many(&self) -> bool {
+        self.over || self.of.is_empty()
+    }
+    /// Puts everything back. The picture is not up to date in these chunks and
+    /// those next to them.
+    pub fn undo(&mut self, mat: &mut [Mat], mut seen: impl FnMut(usize)) {
+        for k in self.all() {
+            for (r, was) in rows(k).zip(self.was(k).unwrap().chunks_exact(16)) {
+                mat[r].copy_from_slice(was);
+            }
+            let (x, z, y) = (k % CX, k / CX % CZ, k / (CX * CZ));
+            seen(k);
+            if x > 0 { seen(k - 1) }
+            if x < CX - 1 { seen(k + 1) }
+            if z > 0 { seen(k - CX) }
+            if z < CZ - 1 { seen(k + CX) }
+            if y > 0 { seen(k - CX * CZ) }
+            if y < CY - 1 { seen(k + CX * CZ) }
         }
     }
     #[cold]
     fn copy(&mut self, mat: &[Mat], k: usize) {
+        if self.all.len() >= MOST * 4096 {
+            self.over = true;
+            return;
+        }
         rows(k).for_each(|r| self.all.extend_from_slice(&mat[r]));
         self.of[k] = (self.all.len() / 4096) as u32;
     }
@@ -244,6 +271,7 @@ pub struct Packer {
     /// What is falling just now, as cells where it is.
     loose: BTreeMap<usize, Vec<(u16, Mat)>>,
     full: bool,
+    room: usize,
 }
 
 impl Run {
@@ -255,6 +283,11 @@ impl Run {
 
 impl Packer {
     pub fn new(r: &Run) -> Packer {
+        Packer::within(r, ROOM)
+    }
+
+    /// In so many bytes.
+    pub fn within(r: &Run, room: usize) -> Packer {
         let (loose, doubts) = in_the_air(&r.site);
         let mut out = Squeeze::new();
         piece(&mut out, &state(r, &doubts));
@@ -262,7 +295,7 @@ impl Packer {
         let mut todo: Vec<(f32, usize)> = r.site.w.scars.all().chain(loose.keys().copied()).map(|k| ((low(chunk_at(k)) + v3(8.0, 8.0, 8.0) - me).len2(), k)).collect();
         todo.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
         todo.dedup_by_key(|t| t.1);
-        Packer { out, todo: todo.into_iter().map(|t| t.1).collect(), loose, full: false }
+        Packer { out, todo: todo.into_iter().map(|t| t.1).collect(), loose, full: false, room }
     }
 
     /// Goes on with so many chunks. True once all is written.
@@ -282,7 +315,7 @@ impl Packer {
                 piece(&mut self.out, &p);
             }
             // No piece is ever longer than what is spared here.
-            self.full = self.out.len() > ROOM - 9000;
+            self.full = self.out.len() > self.room - 9000;
         }
         self.todo.is_empty() || self.full
     }

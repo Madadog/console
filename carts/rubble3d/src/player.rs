@@ -219,24 +219,87 @@ impl Arm {
     }
 }
 
+/// Where somebody will be once all they pressed has come round, for showing it
+/// to them at once. See `Run::foresee`.
+pub struct Ahead {
+    pub me: Actor,
+    pub arm: Arm,
+    pub lag: f32,
+    /// Where they were just before the last of it.
+    pub before: V3,
+}
+
 impl Run {
-    pub fn act(&mut self, i: &Input) {
+    /// Tries out some more keys of whoever's turn it is, as far as only how they
+    /// move themselves matters, and leaves everything as it was.
+    pub fn foresee<'a>(&mut self, keys: impl Iterator<Item = &'a Input>) -> Option<Ahead> {
+        if self.phase != Phase::Play || self.tricks.grip.is_some() || self.tricks.hook.is_some() {
+            return None;
+        }
+        let was = (self.me.clone(), self.arm.clone(), self.lag, self.yaw, self.cues.len());
+        let mut before = self.me.p;
+        for i in keys {
+            before = self.me.p;
+            let none = Input { yaw: i.yaw, pitch: i.pitch, ..Input::default() };
+            let i = if i.away || self.cards.is_some() { &none } else { i };
+            self.yaw = i.yaw;
+            let (wish, look) = self.sets_out(i);
+            self.moves(i, wish, look, false);
+            if self.arm.frozen == 0 {
+                self.motions(i);
+            }
+        }
+        self.cues.truncate(was.4);
+        self.yaw = was.3;
+        let me = std::mem::replace(&mut self.me, was.0);
+        let arm = std::mem::replace(&mut self.arm, was.1);
+        let lag = std::mem::replace(&mut self.lag, was.2);
+        Some(Ahead { me, arm, lag, before })
+    }
+
+    /// Shows them there, until it is called again with the same.
+    pub fn trade_ahead(&mut self, a: &mut Ahead) {
+        std::mem::swap(&mut self.me, &mut a.me);
+        std::mem::swap(&mut self.arm, &mut a.arm);
+        std::mem::swap(&mut self.lag, &mut a.lag);
+    }
+
+    /// `wield` without anything that comes of it.
+    fn motions(&mut self, i: &Input) {
+        if self.tricks.lance.is_some() || matches!(self.hero.class, Class::Flail | Class::Mason) {
+            return;
+        }
+        let s = self.hero.class.stats();
+        let fast = self.hero.haste();
+        let ticks = |t: u32| (t as f32 / fast).round().max(1.0) as u32;
+        let strike = i.strike && self.arm.quiet == 0;
         let a = &mut self.arm;
-        for t in [&mut a.cool, &mut a.rest, &mut a.safe, &mut a.flash, &mut a.coyote, &mut a.want, &mut a.quiet, &mut a.walled.0, &mut a.riposte, &mut a.tool_wait, &mut a.chill, &mut a.poison, &mut a.bleed, &mut a.frozen, &mut a.web] {
-            *t = t.saturating_sub(1);
+        a.t += 1;
+        if self.hero.class == Class::Bow && a.act != Act::Recover {
+            if strike {
+                a.draw = (a.draw + fast / s.windup as f32).min(1.0);
+            } else if a.draw > 0.0 {
+                a.draw = 0.0;
+                (a.act, a.t) = (Act::Recover, 0);
+            }
+            return;
         }
-        a.since += 1;
-        a.leapt = false;
-        if a.since > REST + DASH {
-            a.spare = self.hero.has(Boon::Dash) as u32;
+        match a.act {
+            Act::Ready if strike => (a.act, a.t) = (Act::Wind, 0),
+            Act::Wind if a.t >= ticks(s.windup) => {
+                (a.act, a.t) = (Act::Swing, 0);
+                a.back = !a.back;
+            }
+            Act::Swing if a.t >= s.swing => (a.act, a.t) = (Act::Recover, 0),
+            Act::Recover if a.t >= ticks(s.recover) => (a.act, a.t) = (Act::Ready, 0),
+            _ => {}
         }
-        a.streak.iter_mut().for_each(|t| *t -= 1);
-        a.streak.retain(|&t| t > 0);
-        let look = V3::looking(self.yaw, 0.0);
-        let right = V3::looking(self.yaw + std::f32::consts::FRAC_PI_2, 0.0);
-        let wish = (look * i.ahead + right * i.side).at_most(1.0);
+    }
+
+    pub fn act(&mut self, i: &Input) {
+        let (wish, look) = self.sets_out(i);
         if !self.hanging(i, wish) {
-            self.moves(i, wish, look);
+            self.moves(i, wish, look, true);
         }
         self.suffer();
         if self.phase != Phase::Play {
@@ -259,8 +322,28 @@ impl Run {
         }
     }
 
-    /// On the feet, in the air and through water.
-    fn moves(&mut self, i: &Input, wish: V3, look: V3) {
+    /// Counts down whatever goes on, and says where one wants to go, and which
+    /// way one looks.
+    fn sets_out(&mut self, i: &Input) -> (V3, V3) {
+        let a = &mut self.arm;
+        for t in [&mut a.cool, &mut a.rest, &mut a.safe, &mut a.flash, &mut a.coyote, &mut a.want, &mut a.quiet, &mut a.walled.0, &mut a.riposte, &mut a.tool_wait, &mut a.chill, &mut a.poison, &mut a.bleed, &mut a.frozen, &mut a.web] {
+            *t = t.saturating_sub(1);
+        }
+        a.since += 1;
+        a.leapt = false;
+        if a.since > REST + DASH {
+            a.spare = self.hero.has(Boon::Dash) as u32;
+        }
+        a.streak.iter_mut().for_each(|t| *t -= 1);
+        a.streak.retain(|&t| t > 0);
+        let look = V3::looking(self.yaw, 0.0);
+        let right = V3::looking(self.yaw + std::f32::consts::FRAC_PI_2, 0.0);
+        ((look * i.ahead + right * i.side).at_most(1.0), look)
+    }
+
+    /// On the feet, in the air and through water. Not `real`: only to see where
+    /// that would lead.
+    fn moves(&mut self, i: &Input, wish: V3, look: V3, real: bool) {
         let s = self.hero.class.stats();
         let a = &mut self.arm;
         if i.jump && !a.held {
@@ -311,7 +394,9 @@ impl Run {
             a.riposte = 80;
             a.way = if wish.len2() > 0.1 { wish.unit() } else { look };
             self.cues.push(Cue::Dash);
-            self.cast_shadow();
+            if real {
+                self.cast_shadow();
+            }
         }
         let a = &mut self.arm;
         let busy = match a.act {
@@ -352,8 +437,10 @@ impl Run {
             }
         }
         self.me.go(&near, gravity, DT);
-        self.brush();
-        self.reel();
+        if real {
+            self.brush();
+            self.reel();
+        }
         self.lag = (self.lag + self.me.lift) * 0.78;
         let landed = self.me.landed;
         let speed = self.me.v.flat().len();
@@ -367,7 +454,7 @@ impl Run {
         if landed > 40.0 && self.me.wet < 0.3 {
             self.cues.push(Cue::Land(landed));
             // The way in is a long way down, and a soft one.
-            if landed > FALL && self.tick > 200 {
+            if real && landed > FALL && self.tick > 200 {
                 self.hurt((landed - FALL) * 0.4 + 4.0, None, "A LONG FALL");
             }
         }
@@ -472,7 +559,8 @@ impl Run {
         self.cue(Cue::Died);
         let fig = figure::hero(self.hero.class);
         let pose = self.stance();
-        self.go_limp(&fig, &pose, self.me.v * 0.7, false, false);
+        let left = self.go_limp(&fig, &pose, self.me.v * 0.7, false, false);
+        self.lay_down(left.map(|l| l.1));
     }
 
     // ------------------------------------------------------------------ weapons

@@ -102,10 +102,10 @@ impl Machine {
 impl Run {
     pub fn machines_run(&mut self) {
         let mut all = std::mem::take(&mut self.machines);
-        let me = self.me.mid();
         for m in all.iter_mut().filter(|m| !m.broken) {
             // What has begun is seen through.
-            if (m.p - me).len() > NEAR && m.beat == Beat::Rest {
+            self.face_near(m.p);
+            if (m.p - self.me.mid()).len() > NEAR && m.beat == Beat::Rest {
                 continue;
             }
             m.t += 1;
@@ -124,6 +124,7 @@ impl Run {
             }
         }
         self.machines = all;
+        self.face_lead();
     }
 
     fn press(&mut self, m: &mut Machine, far: f32) {
@@ -149,11 +150,13 @@ impl Run {
                     let d = (p - m.p).flat();
                     if d.len() < 0.5 { v3(1.0, 0.0, 0.0) } else { d.unit() }
                 };
-                if over(self.me.p, self.me.r, self.me.h) {
-                    let d = aside(self.me.p);
-                    self.hurt(SLAM.0 * sting(self.strong), None, "A PRESS");
-                    self.me.v += d * 90.0;
-                }
+                self.each_up(|r| {
+                    if over(r.me.p, r.me.r, r.me.h) {
+                        let d = aside(r.me.p);
+                        r.hurt(SLAM.0 * sting(r.strong), None, "A PRESS");
+                        r.me.v += d * 90.0;
+                    }
+                });
                 for i in 0..self.foes.len() {
                     let f = &self.foes[i];
                     if f.hp > 0.0 && !f.hidden() && !f.kind.boss() && over(f.a.p, f.a.r, f.a.h) && !f.crushed(self.tick) {
@@ -215,15 +218,17 @@ impl Run {
             Beat::Work => {
                 puff(self, 5, JET * 0.7);
                 let over = |p: V3, r: f32| (p.x - m.p.x).abs() < 6.0 + r && (p.z - m.p.z).abs() < 6.0 + r && (-2.0..JET).contains(&(p.y - m.p.y));
-                if over(self.me.p, 0.0) {
-                    // It carries one up. Only near the grate is it hot.
-                    let high = self.me.p.y - m.p.y;
-                    self.me.v.y = (self.me.v.y + 11.0 * (1.0 - high / JET) + 2.0).min(80.0);
-                    self.me.ground = false;
-                    if high < SCALD && m.t % 10 == 0 {
-                        self.hurt(5.0 * sting(self.strong), None, "STEAM");
+                self.each_up(|r| {
+                    if over(r.me.p, 0.0) {
+                        // It carries one up. Only near the grate is it hot.
+                        let high = r.me.p.y - m.p.y;
+                        r.me.v.y = (r.me.v.y + 11.0 * (1.0 - high / JET) + 2.0).min(80.0);
+                        r.me.ground = false;
+                        if high < SCALD && m.t % 10 == 0 {
+                            r.hurt(5.0 * sting(r.strong), None, "STEAM");
+                        }
                     }
-                }
+                });
                 for i in 0..self.foes.len() {
                     let f = &mut self.foes[i];
                     if f.hp > 0.0 && !f.hidden() && f.kit().weight < 3.0 && over(f.a.p, 0.0) {
@@ -325,13 +330,15 @@ impl Run {
                 self.foes[i].ail(Effect::Shock, 90);
             }
         }
-        let me = self.me.p;
-        if self.me.ground && (me - p).len() < far && self.earthed(me, self.me.wet) {
-            self.cue(Cue::Arc(p + V3::UP * 3.0, me + V3::UP * 2.0));
-            if self.hurt(JOLT.0 * sting(self.strong), None, "A DYNAMO") {
-                self.me.v.y = 45.0;
+        self.each_up(|r| {
+            let me = r.me.p;
+            if r.me.ground && (me - p).len() < far && r.earthed(me, r.me.wet) {
+                r.cue(Cue::Arc(p + V3::UP * 3.0, me + V3::UP * 2.0));
+                if r.hurt(JOLT.0 * sting(r.strong), None, "A DYNAMO") {
+                    r.me.v.y = 45.0;
+                }
             }
-        }
+        });
     }
 
     fn belt(&mut self, m: &mut Machine, long: f32) {
@@ -340,9 +347,11 @@ impl Run {
             to.dot(m.d).abs() < long && to.flat().dot(v3(-m.d.z, 0.0, m.d.x)).abs() < 7.0 && (-1.0..up).contains(&to.y)
         };
         let v = m.d * BELT;
-        if self.me.ground && on(self.me.p, 3.0) {
-            self.me.v += v * 0.24;
-        }
+        self.each_up(|r| {
+            if r.me.ground && on(r.me.p, 3.0) {
+                r.me.v += v * 0.24;
+            }
+        });
         for f in &mut self.foes {
             if f.a.ground && f.hp > 0.0 && on(f.a.p, 3.0) {
                 f.a.v += v * 0.16;

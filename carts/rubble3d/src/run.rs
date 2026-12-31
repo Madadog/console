@@ -14,6 +14,7 @@ use crate::relics::Wonders;
 use crate::trial::Trial;
 use crate::maths::*;
 use crate::nav::Nav;
+use crate::party::*;
 use crate::player::*;
 use crate::shots::*;
 use crate::site::*;
@@ -22,7 +23,7 @@ use crate::stuff::*;
 use crate::tricks::*;
 
 /// What somebody wants the player to do.
-#[derive(Clone, Copy, Default, Debug)]
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
 pub struct Input {
     pub ahead: f32,
     pub side: f32,
@@ -40,6 +41,12 @@ pub struct Input {
     pub leave: bool,
     /// Which of the cards on the table.
     pub pick: Option<usize>,
+    /// Goes on holding what takes, which gets a fallen friend back up.
+    pub hold: bool,
+    /// Looks at a map or a menu.
+    pub away: bool,
+    /// Sees through their own eyes, and aims from there.
+    pub first: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -214,6 +221,7 @@ pub struct Run {
     pub(crate) fallen: Vec<u32>,
     /// The people of the village.
     pub folk: crate::folk::Folk,
+    pub party: Party,
 }
 
 /// How much more health foes have at a depth, and how much harder they hit.
@@ -316,6 +324,7 @@ impl Run {
             eaten: Vec::new(),
             fallen: Vec::new(),
             folk: Default::default(),
+            party: Party::default(),
         };
         r.site.bodies.ease = 1.0 - r.layer.twist.falls();
         let (great, elite) = r.layer.twist.odds(odds(depth));
@@ -462,52 +471,67 @@ impl Run {
         self.foes.iter().find(|f| f.kind.boss() && f.awake)
     }
 
+    /// A tick for one player.
     pub fn tick(&mut self, i: &Input) {
+        let mut all = [Input::default(); SEATS];
+        all[self.party.seat] = *i;
+        self.tick_all(&all);
+    }
+
+    /// A tick for everyone, by seat.
+    pub fn tick_all(&mut self, inp: &[Input; SEATS]) {
+        self.face(0);
         self.cues.clear();
-        self.shake *= 0.9;
-        if self.pause > 0 {
-            self.pause -= 1;
+        self.party.said.clear();
+        self.each(|r| r.shake *= 0.9);
+        if self.leaves().is_some() {
             return;
         }
-        match &mut self.phase {
-            Phase::Down | Phase::Over(_) => return,
-            Phase::Won(t) | Phase::Dead(t) => *t += 1,
-            Phase::Play => {}
+        if self.pause > 0 {
+            // With many blows landing, holding still for each would be too much.
+            self.pause = if self.party.is_on() { 0 } else { self.pause - 1 };
+            return self.hold_keys(inp);
         }
+        self.each(|r| if let Phase::Won(t) | Phase::Dead(t) = &mut r.phase { *t += 1 });
         self.tick += 1;
         self.hero.time += 1;
-        if self.cards.is_some() {
-            // Whoever chooses is let alone: nothing moves.
-            if let Some(k) = i.pick {
-                self.choose(k);
-            } else if i.leave {
-                self.cards = None;
-                self.arm.quiet = 12;
-            }
-            return;
+        // Whoever chooses is let alone: nothing moves, if nobody else does.
+        let still = self.all_read(inp);
+        let mut reads = [false; SEATS];
+        self.each_up(|r| reads[r.party.seat] = r.deal_with(&inp[r.party.seat]));
+        if still {
+            return self.face(0);
         }
-        (self.yaw, self.pitch) = (i.yaw, i.pitch);
         self.site.tick();
         self.booms();
-        if self.phase == Phase::Play {
-            self.wonder(i);
-            self.act(i);
-            self.trick();
-        }
-        // At once out of a wall, and at leisure away from it.
-        let room = self.room();
-        self.zoom = if room < self.zoom { room } else { self.zoom + (room - self.zoom) * 0.09 };
+        self.each(|r| {
+            let own = &inp[r.party.seat];
+            (r.yaw, r.pitch, r.first) = (own.yaw, own.pitch, own.first);
+            if r.phase == Phase::Play {
+                let i = if reads[r.party.seat] || own.away { Input { yaw: r.yaw, pitch: r.pitch, first: r.first, ..Input::default() } } else { r.late_keys(own) };
+                r.wonder(&i);
+                r.act(&i);
+                r.trick();
+            }
+            // At once out of a wall, and at leisure away from it.
+            let room = r.room();
+            r.zoom = if room < r.zoom { room } else { r.zoom + (room - r.zoom) * 0.09 };
+        });
+        self.face_lead();
         self.crush();
-        if self.tick % 14 == 1 {
-            let p = self.prey().0;
-            self.nav.flood(&self.site.w, p, 64);
-        }
+        self.each_up(|r| {
+            if (r.tick + r.party.seat as u32 * 3) % 14 == 1 {
+                let p = r.prey().0;
+                r.nav.flood(&r.site.w, p, 64);
+            }
+        });
         if !self.told && self.tick % 10 == 0 {
-            if let Some(r) = self.layer.rooms.iter().find(|r| r.rare.is_some() && r.holds(self.me.p)).and_then(|r| r.rare) {
+            if let Some(r) = self.layer.rooms.iter().find(|r| r.rare.is_some() && self.bodies_up().any(|a| r.holds(a.p))).and_then(|r| r.rare) {
                 self.told = true;
                 self.cue(Cue::Say(r.text()));
             }
         }
+        self.face_some();
         self.twist();
         self.airs();
         self.machines_run();
@@ -515,42 +539,70 @@ impl Run {
         if !self.lags() {
             self.foes_act();
         }
+        self.face_some();
         self.wander();
+        self.face_lead();
         self.mind_folk();
         self.mind_jobs();
         self.shots_fly();
-        if self.phase == Phase::Play {
-            self.run_trial();
+        if let Some(p) = self.trial.as_ref().map(|t| t.room.mid()) {
+            self.face_near(p);
+            if self.phase == Phase::Play {
+                self.run_trial();
+            }
+            self.face_lead();
         }
-        self.gather(i);
+        self.lie_about();
+        self.each_up(|r| {
+            let i = &inp[r.party.seat];
+            if !reads[r.party.seat] && !i.away && r.fallen().is_none() {
+                r.gather(i);
+            }
+        });
+        self.raise_fallen(inp);
+        self.face_lead();
         self.omens();
         self.keep_open();
         for s in std::mem::take(&mut self.site.stirs) {
-            if let Stir::Blast(p, r) = s {
-                self.shake += (1.0 - (p - self.me.p).len() / 160.0).max(0.0) * r * 0.16;
-            }
-            if let Stir::Thud(p, m, v, _) = s {
-                self.shake += (1.0 - (p - self.me.p).len() / 100.0).max(0.0).powi(2) * (m * v / 160_000.0).min(2.0);
-            }
+            self.each(|r| {
+                if let Stir::Blast(p, wide) = s {
+                    r.shake += (1.0 - (p - r.me.p).len() / 160.0).max(0.0) * wide * 0.16;
+                }
+                if let Stir::Thud(p, m, v, _) = s {
+                    r.shake += (1.0 - (p - r.me.p).len() / 100.0).max(0.0).powi(2) * (m * v / 160_000.0).min(2.0);
+                }
+            });
             self.cues.push(Cue::Stir(s));
         }
-        self.shake = self.shake.min(5.0);
-        // Out through the bottom.
-        if self.me.p.y < -6.0 && self.phase == Phase::Play {
-            self.phase = Phase::Down;
-        }
-        if self.above() && self.phase == Phase::Play {
-            let east = self.me.p.x > NX as f32 - 4.6;
-            if (east || self.me.p.x < 4.6) && self.layer.ground.as_ref().is_some_and(|g| g.goes_on(east)) {
-                self.phase = Phase::Over(if east { 1 } else { -1 });
+        let won = self.is_won();
+        self.each(|r| r.shake = r.shake.min(5.0));
+        self.each_up(|r| {
+            if won {
+                r.phase = Phase::Won(0);
+                return;
             }
-        }
+            // Out through the bottom.
+            if r.me.p.y < -6.0 {
+                r.phase = Phase::Down;
+            } else if r.above() {
+                let east = r.me.p.x > NX as f32 - 4.6;
+                if (east || r.me.p.x < 4.6) && r.layer.ground.as_ref().is_some_and(|g| g.goes_on(east)) {
+                    r.phase = Phase::Over(if east { 1 } else { -1 });
+                }
+            }
+        });
+        self.face(0);
+    }
+
+    /// Nobody left once the last of them all was dead.
+    pub fn stay(&mut self) {
+        self.each(|r| if let Phase::Won(_) = r.phase { r.phase = Phase::Play });
     }
 
     /// Nothing lodges in the way down: what comes to rest there crumbles.
     fn keep_open(&mut self) {
         let e = self.layer.exit;
-        if self.sealed || self.tick % 30 != 0 || (e - self.me.p).len() > 90.0 {
+        if self.sealed || self.tick % 30 != 0 || self.off_all(e) > 90.0 {
             return;
         }
         let c = cell(e);
@@ -577,6 +629,7 @@ impl Run {
         });
         for mut b in now {
             if b.mine {
+                self.face_seat(b.by as usize);
                 b.r *= self.hero.sapper();
             }
             self.site.blast(&b);
@@ -589,13 +642,15 @@ impl Run {
                     self.strike(i, b.harm * k * (1.0 - far * 0.5), to * 130.0, Blow::Boom);
                 }
             }
-            let far = self.me.off(b.p) / b.r;
-            if far < 1.0 {
-                let less = if b.mine { 0.35 * 0.3f32.powi(self.hero.boons[Boon::Sapper as usize] as i32) } else { 0.8 };
-                let to = (self.me.mid() - b.p).unit() + V3::UP * 0.6;
-                self.me.v += to * (110.0 * (1.0 - far * 0.6));
-                self.hurt(b.harm * less * (1.0 - far * 0.5), Some(b.p), "A BLAST");
-            }
+            self.each_up(|r| {
+                let far = r.me.off(b.p) / b.r;
+                if far < 1.0 {
+                    let less = if b.mine { 0.35 * 0.3f32.powi(r.hero.boons[Boon::Sapper as usize] as i32) } else { 0.8 };
+                    let to = (r.me.mid() - b.p).unit() + V3::UP * 0.6;
+                    r.me.v += to * (110.0 * (1.0 - far * 0.6));
+                    r.hurt(b.harm * less * (1.0 - far * 0.5), Some(b.p), "A BLAST");
+                }
+            });
         }
     }
 
@@ -603,6 +658,7 @@ impl Run {
     fn crush(&mut self) {
         let mut hits = Vec::new();
         let mut thrown = Vec::new();
+        let up: Vec<(usize, Actor)> = self.turns().filter(|&t| self.phase_of(t) == Phase::Play).map(|t| (self.waits(t).map_or(self.party.seat, |o| o.seat), *self.body(t))).collect();
         let more = self.hero.crusher();
         let k = brunt(self.strong);
         for b in &mut self.site.bodies.list {
@@ -621,7 +677,7 @@ impl Run {
             }
             // What one walks into or stands on isn't what hurts.
             if speed < 34.0 {
-                if self.me.off(b.pos) < b.radius + 1.0 {
+                if up.iter().any(|u| u.1.off(b.pos) < b.radius + 1.0) {
                     b.met = 20;
                 }
                 continue;
@@ -639,10 +695,14 @@ impl Run {
                     hits.push((i, (harm * more * k).min(400.0 * k), b.vel * 0.4));
                 }
             }
-            if b.met == 0 && !b.struck.contains(&0) && (self.me.mid() - b.pos).len() < b.radius + 9.0 && meets(b, &self.me) && b.vel.dot(self.me.mid() - b.pos) > 0.0 {
-                b.struck.push(0);
-                let harm = (harm * if b.mine { 0.3 } else { 0.55 }).min(28.0 * sting(self.strong));
-                hits.push((usize::MAX, harm, b.vel * 0.3));
+            for (seat, me) in &up {
+                // Players have the numbers from the other end.
+                let id = if *seat == 0 { 0 } else { u32::MAX - *seat as u32 };
+                if b.met == 0 && !b.struck.contains(&id) && (me.mid() - b.pos).len() < b.radius + 9.0 && meets(b, me) && b.vel.dot(me.mid() - b.pos) > 0.0 {
+                    b.struck.push(id);
+                    let harm = (harm * if b.mine { 0.3 } else { 0.55 }).min(28.0 * sting(self.strong));
+                    hits.push((usize::MAX - seat, harm, b.vel * 0.3));
+                }
             }
         }
         for (i, harm, v, id) in thrown {
@@ -654,8 +714,9 @@ impl Run {
             self.site.shed(off);
         }
         for (i, harm, v) in hits {
-            if i == usize::MAX {
+            if i > usize::MAX - SEATS {
                 if harm > 2.0 {
+                    self.face_seat(usize::MAX - i);
                     self.hurt(harm, Some(self.me.mid() - v), "FALLING RUBBLE");
                     self.me.v += v;
                 }
@@ -663,6 +724,7 @@ impl Run {
                 self.strike(i, harm, v, Blow::Rubble);
             }
         }
+        self.face_lead();
     }
 
     fn omens(&mut self) {
@@ -689,10 +751,12 @@ impl Run {
                     self.cue(Cue::Burst(p + V3::UP * 2.0, 6.0, 0xA89880));
                     self.site.knock(p, 7.0);
                     self.site.shove(p, 8.0, V3::UP * 60.0, false);
-                    let d = self.me.p - p;
-                    if self.me.ground && d.flat().len() < 9.0 && d.y.abs() < 7.0 && self.hurt(7.0 * sting(self.strong), Some(p), "A TREMOR") {
-                        self.me.v.y = 48.0;
-                    }
+                    self.each_up(|r| {
+                        let d = r.me.p - p;
+                        if r.me.ground && d.flat().len() < 9.0 && d.y.abs() < 7.0 && r.hurt(7.0 * sting(r.strong), Some(p), "A TREMOR") {
+                            r.me.v.y = 48.0;
+                        }
+                    });
                     continue;
                 }
                 Portent::Press => {
@@ -729,8 +793,8 @@ impl Run {
         }
     }
 
-    /// What lies about, chests, the spring, and what is owed.
-    fn gather(&mut self, i: &Input) {
+    /// What lies about.
+    fn lie_about(&mut self) {
         self.drops_fall();
         if self.site.w.riches >= 14 {
             let (n, p) = (self.site.w.riches / 14, self.site.w.vein);
@@ -747,9 +811,10 @@ impl Run {
                 }
             }
         }
-        if self.phase != Phase::Play {
-            return;
-        }
+    }
+
+    /// Chests, the spring, and what is owed.
+    fn gather(&mut self, i: &Input) {
         if i.take {
             if let Some(k) = self.reach() {
                 self.open(k);

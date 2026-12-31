@@ -2,12 +2,18 @@
 // them presses is sent. Whoever's game it is, the host, says which presses
 // belong to which frame, and sends whoever joins a copy of the cart's memory.
 // See "Playing together" in the README.
+//
+// A cart with too much memory for that sees to it by itself (`net_open(2)`): it
+// says what somebody who comes should get ready first, a PLACE, and when they
+// have, it hands over the rest in a few bytes.
 
 /** Raise this when anything about the messages changes. */
-const VERSION = 2;
+const VERSION = 3;
 const SEATS = 4;
 /** In the seats a cart sees: somebody is on their way. */
 const COMING = 1 << 8;
+/** The cart should hand things over in this frame. */
+const WANTED = 1 << 9;
 const PACKET = 64;
 /** Bytes of a seat's packets in one frame. The rest waits for the next. */
 const PER_FRAME = 2000;
@@ -19,8 +25,8 @@ const REPAIR = 5000;
 /** Frames a guest may be behind before a new copy is quicker. */
 const HOPELESS = 900;
 
-const HELLO = 1, KEYS = 2, READY = 3, ASTRAY = 4;
-const WELCOME = 10, REFUSED = 11, COPY = 12, PIECE = 13, FRAME = 14, NEWS = 15, BYE = 16;
+const HELLO = 1, KEYS = 2, READY = 3, ASTRAY = 4, PREPARED = 5;
+const WELCOME = 10, REFUSED = 11, COPY = 12, PIECE = 13, FRAME = 14, NEWS = 15, BYE = 16, PLACE = 17;
 
 const say = (kind, what) => {
   const text = new TextEncoder().encode(JSON.stringify(what));
@@ -173,7 +179,7 @@ function packFrame({ seats, tokens, words, acks, check }, named) {
   const size = 1 + (named ? SEATS * 4 : 0) + (check ? 8 : 0) + here.reduce((sum, s) => sum + 4 + words[s].length, 0);
   const bytes = new Uint8Array(size);
   const v = new DataView(bytes.buffer);
-  bytes[0] = (seats & 15) | (check ? CHECK : 0) | (named ? TOKENS : 0) | (seats & COMING ? 64 : 0);
+  bytes[0] = (seats & 15) | (check ? CHECK : 0) | (named ? TOKENS : 0) | (seats & COMING ? 64 : 0) | (seats & WANTED ? 128 : 0);
   let at = 1;
   if (named) for (const t of tokens) v.setUint32(at, t), (at += 4);
   if (check) {
@@ -193,7 +199,7 @@ function packFrame({ seats, tokens, words, acks, check }, named) {
 /** `tokens` are those of the frame before. */
 function unpackFrame(n, bytes, tokens) {
   const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
-  const seats = (bytes[0] & 15) | (bytes[0] & 64 ? COMING : 0);
+  const seats = (bytes[0] & 15) | (bytes[0] & 64 ? COMING : 0) | (bytes[0] & 128 ? WANTED : 0);
   const frame = { n, seats, tokens, words: [], acks: [], check: null };
   let at = 1;
   if (bytes[0] & TOKENS) {
@@ -249,6 +255,10 @@ export class Host extends Side {
     this.n = 0;
     this.mine = [];
     this.check = null;
+    /** What those who come should get ready, and what the cart handed over just now. */
+    this.place = null;
+    this.gift = null;
+    this.places = 0;
     player.together = this;
   }
 
@@ -279,6 +289,9 @@ export class Host extends Side {
           this.onchange?.();
         }
         return;
+      case PREPARED:
+        if (guest) guest.at = heard(bytes).id;
+        return;
       case ASTRAY:
         // Something went another way over there. A new copy puts it right.
         if (guest) guest.astray = true;
@@ -304,7 +317,8 @@ export class Host extends Side {
     const seat = [1, 2, 3].find((s) => !taken.includes(s));
     if (!seat) return refuse("full");
     this.guests.set(peer, { seat, token, page: hello.page, seated: false, state: "waiting", words: [], ack: 0, inbox: new Inbox(1), outbox: new Outbox(peer, FRAME), last: performance.now(), copied: -Infinity });
-    peer.send(say(WELCOME, { seat, open: this.player.door }));
+    peer.send(say(WELCOME, { seat, open: !!this.player.door }));
+    if (this.place) peer.send(this.place.bytes);
     this.onchange?.();
   }
 
@@ -333,6 +347,7 @@ export class Host extends Side {
     }
     const named = this.unnamed || tokens.some((t, i) => t !== this.now.tokens[i]);
     this.unnamed = false;
+    if (this.player.door === 2 && this.waiting().length) seats |= WANTED;
     this.now = { n: ++this.n, seats, tokens, words, acks, check: this.check };
     this.check = null;
     const bytes = packFrame(this.now, named);
@@ -341,7 +356,9 @@ export class Host extends Side {
 
   /** After a frame: those who wait get a copy of how things stand. */
   after() {
-    const open = this.player.door;
+    const open = !!this.player.door;
+    const gift = this.gift;
+    this.gift = null;
     if (open !== this.wasOpen) {
       this.wasOpen = open;
       this.tell({ open });
@@ -351,8 +368,9 @@ export class Host extends Side {
       for (const g of this.guests.values()) {
         if (g.astray && g.state === "in" && performance.now() - g.copied > REPAIR) g.state = "waiting";
       }
-      const waiting = [...this.guests].filter(([, g]) => g.state === "waiting");
-      if (waiting.length) this.copy(waiting);
+      const waiting = this.waiting();
+      const light = this.player.door === 2;
+      if (waiting.length && (gift || !light)) this.copy(waiting, gift ?? this.player.cartMemory(), light);
     }
     this.live = open && this.guests.size > 0;
     if (!this.live) {
@@ -361,8 +379,27 @@ export class Host extends Side {
     }
   }
 
-  async copy(waiting) {
-    const memory = this.player.cartMemory();
+  /** Those who could go on from a copy now. */
+  waiting() {
+    return [...this.guests].filter(([, g]) => g.state === "waiting" && (this.player.door !== 2 || (this.place && g.at === this.place.id)));
+  }
+
+  /** From the cart: a place to get ready, or all that is left to know. */
+  hand(kind, bytes) {
+    if (kind === 1) return void (this.gift = bytes);
+    const old = this.place?.bytes.subarray(5);
+    if (old?.length === bytes.length && old.every((b, i) => b === bytes[i])) return;
+    const id = ++this.places;
+    const message = new Uint8Array(bytes.length + 5);
+    message[0] = PLACE;
+    new DataView(message.buffer).setUint32(1, id);
+    message.set(bytes, 5);
+    this.place = { id, bytes: message };
+    // Those who are here go there by themselves.
+    for (const [p, g] of this.guests) if (g.state === "waiting") p.send(message); else g.at = id;
+  }
+
+  async copy(waiting, memory, light) {
     const n = this.n;
     this.unnamed = true;
     for (const [, g] of waiting) Object.assign(g, { state: "copying", copied: performance.now(), astray: false });
@@ -370,7 +407,7 @@ export class Host extends Side {
     const packed = await through(new CompressionStream("gzip"), memory);
     this.lastCopy = { size: memory.length, packed: packed.length };
     for (const [p, g] of waiting) {
-      const parts = [say(COPY, { n, seat: g.seat, size: memory.length, packed: packed.length })];
+      const parts = [say(COPY, { n, seat: g.seat, size: memory.length, packed: packed.length, light })];
       for (let at = 0; at < packed.length; at += PART) {
         const part = new Uint8Array(Math.min(PART, packed.length - at) + 1);
         part[0] = PIECE;
@@ -394,6 +431,7 @@ export class Host extends Side {
     this.live = this.wasOpen = false;
     this.now = NOBODY;
     this.mine = [];
+    this.place = this.gift = null;
     for (const g of this.guests.values()) Object.assign(g, { state: "waiting", seated: false });
     this.tell({ open: false });
   }
@@ -524,6 +562,11 @@ export class Guest extends Side {
     this.page = crypto.getRandomValues(new Uint32Array(1))[0];
     this.peers = new Set();
     this.checks = new Map();
+    /** What came for the cart, the last of it that it took, and what it goes on
+     * from. In the meantime it runs by itself. */
+    this.gifts = [];
+    this.taken = this.arrived = null;
+    this.visiting = false;
     /** looking, waiting, copying, playing, paused, gone, full, version */
     this.state = "looking";
     player.together = this;
@@ -541,7 +584,8 @@ export class Guest extends Side {
       this.peers.delete(peer);
       if (this.host !== peer) return;
       this.host = null;
-      this.playing = false;
+      this.playing = this.visiting = false;
+      this.gifts = [];
       this.become("gone");
     };
     this.peers.add(peer);
@@ -582,10 +626,10 @@ export class Guest extends Side {
         return;
       }
       case COPY: {
-        const { n, seat, size, packed } = heard(bytes);
+        const { n, seat, size, packed, light } = heard(bytes);
         // Nobody gets to fill this computer's memory.
         if (!(size <= 512 * 2 ** 20 && packed <= size + 2 ** 20)) return;
-        this.coming = { n, seat, size, packed, parts: [], got: 0 };
+        this.coming = { n, seat, size, packed, light, parts: [], got: 0 };
         // Every frame after it comes, too.
         this.queued(this.inbox.from(n + 1));
         if (!this.playing) this.become("copying");
@@ -603,8 +647,17 @@ export class Guest extends Side {
         if (peer !== this.host) return;
         // Something is wrong with this line. Hang up, and knock again.
         if (memory?.length !== c.size) return peer.close();
-        return this.settle(c, memory);
+        if (!c.light) return this.settle(c, memory);
+        this.gifts = [{ ...c, bytes: memory }];
+        this.playing = false;
+        this.visiting = true;
+        return;
       }
+      case PLACE:
+        this.gifts = [{ place: new DataView(bytes.buffer, bytes.byteOffset).getUint32(1), bytes: bytes.slice(5) }];
+        this.playing = false;
+        this.visiting = true;
+        return this.become("copying");
       case FRAME:
         return this.queued(this.inbox.take(bytes));
       case BYE:
@@ -630,7 +683,8 @@ export class Guest extends Side {
     this.checks.clear();
     this.now = NOBODY;
     this.clock.start(n, this.player.fps());
-    if (!this.player.adopt(memory)) return this.host.close();
+    this.visiting = false;
+    if (memory && !this.player.adopt(memory)) return this.host.close();
     this.playing = true;
     this.host.send(new Uint8Array([READY]));
     this.become("playing");
@@ -642,6 +696,7 @@ export class Guest extends Side {
 
   /** How many frames to run now. Only the last is drawn. */
   frames(due, rest) {
+    if (this.visiting) return Math.min(due, 3);
     if (!this.playing) return 0;
     const have = this.queue.length;
     if (have > HOPELESS) this.stray();
@@ -653,6 +708,7 @@ export class Guest extends Side {
   }
 
   before() {
+    if (!this.playing) return void (this.now = NOBODY);
     this.now = this.queue.shift() ?? NOBODY;
     this.clock.at = this.now.n;
     // How long one's own keys take to come round.
@@ -667,7 +723,30 @@ export class Guest extends Side {
     }
   }
 
-  after() {}
+  after() {
+    const from = this.arrived;
+    this.arrived = null;
+    if (from && this.host) this.settle(from, null);
+  }
+
+  /** For the cart: what came for it. Returns how long that is. */
+  take(room) {
+    const gift = this.gifts[0];
+    if (!gift) return 0;
+    // It can ask again with more room.
+    if (gift.bytes.length > room.length) return gift.bytes.length;
+    this.taken = this.gifts.shift();
+    room.set(gift.bytes);
+    return gift.bytes.length;
+  }
+
+  /** The cart has done what it says there. */
+  ready() {
+    const done = this.taken;
+    this.taken = null;
+    if (done?.place) this.host?.send(say(PREPARED, { id: done.place }));
+    else this.arrived = done;
+  }
 
   stray(n = 0) {
     if (performance.now() - (this.strayed ?? -Infinity) < REPAIR) return;
