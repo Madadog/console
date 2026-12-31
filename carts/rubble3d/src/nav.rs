@@ -28,11 +28,17 @@ pub struct Nav {
     cols: Vec<Column>,
     /// How often something changed in each pile of chunks.
     stamps: Vec<u32>,
+    /// How many columns may still be looked over again in this search. Where a lot
+    /// flows, those further off wait for the next one.
+    looks: u32,
 }
+
+/// That many for a search in the middle of a game.
+const LOOKS: u32 = 400;
 
 impl Default for Nav {
     fn default() -> Nav {
-        Nav { cols: vec![Column { seen: u32::MAX, floors: Vec::new() }; N * M], stamps: vec![0; CX * CZ] }
+        Nav { cols: vec![Column { seen: u32::MAX, floors: Vec::new() }; N * M], stamps: vec![0; CX * CZ], looks: 0 }
     }
 }
 
@@ -50,9 +56,10 @@ impl Nav {
     fn look(&mut self, w: &Cells, x: usize, z: usize) {
         let stamp = self.stamps[z / 4 * CX + x / 4];
         let c = &mut self.cols[z * N + x];
-        if c.seen == stamp {
+        if c.seen == stamp || self.looks == 0 && c.seen != u32::MAX {
             return;
         }
+        self.looks = self.looks.saturating_sub(1);
         c.seen = stamp;
         c.floors.clear();
         // Room for somebody 6 cells wide.
@@ -89,6 +96,7 @@ impl Nav {
     /// Looks over the `k`th part of the world, so that it isn't all to be
     /// done in the first search.
     pub fn learn(&mut self, w: &Cells, k: usize) {
+        self.looks = u32::MAX;
         self.count(w);
         for z in k * M / PARTS..(k + 1) * M / PARTS {
             (0..N).for_each(|x| self.look(w, x, z));
@@ -102,6 +110,7 @@ impl Nav {
 
     /// The same, but not much further than to where `who` is.
     pub fn flood_to(&mut self, w: &Cells, goal: V3, mut most: u16, who: Option<V3>) {
+        self.looks = if who.is_some() || most <= 64 { LOOKS } else { u32::MAX };
         let who = who.map(|p| (at(p), p.y));
         self.count(w);
         for c in &mut self.cols {

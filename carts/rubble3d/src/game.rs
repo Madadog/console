@@ -4,7 +4,6 @@ use crate::arms::*;
 use crate::bot::Bot;
 use crate::gen::Making;
 use crate::hud::*;
-use crate::maths::*;
 use crate::player::Hero;
 use crate::run::*;
 use crate::save::*;
@@ -138,24 +137,8 @@ impl Game {
     fn demo(&mut self, depth: Option<u32>) {
         let seed = random() as u32;
         let depth = depth.unwrap_or(1 + (seed >> 20) % 5);
-        let mut h = Hero::new(CLASSES[(seed >> 8) as usize % 9]);
-        // As strong as one is by then.
-        h.level = 1 + (depth - 1) * 3;
-        let mut rng = Rng::new(seed as u64);
-        for _ in 0..(depth - 1) * 5 {
-            let b = rng.pick(&BOONS);
-            if h.boons[b as usize] < b.rank().1 {
-                h.boons[b as usize] += 1;
-            }
-            if h.mods.iter().sum::<u8>() < depth as u8 * 2 {
-                h.mods[rng.pick(&MODS) as usize] += 1;
-            }
-        }
-        h.mods.iter_mut().for_each(|m| *m = (*m).min(MOD_MAX));
-        for _ in 0..depth.min(3) {
-            h.give(rng.pick(&TOOLS));
-        }
-        h.hp = h.most();
+        let h = crate::bot::veteran(depth, seed);
+        log!("SEED {depth} {seed}");
         self.make(h, depth, seed & 0xFFFF);
     }
 
@@ -608,8 +591,8 @@ impl Game {
             _ => {}
         }
         if waits {
-            let depth = self.making.as_ref().map_or(self.run.depth, |m| m.0.depth);
-            return self.hud.curtain(1.0, depth, self.tick);
+            let (depth, seed) = self.making.as_ref().map_or((self.run.depth, self.run.seed), |m| (m.0.depth, m.0.seed));
+            return self.hud.curtain(1.0, depth, seed, self.tick);
         }
         match self.run.phase {
             Phase::Play | Phase::Down => {
@@ -626,9 +609,9 @@ impl Game {
             Phase::Won(t) => self.hud.won(&self.run, t),
         }
         if self.falling > 0 {
-            self.hud.curtain(self.falling as f32 / 24.0, self.run.depth + 1, self.tick);
+            self.hud.curtain(self.falling as f32 / 24.0, self.run.depth + 1, self.run.seed, self.tick);
         } else if self.seen < 30 {
-            self.hud.curtain(1.0 - self.seen as f32 / 30.0, self.run.depth, self.tick);
+            self.hud.curtain(1.0 - self.seen as f32 / 30.0, self.run.depth, self.run.seed, self.tick);
         }
     }
 }

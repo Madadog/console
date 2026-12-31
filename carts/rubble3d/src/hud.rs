@@ -218,6 +218,16 @@ impl Hud {
             let c = if tick % 40 < 28 { GOLD } else { PAPER };
             small(&format!("E: CHOOSE A BOON{}", if r.hero.owed > 1 { format!(" ({})", r.hero.owed) } else { String::new() }), x + 42, y - 10, c);
         }
+        // What ails one, in a word each.
+        let mut at = x;
+        for (n, name, rgb) in [
+            (r.arm.burn, "BURNING", 0xFF9040), (r.arm.chill, "CHILLED", 0x90D0FF), (r.arm.frozen, "FROZEN", 0xC0F0FF), (r.arm.poison, "POISONED", 0xB0E050),
+            (r.arm.bleed, "BLEEDING", 0xFF6070), (r.arm.web, "WEBBED", 0xE8E8F0),
+        ] {
+            if n > 0 {
+                at += small(name, at, y - 20, rgb) + 6;
+            }
+        }
         if r.hero.gold > 0 || r.depth > 1 {
             rectfill(x + 134, y + 11, 4, 5, hex(GOLD));
             rectfill(x + 135, y + 12, 1, 3, 0xFFF0B0FF);
@@ -256,9 +266,9 @@ impl Hud {
                 small("NO TOOLS", x, H - 13, if flash { RED } else { DIM });
             }
         }
-        small(&format!("{}  {}", r.depth, biome(r.depth).name), 8, 8, PAPER);
+        small(&format!("{}  {}", r.depth, biome(r.depth, r.seed).name), 8, 8, PAPER);
         if let Some(b) = r.boss() {
-            small_mid(b.kind.kit().name, W / 2, 10, 0xFFB060);
+            small_mid(b.kit().name, W / 2, 10, 0xFFB060);
             bar(W / 2 - 110, 20, 220, 6, self.boss, 0x802018);
             let n = (220.0 * (b.hp / b.most).clamp(0.0, 1.0)) as i32;
             gradient(W / 2 - 110, 20, n, 6, 0xFFB070FF, 0xC04830FF, true);
@@ -299,10 +309,22 @@ impl Hud {
 
     fn over_foes(&self, r: &Run, scene: &Scene) {
         for f in &r.foes {
-            if !f.awake || f.hp >= f.most || f.kind.boss() || (f.a.p - r.me.p).len() > 110.0 {
+            let mark = f.elite.is_some() || f.great;
+            if !f.awake || f.hp >= f.most && !mark || f.kind.boss() || f.kind.thing() || f.hidden() || f.faint() < 100 || (f.a.p - r.me.p).len() > 110.0 {
                 continue;
             }
             if let Some((x, y)) = scene.on_screen(f.a.p + V3::UP * (f.a.h + 4.0)) {
+                if mark {
+                    let (name, rgb) = match f.elite {
+                        Some(e) => (format!("{} {}", e.text().0, f.kit().name), e.text().1),
+                        None => (f.kit().name.to_string(), 0xFFC860),
+                    };
+                    if r.site.w.sees(r.head(), f.a.mid()) {
+                        small_mid(&name, x, y - 9, rgb);
+                    } else {
+                        continue;
+                    }
+                }
                 rectfill(x - 9, y, 18, 3, 0x000000A0);
                 rectfill(x - 8, y + 1, (16.0 * f.hp / f.most).ceil() as i32, 1, if f.kind == Kind::Guard { 0xA0B8D8FF } else { 0xFF6050FF });
             }
@@ -543,7 +565,7 @@ impl Hud {
         rectfill(0, 0, W, H, 0x20080800 | (k * 130.0) as u32);
         if t > 40 {
             big("YOU ARE RUBBLE", W / 2, 84, 3, RED);
-            small_mid(&format!("{} DID IT, ON LAYER {}, {}", r.why, r.depth, biome(r.depth).name), W / 2, 120, PAPER);
+            small_mid(&format!("{} DID IT, ON LAYER {}, {}", r.why, r.depth, biome(r.depth, r.seed).name), W / 2, 120, PAPER);
             small_mid(&format!("{}, LEVEL {}, {} KILLS, {}", r.hero.class.stats().name, r.hero.level, r.hero.kills, clock(r.hero.time)), W / 2, 132, DIM);
         }
         if t > 80 {
@@ -565,11 +587,11 @@ impl Hud {
         }
     }
 
-    pub fn curtain(&self, k: f32, depth: u32, tick: u32) {
+    pub fn curtain(&self, k: f32, depth: u32, seed: u32, tick: u32) {
         rectfill(0, 0, W, H, 0x0C0A1200 | (k.clamp(0.0, 1.0) * 255.0) as u32);
         if k > 0.6 {
             big(&format!("LAYER {depth}"), W / 2, H / 2 - 24, 3, PAPER);
-            small_mid(biome(depth).name, W / 2, H / 2 + 8, GOLD);
+            small_mid(biome(depth, seed).name, W / 2, H / 2 + 8, GOLD);
             for i in 0..3 {
                 let on = tick / 12 % 3 == i;
                 rectfill(W / 2 - 10 + i as i32 * 8, H / 2 + 24, 4, 4, if on { 0xFFD060FF } else { 0x504858FF });

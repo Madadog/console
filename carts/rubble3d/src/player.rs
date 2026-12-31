@@ -166,6 +166,8 @@ pub struct Arm {
     pub poison: u32,
     pub bleed: u32,
     pub frozen: u32,
+    /// Ticks for which a web sticks to one.
+    pub web: u32,
     pub flash: u32,
     pub blows: u32,
     /// Ticks for which each kill of a streak still counts.
@@ -204,7 +206,7 @@ impl Run {
     pub fn act(&mut self, i: &Input) {
         let s = self.hero.class.stats();
         let a = &mut self.arm;
-        for t in [&mut a.cool, &mut a.rest, &mut a.safe, &mut a.flash, &mut a.coyote, &mut a.want, &mut a.quiet, &mut a.walled.0, &mut a.riposte, &mut a.tool_wait, &mut a.chill, &mut a.poison, &mut a.bleed, &mut a.frozen] {
+        for t in [&mut a.cool, &mut a.rest, &mut a.safe, &mut a.flash, &mut a.coyote, &mut a.want, &mut a.quiet, &mut a.walled.0, &mut a.riposte, &mut a.tool_wait, &mut a.chill, &mut a.poison, &mut a.bleed, &mut a.frozen, &mut a.web] {
             *t = t.saturating_sub(1);
         }
         a.since += 1;
@@ -269,7 +271,7 @@ impl Run {
             Act::Wind | Act::Swing => 0.8,
             _ => 1.0,
         };
-        let slow = if a.draw > 0.1 { 0.6 } else { 1.0 } * if a.frozen > 0 { 0.0 } else if a.chill > 0 { 0.6 } else { 1.0 } * if swims { 0.62 } else if self.me.wet > 0.1 { 0.8 } else { 1.0 };
+        let slow = if a.draw > 0.1 { 0.6 } else { 1.0 } * if a.frozen > 0 { 0.0 } else if a.web > 0 { 0.45 } else if a.chill > 0 { 0.6 } else { 1.0 } * if swims { 0.62 } else if self.me.wet > 0.1 { 0.8 } else { 1.0 };
         let to = wish * (s.speed * self.hero.swift() * busy * slow);
         let grip = if self.me.ground { 0.24 } else { 0.075 };
         if a.dash > 0 {
@@ -362,6 +364,7 @@ impl Run {
         if self.me.liquid == LAVA {
             self.me.v.y = self.me.v.y.max(-8.0);
             self.arm.burn = 90;
+            self.arm.web = 0;
             if every {
                 self.sear(5.5 * k, "LAVA");
             }

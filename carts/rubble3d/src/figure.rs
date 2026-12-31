@@ -64,11 +64,13 @@ pub struct Pose {
     pub roll: f32,
     /// Wings.
     pub flap: f32,
+    /// How many times as large as its kind.
+    pub size: f32,
 }
 
 impl Pose {
     pub fn at(p: V3, yaw: f32) -> Pose {
-        Pose { at: p, yaw, walk: 0.0, pace: 0.0, lean: 0.0, right: 0.15, left: 0.0, across: 0.0, wrist: 1.2, look: 0.0, stretch: 1.0, roll: 0.0, flap: 0.0 }
+        Pose { at: p, yaw, walk: 0.0, pace: 0.0, lean: 0.0, right: 0.15, left: 0.0, across: 0.0, wrist: 1.2, look: 0.0, stretch: 1.0, roll: 0.0, flap: 0.0, size: 1.0 }
     }
 }
 
@@ -121,28 +123,32 @@ impl Figure {
             if p.role == Role::ArmR { hand = (turn, at) }
             if p.role == Role::ArmL { arm = (turn, at) }
             let m = M3([turn.0[0] * (p.scale * size.x), turn.0[1] * (p.scale * size.y), turn.0[2] * (p.scale * size.z)]);
-            (m, at - m.apply(p.pivot))
+            let at = at - m.apply(p.pivot);
+            if q.size == 1.0 {
+                return (m, at);
+            }
+            (M3(m.0.map(|a| a * q.size)), q.at + (at - q.at) * q.size)
         }).collect()
     }
 }
 
-struct Make {
+pub(crate) struct Make {
     size: [usize; 3],
     vox: Vec<u32>,
 }
 
 impl Make {
-    fn new(x: usize, y: usize, z: usize) -> Make {
+    pub(crate) fn new(x: usize, y: usize, z: usize) -> Make {
         Make { size: [x, y, z], vox: vec![0; x * y * z] }
     }
-    fn put(&mut self, x: i32, y: i32, z: i32, c: u32) {
+    pub(crate) fn put(&mut self, x: i32, y: i32, z: i32, c: u32) {
         let [a, b, d] = self.size;
         if x >= 0 && y >= 0 && z >= 0 && (x as usize) < a && (y as usize) < b && (z as usize) < d {
             self.vox[(y as usize * d + z as usize) * a + x as usize] = c;
         }
     }
     /// A box from one corner up to, but not with, the other, a little uneven.
-    fn b(mut self, lo: [i32; 3], hi: [i32; 3], c: u32) -> Make {
+    pub(crate) fn b(mut self, lo: [i32; 3], hi: [i32; 3], c: u32) -> Make {
         for y in lo[1]..hi[1] {
             for z in lo[2]..hi[2] {
                 for x in lo[0]..hi[0] {
@@ -154,11 +160,11 @@ impl Make {
         }
         self
     }
-    fn dot(mut self, x: i32, y: i32, z: i32, c: u32) -> Make {
+    pub(crate) fn dot(mut self, x: i32, y: i32, z: i32, c: u32) -> Make {
         self.put(x, y, z, c | 1 << 24);
         self
     }
-    fn gone(mut self, lo: [i32; 3], hi: [i32; 3]) -> Make {
+    pub(crate) fn gone(mut self, lo: [i32; 3], hi: [i32; 3]) -> Make {
         for y in lo[1]..hi[1] {
             for z in lo[2]..hi[2] {
                 for x in lo[0]..hi[0] {
@@ -168,10 +174,10 @@ impl Make {
         }
         self
     }
-    fn part(self, role: Role, pivot: [f32; 3], joint: [f32; 3]) -> Part {
+    pub(crate) fn part(self, role: Role, pivot: [f32; 3], joint: [f32; 3]) -> Part {
         Part { role, size: self.size, vox: self.vox, pivot: v3(pivot[0], pivot[1], pivot[2]), joint: v3(joint[0], joint[1], joint[2]), scale: 1.0 }
     }
-    fn small(self, k: f32, role: Role, pivot: [f32; 3], joint: [f32; 3]) -> Part {
+    pub(crate) fn small(self, k: f32, role: Role, pivot: [f32; 3], joint: [f32; 3]) -> Part {
         Part { scale: k, ..self.part(role, pivot, joint) }
     }
 }
@@ -182,18 +188,18 @@ pub fn dim(c: u32, k: f32) -> u32 {
 }
 
 /// The sizes of somebody with two arms and two legs.
-struct Build {
-    leg: [i32; 3],
-    trunk: [i32; 3],
-    arm: [i32; 3],
+pub(crate) struct Build {
+    pub(crate) leg: [i32; 3],
+    pub(crate) trunk: [i32; 3],
+    pub(crate) arm: [i32; 3],
     #[allow(dead_code)]
-    head: [i32; 3],
+    pub(crate) head: [i32; 3],
 }
 
-const FOLK: Build = Build { leg: [2, 5, 2], trunk: [6, 5, 3], arm: [2, 5, 2], head: [5, 4, 5] };
+pub(crate) const FOLK: Build = Build { leg: [2, 5, 2], trunk: [6, 5, 3], arm: [2, 5, 2], head: [5, 4, 5] };
 
 /// Puts a head, a trunk and limbs together. The front is towards `-z`.
-fn folk(b: &Build, leg: u32, boot: u32, trunk: Make, arm: u32, hand: u32, head: Make) -> Vec<Part> {
+pub(crate) fn folk(b: &Build, leg: u32, boot: u32, trunk: Make, arm: u32, hand: u32, head: Make) -> Vec<Part> {
     let f = |v: i32| v as f32;
     let u = |v: [i32; 3]| Make::new(v[0] as usize, v[1] as usize, v[2] as usize);
     let hip = f(b.leg[1]);
@@ -218,20 +224,20 @@ fn folk(b: &Build, leg: u32, boot: u32, trunk: Make, arm: u32, hand: u32, head: 
 }
 
 /// Where the hand is, at the end of an arm.
-fn grip(b: &Build) -> [f32; 3] {
+pub(crate) fn grip(b: &Build) -> [f32; 3] {
     [0.0, 1.3 - b.arm[1] as f32, 0.0]
 }
 
-const SKIN: u32 = 0xF0B890;
-const STEEL: u32 = 0xC9D2DE;
-const DARK: u32 = 0x7F8A9C;
-const LEATHER: u32 = 0x5A3A28;
-const BRASS: u32 = 0xFFD35A;
-const INK: u32 = 0x1A1622;
-const RED: u32 = 0xC23A3A;
-const BONES: u32 = 0xE8E0C8;
-const OLD: u32 = 0xA79F88;
-const HAFT: u32 = 0x8C6A4A;
+pub(crate) const SKIN: u32 = 0xF0B890;
+pub(crate) const STEEL: u32 = 0xC9D2DE;
+pub(crate) const DARK: u32 = 0x7F8A9C;
+pub(crate) const LEATHER: u32 = 0x5A3A28;
+pub(crate) const BRASS: u32 = 0xFFD35A;
+pub(crate) const INK: u32 = 0x1A1622;
+pub(crate) const RED: u32 = 0xC23A3A;
+pub(crate) const BONES: u32 = 0xE8E0C8;
+pub(crate) const OLD: u32 = 0xA79F88;
+pub(crate) const HAFT: u32 = 0x8C6A4A;
 
 fn face(m: Make, y: i32, skin: u32) -> Make {
     m.b([0, y, 0], [5, y + 3, 1], skin).dot(1, y + 1, 0, INK).dot(3, y + 1, 0, INK)
@@ -297,10 +303,10 @@ fn weapon(c: Class) -> Part {
     m.small(k, Role::Held, [s[0] * 0.5, y, z], grip(&FOLK))
 }
 
-fn skull(h: usize) -> Make {
+pub(crate) fn skull(h: usize) -> Make {
     Make::new(5, h, 5).b([0, 1, 0], [5, 5, 5], BONES).b([1, 0, 0], [4, 1, 4], OLD).b([1, 2, 0], [2, 4, 1], INK).b([3, 2, 0], [4, 4, 1], INK).dot(2, 1, 0, INK)
 }
-fn ribs() -> Make {
+pub(crate) fn ribs() -> Make {
     Make::new(6, 5, 3).b([0, 0, 0], [6, 5, 3], BONES).gone([0, 1, 0], [6, 2, 1]).gone([0, 3, 0], [6, 4, 1]).gone([0, 1, 2], [2, 2, 3]).gone([4, 1, 2], [6, 2, 3]).b([2, 0, 1], [4, 5, 2], OLD)
 }
 
@@ -406,9 +412,10 @@ pub fn foe(k: Kind) -> Figure {
             p.push(Make::new(12, 19, 1).b([0, 0, 0], [12, 19, 1], 0x4A2A6A).b([0, 0, 0], [12, 2, 1], BRASS).part(Role::Cape, [6.0, 19.0, 0.0], [0.0, 18.6, 2.6]));
             fig(p, BONE)
         }
+        _ => crate::cast::crew(k),
     }
 }
 
-fn weapon_bow() -> Make {
+pub(crate) fn weapon_bow() -> Make {
     Make::new(1, 23, 5).b([0, 9, 0], [1, 14, 1], LEATHER).b([0, 5, 1], [1, 9, 2], HAFT).b([0, 14, 1], [1, 18, 2], HAFT).b([0, 2, 2], [1, 5, 3], HAFT).b([0, 18, 2], [1, 21, 3], HAFT).b([0, 0, 3], [1, 2, 4], HAFT).b([0, 21, 3], [1, 23, 4], HAFT).b([0, 0, 4], [1, 23, 5], BONES)
 }

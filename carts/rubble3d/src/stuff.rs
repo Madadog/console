@@ -66,6 +66,8 @@ mats! {
     OBSIDIAN: Solid,  3.2,   4,   0,   0,        GRAVEL, 0, 0x181226, 0x4E4070;
     BASALT:   Solid,  2.8,   3,   0,   0,        GRAVEL, 0, 0x28262E, 0x5E5868;
     MARBLE:   Solid,  2.6,   3,   0,   0,        GRAVEL, 0, 0x9A94A4, 0xE8E4EC;
+    COPPER:   Solid,  4.0,   3,   0,   0,        AIR,    0, 0x7A4A20, 0xE0A458;
+    SANDROCK: Solid,  2.2,   3,   0,   0,        SAND,   0, 0xA87E40, 0xE6CA8C;
     ORE:      Solid,  3.0,   3,   0,   0,        GRAVEL, 0, 0x4A3A2A, 0xF2C24A;
     GOLD:     Solid,  5.0,   3,   0,   0,        AIR,    0, 0xB07818, 0xFFE070;
     GLASS:    Solid,  2.0,   1,   0,   0,        SAND,   0, 0x6FA8B8, 0xD8FFFA;

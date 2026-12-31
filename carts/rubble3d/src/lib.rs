@@ -1,4 +1,4 @@
-//! RUBBLE 3D: down through six layers of a dungeon in which every cell can be
+//! RUBBLE 3D: down through seven layers of a dungeon in which every cell can be
 //! broken, burnt, melted or brought down on somebody. One cell is a fourteenth
 //! as tall as the player.
 //!
@@ -9,12 +9,16 @@ pub mod actor;
 pub mod arms;
 pub mod bodies;
 pub mod bot;
+pub mod cast;
 pub mod cells;
+pub mod crew;
 pub mod figure;
 pub mod foes;
 pub mod gen;
+pub mod kinds;
 pub mod ladder;
 pub mod light;
+pub mod lords;
 pub mod maths;
 pub mod nav;
 pub mod player;
@@ -41,6 +45,8 @@ mod sound;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_foes;
 
 #[cfg(target_arch = "wasm32")]
 mod cart {

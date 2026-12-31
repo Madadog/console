@@ -515,7 +515,7 @@ impl Run {
                         if f.hp <= 0.0 || f.a.off(p) > 3.5 || self.tricks.ball.hit.contains(&f.id) {
                             continue;
                         }
-                        let (id, light) = (f.id, f.kind.kit().weight < 2.5);
+                        let (id, light) = (f.id, f.kit().weight < 2.5);
                         self.tricks.ball.hit.push(id);
                         if hook {
                             self.strike(i, harm * HAUL[tier].1, V3::ZERO, Blow::Blade);
@@ -662,7 +662,7 @@ impl Run {
                     if f.hp <= 0.0 || l.hit.contains(&f.id) || f.a.ray(l.p - l.d * 6.0, l.d, 1.2).is_none_or(|t| t > step + 14.0) {
                         continue;
                     }
-                    let (id, light) = (f.id, f.kind.kit().weight < 2.5);
+                    let (id, light) = (f.id, f.kit().weight < 2.5);
                     l.hit.push(id);
                     self.strike(i, harm * out, l.d * 40.0, Blow::Blade);
                     self.mark(l.p, l.d, harm * out, false);
@@ -905,7 +905,7 @@ impl Run {
                 let f = &mut self.foes[i];
                 if f.hp > 0.0 && r.holds(f.a.p, f.a.r) && f.a.p.y < top + 7.0 && f.a.p.y > r.at.y - 4.0 {
                     f.a.p.y = f.a.p.y.max(top + 3.1);
-                    f.a.v.y = f.a.v.y.max(v / f.kind.kit().weight.sqrt());
+                    f.a.v.y = f.a.v.y.max(v / f.kit().weight.sqrt());
                     f.a.ground = false;
                     if !r.hit.contains(&f.id) {
                         r.hit.push(f.id);
@@ -999,7 +999,7 @@ impl Run {
         if let Some((t, i)) = foe {
             let f = &mut self.foes[i];
             self.cues.push(Cue::Arc(hand, hand + d * t));
-            if f.kind.kit().weight < 2.5 {
+            if f.kit().weight < 2.5 {
                 f.a.v = d * -(t * 2.4).min(190.0) + V3::UP * 30.0;
                 f.a.ground = false;
                 f.stun(40);
@@ -1138,7 +1138,7 @@ impl Run {
             for f in &mut self.foes {
                 let d = r.p - f.a.mid();
                 if d.len() < 64.0 && f.hp > 0.0 {
-                    let heavy = f.kind.kit().weight >= 2.5;
+                    let heavy = f.kit().weight >= 2.5;
                     f.a.v += (d.unit() * (d.len() * 4.0).min(80.0) - f.a.v) * if heavy { 0.05 } else { 0.2 };
                     if !heavy {
                         f.a.ground = false;
