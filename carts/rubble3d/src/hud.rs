@@ -3,7 +3,8 @@
 use crate::arms::*;
 use crate::art::mix;
 use crate::foes::Kind;
-use crate::gen::{biome, Room, LAST};
+use crate::cells::{NX, NZ};
+use crate::gen::{biome, Room, FLOORS, LAST};
 use crate::maths::*;
 use crate::player::Act;
 use crate::run::*;
@@ -221,7 +222,7 @@ impl Hud {
             small_mid(s, W / 2, H / 2 + 34, if tick % 40 < 28 { GOLD } else { PAPER });
         }
         if map {
-            self.map(r, W - 90, 8, 5, tick);
+            self.map(r, W - 74, 8, 8, tick);
         }
         self.banner();
         if let Some(cards) = &r.cards {
@@ -281,13 +282,13 @@ impl Hud {
 
     /// Both storeys, the one the player is on brighter.
     fn map(&self, r: &Run, x: i32, y: i32, cell: i32, tick: u32) {
-        let up = r.me.p.y > 62.0;
-        let k = cell as f32 * 4.0 / 64.0;
+        let up = r.me.p.y > FLOORS[1] as f32 - 8.0;
+        let k = cell as f32 * 4.0 / NX as f32;
         let to = |p: V3| (x + (p.x * k) as i32, y + (p.z * k) as i32);
-        let wide = (256.0 * k) as i32;
-        rectfill(x - 3, y - 3, wide + 6, wide + 6, 0x14101CA0);
+        let (wide, tall) = ((NX as f32 * k) as i32, (NZ as f32 * k) as i32);
+        rectfill(x - 3, y - 3, wide + 6, tall + 6, 0x14101CA0);
         for (now, storey) in [(false, !up), (true, up)] {
-            for p in r.layer.rooms.iter().filter(|p| (p.f > 40) == storey) {
+            for p in r.layer.rooms.iter().filter(|p| (p.f > 100) == storey) {
                 let (a, b) = (to(v3((p.cx - p.hx) as f32, 0.0, (p.cz - p.hz) as f32)), to(v3((p.cx + p.hx) as f32, 0.0, (p.cz + p.hz) as f32)));
                 let rgb = if p.kind == Room::Shrine && !r.drunk { 0x409070 } else { 0x686078 };
                 if now {
@@ -299,7 +300,7 @@ impl Hud {
             if now {
                 for &(a, b) in &r.layer.ways {
                     let (Some(a), Some(b)) = (r.layer.rooms.get(a), r.layer.rooms.get(b)) else { continue };
-                    if (a.f > 40) == storey || (b.f > 40) == storey {
+                    if (a.f > 100) == storey || (b.f > 100) == storey {
                         let (a, b) = (to(a.mid()), to(b.mid()));
                         line(a.0, a.1, b.0, b.1, 0x686078FF);
                     }
@@ -307,7 +308,7 @@ impl Hud {
             }
         }
         for (p, open) in &r.chests {
-            if !open && (p.y > 62.0) == up {
+            if !open && (p.y > FLOORS[1] as f32 - 8.0) == up {
                 let (x, y) = to(*p);
                 rectfill(x - 1, y - 1, 2, 2, hex(GOLD));
             }
@@ -321,7 +322,7 @@ impl Hud {
         let at = |a: V3| [mx + a.x.round() as i32, my + a.z.round() as i32];
         let s = v3(-d.z, 0.0, d.x);
         polyfill(&[at(d * 5.0), at(s * 2.5 - d * 2.0), at(s * -2.5 - d * 2.0)], hex(PAPER));
-        small_mid(if up { "UPPER FLOOR" } else { "LOWER FLOOR" }, x + wide / 2, y + wide + 5, DIM);
+        small_mid(if up { "UPPER FLOOR" } else { "LOWER FLOOR" }, x + wide / 2, y + tall + 5, DIM);
     }
 
     fn cards(&self, r: &Run, cards: &[Boon; 3], tick: u32) {
@@ -409,7 +410,7 @@ impl Hud {
         rectfill(0, 0, W, H, 0x100C18B8);
         big("PAUSED", W / 2, 14, 2, PAPER);
         menu(items, hover, 40, tick);
-        self.map(r, 14, 20, 6, tick);
+        self.map(r, 14, 20, 9, tick);
         // What one has so far, and what it comes to.
         let mut y = 20;
         for b in BOONS {

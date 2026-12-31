@@ -19,7 +19,7 @@ const REST: u32 = 42;
 /// Ticks for which nobody who was hit is hit again.
 const SAFE: u32 = 36;
 /// How fast one lands before it hurts.
-const FALL: f32 = 128.0;
+const FALL: f32 = 195.0;
 
 /// What a player is and carries from layer to layer.
 #[derive(Clone, Debug, PartialEq)]

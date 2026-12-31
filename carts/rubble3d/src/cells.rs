@@ -9,9 +9,9 @@
 use crate::maths::*;
 use crate::stuff::*;
 
-pub const NX: usize = 256;
-pub const NY: usize = 128;
-pub const NZ: usize = 256;
+pub const NX: usize = 720;
+pub const NY: usize = 320;
+pub const NZ: usize = 480;
 pub const CELLS: usize = NX * NY * NZ;
 /// Steps to the next cell along each axis.
 pub const DX: usize = 1;
@@ -175,9 +175,16 @@ impl Cells {
     }
 
     pub fn new(seed: u32) -> Cells {
+        Cells::over(seed, Cells::none())
+    }
+
+    /// A new world in the room that an old one took up, which is a lot. What was
+    /// in it is still there, unless there was none: `Making` writes over it.
+    pub fn over(seed: u32, old: Cells) -> Cells {
+        let (mat, aux) = if old.mat.len() == CELLS { (old.mat, old.aux) } else { (vec![AIR; CELLS], vec![0; CELLS]) };
         Cells {
-            mat: vec![AIR; CELLS],
-            aux: vec![0; CELLS],
+            mat,
+            aux,
             awake: vec![0; CHUNKS],
             dirty: vec![true; CHUNKS],
             changes: vec![0; CHUNKS],
@@ -218,10 +225,31 @@ impl Cells {
 
     /// After cells were written without a word: wakes those that may move.
     pub fn begin(&mut self) {
+        self.rouse(0..NY);
+    }
+
+    /// Whether there is air next to a cell.
+    pub fn shows(&self, i: usize) -> bool {
+        AROUND.iter().any(|&d| self.mat.get(i.wrapping_add(d)).is_some_and(|&m| is(m, F_OPEN)))
+    }
+
+    /// The same for so many levels of it.
+    pub fn rouse(&mut self, ys: std::ops::Range<usize>) {
         self.dirty.fill(true);
-        for i in 0..CELLS {
-            if is(self.mat[i], F_ACTIVE) {
-                self.awake[chunk_of(i)] = AWAKE;
+        for y in ys {
+            for z in 0..NZ {
+                let row = (y * NZ + z) * NX;
+                for (x, some) in self.mat[row..row + NX].chunks_exact(16).enumerate() {
+                    // What lies shut in, or is a pool at rest, may sleep on.
+                    let moves = |(k, &m): (usize, &Mat)| {
+                        let i = row + x * 16 + k;
+                        let open = |n: usize| n < CELLS && is(self.mat[n], F_OPEN);
+                        is(m, F_ACTIVE) && (is(m, F_GAS) || m == EMBER || open(i.wrapping_sub(DY)) || LEVEL.iter().any(|&d| open(i.wrapping_add(d))))
+                    };
+                    if some.iter().enumerate().any(moves) {
+                        self.awake[(y / 16 * CZ + z / 16) * CX + x] = AWAKE;
+                    }
+                }
             }
         }
     }

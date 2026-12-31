@@ -143,7 +143,7 @@ impl Run {
 
     /// No layer yet, only a place for one.
     pub fn nowhere() -> Run {
-        let layer = Layer { spawn: V3::ZERO, exit: V3::ZERO, rooms: Vec::new(), ways: Vec::new(), chests: Vec::new(), shrine: None, foes: Vec::new(), boss: None };
+        let layer = Layer { spawn: V3::ZERO, exit: V3::ZERO, rooms: Vec::new(), ways: Vec::new(), chests: Vec::new(), shrine: None, foes: Vec::new(), boss: None, nav: Nav::default() };
         Run::within(Hero::new(Class::Sword), 1, 0, (Cells::none(), layer))
     }
 
@@ -151,7 +151,7 @@ impl Run {
         Run::within(hero, depth, seed, build(depth, seed))
     }
 
-    pub fn within(mut hero: Hero, depth: u32, seed: u32, (w, layer): (Cells, Layer)) -> Run {
+    pub fn within(mut hero: Hero, depth: u32, seed: u32, (w, mut layer): (Cells, Layer)) -> Run {
         hero.winded = false;
         let me = Actor::new(layer.spawn, 3.0, 14.0);
         let to = layer.exit - layer.spawn;
@@ -177,7 +177,7 @@ impl Run {
             drunk: false,
             cards: None,
             phase: Phase::Play,
-            nav: Nav::default(),
+            nav: std::mem::take(&mut layer.nav),
             tick: 0,
             cues: Vec::new(),
             shake: 0.0,
@@ -300,7 +300,7 @@ impl Run {
         self.crush();
         if self.tick % 14 == 1 {
             let p = self.me.p;
-            self.nav.flood(&self.site.w, p, 46);
+            self.nav.flood(&self.site.w, p, 64);
         }
         self.foes_act();
         self.shots_fly();
@@ -326,15 +326,15 @@ impl Run {
     /// Nothing lodges in the way down: what comes to rest there crumbles.
     fn keep_open(&mut self) {
         let e = self.layer.exit;
-        if self.sealed || self.tick % 30 != 0 || (e - self.me.p).len() > 60.0 {
+        if self.sealed || self.tick % 30 != 0 || (e - self.me.p).len() > 90.0 {
             return;
         }
         let c = cell(e);
         for y in 1..c[1] + 12 {
-            for z in -9..=9i32 {
-                for x in -9..=9i32 {
+            for z in -15..=15i32 {
+                for x in -15..=15i32 {
                     let i = index([c[0] + x, y, c[2] + z]);
-                    if x * x + z * z <= 90 && firm(self.site.w.mat[i]) {
+                    if x * x + z * z <= 240 && firm(self.site.w.mat[i]) {
                         self.site.w.put(i, AIR, 0);
                     }
                 }
@@ -514,7 +514,7 @@ impl Run {
         if let Some(k) = self.chests.iter().position(|c| !c.1 && near(c.0, 13.0)) {
             return Some(Use::Chest(k));
         }
-        if !self.drunk && self.layer.shrine.is_some_and(|p| near(p, 17.0)) {
+        if !self.drunk && self.layer.shrine.is_some_and(|p| near(p, 26.0)) {
             return Some(Use::Spring);
         }
         None

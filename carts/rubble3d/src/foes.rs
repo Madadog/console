@@ -6,7 +6,7 @@ use crate::arms::*;
 use crate::bodies::*;
 use crate::cells::*;
 use crate::figure::{self, Pose};
-use crate::gen::LAST;
+use crate::gen::{LAST, PIT};
 use crate::maths::*;
 use crate::run::*;
 use crate::shots::*;
@@ -404,9 +404,15 @@ impl Run {
     /// Opens the way down.
     fn unseal(&mut self) {
         self.sealed = false;
-        for i in 0..CELLS {
-            if self.site.w.mat[i] == SEAL {
-                self.site.w.put(i, AIR, 0);
+        let c = cell(self.layer.exit);
+        let r = PIT as i32 + 2;
+        for y in 1..c[1] + 3 {
+            for z in c[2] - r..=c[2] + r {
+                for x in c[0] - r..=c[0] + r {
+                    if self.site.w.get([x, y, z]) == SEAL {
+                        self.site.w.put(index([x, y, z]), AIR, 0);
+                    }
+                }
             }
         }
         self.cue(Cue::Unsealed);
@@ -510,7 +516,7 @@ impl Run {
             return false;
         }
         let sees = if f.turn % 8 == 0 {
-            let s = alive && far < 170.0 && self.site.w.sees(f.head(), self.me.p + V3::UP * 11.0);
+            let s = alive && far < 230.0 && self.site.w.sees(f.head(), self.me.p + V3::UP * 11.0);
             if s {
                 f.seen = f.turn;
             }
@@ -521,7 +527,7 @@ impl Run {
         let mut noticed = false;
         if !f.awake && alive {
             let ahead = f.ahead().dot(to.flat().unit()) > -0.2;
-            if sees && (far < 95.0 && ahead || far < 30.0) || far < 16.0 && f.kind != Kind::Bat {
+            if sees && (far < 135.0 && ahead || far < 45.0) || far < 16.0 && f.kind != Kind::Bat {
                 f.awake = true;
                 noticed = true;
                 f.wait = f.wait.max(40);
@@ -591,7 +597,7 @@ impl Run {
             f.pace += ((speed / 40.0).min(1.0) * f.a.ground as u32 as f32 - f.pace) * 0.2;
         }
         f.a.go(&near, gravity, DT);
-        if f.a.landed > 135.0 {
+        if f.a.landed > 150.0 {
             // They fall as hard as anybody.
             let harm = (f.a.landed - 120.0) * 0.5 * brunt(self.depth);
             f.hp = (f.hp - harm).max(0.5);

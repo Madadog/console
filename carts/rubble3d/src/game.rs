@@ -152,7 +152,12 @@ impl Game {
 
     /// Begins to make a layer. Until it is there one looks at a curtain.
     fn make(&mut self, hero: Hero, depth: u32, seed: u32) {
-        self.making = Some((Making::new(depth, seed), hero, seed));
+        // The old layer makes room for it: two at once would be too much.
+        let old = match self.making.take() {
+            Some((m, _, _)) => m.stop(),
+            None => std::mem::replace(&mut self.run, Run::nowhere()).site.w,
+        };
+        self.making = Some((Making::new(depth, seed, old), hero, seed));
         self.scene.ready = 0.0;
         self.falling = 0;
         self.seen = 0;

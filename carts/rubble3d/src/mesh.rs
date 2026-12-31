@@ -140,35 +140,82 @@ fn seen(m: Mat, o: Mat) -> bool {
     f & F_CLEAR != 0 && m != o
 }
 
-/// The triangles of a chunk: what is solid, and what one sees through.
-pub fn chunk(w: &Cells, light: &Light, k: usize) -> (Vec<Corner>, Vec<Corner>) {
+/// What a chunk looks like.
+#[derive(Default)]
+pub struct Made {
+    /// The triangles of what is solid, and of what one sees through.
+    pub hard: Vec<Corner>,
+    pub clear: Vec<Corner>,
+    /// From each side, to which others one may see through it: a bit for each.
+    pub pass: [u8; 6],
+    /// Whether it took any work.
+    pub looked: bool,
+}
+
+/// What one may see from which side of a chunk to which, by blocks of 4 cells:
+/// those that have a gap in them let one see on.
+fn passes(near: &[Mat; 18 * 18 * 18]) -> [u8; 6] {
+    let mut open = 0u64;
+    for (i, _) in near.iter().enumerate().filter(|m| is(*m.1, F_CLEAR)) {
+        let (x, z, y) = (i % 18, i / 18 % 18, i / 324);
+        if (1..17).contains(&x) && (1..17).contains(&y) && (1..17).contains(&z) {
+            open |= 1 << (((y - 1) / 4 * 4 + (z - 1) / 4) * 4 + (x - 1) / 4);
+        }
+    }
+    // Blocks on each side, and those that have a neighbour that way.
+    const LOW_X: u64 = 0x1111_1111_1111_1111;
+    const LOW_Z: u64 = 0x000F_000F_000F_000F;
+    let sides = [LOW_X << 3, LOW_X, 0xFFFF << 48, 0xFFFF, LOW_Z << 12, LOW_Z];
+    let mut out = [0; 6];
+    while open != 0 {
+        // One hollow at a time.
+        let mut all = open & open.wrapping_neg();
+        loop {
+            let more = (all | (all & !sides[0]) << 1 | (all & !sides[1]) >> 1 | all << 16 | all >> 16 | (all & !sides[4]) << 4 | (all & !sides[5]) >> 4) & open;
+            if more == all {
+                break;
+            }
+            all = more;
+        }
+        open &= !all;
+        let to = (0..6).filter(|&s| all & sides[s] != 0).fold(0, |m, s| m | 1 << s);
+        (0..6).filter(|&s| to >> s & 1 != 0).for_each(|s| out[s] |= to);
+    }
+    out
+}
+
+pub fn chunk(w: &Cells, light: &Light, k: usize) -> Made {
     let start = chunk_at(k);
     // With a rim of what is next to it.
     let mut near = [AIR; 18 * 18 * 18];
-    let mut any = false;
     for y in 0..18 {
         for z in 0..18 {
-            for x in 0..18 {
-                let m = w.get([start[0] + x - 1, start[1] + y - 1, start[2] + z - 1]);
-                near[((y * 18 + z) * 18 + x) as usize] = m;
-                any |= m != AIR;
+            let c = [start[0] - 1, start[1] + y - 1, start[2] + z - 1];
+            let row = &mut near[((y * 18 + z) * 18) as usize..][..18];
+            if c[1] < 0 {
+                // Nobody sees the world from below.
+                row.fill(BEDROCK);
+            } else if inside(c) && inside([c[0] + 17, c[1], c[2]]) {
+                row.copy_from_slice(&w.mat[index(c)..][..18]);
+            } else {
+                row.iter_mut().enumerate().for_each(|(x, m)| *m = w.get([c[0] + x as i32, c[1], c[2]]));
             }
         }
     }
-    let (mut hard, mut clear) = (Vec::new(), Vec::new());
-    if !any {
-        return (hard, clear);
+    // Most of the world is either all air or buried.
+    if near.iter().all(|&m| m == AIR) {
+        return Made { pass: [63; 6], ..Made::default() };
     }
+    if !near.iter().any(|&m| is(m, F_CLEAR)) {
+        return Made::default();
+    }
+    let (mut hard, mut clear) = (Vec::new(), Vec::new());
     let at = |x: i32, y: i32, z: i32| {
         let m = near[(((y + 1) * 18 + z + 1) * 18 + x + 1) as usize];
         // Gases are drawn one by one.
         if is(m, F_GAS) { AIR } else { m }
     };
     join([16; 3], at, seen, start, |side, c, size, m| {
-        // The bottom of the world and what is outside of it is never seen.
-        if m == BEDROCK && side == 3 {
-            return;
-        }
         let n = low(SIDES[side]);
         let see_through = matches!(m, WATER | GLASS);
         if m == WATER && side != 2 {
@@ -186,7 +233,7 @@ pub fn chunk(w: &Cells, light: &Light, k: usize) -> (Vec<Corner>, Vec<Corner>) {
         });
         quad(if see_through { &mut clear } else { &mut hard }, q);
     });
-    (hard, clear)
+    Made { hard, clear, pass: passes(&near), looked: true }
 }
 
 /// The triangles of a body, in its own grid. Its light comes when it is drawn.

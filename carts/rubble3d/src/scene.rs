@@ -24,7 +24,9 @@ pub const H: i32 = 270;
 /// How much of the height is seen at a distance of 1.
 const LENS: f32 = 0.74;
 /// Beyond this all is fog.
-const FAR: f32 = 176.0;
+const FAR: f32 = 340.0;
+/// How near something has to be to be made before anything is seen.
+const FIRST: f32 = 350.0;
 
 struct Kept {
     corners: Vec<Corner>,
@@ -107,8 +109,13 @@ pub struct Scene {
     atlas_version: u32,
     hard: Vec<Kept>,
     clear: Vec<Kept>,
-    /// Chunks to be made again: 1 for their light, 2 because they changed.
+    /// From each side of a chunk, to which others one may see.
+    pass: Vec<[u8; 6]>,
+    /// Chunks to be made again: 1 for their light, 2 because they changed, and 3
+    /// those that never were.
     due: Vec<u8>,
+    /// Those that never were, the nearest last.
+    later: Vec<usize>,
     /// Bodies by number, with how many cells they had.
     bodies: HashMap<u32, (usize, Kept)>,
     light: Light,
@@ -189,7 +196,9 @@ impl Scene {
             atlas_version: d3::fresh(),
             hard: Vec::new(),
             clear: Vec::new(),
+            pass: Vec::new(),
             due: Vec::new(),
+            later: Vec::new(),
             bodies: HashMap::new(),
             light: Light::new(),
             heroes: CLASSES.iter().map(|&c| Cast::new(figure::hero(c))).collect(),
@@ -227,7 +236,9 @@ impl Scene {
     pub fn reset(&mut self) {
         self.hard = (0..CHUNKS).map(|_| Kept::new(Vec::new())).collect();
         self.clear = (0..CHUNKS).map(|_| Kept::new(Vec::new())).collect();
-        self.due = vec![2; CHUNKS];
+        self.pass = vec![[63; 6]; CHUNKS];
+        self.due = vec![3; CHUNKS];
+        self.later.clear();
         self.bodies.clear();
         self.light = Light::new();
         self.chips.clear();
@@ -246,8 +257,11 @@ impl Scene {
             let n = (self.ready * 100.0).round() as usize;
             let part = |n: usize, of: usize| n * CHUNKS / of..(n + 1) * CHUNKS / of;
             match n {
-                0..=9 => part(n, 10).for_each(|k| self.light.look(w, k)),
-                10..=29 => {
+                0..=19 => {
+                    self.eye = r.me.p;
+                    part(n, 20).for_each(|k| self.light.look(w, k));
+                }
+                20..=29 => {
                     self.light.work(24);
                     if !self.light.settled() {
                         self.ready = (self.ready + 0.01).min(0.28);
@@ -257,14 +271,22 @@ impl Scene {
                     return false;
                 }
                 _ => {
-                    let mut left = 90_000i32;
-                    for k in 0..CHUNKS {
-                        if self.due[k] != 0 && left > 0 {
-                            left -= 1500 + self.make(w, k) as i32 * 2;
+                    let mut left = 180_000i32;
+                    // What is far off can wait until one goes there: it is made
+                    // bit by bit from then on.
+                    let mid = |k: usize| low(chunk_at(k)) + v3(8.0, 8.0, 8.0);
+                    let from = self.eye;
+                    let (mut all, mut still) = (0, 0);
+                    for k in (0..CHUNKS).filter(|&k| (mid(k) - from).len2() < FIRST * FIRST) {
+                        all += 1;
+                        if self.due[k] != 0 {
+                            still += 1;
+                            if left > 0 {
+                                left -= self.make(w, k);
+                            }
                         }
                     }
-                    let still = self.due.iter().filter(|&&d| d != 0).count();
-                    self.ready = 0.3 + 0.69 * (1.0 - still as f32 / CHUNKS as f32);
+                    self.ready = 0.3 + 0.69 * (1.0 - still as f32 / all as f32);
                     if still == 0 {
                         self.ready = 1.0;
                         w.dirty.fill(false);
@@ -287,7 +309,11 @@ impl Scene {
         let far = |k: usize| (low(chunk_at(k)) + v3(8.0, 8.0, 8.0) - eye).len();
         // Whatever broke is made at once, if it is near. What is merely lit
         // another way can wait.
-        let mut todo: Vec<(f32, usize)> = (0..CHUNKS).filter(|&k| self.due[k] != 0).map(|k| (far(k) + if self.due[k] == 1 { 90.0 } else { 0.0 }, k)).collect();
+        if (self.tick % 90 == 0 || self.later.is_empty()) && self.due.contains(&3) {
+            self.later = (0..CHUNKS).filter(|&k| self.due[k] == 3).collect();
+            self.later.sort_by_cached_key(|&k| -far(k) as i32);
+        }
+        let mut todo: Vec<(f32, usize)> = (0..CHUNKS).filter(|&k| matches!(self.due[k], 1 | 2)).map(|k| (far(k) + if self.due[k] == 1 { 90.0 } else { 0.0 }, k)).collect();
         todo.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut left = 26_000i32;
         for (d, k) in todo {
@@ -302,7 +328,14 @@ impl Scene {
                 self.light.look(w, k);
                 w.dirty[k] = false;
             }
-            left -= 1500 + self.make(w, k) as i32 * 2;
+            left -= self.make(w, k);
+        }
+        let mut left = left.clamp(3_000, 10_000);
+        while left > 0 {
+            let Some(k) = self.later.pop() else { break };
+            if self.due[k] == 3 {
+                left -= self.make(w, k);
+            }
         }
         let list = &r.site.bodies.list;
         self.bodies.retain(|id, _| list.iter().any(|b| b.id == *id));
@@ -315,13 +348,15 @@ impl Scene {
         false
     }
 
-    fn make(&mut self, w: &Cells, k: usize) -> usize {
+    /// Makes one. Says what that has taken, about.
+    fn make(&mut self, w: &Cells, k: usize) -> i32 {
         self.due[k] = 0;
-        let (hard, clear) = mesh::chunk(w, &self.light, k);
-        let n = hard.len() + clear.len();
-        self.hard[k] = Kept::new(hard);
-        self.clear[k] = Kept::new(clear);
-        n
+        let made = mesh::chunk(w, &self.light, k);
+        let n = made.hard.len() + made.clear.len();
+        self.pass[k] = made.pass;
+        self.hard[k] = Kept::new(made.hard);
+        self.clear[k] = Kept::new(made.clear);
+        if !made.looked { 100 } else { 1500 + n as i32 * 2 }
     }
 
     // ---------------------------------------------------------- what flies about
@@ -344,7 +379,7 @@ impl Scene {
     pub fn tick(&mut self, r: &mut Run) {
         self.tick += 1;
         for (m, p, v) in std::mem::take(&mut r.site.crumbs) {
-            if self.chips.len() > 500 || (p - self.eye).len() > 170.0 {
+            if self.chips.len() > 500 || (p - self.eye).len() > 200.0 {
                 continue;
             }
             let k = self.rng.f();
@@ -430,8 +465,8 @@ impl Scene {
         if r.phase == Phase::Play && !r.sealed && self.tick % 6 == 0 {
             // And the way down breathes.
             let a = self.rng.between(0.0, 6.28);
-            let p = r.layer.exit + v3(a.cos(), 0.0, a.sin()) * 10.0;
-            if (p - self.eye).len() < 170.0 {
+            let p = r.layer.exit + v3(a.cos(), 0.0, a.sin()) * 14.0;
+            if (p - self.eye).len() < 260.0 {
                 self.puff(p, V3::UP * 12.0, 1.6, -0.8, 0xB070FF, 1.2, art::GLOW);
             }
         }
@@ -566,7 +601,7 @@ impl Scene {
             let d = r.me.mid() - self.eye;
             (yaw, pitch) = (d.yaw(), d.unit().y.asin());
         }
-        let lens = Mat4::perspective(LENS, W as f32 / H as f32, 0.7, 420.0);
+        let lens = Mat4::perspective(LENS, W as f32 / H as f32, 0.7, 600.0);
         self.view = lens.then_first(&Mat4::eye(v(self.eye), yaw, pitch));
         self.right = V3::looking(yaw + std::f32::consts::FRAC_PI_2, 0.0);
         self.ahead = V3::looking(yaw, pitch);
@@ -574,7 +609,7 @@ impl Scene {
         d3::image(&Image::new(&self.atlas, 32, art::SIDE as i32, art::SIDE as i32), self.atlas_version);
         d3::view(&self.view);
         d3::ambient(0xFFFFFF, 0xFFFFFF);
-        d3::fog(fog, 50.0, FAR);
+        d3::fog(fog, 110.0, FAR);
         d3::model(&Mat4::IDENTITY);
         self.lights(r);
         let row = |i: usize| v3(self.view.0[i], self.view.0[4 + i], self.view.0[8 + i]);
@@ -584,12 +619,7 @@ impl Scene {
             let to = mid - eye;
             to.dot(ahead) > -r && to.len2() < (FAR + r) * (FAR + r) && edges.iter().all(|e| to.dot(*e) > -r)
         };
-        let mut near: Vec<(f32, usize)> = (0..CHUNKS)
-            .filter(|&k| !self.hard[k].corners.is_empty() || !self.clear[k].corners.is_empty())
-            .map(|k| (low(chunk_at(k)) + v3(8.0, 8.0, 8.0), k))
-            .filter(|&(mid, _)| seen(mid, 13.9))
-            .map(|(mid, k)| ((mid - eye).len2(), k))
-            .collect();
+        let mut near = self.open_to(eye, &seen);
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
         for &(_, k) in &near {
             self.hard[k].draw(0);
@@ -609,12 +639,60 @@ impl Scene {
         self.see_through(r);
     }
 
+    /// The chunks that may be seen from here, with how far they are: from the one
+    /// the eye is in through whatever is open, and never back towards the eye.
+    /// Rooms behind walls stay out of it.
+    fn open_to(&self, eye: V3, seen: &dyn Fn(V3, f32) -> bool) -> Vec<(f32, usize)> {
+        let n = [CX as i32, CY as i32, CZ as i32];
+        let c = cell(eye * (1.0 / 16.0));
+        let from: [i32; 3] = std::array::from_fn(|k| c[k].clamp(0, n[k] - 1));
+        let number = |c: Cell| (c[1] as usize * CZ + c[2] as usize) * CX + c[0] as usize;
+        // By which sides each was come in, and which may be left by.
+        let mut been = vec![0u8; CHUNKS];
+        let mut out = Vec::new();
+        let mut todo: Vec<(Cell, u8)> = vec![(from, 63)];
+        been[number(from)] = 64;
+        while let Some((c, to)) = todo.pop() {
+            for (s, d) in SIDES.iter().enumerate() {
+                let axis = s / 2;
+                if to >> s & 1 == 0 || (c[axis] - from[axis]) * d[axis] < 0 {
+                    continue;
+                }
+                let next = [c[0] + d[0], c[1] + d[1], c[2] + d[2]];
+                if !(0..n[axis]).contains(&next[axis]) {
+                    continue;
+                }
+                let k = number(next);
+                let side = s ^ 1;
+                if been[k] >> side & 1 != 0 {
+                    continue;
+                }
+                let mid = low(next) * 16.0 + v3(8.0, 8.0, 8.0);
+                if been[k] == 0 {
+                    if !seen(mid, 13.9) {
+                        // 128: never mind it, whichever way one comes.
+                        been[k] = 128 | 63;
+                        continue;
+                    }
+                    if !self.hard[k].corners.is_empty() || !self.clear[k].corners.is_empty() {
+                        out.push(((mid - eye).len2(), k));
+                    }
+                }
+                been[k] |= 1 << side;
+                todo.push((next, self.pass[k][side]));
+            }
+        }
+        let k = number(from);
+        out.push((0.0, k));
+        out
+    }
+
     fn lights(&mut self, r: &Run) {
         // The lantern everybody carries down here.
         let flick = 1.0 + (self.tick as f32 * 0.13).sin() * 0.04 + (self.tick as f32 * 0.31).sin() * 0.03;
         // It hangs back a little, or the nearest wall would be all there is.
         let p = r.head() + (self.eye - r.head()) * 0.45 + V3::UP * 2.0;
-        d3::light(0, v(p), 92.0, 0xFFD8A0, 1.9 * flick);
+        d3::light(0, v(p), 110.0, 0xFFD8A0, 1.9 * flick);
         let mut all: Vec<(f32, V3, u32, f32, f32)> = Vec::new();
         let far = |p: V3| (p - self.eye).len();
         for f in &self.flashes {

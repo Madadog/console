@@ -26,8 +26,8 @@ pub struct Bot {
     /// Ticks for which it just goes somewhere, hacking away.
     wild: u32,
     whim: f32,
-    /// How much of the layer it has looked over.
-    woken: usize,
+    /// Whether it knows its way about.
+    woken: bool,
 }
 
 impl Bot {
@@ -41,9 +41,9 @@ impl Bot {
         if r.phase != Phase::Play {
             return i;
         }
-        if self.woken < 16 {
-            self.nav.learn(&r.site.w, self.woken);
-            self.woken += 1;
+        if !self.woken {
+            self.nav = r.nav.clone();
+            self.woken = true;
             return i;
         }
         let full = r.hero.hp / r.hero.most();
@@ -81,7 +81,8 @@ impl Bot {
         }
         let goal = self.goal.unwrap_or(r.layer.exit);
         let mut way = V3::ZERO;
-        if (goal - me).flat().len() < 9.0 && (goal.y - me.y).abs() < 12.0 {
+        let near = if goal == r.layer.exit { 31.0 } else { 9.0 };
+        if (goal - me).flat().len() < near && (goal.y - me.y).abs() < 12.0 {
             // Over the edge of the pit, or up to the chest.
             way = (goal - me).flat().unit();
             i.take = r.tick % 10 == 0 && r.reach().is_some();
