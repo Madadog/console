@@ -116,6 +116,8 @@ pub struct Scene {
     due: Vec<u8>,
     /// Those that never were, the nearest last.
     later: Vec<usize>,
+    /// And those of them that would have been seen just now.
+    missed: Vec<(f32, usize)>,
     /// Bodies by number, with how many cells they had.
     bodies: HashMap<u32, (usize, Kept)>,
     light: Light,
@@ -199,6 +201,7 @@ impl Scene {
             pass: Vec::new(),
             due: Vec::new(),
             later: Vec::new(),
+            missed: Vec::new(),
             bodies: HashMap::new(),
             light: Light::new(),
             heroes: CLASSES.iter().map(|&c| Cast::new(figure::hero(c))).collect(),
@@ -239,6 +242,7 @@ impl Scene {
         self.pass = vec![[63; 6]; CHUNKS];
         self.due = vec![3; CHUNKS];
         self.later.clear();
+        self.missed.clear();
         self.bodies.clear();
         self.light = Light::new();
         self.chips.clear();
@@ -331,6 +335,17 @@ impl Scene {
             left -= self.make(w, k);
         }
         let mut left = left.clamp(3_000, 10_000);
+        // What is in view comes first, and may take longer.
+        let mut missed = std::mem::take(&mut self.missed);
+        if !missed.is_empty() {
+            left += 20_000;
+            missed.sort_by(|a, b| a.0.total_cmp(&b.0));
+        }
+        for (_, k) in missed {
+            if left > 0 && self.due[k] == 3 {
+                left -= self.make(w, k);
+            }
+        }
         while left > 0 {
             let Some(k) = self.later.pop() else { break };
             if self.due[k] == 3 {
@@ -620,6 +635,7 @@ impl Scene {
             to.dot(ahead) > -r && to.len2() < (FAR + r) * (FAR + r) && edges.iter().all(|e| to.dot(*e) > -r)
         };
         let mut near = self.open_to(eye, &seen);
+        self.missed = near.iter().copied().filter(|n| self.due[n.1] == 3).collect();
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
         for &(_, k) in &near {
             self.hard[k].draw(0);
@@ -674,7 +690,7 @@ impl Scene {
                         been[k] = 128 | 63;
                         continue;
                     }
-                    if !self.hard[k].corners.is_empty() || !self.clear[k].corners.is_empty() {
+                    if self.due[k] == 3 || !self.hard[k].corners.is_empty() || !self.clear[k].corners.is_empty() {
                         out.push(((mid - eye).len2(), k));
                     }
                 }

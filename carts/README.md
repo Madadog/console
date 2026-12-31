@@ -995,14 +995,16 @@ on what falls, what is saved, and that a bot gets out of the first tower.
 
 `rubble3d/` is [RUBBLE](#rubble-the-falling-sand-dungeon) with one more dimension. You go down through six layers, seen
 over your shoulder or through your own eyes, and everything on the way can be broken. The voxels are small: you are
-fourteen of them tall, a crate is eight wide, and a layer has 256 by 128 by 256.
+fourteen of them tall, a crate is eight wide, and a layer has 720 by 320 by 480.
 
 | | |
 |---|---|
-| ![](../docs/rubble3d-warden.png) | ![](../docs/rubble3d-boulder.png) |
+| ![](../docs/rubble3d-hall.png) | ![](../docs/rubble3d-boulder.png) |
 | ![](../docs/rubble3d-caverns.png) | ![](../docs/rubble3d-court.png) |
 
-Each layer has two storeys of rooms, laid out anew every time. An arrow points to the pit that leads down; the stairs lead to it,
+Each layer has two storeys of six rooms, laid out anew every time. Next to you they are as large as
+RUBBLE's: up to sixteen of you long and ten high, with doors three high. Galleries, bridges and terraces make use of the height, and
+what is up there is worth the climb. An arrow points to the pit that leads down; the stairs lead to it,
 and so does a hole of your own. On every second layer a boss guards the pit, which is sealed until it is dead. After the sixth
 layer you can leave with the crown or go on, and below that it never ends.
 
@@ -1038,9 +1040,10 @@ a choice of three boons out of twenty. Chests have more, a shrine in each layer 
 
 **How it is built.** `cells.rs` is the grid and what happens in it by itself: only chunks in which something moves are looked at. `bodies.rs` has the
 pieces that came loose, `site.rs` runs the two together with blasts and finds what hangs on nothing. `gen.rs` makes a layer a bit
-at a time, so that no frame takes too long. `actor.rs` is how anyone moves, `foes.rs`, `shots.rs` and `player.rs` how they fight,
+at a time, so that no frame takes too long, and in the memory of the layer before it. `actor.rs` is how anyone moves, `foes.rs`, `shots.rs` and `player.rs` how they fight,
 `nav.rs` how they find the way, `run.rs` the rules and `bot.rs` plays. None of these call the console. `mesh.rs` turns chunks
-into triangles, `light.rs` works out the light that is painted on them, `figure.rs` builds everybody out of boxes, and `scene.rs` draws it all in GL mode.
+into triangles, `light.rs` works out the light that is painted on them, `figure.rs` builds everybody out of boxes, and `scene.rs` draws it all in GL mode,
+but for the rooms behind walls: it only goes on from a chunk to those that one can see through it.
 
 ```sh
 cargo test -p rubble3d --release --target x86_64-unknown-linux-gnu
