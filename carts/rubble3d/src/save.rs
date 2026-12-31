@@ -4,7 +4,7 @@
 use crate::arms::*;
 use crate::player::Hero;
 
-const MARK: &[u8; 4] = b"RB32";
+const MARK: &[u8; 4] = b"RB31";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Kept {
