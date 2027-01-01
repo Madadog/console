@@ -55,6 +55,9 @@ pub const MOUSE_MIDDLE: u32 = 4;
 
 #[derive(Clone)]
 pub struct Input {
+    /// Letters typed this frame, as the keyboard's layout has them. Only the
+    /// console's own screens read these; carts read keys.
+    pub typed: Vec<char>,
     pub buttons: u32,
     pub prev_buttons: u32,
     pub keys: [bool; 256],
@@ -78,6 +81,7 @@ pub struct Input {
 impl Default for Input {
     fn default() -> Self {
         Input {
+            typed: Vec::new(),
             buttons: 0,
             prev_buttons: 0,
             keys: [false; 256],
@@ -101,6 +105,7 @@ impl Input {
         self.prev_keys = self.keys;
         self.prev_mouse_buttons = self.mouse_buttons;
         self.wheel = 0;
+        self.typed.clear();
         self.motion = (0.0, 0.0);
     }
 

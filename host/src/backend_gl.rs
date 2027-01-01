@@ -178,7 +178,7 @@ impl Stage {
         } else {
             self.ctx.texture_update(tex, &self.rgba);
         }
-        let want = if self.fe.shader == Shader::Nearest { FilterMode::Nearest } else { FilterMode::Linear };
+        let want = if self.fe.shader() == Shader::Nearest { FilterMode::Nearest } else { FilterMode::Linear };
         if want != self.filter {
             self.filter = want;
             self.ctx.texture_set_filter(self.bindings.images[0], want, MipmapFilterMode::None);
@@ -196,12 +196,13 @@ impl EventHandler for Stage {
         self.fe.tick(&self.inp, Instant::now());
         card::rest();
         self.inp.wheel = 0;
+        self.inp.typed.clear();
         self.inp.motion = (0.0, 0.0);
         if self.fe.quit {
             window::order_quit();
         }
-        if self.fe.fullscreen != self.fullscreen {
-            self.fullscreen = self.fe.fullscreen;
+        if self.fe.fullscreen() != self.fullscreen {
+            self.fullscreen = self.fe.fullscreen();
             window::set_fullscreen(self.fullscreen);
         }
         let grab = self.fe.grab_active();
@@ -231,7 +232,7 @@ impl EventHandler for Stage {
         self.ctx.begin_default_pass(PassAction::clear_color(0.0, 0.0, 0.0, 1.0));
         // GL's viewport origin is bottom-left.
         self.ctx.apply_viewport(x, wh as i32 - y - h, w, h);
-        let shader = self.fe.shader;
+        let shader = self.fe.shader();
         let pipe = self.pipelines.iter().find(|(s, _)| *s == shader).or(self.pipelines.first()).map(|(_, p)| *p);
         if let Some(p) = pipe {
             self.ctx.apply_pipeline(&p);
@@ -281,6 +282,13 @@ impl EventHandler for Stage {
         self.set_key(k, true);
     }
 
+    fn char_event(&mut self, c: char, m: KeyMods, _repeat: bool) {
+        // Ctrl with a letter is a command, but AltGr arrives as both.
+        if !c.is_control() && (m.ctrl == m.alt) && !m.logo {
+            self.inp.typed.push(c);
+        }
+    }
+
     fn key_up_event(&mut self, k: KeyCode, _mods: KeyMods) {
         self.set_key(k, false);
     }
@@ -307,10 +315,11 @@ impl EventHandler for Stage {
 pub fn run(a: &Args) -> Result<(), String> {
     let caps = Caps { name: "gl", shaders: &Shader::ALL, default_shader: Shader::Sharp, fullscreen: true };
     let fe = Frontend::new(a, caps)?;
+    crate::ui::SYSTEM.set((window::clipboard_get, window::clipboard_set)).ok();
     let conf = conf::Conf {
         window_title: fe.title(),
-        window_width: (fe.screen_w * a.scale) as i32,
-        window_height: (fe.screen_h * a.scale) as i32,
+        window_width: (fe.screen_w * fe.window_scale(a)) as i32,
+        window_height: (fe.screen_h * fe.window_scale(a)) as i32,
         window_resizable: true,
         ..Default::default()
     };

@@ -31,7 +31,9 @@
 #[cfg(feature = "std")]
 extern crate std;
 
+pub mod assets;
 pub mod d3;
+pub mod tunes;
 
 /// Raw imports. Prefer the safe wrappers at the crate root.
 pub mod sys {
@@ -267,6 +269,8 @@ pub enum Blend {
 
 pub const FONT_8X8: i32 = 0;
 pub const FONT_MICRO: i32 = 1;
+/// 5x7 letters, upper and lower case, 6 apart.
+pub const FONT_SMALL: i32 = 2;
 
 /// Base palette indices (0-15). 16-231 are a 6x6x6 colour cube, 232-255 a grey ramp.
 pub mod col {
@@ -443,7 +447,7 @@ pub fn palette_get(i: u32) -> u32 { unsafe { sys::palette_get(i) } }
 pub fn palette_reset() { unsafe { sys::palette_reset() } }
 /// Load consecutive palette entries starting at 0.
 pub fn palette_load(colors: &[u32]) { unsafe { sys::palette_load(colors.as_ptr(), colors.len() as i32) } }
-/// Select the font ([`FONT_8X8`] or [`FONT_MICRO`]) and integer scale.
+/// Select the font ([`FONT_8X8`], [`FONT_MICRO`] or [`FONT_SMALL`]) and integer scale.
 pub fn font(id: i32, scale: i32) { unsafe { sys::font(id, scale) } }
 
 pub fn pset(x: i32, y: i32, c: u32) { unsafe { sys::pset(x, y, c) } }
@@ -793,6 +797,187 @@ pub const fn art<const N: usize>(s: &str) -> [u8; N] {
     out
 }
 
+/// A map of tiles, one byte each, as the workshop saves them.
+#[derive(Clone, Copy)]
+pub struct TileMap<'a> {
+    pub tiles: &'a [u8],
+    pub w: i32,
+    pub h: i32,
+}
+
+impl TileMap<'_> {
+    /// The tile at a column and row, or 0 outside of the map.
+    pub fn at(&self, x: i32, y: i32) -> u8 {
+        if x < 0 || y < 0 || x >= self.w || y >= self.h { 0 } else { self.tiles[(y * self.w + x) as usize] }
+    }
+    /// Draws all of it with the sprite sheet, its corner at (x, y). What is off
+    /// the screen costs nothing. Tile 0 is left out.
+    pub fn draw(&self, x: i32, y: i32) {
+        map(self.tiles, self.w, 0, 0, self.w, self.h, x, y, 0)
+    }
+}
+
+/// A sprite sheet made in the workshop, or any `.bmp` with 256 colours or
+/// fewer, as an [`Image`]. The path is relative to the source file.
+///
+/// ```ignore
+/// static SPRITES: Image = include_sheet!("../assets/sprites.bmp");
+/// // in init:
+/// SPRITES.use_as_sheet(8, 8);
+/// ```
+#[macro_export]
+macro_rules! include_sheet {
+    ($path:expr) => {{
+        const FILE: &[u8] = include_bytes!($path);
+        const BMP: $crate::assets::Bmp = match $crate::assets::Bmp::open(FILE) {
+            Ok(b) => b,
+            Err(e) => panic!("{}", e),
+        };
+        #[allow(long_running_const_eval)]
+        static PIXELS: [u8; (BMP.w * BMP.h) as usize] = {
+            let mut out = [0; (BMP.w * BMP.h) as usize];
+            let mut i = 0;
+            while i < BMP.w * BMP.h {
+                out[i as usize] = BMP.get(FILE, i % BMP.w, i / BMP.w);
+                i += 1;
+            }
+            out
+        };
+        $crate::Image::new(&PIXELS, 8, BMP.w, BMP.h)
+    }};
+}
+
+/// The colours of a `.bmp`, for [`palette_load`], if they aren't Amigo's own.
+#[macro_export]
+macro_rules! include_palette {
+    ($path:expr) => {{
+        const FILE: &[u8] = include_bytes!($path);
+        const COLOURS: [u32; 256] = match $crate::assets::Bmp::open(FILE) {
+            Ok(b) => {
+                let mut out = [0; 256];
+                let mut i = 0;
+                while i < 256 {
+                    out[i] = b.colour(FILE, i);
+                    i += 1;
+                }
+                out
+            }
+            Err(e) => panic!("{}", e),
+        };
+        COLOURS
+    }};
+}
+
+/// A map made in the workshop, or any `.csv` of tile numbers, as a [`TileMap`].
+///
+/// ```ignore
+/// static MAP: TileMap = include_map!("../assets/map.csv");
+/// // in draw:
+/// MAP.draw(0, 0);
+/// ```
+#[macro_export]
+macro_rules! include_map {
+    ($path:expr) => {{
+        const FILE: &[u8] = include_bytes!($path);
+        #[allow(long_running_const_eval)]
+        const SIZE: (i32, i32) = match $crate::assets::csv_size(FILE) {
+            Ok(s) => s,
+            Err(e) => panic!("{}", e),
+        };
+        #[allow(long_running_const_eval)]
+        static TILES: [u8; (SIZE.0 * SIZE.1) as usize] = $crate::assets::csv_tiles(FILE);
+        $crate::TileMap { tiles: &TILES, w: SIZE.0, h: SIZE.1 }
+    }};
+}
+
+/// Sounds and songs made in the workshop, as [`tunes::Tunes`].
+///
+/// ```ignore
+/// static TUNES: Tunes = include_tunes!("../assets/sounds.txt");
+/// TUNES.play("jump");
+/// ```
+#[macro_export]
+macro_rules! include_tunes {
+    ($path:expr) => {{
+        #[allow(long_running_const_eval)]
+        const TUNES: $crate::tunes::Tunes = match $crate::tunes::Tunes::parse(include_bytes!($path)) {
+            Ok(t) => t,
+            Err(_) => panic!("a line of this sound file can't be read"),
+        };
+        TUNES
+    }};
+}
+
+pub use tunes::Tunes;
+
+/// The console's own chip.
+struct Chip;
+
+impl tunes::Synth for Chip {
+    fn reset(&mut self, ch: i32) { snd::reset(ch) }
+    fn wave(&mut self, ch: i32, table: &[i8]) { snd::wave(ch, table); }
+    fn noise(&mut self, ch: i32, short: bool) { snd::noise(ch, short) }
+    fn freq(&mut self, ch: i32, hz: f32) { snd::freq(ch, hz) }
+    fn vol(&mut self, ch: i32, vol: f32) { snd::vol(ch, vol) }
+    fn env(&mut self, ch: i32, attack: f32, decay: f32, sustain: f32, release: f32) { snd::env(ch, attack, decay, sustain, release) }
+    fn bend(&mut self, ch: i32, octaves: f32, secs: f32) {
+        snd::env2(ch, 0.0, secs, 0.0, 0.0);
+        snd::patch(ch, snd::ENV2, snd::TO_PITCH, octaves);
+    }
+    fn hop(&mut self, ch: i32, semitones: i8, hz: f32) {
+        snd::seq(ch, &[0, semitones], hz, 0);
+        snd::patch(ch, snd::SEQ, snd::TO_PITCH, 1.0);
+    }
+    fn vibrato(&mut self, ch: i32, octaves: f32, hz: f32) {
+        snd::lfo(ch, 0, snd::SINE, hz, 0.0);
+        snd::patch(ch, snd::LFO_A, snd::TO_PITCH, octaves);
+    }
+    fn lowpass(&mut self, ch: i32, hz: f32) { snd::filter(ch, snd::LOWPASS, hz, 0.1) }
+    fn drive(&mut self, ch: i32, amount: f32) { snd::dirt(ch, amount, 0.0) }
+    fn send(&mut self, ch: i32, amount: f32) { snd::send(ch, amount) }
+    fn on_for(&mut self, ch: i32, secs: f32) { snd::on_for(ch, secs) }
+}
+
+impl Tunes {
+    /// Plays a sound by its name, on a channel from 4 to 7 that is free, or on
+    /// channel 4 if none is. Says which, or `None` if there is no such sound.
+    pub fn play(&self, name: &str) -> Option<i32> {
+        let n = self.find(name)?;
+        let ch = snd::spare(4..8).unwrap_or(4);
+        self.play_on(ch, n, None);
+        Some(ch)
+    }
+    /// Plays sound number `n` on a channel, on its own note or another.
+    pub fn play_on(&self, ch: i32, n: usize, note: Option<i32>) {
+        tunes::strike(&mut Chip, ch, &self.sounds[n], note)
+    }
+}
+
+/// Plays the song of a sound file, over and over, on channels 0 to 3.
+///
+/// ```ignore
+/// self.music.play();          // once
+/// self.music.update(&TUNES);  // in every update
+/// ```
+#[derive(Clone, Copy, Default)]
+pub struct Music {
+    pub player: tunes::Player,
+}
+
+impl Music {
+    pub const fn new() -> Music {
+        Music { player: tunes::Player::STOPPED }
+    }
+    /// Starts the song from the beginning.
+    pub fn play(&mut self) { self.player.start(0, false) }
+    /// Starts it from the `n`th pattern in the song's order.
+    pub fn play_from(&mut self, n: usize) { self.player.start(n, false) }
+    pub fn stop(&mut self) { self.player.playing = false }
+    pub fn playing(&self) -> bool { self.player.playing }
+    /// Goes on by one frame, at 60 frames a second.
+    pub fn update(&mut self, tunes: &Tunes) { self.player.tick(tunes, &mut Chip, 1.0 / 60.0) }
+}
+
 /// Integer sine/cosine-free helpers are left to the cart; these are tiny f32 ones
 /// usable in `no_std` without libm.
 pub mod math {
@@ -853,35 +1038,7 @@ pub mod snd {
     /// How many channels there are: 0 to 7.
     pub const CHANNELS: i32 = 8;
 
-    /// Ready-made 32-sample wavetables.
-    pub mod waves {
-        pub const SQUARE: [i8; 32] = pulse(16);
-        pub const PULSE25: [i8; 32] = pulse(8);
-        pub const PULSE12: [i8; 32] = pulse(4);
-        pub const SAW: [i8; 32] = [
-            -127, -119, -111, -102, -94, -86, -78, -70, -61, -53, -45, -37, -29, -20, -12, -4,
-            4, 12, 20, 29, 37, 45, 53, 61, 70, 78, 86, 94, 102, 111, 119, 127,
-        ];
-        pub const TRIANGLE: [i8; 32] = [
-            -127, -111, -95, -79, -64, -48, -32, -16, 0, 16, 32, 48, 64, 79, 95, 111,
-            127, 111, 95, 79, 64, 48, 32, 16, 0, -16, -32, -48, -64, -79, -95, -111,
-        ];
-        pub const SINE: [i8; 32] = [
-            0, 25, 49, 71, 90, 106, 117, 125, 127, 125, 117, 106, 90, 71, 49, 25,
-            0, -25, -49, -71, -90, -106, -117, -125, -127, -125, -117, -106, -90, -71, -49, -25,
-        ];
-
-        /// A pulse that is high for `high` of 32 samples.
-        pub const fn pulse(high: usize) -> [i8; 32] {
-            let mut w = [-127i8; 32];
-            let mut i = 0;
-            while i < high && i < 32 {
-                w[i] = 127;
-                i += 1;
-            }
-            w
-        }
-    }
+    pub use crate::tunes::waves;
 
     /// Play `samples` (1 to 64 signed 8-bit values, one cycle) on a channel.
     pub fn wave(ch: i32, samples: &[i8]) -> bool {
@@ -1214,31 +1371,7 @@ pub mod snd {
         unsafe { sys::snd_echo(time, feedback, tone, wobble, smear) }
     }
 
-    /// Frequency of a MIDI note number; fractional notes bend the pitch.
-    pub fn note_hz(midi: f32) -> f32 {
-        const SEMI: [f32; 13] = [
-            1.0, 1.059_463_1, 1.122_462, 1.189_207_1, 1.259_921, 1.334_839_9, 1.414_213_5, 1.498_307_1,
-            1.587_401_1, 1.681_792_8, 1.781_797_4, 1.887_748_6, 2.0,
-        ];
-        let x = midi - 69.0;
-        let oct = if x >= 0.0 { (x / 12.0) as i32 } else { (x / 12.0) as i32 - 1 };
-        let rem = x - oct as f32 * 12.0;
-        let i = (rem as usize).min(11);
-        let f = rem - i as f32;
-        // Interpolate in the log domain closely enough: blend the ratios.
-        let ratio = SEMI[i] * (1.0 + f * (SEMI[1] - 1.0));
-        let mut hz = 440.0 * ratio;
-        let mut o = oct;
-        while o > 0 {
-            hz *= 2.0;
-            o -= 1;
-        }
-        while o < 0 {
-            hz *= 0.5;
-            o += 1;
-        }
-        hz
-    }
+    pub use crate::tunes::note_hz;
 }
 
 /// Implement this for your game state and export it with [`cart!`].

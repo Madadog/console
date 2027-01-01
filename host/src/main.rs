@@ -5,6 +5,9 @@
 // Without a window backend, the frontend and overlays go unused.
 #![cfg_attr(not(any(feature = "gl", feature = "minifb")), allow(dead_code))]
 
+#[path = "../../sdk/src/assets.rs"]
+#[allow(dead_code)]
+mod assets;
 mod audio;
 #[cfg(feature = "audio")]
 mod audio_out;
@@ -24,11 +27,18 @@ mod gamepad;
 mod gfx;
 mod input;
 mod lint;
+mod menu;
 mod post;
 mod replay;
+mod settings;
 mod shell;
 mod shot;
 mod state;
+mod studio;
+#[path = "../../sdk/src/tunes.rs"]
+#[allow(dead_code)]
+mod tunes;
+mod ui;
 mod video;
 mod watch;
 mod wav;
@@ -42,21 +52,23 @@ amigo — a fantasy console for WebAssembly carts
 USAGE:
     amigo [OPTIONS] [CART.wasm | CART.wat | FOLDER]
 
-With no cart, amigo opens a cart browser on the current folder (or on FOLDER),
-listing every .wasm and .wat file below it. Esc in a cart opens the list over it;
-Esc again resumes the cart.
+With no cart, amigo shows every .wasm and .wat file below the current folder (or
+FOLDER), to play, and every cart's source, to open in the workshop. Esc in a cart
+opens the menu over it; Esc again resumes the cart.
 
 OPTIONS:
     --backend NAME      window backend: gl or minifb (default: the first built in)
     --shader NAME       nearest, sharp, scanlines, lcd or crt (gl: all; minifb:
                         all but sharp). F9 cycles through them.
     --mute              no sound
-    --scale N           initial window scale (default 3)
+    --scale N           initial window scale (default: what makes it about 960 wide)
     --fuel N            instruction budget per callback (default 500000000)
     --seed N            random seed (default: time-based; 1 in headless mode)
     --no-watch          don't reload the cart when the file changes
     --store-compiled    keep carts on disk as they were compiled, so that big ones
                         start faster the next time
+    --edit WHAT         open the workshop on a cart's source: its folder, or a
+                        cart that has it nearby
     --headless          run without a window
     --frames N          frames to run in headless mode (default 60)
     --screenshot FILE   headless: save a PNG of the final frame
@@ -69,7 +81,10 @@ OPTIONS:
                         holding the given buttons; repeatable
     --key N[-M]:KEYS    headless: hold keyboard keys on frames N..=M, e.g.
                         --key 5-60:W,SHIFT (letters, digits, SPACE, ENTER,
-                        ESC, TAB, SHIFT, CTRL, ALT, UP, DOWN, LEFT, RIGHT)
+                        ESC, TAB, SHIFT, CTRL, ALT, UP, DOWN, LEFT, RIGHT,
+                        BACKSPACE, DELETE, HOME, END, PGUP, PGDN, F1 to F12)
+    --type N:TEXT       headless: type TEXT into the console's own screens, a
+                        letter a frame from frame N on
     --mouse-move N[-M]:DX,DY
                         headless: move the pointer by DX,DY on each of frames
                         N..=M (what a grabbing cart reads); repeatable
@@ -106,11 +121,19 @@ KEYS (window):
     F11 fullscreen (gl)          F12 screenshot      hold ` fast forward
     Ctrl+B  mark this moment in the replay, which is always being recorded
         (to replays/ next to the cart; F12 marks it too)
-    Ctrl+P / Pause  pause        Ctrl+N  step one frame
-    Tab or R in the browser      the replays, to watch
-    Esc releases a grabbed mouse, then opens the browser over the cart
+    Ctrl+P / Pause  freeze       Ctrl+N  step one frame
+    Esc releases a grabbed mouse, then opens the menu over the cart
         (Esc again resumes it)
     Ctrl+Q quit
+
+KEYS (list of carts):
+    Z / Enter  play     E  open in the workshop     R  its replays
+    Tab  next page      /  find by name             F5 look again
+
+KEYS (workshop):
+    F1 code   F2 sprites   F3 map   F4 sounds, and again for the song
+    F5 or Ctrl+R  save, build and run; then Esc comes back
+    Ctrl+B  only build     Ctrl+S  save     Ctrl+Z / Ctrl+Y  undo, redo
 
 KEYS (watching a replay):
     Left / Right    5 seconds back or on (with Shift, 30)
@@ -174,11 +197,17 @@ pub struct Args {
     pub store_compiled: bool,
     pub record: bool,
     pub mark_traces: bool,
+    /// Open the source of this in the workshop.
+    pub edit: Option<PathBuf>,
+    /// Text typed in headless runs: from which frame, a letter on each.
+    pub typed: Vec<(u32, String)>,
+    /// Where what the player has set is kept, in a window.
+    pub settings: Option<PathBuf>,
 }
 
 fn parse_args() -> Result<Args, String> {
     let mut it = std::env::args().skip(1);
-    let mut a = Args { scale: 3, fuel: 500_000_000, watch: true, frames: 60, ..Default::default() };
+    let mut a = Args { fuel: 500_000_000, watch: true, frames: 60, ..Default::default() };
     let mut cart = None;
     let mut frames = None;
     fn num<T: std::str::FromStr>(flag: &str, v: Option<String>) -> Result<T, String> {
@@ -217,6 +246,12 @@ fn parse_args() -> Result<Args, String> {
             "--store-compiled" => a.store_compiled = true,
             "--no-record" => a.no_record = true,
             "--record" => a.record = true,
+            "--edit" => a.edit = Some(it.next().ok_or("--edit needs a folder or a cart")?.into()),
+            "--type" => {
+                let v = it.next().ok_or("--type needs FRAME:TEXT")?;
+                let (f, text) = v.split_once(':').ok_or_else(|| format!("--type: expected FRAME:TEXT, got '{v}'"))?;
+                a.typed.push((parse_frames("--type", f)?.0, text.to_string()));
+            }
             "--mark-traces" => a.mark_traces = true,
             "--bench" => {
                 a.bench = Some(String::new());
@@ -294,6 +329,14 @@ fn parse_keys(s: &str) -> Result<(u32, u32, Vec<u8>), String> {
             "DOWN" => key::DOWN,
             "LEFT" => key::LEFT,
             "RIGHT" => key::RIGHT,
+            "BACKSPACE" => key::BACKSPACE,
+            "DELETE" => key::DELETE,
+            "HOME" => key::HOME,
+            "END" => key::END,
+            "PGUP" => key::PAGE_UP,
+            "PGDN" => key::PAGE_DOWN,
+            c if c.len() > 1 && c.starts_with('F') && c[1..].parse::<u8>().is_ok_and(|n| (1..=12).contains(&n)) => key::f(c[1..].parse().unwrap()),
+            c if c.len() == 1 && "/[]-=.,;".contains(c) => c.as_bytes()[0],
             c if c.len() == 1 && c.as_bytes()[0].is_ascii_alphanumeric() => c.as_bytes()[0],
             _ => return Err(format!("--key: unknown key '{n}'")),
         });
@@ -333,6 +376,9 @@ fn scripted(a: &Args, f: u32, inp: &mut input::Input) {
             inp.keys[k as usize] = true;
         }
     }
+    for (first, text) in &a.typed {
+        inp.typed.extend(f.checked_sub(*first).and_then(|i| text.chars().nth(i as usize)));
+    }
     for m in a.mouse.iter().filter(|m| (m.first..=m.last).contains(&f)) {
         inp.mouse = (m.x, m.y);
         inp.mouse_inside = true;
@@ -346,7 +392,11 @@ fn scripted(a: &Args, f: u32, inp: &mut input::Input) {
 
 fn run_headless(a: &Args) -> Result<(), String> {
     let opts = cart::Options { fuel: a.fuel, seed: a.seed.unwrap_or(1), persist: true, record: a.record };
-    let mut sh = shell::Shell::new(a.cart.as_deref(), opts);
+    let mut sh = match &a.edit {
+        Some(p) => shell::Shell::editing(p, opts, true)?,
+        None => shell::Shell::new(a.cart.as_deref(), opts),
+    };
+    sh.patient = true;
     if let Some(b) = &mut sh.browser {
         b.wait_for_previews();
     }
@@ -363,9 +413,20 @@ fn run_headless(a: &Args) -> Result<(), String> {
         if sh.error().is_some() || sh.quit {
             break;
         }
+        // On the console's own screens keys are buttons too, as in a window.
+        let ours = sh.browsing();
         let inp = sh.input_mut();
         inp.begin_frame();
         scripted(a, f, inp);
+        if ours {
+            let held = inp.buttons;
+            inp.map_buttons();
+            inp.buttons |= held;
+        }
+        // The one key of the console's own that does more than to show something.
+        if inp.keyp(input::key::f(5) as u32) && sh.browser.is_some() | sh.studio.is_some() {
+            sh.reload();
+        }
         let (before, burnt) = (sh.spent(), sh.burnt());
         let traced = sh.cart.as_ref().map_or(0, |c| c.rt.console().traced);
         sh.frame();
@@ -402,7 +463,7 @@ fn run_headless(a: &Args) -> Result<(), String> {
         shot::save_png(g, path, a.shot_scale.unwrap_or(1))?;
         eprintln!("amigo: wrote {}", path.display());
     }
-    let what = sh.cart_path().map_or("browser".to_string(), |p| p.display().to_string());
+    let what = sh.cart_path().map_or_else(|| format!("{:?}", sh.front()).to_lowercase(), |p| p.display().to_string());
     eprintln!("amigo: {what}, {}x{} {:?}, last callback used {} fuel", g.w, g.h, g.mode, sh.fuel_used());
     eprintln!("amigo: update {update:.2} ms, draw {draw:.2} ms per frame, over the last half; slowest frame {:.1} ms (number {})", slowest.0 * 1000.0, slowest.1);
     let [(update, at), (draw, on)] = most;
@@ -505,7 +566,7 @@ fn run_window(a: &Args) -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
-    let args = match parse_args() {
+    let mut args = match parse_args() {
         Ok(a) => a,
         Err(e) => {
             eprintln!("amigo: {e}\n\n{USAGE}");
@@ -527,6 +588,7 @@ fn main() -> ExitCode {
     } else if args.headless {
         run_headless(&args)
     } else {
+        args.settings = settings::place();
         run_window(&args)
     };
     match result {
